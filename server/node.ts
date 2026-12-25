@@ -11,6 +11,10 @@ import api from './app.ts';
 import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
 import { securityHeaders } from './security.ts';
 
+// Opening-hours rules are evaluated on the process clock. UTC keeps the results identical on every
+// host and free of a host zone's daylight-saving gaps; times shown to travelers carry their own zone.
+process.env.TZ = 'UTC';
+
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtml = readFileSync(`${dist}/index.html`, 'utf8');
 const trustedHops = parseTrustedHops(process.env.TRUST_PROXY);
