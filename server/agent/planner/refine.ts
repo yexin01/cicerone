@@ -41,7 +41,7 @@ import { CITY_RADIUS_METERS, type Area } from './research.ts';
 import { createResolver, readStay, type Resolver } from './resolve.ts';
 import { holdFor, slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
-import { namedForChange } from './text.ts';
+import { namedForChangeIn } from './text.ts';
 
 interface Moment {
   date: string;
@@ -234,10 +234,11 @@ export async function refineTrip(
   const nowIso = deps.now().toISOString();
   const resolver = createResolver(deps, { limits, signal, languageCode: lang });
 
+  const isNamed = namedForChangeIn(req.instruction);
   const named = new Set(
     original.days
       .flatMap((d) => d.activities)
-      .filter((a) => namedForChange(req.instruction, a.title))
+      .filter((a) => isNamed(a.title))
       .map((a) => a.id),
   );
 

@@ -68,9 +68,11 @@ async function lookAt(
 
   const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
   const city = day.city ?? itinerary.destination;
+  // a client's title has no length limit, and this one goes into a search and its cache key
+  const title = clip(activity.title, 200);
   const found = await resolver.resolve({
-    name: activity.title,
-    query: `${activity.title}, ${city}`,
+    name: title,
+    query: `${title}, ${clip(city, 100)}`,
     area: {
       center: activity.coordinates ?? centroid(points) ?? itinerary.center,
       radiusMeters: CITY_RADIUS_METERS,

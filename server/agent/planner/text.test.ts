@@ -89,6 +89,18 @@ describe('cleaning text as long as a request can be', () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
+  // stop titles and imported place names are compared as they arrive
+  it('compares names of any length at once', () => {
+    const long = 'word '.repeat(20_000);
+    const spaced = `a${' '.repeat(50_000)}b`;
+    const started = performance.now();
+    namedForChange('a. '.repeat(600), long);
+    includesPlaceName(spaced, 'Colosseum');
+    includesPlaceName('Trevi Fountain', spaced);
+    samePlaceName('Colosseum of Rome', 'ab'.repeat(1_000_000));
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('still cleans what is long before it is cut', () => {
     expect(cleanName(`Trevi Fountain ${'very '.repeat(2000)}`, 40)).toMatch(/^Trevi Fountain very/);
     expect(cleanProse(`A quiet square. ${'It is lovely. '.repeat(2000)}`, 60)).toMatch(/^A quiet square\./);
