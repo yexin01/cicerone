@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../shared/api.ts';
 import { setViewport } from '../components/ui/testing/environment.ts';
+import { useProfileStore } from '../lib/stores/profile.ts';
 import { useTripsStore } from '../lib/stores/trips.ts';
 import { publicConfig, resetDataLayer, sampleItinerary, setupMswServer, url } from '../test/msw/server.ts';
 import App from './App.tsx';
@@ -19,6 +20,8 @@ const appHeader = () => document.querySelector('a[href="#main"] ~ header');
 
 beforeEach(() => {
   resetDataLayer();
+  // a traveler who has been through the setup: its dialog would cover the pages under test
+  useProfileStore.getState().completeOnboarding();
   queryClient.clear();
   server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
   visit('/');
