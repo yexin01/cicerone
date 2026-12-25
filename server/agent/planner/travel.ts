@@ -141,11 +141,9 @@ export async function withRoutedLegs(
   const result = activities.map((activity, i) => {
     const next = activities[i + 1];
     if (!next) return withLeg(activity, undefined);
-    let leg = toLeg(options.get(i) ?? [], ctx, computedAt);
-    if (!leg) {
-      leg = estimate(activity, next, ctx, computedAt);
-      if (leg) estimated++;
-    }
+    const leg = toLeg(options.get(i) ?? [], ctx, computedAt) ?? estimate(activity, next, ctx, computedAt);
+    // the routing service may itself have fallen back to an estimate
+    if (leg?.options.find((o) => o.id === leg.selectedOptionId)?.source === 'estimate') estimated++;
     return withLeg(activity, leg);
   });
   return { activities: result, estimated };

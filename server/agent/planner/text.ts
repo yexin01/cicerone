@@ -6,7 +6,7 @@ import { clip } from '../../lib/prompt.ts';
 
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 const HTML_TAG = /<\/?[a-z!][^<>]*>/gi;
-const MARKDOWN_LINK = /!?\[([^\]]*)\]\([^)]*\)/g;
+const MARKDOWN_LINK = /!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g;
 const URL_LIKE = /(?:\b[a-z][a-z0-9+.-]{1,20}:\/\/|\bwww\.|\b(?:javascript|data|mailto|tel):)[^\s<>")\]]*/gi;
 const DOMAIN_LIKE =
   /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|org|net|info|travel|app|io|it|pt|fr|es|de|uk|jp|co)\b(?:\/\S*)?/gi;
