@@ -1,0 +1,278 @@
+/**
+ * Everything that can go wrong with a Gemini call, first as a `Failure` (what happened, which decides
+ * retries and model fallback) and at the boundary as an `LlmError` with a message of our own: upstream
+ * bodies can carry request values, so they never reach a caller.
+ */
+import { ApiError } from '@google/genai';
+import { clip } from '../../lib/prompt.ts';
+import { redactText } from '../../lib/logger.ts';
+import { LlmError, type LlmErrorCode, type LlmGrounding } from '../../types.ts';
+
+export type FailureKind =
+  | 'model_missing'
+  /** 403 that is not about the key itself: this model (or tool) is not open to it. */
+  | 'model_forbidden'
+  | 'quota_zero'
+  /** A daily quota is used up: waiting a few seconds will not help. */
+  | 'quota_exhausted'
+  | 'rate_limited'
+  | 'overloaded'
+  | 'server'
+  | 'gateway_timeout'
+  | 'network'
+  | 'auth'
+  | 'bad_request'
+  | 'schema_rejected'
+  | 'grounding'
+  | 'unsupported'
+  | 'safety'
+  /** A candidate with neither text nor a function call. */
+  | 'empty'
+  | 'out_of_tokens'
+  /** A stream that ended without a finish reason. */
+  | 'truncated'
+  /** A finish reason such as a malformed function call: another attempt may work. */
+  | 'bad_reply'
+  | 'aborted'
+  | 'timeout'
+  | 'unknown';
+
+export type GroundingTool = 'googleSearch' | 'googleMaps' | 'urlContext';
+
+/** What the upstream message talks about, read from the full text before it is discarded. */
+export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media';
+
+export interface FailureInit {
+  status?: number;
+  retryDelayMs?: number;
+  /** Clipped, value-free summary of the upstream message, for the log only. */
+  detail?: string;
+  topics?: Topic[];
+  /** For `grounding`: the tools the API objected to. */
+  tools?: GroundingTool[];
+}
+
+export class Failure extends Error {
+  readonly kind: FailureKind;
+  readonly status?: number;
+  readonly retryDelayMs?: number;
+  readonly detail?: string;
+  readonly topics: readonly Topic[];
+  readonly tools?: GroundingTool[];
+
+  constructor(kind: FailureKind, init: FailureInit = {}) {
+    super(`Gemini request failed: ${kind}${init.status ? ` (HTTP ${init.status})` : ''}`);
+    this.name = 'GeminiFailure';
+    this.kind = kind;
+    this.status = init.status;
+    this.retryDelayMs = init.retryDelayMs;
+    this.detail = init.detail;
+    this.topics = init.topics ?? [];
+    this.tools = init.tools;
+  }
+}
+
+/** Failures that say "not this model" rather than "not this request". */
+export function isModelUnavailable(kind: FailureKind): boolean {
+  return kind === 'model_missing' || kind === 'model_forbidden' || kind === 'quota_zero';
+}
+
+/* Reading the upstream body --------------------------------------------------------------------- */
+
+interface UpstreamBody {
+  message: string;
+  statusName?: string;
+  reasons: string[];
+  quotaValues: string[];
+  quotaIds: string[];
+  retryDelayMs?: number;
+}
+
+type Node = Record<string, unknown>;
+
+const asNode = (value: unknown): Node => (typeof value === 'object' && value !== null ? (value as Node) : {});
+const asList = (value: unknown): Node[] => (Array.isArray(value) ? value.map(asNode) : []);
+const asText = (value: unknown): string | undefined =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+
+/** `ApiError.message` is the JSON error body, sometimes after a `got status: ...` prefix. */
+function readBody(raw: string): UpstreamBody {
+  const body: UpstreamBody = { message: raw, reasons: [], quotaValues: [], quotaIds: [] };
+  const start = raw.indexOf('{');
+  if (start < 0) return body;
+  let error: Node;
+  try {
+    error = asNode(asNode(JSON.parse(raw.slice(start))).error);
+  } catch {
+    return body;
+  }
+  body.message = asText(error.message) ?? raw;
+  body.statusName = asText(error.status);
+  for (const detail of asList(error.details)) {
+    const type = asText(detail['@type']) ?? '';
+    if (type.endsWith('ErrorInfo')) {
+      const reason = asText(detail.reason);
+      if (reason) body.reasons.push(reason);
+    } else if (type.endsWith('QuotaFailure')) {
+      for (const violation of asList(detail.violations)) {
+        const value = asText(violation.quotaValue);
+        if (value !== undefined) body.quotaValues.push(value);
+        body.quotaIds.push(`${asText(violation.quotaId) ?? ''} ${asText(violation.quotaMetric) ?? ''}`);
+      }
+    } else if (type.endsWith('RetryInfo')) {
+      const seconds = Number.parseFloat(asText(detail.retryDelay) ?? '');
+      if (Number.isFinite(seconds)) body.retryDelayMs = seconds * 1000;
+    }
+  }
+  return body;
+}
+
+function summarize(message: string): string {
+  const compact = message
+    .replace(/\s+/g, ' ')
+    // links, long quoted values and base64 runs are request content being echoed back
+    .replace(/https?:\/\/[^\s"']+/g, '<url>')
+    .replace(/"[^"]{40,}"/g, '"…"')
+    .replace(/[A-Za-z0-9+/=_-]{60,}/g, '…');
+  return clip(redactText(compact), 300);
+}
+
+const KEY_REASONS = new Set([
+  'API_KEY_INVALID',
+  'API_KEY_SERVICE_BLOCKED',
+  'API_KEY_HTTP_REFERRER_BLOCKED',
+  'API_KEY_IP_ADDRESS_BLOCKED',
+  'SERVICE_DISABLED',
+  'BILLING_DISABLED',
+  'CONSUMER_SUSPENDED',
+  'CONSUMER_INVALID',
+]);
+const KEY_WORDS = /api key (not valid|expired)|reported as leaked|unregistered callers|has been suspended/i;
+
+const TOPICS: Record<Topic, RegExp> = {
+  googleMaps: /google[ _]?maps|maps grounding/i,
+  urlContext: /url[ _]?context|url_retrieval/i,
+  googleSearch: /google[ _]?search|search grounding|grounding with search|search[ _-]as[ _-](a[ _-])?tool/i,
+  grounding: /grounding|\btools?\b[^.]*\b(not supported|unsupported|not enabled|not available)/i,
+  json: /response[ _]?mime|application\/json|response[ _]?(json[ _]?)?schema/i,
+  schema: /schema|too many states|too complex|nesting depth/i,
+  media: /file[ _]?uri|file[ _]?data|video|youtube|mime[ _]?type/i,
+};
+
+const topicsOf = (message: string) =>
+  (Object.keys(TOPICS) as Topic[]).filter((topic) => TOPICS[topic].test(message));
+
+function fromStatus(status: number, body: UpstreamBody): FailureKind {
+  const { message, statusName, reasons, quotaValues, quotaIds } = body;
+  if (reasons.some((r) => KEY_REASONS.has(r)) || KEY_WORDS.test(message)) return 'auth';
+  if (status === 401 || status === 402) return 'auth';
+  if (status === 403) return 'model_forbidden';
+  if (status === 404) return 'model_missing';
+  if (status === 429) {
+    if (quotaValues.includes('0') || /\blimit:\s*0(?![.\d])/.test(message)) return 'quota_zero';
+    return quotaIds.some((id) => /per_?day/i.test(id)) ? 'quota_exhausted' : 'rate_limited';
+  }
+  if (status === 408 || status === 504) return 'gateway_timeout';
+  if (status === 503 || statusName === 'UNAVAILABLE' || /overloaded/i.test(message)) return 'overloaded';
+  if (status >= 500) return 'server';
+  return 'bad_request';
+}
+
+const NETWORK_WORDS =
+  /fetch failed|\bterminated\b|other side closed|socket hang up|network|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|Incomplete JSON segment|exception parsing stream chunk|Response body is empty/i;
+
+function isNetworkError(err: Error): boolean {
+  const code = asText(asNode(err.cause).code) ?? '';
+  // only messages fetch and the SDK produce: any other TypeError is a bug and must not be retried
+  return err.name === 'AbortError' || NETWORK_WORDS.test(err.message) || /^(ECONN|UND_ERR|EAI_)/.test(code);
+}
+
+export function classify(err: unknown): Failure {
+  if (err instanceof Failure) return err;
+  if (err instanceof ApiError || (err instanceof Error && err.name === 'ApiError' && 'status' in err)) {
+    const status = Number((err as { status: unknown }).status);
+    const body = readBody(err.message);
+    return new Failure(fromStatus(status, body), {
+      status,
+      retryDelayMs: body.retryDelayMs,
+      detail: summarize(body.message),
+      topics: topicsOf(body.message),
+    });
+  }
+  if (err instanceof Error && isNetworkError(err)) return new Failure('network');
+  return new Failure('unknown', { detail: err instanceof Error ? summarize(err.message) : undefined });
+}
+
+export interface RequestTraits {
+  grounding: GroundingTool[];
+  media: boolean;
+  /** A response schema or function declarations were sent. */
+  schema: boolean;
+  /** The model has answered before, so a refusal is about what this request adds. */
+  modelKnownGood: boolean;
+}
+
+/** Re-reads a generic failure in the light of the features the request used. */
+export function attribute(failure: Failure, traits: RequestTraits): Failure {
+  const { kind, status, detail, topics } = failure;
+  const refused = isModelUnavailable(kind) && kind !== 'model_missing';
+  const rejected = kind === 'bad_request';
+  const as = (next: FailureKind, tools?: GroundingTool[]) =>
+    new Failure(next, { status, detail, topics: [...topics], tools });
+
+  if (traits.grounding.length > 0) {
+    const named = traits.grounding.filter((tool) => topics.includes(tool));
+    // structured output together with a tool is a preview feature: a complaint about JSON is about that
+    if (rejected && traits.schema && topics.includes('json')) return as('unsupported');
+    const exhausted = kind === 'quota_exhausted';
+    const blamesTools =
+      (named.length > 0 || topics.includes('grounding')) && (rejected || refused || exhausted);
+    if (blamesTools || ((refused || exhausted) && traits.modelKnownGood)) {
+      return as('grounding', named.length > 0 ? named : traits.grounding);
+    }
+  }
+  if (traits.media && ((rejected && topics.includes('media')) || (refused && traits.modelKnownGood))) {
+    return as('unsupported');
+  }
+  if (rejected && traits.schema && topics.includes('schema')) return as('schema_rejected');
+  return failure;
+}
+
+/* Public errors --------------------------------------------------------------------------------- */
+
+const PUBLIC: Record<FailureKind, [LlmErrorCode, string, boolean]> = {
+  model_missing: ['upstream', 'No usable AI model was found for this server.', false],
+  model_forbidden: ['upstream', 'The AI service refused access with the server credentials.', false],
+  quota_zero: ['rate_limited', 'The AI quota of this server does not cover any usable model.', false],
+  quota_exhausted: ['rate_limited', 'The daily AI quota of this server is used up.', false],
+  rate_limited: ['rate_limited', 'The AI service rate limit was reached.', true],
+  overloaded: ['overloaded', 'The AI model is overloaded.', true],
+  server: ['upstream', 'The AI service had an internal error.', true],
+  gateway_timeout: ['timeout', 'The AI service did not answer in time.', true],
+  network: ['upstream', 'The connection to the AI service failed.', true],
+  auth: ['upstream', 'The AI service rejected the server credentials or billing setup.', false],
+  bad_request: ['upstream', 'The AI service rejected the request.', false],
+  schema_rejected: ['upstream', 'The AI service rejected the request format.', false],
+  grounding: ['grounding_unavailable', 'Live grounding is not available with this AI setup.', false],
+  unsupported: ['unsupported', 'The AI model cannot handle this kind of request.', false],
+  safety: ['safety_blocked', 'The AI model declined this request because of its content filters.', false],
+  empty: ['upstream', 'The AI model returned an empty answer.', true],
+  out_of_tokens: ['upstream', 'The AI model ran out of output tokens before answering.', false],
+  truncated: ['upstream', 'The AI answer was cut off.', true],
+  bad_reply: ['upstream', 'The AI model could not complete its answer.', true],
+  aborted: ['aborted', 'The request was cancelled.', false],
+  timeout: ['timeout', 'The AI model did not answer in time.', true],
+  unknown: ['upstream', 'The AI service returned an error.', false],
+};
+
+export function toLlmError(err: unknown): LlmError {
+  if (err instanceof LlmError) return err;
+  const failure = classify(err);
+  const [code, message, retryable] = PUBLIC[failure.kind];
+  // no `cause`: the upstream error holds the raw body, and errors get logged with their causes
+  return new LlmError(code, message, { retryable, status: failure.status });
+}
+
+export function requestedTools(grounding: LlmGrounding | undefined): GroundingTool[] {
+  return (['googleSearch', 'googleMaps', 'urlContext'] as const).filter((tool) => Boolean(grounding?.[tool]));
+}
