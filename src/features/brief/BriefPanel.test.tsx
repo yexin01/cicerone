@@ -44,4 +44,17 @@ describe('BriefPanel', () => {
     );
     expect(screen.getByText(/Check official sources/)).toBeVisible();
   });
+
+  it('says when only the facts could be gathered', async () => {
+    server.use(
+      http.post(url(API_PATHS.destinationBrief), () =>
+        HttpResponse.json({
+          brief: { destination: 'Florence', summary: 'A walkable city.', sources: [] },
+          advice: 'unavailable',
+        }),
+      ),
+    );
+    render(<BriefPanel tripId="trip-florence" />, { wrapper: createQueryWrapper() });
+    expect(await screen.findByText('Only the facts for now')).toBeVisible();
+  });
 });

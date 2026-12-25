@@ -75,7 +75,7 @@ export function BriefPanel({ tripId }: { tripId: string }) {
       </div>
     );
   }
-  const { brief, live } = query.data;
+  const { brief, live, advice } = query.data;
   const facts: Array<[string, string]> = [];
   const add = (label: string, value: string | undefined) => {
     if (value) facts.push([label, value]);
@@ -91,6 +91,11 @@ export function BriefPanel({ tripId }: { tripId: string }) {
   return (
     <div className="flex flex-col gap-4 p-4 text-sm">
       <p>{brief.summary}</p>
+      {advice === 'unavailable' ? (
+        <Callout tone="info" title="Only the facts for now">
+          Tips, etiquette and packing advice could not be written this time. Try again later.
+        </Callout>
+      ) : null}
       {live ? <Live answer={live} /> : null}
       {facts.length > 0 ? (
         <dl className="flex flex-col divide-y divide-border">

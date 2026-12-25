@@ -48,6 +48,23 @@ describe('PlaceCard', () => {
     render(<PlaceCard place={placeSummary({ attributions: ['Text from Wikipedia'] })} />);
     expect(screen.getByText('Text from Wikipedia')).toBeVisible();
   });
+
+  it('credits a photo with its authors, or links a Commons file to its page', () => {
+    const commons = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Duomo.jpg';
+    const { rerender } = render(<PlaceCard place={placeSummary({ photo: { url: commons } })} />);
+    expect(screen.getByRole('link', { name: /Wikimedia Commons/ })).toHaveAttribute(
+      'href',
+      'https://commons.wikimedia.org/wiki/File:Duomo.jpg',
+    );
+    rerender(
+      <PlaceCard
+        place={placeSummary({
+          photo: { url: commons, attributions: [{ name: 'Ada', url: 'https://example.com/ada' }] },
+        })}
+      />,
+    );
+    expect(screen.getByRole('link', { name: /Ada/ })).toHaveAttribute('href', 'https://example.com/ada');
+  });
 });
 
 describe('PlaceDetailsPanel', () => {

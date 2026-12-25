@@ -1,8 +1,9 @@
 // Walking-skeleton version: the places workstream (U2b) replaces this file and keeps the props.
 import type { ReactNode } from 'react';
-import { Badge, Card } from '../../components/ui/index.ts';
+import { Badge, Card, ExternalLink } from '../../components/ui/index.ts';
 import { cn } from '../../components/ui/cn.ts';
-import type { PlaceSummary } from '../../../shared/schemas.ts';
+import { wikimediaImageCredit } from '../../../shared/links.ts';
+import type { PlacePhoto, PlaceSummary } from '../../../shared/schemas.ts';
 
 export interface PlaceCardProps {
   place: PlaceSummary;
@@ -11,8 +12,28 @@ export interface PlaceCardProps {
   actions?: ReactNode;
 }
 
+/** Who to credit under a photo: the authors the provider names, else the page that names them. */
+function PhotoCredit({ photo }: { photo: PlacePhoto }) {
+  const page = wikimediaImageCredit(photo.url);
+  const credits = photo.attributions?.length ? photo.attributions : page ? [page] : [];
+  if (credits.length === 0) return null;
+  return (
+    <figcaption className="flex flex-wrap gap-x-1 text-xs text-muted-foreground">
+      Photo:
+      {credits.map((credit) =>
+        credit.url ? (
+          <ExternalLink key={credit.name} href={credit.url}>
+            {credit.name}
+          </ExternalLink>
+        ) : (
+          <span key={credit.name}>{credit.name}</span>
+        ),
+      )}
+    </figcaption>
+  );
+}
+
 export function PlaceCard({ place, compact = false, actions }: PlaceCardProps) {
-  const credit = place.photo?.attributions?.map((a) => a.name).join(', ');
   // Credits the provider requires beside its content, each once.
   const sources = [
     ...new Set([...(place.attributions ?? []), ...(place.provider === 'google' ? ['Google Maps'] : [])]),
@@ -28,7 +49,7 @@ export function PlaceCard({ place, compact = false, actions }: PlaceCardProps) {
             referrerPolicy="no-referrer"
             className="aspect-video w-full rounded-lg bg-muted object-cover"
           />
-          {credit ? <figcaption className="text-xs text-muted-foreground">Photo: {credit}</figcaption> : null}
+          <PhotoCredit photo={place.photo} />
         </figure>
       ) : null}
       <div className="flex min-w-0 flex-col gap-0.5">
