@@ -10,6 +10,12 @@ describe('formatMoney', () => {
     expect(formatMoney(1200, 'JPY', 'en-US')).toBe('¥1,200');
   });
 
+  it('never writes minus zero', () => {
+    expect(formatMoney(-0, 'EUR', 'en-US')).toBe('€0');
+    expect(formatMoney(-0.001, 'EUR', 'en-US')).toBe('€0');
+    expect(formatMoney(-0.01, 'EUR', 'en-US')).toBe('-€0.01');
+  });
+
   it('accepts legacy symbols and survives nonsense', () => {
     expect(formatMoney(5, '€', 'en-US')).toBe('€5');
     expect(formatMoney(5, '$', 'en-US')).toBe('$5');
