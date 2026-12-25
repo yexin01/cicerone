@@ -32,8 +32,9 @@ export function PlaceCard(props: PlaceCardProps) {
 }
 
 function GoogleCard({ googleDetails = false, ...props }: PlaceCardProps) {
-  const { placeDetailsUi, googleMaps } = useCapabilities();
-  if (placeDetailsUi !== 'google_ui_kit') return <OwnCard {...props} />;
+  const { status, placeDetailsUi, googleMaps } = useCapabilities();
+  // Until the server has said which terms apply, the stricter ones do.
+  if (status === 'ready' && placeDetailsUi === 'api') return <OwnCard {...props} />;
   // Our own label and the position, whatever else may have come along.
   const { provider, id, name, location } = props.place;
   return (

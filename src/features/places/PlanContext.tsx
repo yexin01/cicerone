@@ -5,26 +5,28 @@ import type { Ref } from 'react';
 import { Badge, cn } from '../../components/ui/index.ts';
 import type { ActivityCheckDetails } from '../../lib/trip/hydrate.ts';
 import type { Stop } from '../../lib/trip/selectors.ts';
-import { formatDate, formatTime, tryParseTime } from '../../../shared/engine/time.ts';
+import { MINUTES_PER_DAY, formatDate } from '../../../shared/engine/time.ts';
 import { formatDuration } from '../../../shared/format.ts';
 import type { OpeningHours } from '../../../shared/schemas.ts';
-import { visitStatus } from './visitStatus.ts';
+import { clockTime, visitStatus } from './visitStatus.ts';
 
 export function PlanContext({
   stop,
+  startMin,
   hours,
   check,
   ref,
 }: {
   stop: Stop;
+  /** Where the stop sits on its day's timeline; past 24:00 for a night out. */
+  startMin: number | null;
   hours: OpeningHours | undefined;
   check: ActivityCheckDetails | undefined;
   ref?: Ref<HTMLElement>;
 }) {
   const { activity, date, dayNumber } = stop;
-  const start = tryParseTime(activity.time);
-  const end = start === null ? null : formatTime(start + activity.durationMinutes);
-  const status = visitStatus(hours, date, activity.time, activity.durationMinutes, check);
+  const end = startMin === null ? null : clockTime(startMin + activity.durationMinutes);
+  const status = visitStatus(hours, date, startMin, activity.durationMinutes, check);
 
   return (
     <section
@@ -40,6 +42,7 @@ export function PlanContext({
           {activity.time}
           {end ? `–${end}` : ''}
         </span>
+        {startMin !== null && startMin >= MINUTES_PER_DAY ? ' (after midnight)' : ''}
         <span className="font-normal text-muted-foreground">
           {' '}
           · {formatDuration(activity.durationMinutes)}

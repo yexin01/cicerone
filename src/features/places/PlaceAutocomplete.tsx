@@ -87,6 +87,10 @@ export function PlaceAutocomplete({
     enabled: typed && !link && online,
   });
   const { attributions } = useCapabilities();
+  // After the box was emptied, what was found for the old text must not show under the new one.
+  const [emptied, setEmptied] = useState(false);
+  if (emptied && value.trim().length >= MIN_LENGTH && !isFetching) setEmptied(false);
+  const current = emptied && isFetching ? [] : suggestions;
 
   const {
     mutate: importLink,
@@ -181,6 +185,7 @@ export function PlaceAutocomplete({
   }, [link, cancelImport]);
 
   const change = (text: string) => {
+    if (!text.trim()) setEmptied(true);
     setTyped(true);
     setLinkNote(undefined);
     resolver.current?.abort();
@@ -281,17 +286,17 @@ export function PlaceAutocomplete({
       footer = 'Recent searches, saved on this device';
     }
   } else if (typed) {
-    options = suggestions.map((suggestion) => ({
+    options = current.map((suggestion) => ({
       type: 'suggestion',
       key: `${suggestion.provider}:${suggestion.placeId}`,
       suggestion,
     }));
-    if (provider && suggestions.length > 0) {
+    if (provider && current.length > 0) {
       footer = <SuggestionCredit provider={provider} attributions={attributions} />;
     }
     // Added once the answer is in, so it is never mistaken for the only suggestion.
     if (!matchOnly && !loading && value.trim().length >= MIN_LENGTH) {
-      const note = problem ?? (suggestions.length === 0 ? 'No matches found' : undefined);
+      const note = problem ?? (current.length === 0 ? 'No matches found' : undefined);
       options.push({ type: 'typed', key: 'typed', text: value, note });
     }
   }

@@ -8,6 +8,7 @@ import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
 import { useActivityCheck } from '../../lib/trip/hydrate.ts';
 import { findStop, type Stop } from '../../lib/trip/selectors.ts';
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import { activityMapPoint, type MapPoint } from '../../../shared/links.ts';
 import type { PlaceDetails, PlaceRef } from '../../../shared/schemas.ts';
 import { AlternativesDialog } from '../trip-tools/index.ts';
@@ -100,6 +101,8 @@ function Details({
   const planRef = useRef<HTMLElement>(null);
   const stop = trip && target.activityId ? findStop(trip, target.activityId) : undefined;
   const check = useActivityCheck(tripId, target.activityId ?? '');
+  const day = stop ? trip?.days.find((d) => d.dayNumber === stop.dayNumber) : undefined;
+  const startMin = day && stop ? (timelineStarts(day.activities)[stop.index] ?? null) : null;
   // The stop says what it is tied to now; a place that is no stop comes with the request.
   const ref = stop ? stop.activity.place : target.place;
   const forDate = stop?.date ?? target.forDate;
@@ -180,7 +183,15 @@ function Details({
 
       {details ? <PlaceHeadline details={details} timeZone={trip?.timeZone} /> : null}
 
-      {stop ? <PlanContext ref={planRef} stop={stop} hours={details?.openingHours} check={check} /> : null}
+      {stop ? (
+        <PlanContext
+          ref={planRef}
+          stop={stop}
+          startMin={startMin}
+          hours={details?.openingHours}
+          check={check}
+        />
+      ) : null}
 
       <PlaceActions
         point={mapPoint(stop, ref, name || (details?.name ?? ''), details, trip?.destination)}
