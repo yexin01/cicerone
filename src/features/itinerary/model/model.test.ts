@@ -190,6 +190,18 @@ describe('warnings', () => {
     expect(ranked.map((w) => w.message)).toEqual(['c', 'd', 'a']);
   });
 
+  it('says a sentence once when it arrives under two codes', () => {
+    const t = trip();
+    const [first, second] = day1(t).activities;
+    second!.time = first!.time;
+    second!.isLocked = true;
+    const found = warningsOf(t, second!.id);
+    expect(found.map((w) => w.code)).toEqual(expect.arrayContaining(['overlap', 'locked_conflict']));
+    const messages = rankWarnings(found).map((w) => w.message);
+    expect(new Set(messages).size).toBe(messages.length);
+    expect(messages.length).toBeLessThan(found.length);
+  });
+
   it('moves a closed stop to when the place is open, and the fix works', () => {
     const t = withPlace('duomo');
     const warning = warningsOf(t, 'duomo', hours).find((w) => w.code === 'closed')!;

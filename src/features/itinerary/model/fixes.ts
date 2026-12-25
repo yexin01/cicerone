@@ -41,11 +41,16 @@ const SHOWN_ELSEWHERE: ReadonlySet<ActivityWarningCode> = new Set<ActivityWarnin
   'booking_recommended',
 ]);
 
-/** The warnings of a stop, most serious first. */
+/**
+ * The warnings of a stop, most serious first. One sentence can arrive under two codes (an overlap
+ * with a locked stop is also a conflict with it), and is said once.
+ */
 export function rankWarnings(warnings: ReadonlyArray<ActivityWarning> | undefined): ActivityWarning[] {
+  const said = new Set<string>();
   return (warnings ?? [])
     .filter((w) => !SHOWN_ELSEWHERE.has(w.code))
-    .sort((a, b) => RANK[b.severity] - RANK[a.severity]);
+    .sort((a, b) => RANK[b.severity] - RANK[a.severity])
+    .filter((w) => !said.has(w.message) && Boolean(said.add(w.message)));
 }
 
 /** Problems and warnings, as opposed to things that are only worth knowing. */
