@@ -1,5 +1,5 @@
 // Walking-skeleton version: the trip-tools workstream (U1b) replaces this file and keeps the props.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Button,
   Callout,
@@ -46,8 +46,15 @@ function Refine({
   onDone: () => void;
 }) {
   const run = useRefinement(tripId);
-  const { canPlan } = useCapabilities();
+  const { status, canPlan } = useCapabilities();
   const [instruction, setInstruction] = useState('');
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
 
   const start = (event: FormEvent) => {
     event.preventDefault();
@@ -57,7 +64,10 @@ function Refine({
     useGenerationStore
       .getState()
       .startRefine(tripId, { instruction: text, ...(dayNumber === undefined ? {} : { dayNumber }) })
-      .then(() => toast.success('Plan updated', { id: `refined-${tripId}` }))
+      .then(() => {
+        // The dialog says so itself; the toast is for someone who has closed it.
+        if (!onScreen.current) toast.success('Plan updated', { id: `refined-${tripId}` });
+      })
       .catch(() => {});
   };
   const close = () => {
@@ -95,7 +105,8 @@ function Refine({
       </div>
     );
   }
-  if (!canPlan) {
+  // While the configuration is loading, nothing is known to be missing yet.
+  if (status === 'ready' && !canPlan) {
     return <Callout tone="info">Re-planning needs the planning service, which is not set up.</Callout>;
   }
   return (

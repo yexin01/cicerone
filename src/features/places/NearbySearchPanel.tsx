@@ -23,16 +23,22 @@ import { activityFromPlace } from './activityFromPlace.ts';
 
 const RADIUS_METERS = 1500;
 
-function anchorOf(trip: Itinerary, selectedId: string | null): { name: string; at: LatLng } | null {
+/** Where to search around: the selected stop, the stay, or else where the day shown begins. */
+function anchorOf(
+  trip: Itinerary,
+  selectedId: string | null,
+  day: number | null,
+): { name: string; at: LatLng } | null {
   const selected = selectedId ? findStop(trip, selectedId) : undefined;
   if (selected?.activity.coordinates) {
     return { name: selected.activity.title, at: selected.activity.coordinates };
   }
   const stay = trip.logistics.accommodation;
   if (stay.coordinates) return { name: stay.name || 'your stay', at: stay.coordinates };
-  if (trip.center) return { name: `the center of ${trip.destination}`, at: trip.center };
-  const first = locatedStops(trip)[0];
-  return first?.activity.coordinates ? { name: first.activity.title, at: first.activity.coordinates } : null;
+  // A city's center can be far from anything planned: prefer a stop.
+  const first = locatedStops(trip, day ?? undefined)[0] ?? locatedStops(trip)[0];
+  if (first?.activity.coordinates) return { name: first.activity.title, at: first.activity.coordinates };
+  return trip.center ? { name: `the center of ${trip.destination}`, at: trip.center } : null;
 }
 
 export function NearbySearchPanel({ tripId }: { tripId: string }) {
@@ -45,7 +51,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [chosenDay, setChosenDay] = useState<number | null>(null);
-  const anchor = trip ? anchorOf(trip, selectedId) : null;
+  const anchor = trip ? anchorOf(trip, selectedId, selectedDay) : null;
   const results = usePlaceSearch(
     anchor && query
       ? { q: query, lat: anchor.at.lat, lng: anchor.at.lng, radius: RADIUS_METERS, limit: 6 }

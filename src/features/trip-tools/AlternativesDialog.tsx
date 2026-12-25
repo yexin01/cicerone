@@ -46,7 +46,7 @@ function Alternatives({
   activityId: string;
   onDone: () => void;
 }) {
-  const { canPlan } = useCapabilities();
+  const { status, canPlan } = useCapabilities();
   const query = useAlternatives(canPlan ? { tripId, activityId } : null);
 
   const swap = (change: ProposedChange) => {
@@ -68,7 +68,10 @@ function Alternatives({
     });
   };
 
-  if (!canPlan) {
+  if (status === 'offline') {
+    return <Callout tone="info">The server cannot be reached. Suggestions need it.</Callout>;
+  }
+  if (status === 'ready' && !canPlan) {
     return <Callout tone="info">Suggestions need the planning service, which is not set up.</Callout>;
   }
   if (query.isPending) return <LoadingBlock label="Looking for alternatives" />;

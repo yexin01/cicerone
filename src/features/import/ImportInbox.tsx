@@ -19,7 +19,7 @@ import { countLabel, tripName } from '../../lib/trip/labels.ts';
 import { recordWishlistSave } from '../../lib/trip/signals.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { ImportResponse } from '../../../shared/api.ts';
-import type { WishlistItem } from '../../../shared/schemas.ts';
+import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
 import { BookingImportDialog } from './BookingImportDialog.tsx';
 
 export function ImportInbox({ tripId, initialText = '' }: { tripId?: string; initialText?: string }) {
@@ -78,7 +78,7 @@ export function ImportInbox({ tripId, initialText = '' }: { tripId?: string; ini
         <Field label="Paste a link or some notes" hint="Cicerone picks out the places for you to check.">
           <Textarea
             rows={3}
-            maxLength={20000}
+            maxLength={200_000}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
@@ -141,6 +141,12 @@ export function ImportInbox({ tripId, initialText = '' }: { tripId?: string; ini
   );
 }
 
+/** What to say about a place no provider matched. A file or map link may still have pinned it. */
+function unmatched(place: ExtractedPlace): string | undefined {
+  if (place.place) return undefined;
+  return place.location ? 'Pinned where your source puts it' : 'Not found on the map yet';
+}
+
 function Review({
   result,
   tripId,
@@ -197,7 +203,7 @@ function Review({
             <li key={`${place.name}-${index}`}>
               <Checkbox
                 label={place.name}
-                description={place.note ?? (place.place ? undefined : 'Not found on the map yet')}
+                description={place.note ?? unmatched(place)}
                 checked={!left.has(index)}
                 onCheckedChange={(on) =>
                   setLeft((current) => {

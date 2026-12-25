@@ -1,5 +1,12 @@
 // Walking-skeleton version: the briefing workstream (U6) replaces this file and keeps the props.
-import { Callout, ErrorState, ExternalLink, LoadingBlock, SandboxedHtml } from '../../components/ui/index.ts';
+import {
+  Button,
+  Callout,
+  ErrorState,
+  ExternalLink,
+  LoadingBlock,
+  SandboxedHtml,
+} from '../../components/ui/index.ts';
 import { useBrief } from '../../lib/api/queries.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
@@ -28,7 +35,10 @@ function Live({ answer }: { answer: GroundedAnswer }) {
     <section aria-label="Live updates" className="flex flex-col gap-2 rounded-lg border border-info p-3">
       <h3 className="text-subheading">Live updates</h3>
       <p className="whitespace-pre-wrap">{answer.text}</p>
-      <ol aria-label="Sources of the live updates" className="list-decimal pl-5 text-caption">
+      <ol
+        aria-label="Sources of the live updates"
+        className="flex list-decimal flex-col gap-2 pl-5 text-caption"
+      >
         {answer.grounding.sources.map((source) => (
           <li key={source.url}>
             <ExternalLink href={source.url} showHost>
@@ -92,8 +102,21 @@ export function BriefPanel({ tripId }: { tripId: string }) {
     <div className="flex flex-col gap-4 p-4 text-sm">
       <p>{brief.summary}</p>
       {advice === 'unavailable' ? (
-        <Callout tone="info" title="Only the facts for now">
-          Tips, etiquette and packing advice could not be written this time. Try again later.
+        <Callout
+          tone="info"
+          title="Only the facts for now"
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          Tips, etiquette and packing advice could not be written this time.
         </Callout>
       ) : null}
       {live ? <Live answer={live} /> : null}
@@ -125,7 +148,7 @@ export function BriefPanel({ tripId }: { tripId: string }) {
       {brief.sources.length > 0 ? (
         <section aria-label="Sources" className="flex flex-col gap-1.5">
           <h3 className="text-subheading">Sources</h3>
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col gap-2">
             {brief.sources.map((source) => (
               <li key={source.url}>
                 <ExternalLink href={source.url} showHost>

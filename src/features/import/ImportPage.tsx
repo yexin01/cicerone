@@ -6,7 +6,7 @@ import { ImportInbox } from './ImportInbox.tsx';
 /** `?url=`, `?text=` and `?title=` arrive from the system share sheet. */
 function sharedContent(search: string): string {
   const params = new URLSearchParams(search);
-  return (params.get('url') || params.get('text') || params.get('title') || '').slice(0, 20000);
+  return (params.get('url') || params.get('text') || params.get('title') || '').slice(0, 200_000);
 }
 
 export function ImportPage() {

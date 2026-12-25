@@ -16,7 +16,7 @@ const Markdown = lazy(() =>
 function Sources({ sources }: { sources: SourceRef[] }) {
   if (sources.length === 0) return null;
   return (
-    <ol aria-label="Sources" className="flex list-decimal flex-col gap-0.5 pl-5 text-caption">
+    <ol aria-label="Sources" className="flex list-decimal flex-col gap-2 pl-5 text-caption">
       {sources.map((source) => (
         <li key={source.url}>
           <ExternalLink href={source.url} showHost>

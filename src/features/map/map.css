@@ -60,4 +60,6 @@
 .dark .leaflet-container .leaflet-control-attribution a,
 .leaflet-container .leaflet-control-attribution a {
   color: var(--primary);
+  /* Not told apart from the text beside them by colour alone. */
+  text-decoration: underline;
 }

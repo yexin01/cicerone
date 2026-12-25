@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
@@ -45,16 +46,19 @@ describe('BriefPanel', () => {
     expect(screen.getByText(/Check official sources/)).toBeVisible();
   });
 
-  it('says when only the facts could be gathered', async () => {
+  it('says when only the facts could be gathered, and asks again on request', async () => {
+    const answers = ['unavailable', 'written'];
     server.use(
       http.post(url(API_PATHS.destinationBrief), () =>
         HttpResponse.json({
           brief: { destination: 'Florence', summary: 'A walkable city.', sources: [] },
-          advice: 'unavailable',
+          advice: answers.shift(),
         }),
       ),
     );
     render(<BriefPanel tripId="trip-florence" />, { wrapper: createQueryWrapper() });
     expect(await screen.findByText('Only the facts for now')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Only the facts for now')).not.toBeInTheDocument());
   });
 });
