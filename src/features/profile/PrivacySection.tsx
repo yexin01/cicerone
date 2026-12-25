@@ -56,7 +56,7 @@ export function PrivacySection() {
     >
       <Switch
         label="Learn from what I do"
-        description="Notices likes, removals and saved places, and suggests things to remember. Nothing is remembered without your OK."
+        description="Notices likes, removals and saved places. They move your taste scores, and Cicerone may suggest things to remember: no memory is added without your OK."
         checked={learning}
         onCheckedChange={setLearning}
       />
