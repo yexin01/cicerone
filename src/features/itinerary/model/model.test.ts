@@ -1,0 +1,357 @@
+import { describe, expect, it } from 'vitest';
+import { applyOps, diffItineraries } from '../../../../shared/engine/ops.ts';
+import { validateItinerary } from '../../../../shared/engine/validate.ts';
+import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
+import { sampleActivity, sampleItinerary, transportOptions } from '../../../test/msw/fixtures.ts';
+import { clockRange, daySpans } from './clock.ts';
+import { dayStats } from './dayStats.ts';
+import { describeTarget, stopDrop } from './drag.ts';
+import { addStopOp, clearDay, copyOf, moveStep } from './edits.ts';
+import { fixFor, rankWarnings } from './fixes.ts';
+import { durationChoices, parseAmount } from './input.ts';
+import { guessType } from './newStop.ts';
+import { previewMarks } from './preview.ts';
+import { relativeTime } from './relativeTime.ts';
+import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
+
+const trip = () => sampleItinerary();
+const day1 = (t: Itinerary = trip()) => t.days[0]!;
+
+describe('times', () => {
+  it('keeps stored order and marks the small hours as the next day', () => {
+    const spans = daySpans([
+      sampleActivity({ id: 'a', time: '20:00', title: 'Dinner', type: 'food', durationMinutes: 120 }),
+      sampleActivity({ id: 'b', time: '23:30', title: 'Bar', type: 'nightlife', durationMinutes: 90 }),
+      sampleActivity({ id: 'c', time: '01:00', title: 'Walk home', type: 'leisure' }),
+    ]);
+    const [dinner, bar, walk] = spans.map((s) => clockRange(s!));
+    expect(dinner).toMatchObject({ from: '20:00', to: '22:00', endsNextDay: false });
+    expect(bar).toMatchObject({ from: '23:30', to: '01:00', startsNextDay: false, endsNextDay: true });
+    expect(walk).toMatchObject({ from: '01:00', to: '02:00', startsNextDay: true });
+  });
+
+  it('counts a day out across midnight', () => {
+    const day = {
+      ...day1(),
+      activities: [
+        sampleActivity({ id: 'a', time: '22:00', title: 'Bar', type: 'nightlife', durationMinutes: 60 }),
+        sampleActivity({ id: 'b', time: '00:30', title: 'Club', type: 'nightlife', durationMinutes: 60 }),
+      ],
+    };
+    expect(dayStats(day)).toMatchObject({ outFrom: '22:00', outUntil: '01:30', minutesOut: 210 });
+  });
+
+  it('says how long ago something was checked, never in the future', () => {
+    const now = new Date('2026-05-04T12:00:00Z');
+    expect(relativeTime('2026-05-04T11:59:40Z', now)).toBe('just now');
+    expect(relativeTime('2026-05-04T09:00:00Z', now)).toBe('3 hours ago');
+    expect(relativeTime('2026-05-03T12:00:00Z', now)).toBe('yesterday');
+    expect(relativeTime('2026-05-04T12:05:00Z', now)).toBe('just now');
+    expect(relativeTime('not a date', now)).toBeNull();
+    expect(relativeTime(undefined, now)).toBeNull();
+  });
+});
+
+describe('typed amounts', () => {
+  it.each([
+    ['12', 12],
+    ['12.50', 12.5],
+    ['12,50', 12.5],
+    ['1,200.50', 1200.5],
+    ['1.200,50', 1200.5],
+    ['1 200', 1200],
+    ['€ 40', 40],
+    ['40 EUR', 40],
+    ['0', 0],
+    ['', null],
+    ['   ', null],
+  ])('reads %j', (input, expected) => {
+    expect(parseAmount(input)).toBe(expected);
+  });
+
+  it.each(['-5', 'abc', '12abc', '1e9', '12.345.6', '€', 'Infinity', '99999999999'])(
+    'refuses %j',
+    (input) => {
+      expect(parseAmount(input)).toBeUndefined();
+    },
+  );
+
+  it('keeps an unusual length on offer', () => {
+    expect(durationChoices(50)).toContain(50);
+    expect(durationChoices(60).filter((m) => m === 60)).toHaveLength(1);
+  });
+});
+
+describe('edits', () => {
+  it('moves a stop one step, but never a locked one or past the ends', () => {
+    const day = day1();
+    expect(moveStep(day, 'duomo', -1)).toBeNull();
+    expect(moveStep(day, 'uffizi', 1)).toBeNull();
+    expect(moveStep(day, 'lunch', 1)).toMatchObject({
+      position: 3,
+      count: 3,
+      ops: [{ op: 'reorder_day', activityIds: ['duomo', 'uffizi', 'lunch'] }],
+    });
+    day.activities[1]!.isLocked = true;
+    expect(moveStep(day, 'lunch', 1)).toBeNull();
+  });
+
+  it('copies a stop without what belongs to the first visit', () => {
+    const copy = copyOf(
+      sampleActivity({
+        id: 'a',
+        time: '09:00',
+        title: 'Duomo',
+        type: 'culture',
+        isLocked: true,
+        actualCost: 30,
+        place: { provider: 'osm', id: 'osm:way/1' },
+        verification: 'ambiguous',
+      }),
+    );
+    expect(copy).not.toHaveProperty('time');
+    expect(copy).not.toHaveProperty('isLocked');
+    expect(copy).not.toHaveProperty('actualCost');
+    // Adding with a place would claim it is verified.
+    expect(copy).not.toHaveProperty('place');
+  });
+
+  it('adds after a given stop, at a given position, or where it fits', () => {
+    const day = day1();
+    const draft = { title: 'Coffee', type: 'food' as const, durationMinutes: 30 };
+    expect(addStopOp(day, draft, { afterId: 'duomo' })).toMatchObject({ afterActivityId: 'duomo' });
+    expect(addStopOp(day, draft, { index: 3 })).toMatchObject({ index: 3 });
+    expect(addStopOp(day, { ...draft, time: '11:00' })).toMatchObject({ index: 1 });
+  });
+
+  it('clears a day except what was pinned down', () => {
+    const day = day1();
+    day.activities[0]!.isLocked = true;
+    day.activities[2]!.isMandatory = true;
+    expect(clearDay(day)).toEqual({ ops: [{ op: 'remove_activity', activityId: 'lunch' }], kept: 2 });
+  });
+});
+
+describe('drop targets', () => {
+  it('turns a gap into a position in the new list', () => {
+    const t = trip();
+    // Gap 2 is between lunch and uffizi; taking duomo out shifts it to position 1.
+    expect(stopDrop(t, 'duomo', { kind: 'slot', dayNumber: 1, index: 2 })).toMatchObject({
+      toDayNumber: 1,
+      toIndex: 1,
+    });
+    expect(stopDrop(t, 'uffizi', { kind: 'slot', dayNumber: 1, index: 0 })).toMatchObject({ toIndex: 0 });
+    expect(stopDrop(t, 'duomo', { kind: 'slot', dayNumber: 2, index: 1 })).toMatchObject({
+      toDayNumber: 2,
+      toIndex: 1,
+    });
+  });
+
+  it('does nothing when the stop would stay put', () => {
+    const t = trip();
+    expect(stopDrop(t, 'lunch', { kind: 'slot', dayNumber: 1, index: 1 })).toBeNull();
+    expect(stopDrop(t, 'lunch', { kind: 'slot', dayNumber: 1, index: 2 })).toBeNull();
+    expect(stopDrop(t, 'lunch', { kind: 'day', dayNumber: 1 })).toBeNull();
+    expect(stopDrop(t, 'gone', { kind: 'slot', dayNumber: 1, index: 0 })).toBeNull();
+    expect(stopDrop(t, 'lunch', { kind: 'slot', dayNumber: 9, index: 0 })).toBeNull();
+  });
+
+  it('describes a place in words', () => {
+    const t = trip();
+    expect(describeTarget(t, { kind: 'slot', dayNumber: 2, index: 1 })).toBe('day 2, before Gelateria');
+    expect(describeTarget(t, { kind: 'slot', dayNumber: 2, index: 2 })).toBe('day 2, after Gelateria');
+    expect(describeTarget(t, { kind: 'slot', dayNumber: 1, index: 1 }, 'lunch')).toBe(
+      'day 1, where it is now',
+    );
+  });
+});
+
+describe('warnings', () => {
+  const hours: OpeningHours = {
+    // Mondays 11:00–18:00; 2026-05-04 is a Monday.
+    periods: [{ open: { day: 1, hour: 11, minute: 0 }, close: { day: 1, hour: 18, minute: 0 } }],
+  };
+  const withPlace = (id: string) => {
+    const t = trip();
+    const activity = day1(t).activities.find((a) => a.id === id)!;
+    activity.place = { provider: 'osm', id: `osm:${id}` };
+    return t;
+  };
+  const warningsOf = (t: Itinerary, id: string, opening?: OpeningHours): ActivityWarning[] =>
+    validateItinerary(t, opening ? { hoursByPlaceId: { [`osm:${id}`]: opening } } : {}).byActivity[id] ?? [];
+
+  it('shows the most serious first and leaves out what the card says anyway', () => {
+    const ranked = rankWarnings([
+      { code: 'hours_unknown', severity: 'info', message: 'a' },
+      { code: 'unverified_place', severity: 'warn', message: 'b' },
+      { code: 'closed', severity: 'error', message: 'c' },
+      { code: 'tight_connection', severity: 'warn', message: 'd' },
+    ]);
+    expect(ranked.map((w) => w.message)).toEqual(['c', 'd', 'a']);
+  });
+
+  it('moves a closed stop to when the place is open, and the fix works', () => {
+    const t = withPlace('duomo');
+    const warning = warningsOf(t, 'duomo', hours).find((w) => w.code === 'closed')!;
+    expect(warning.severity).toBe('error');
+    const fix = fixFor({ trip: t, day: day1(t), activity: day1(t).activities[0]!, warning, hours });
+    expect(fix).toMatchObject({ kind: 'apply', text: 'Move to 11:00, when it is open' });
+    if (fix?.kind !== 'apply') throw new Error('expected a fix');
+    const fixed = applyOps(t, fix.ops).itinerary;
+    expect(warningsOf(fixed, 'duomo', hours).some((w) => w.code === 'closed')).toBe(false);
+  });
+
+  it('works from the message alone when no hours are at hand', () => {
+    const t = trip();
+    const warning: ActivityWarning = {
+      code: 'closed',
+      severity: 'error',
+      message: '"Duomo" is closed at 09:00 on Monday; it opens at 10:15.',
+    };
+    const fix = fixFor({ trip: t, day: day1(t), activity: day1(t).activities[0]!, warning });
+    expect(fix).toMatchObject({ kind: 'apply', text: 'Move to 10:15, when it is open' });
+  });
+
+  it('offers another day when the place does not open in time, nothing for a locked stop', () => {
+    const t = trip();
+    const activity = day1(t).activities[0]!;
+    const warning: ActivityWarning = {
+      code: 'closed',
+      severity: 'error',
+      message: '"Duomo" is closed on Monday.',
+    };
+    expect(fixFor({ trip: t, day: day1(t), activity, warning })).toMatchObject({ kind: 'move-day' });
+    activity.isLocked = true;
+    expect(fixFor({ trip: t, day: day1(t), activity, warning })).toBeNull();
+  });
+
+  it('suggests alternatives for a place that is gone for good, unless it is a must-do', () => {
+    const t = trip();
+    const activity = day1(t).activities[0]!;
+    const warning: ActivityWarning = {
+      code: 'closed',
+      severity: 'error',
+      message: 'Duomo has closed permanently.',
+    };
+    expect(fixFor({ trip: t, day: day1(t), activity, warning })).toMatchObject({ kind: 'alternatives' });
+    activity.isMandatory = true;
+    expect(fixFor({ trip: t, day: day1(t), activity, warning })).toBeNull();
+  });
+
+  it('starts earlier when a visit runs past closing and there is room', () => {
+    const t = withPlace('uffizi');
+    const day = day1(t);
+    day.activities[2]!.durationMinutes = 120;
+    day.activities[2]!.time = '17:00';
+    const warning = warningsOf(t, 'uffizi', hours).find((w) => w.code === 'closed')!;
+    expect(warning.severity).toBe('warn');
+    expect(fixFor({ trip: t, day, activity: day.activities[2]!, warning, hours })).toMatchObject({
+      kind: 'apply',
+      text: 'Start at 16:00 instead',
+    });
+  });
+
+  it('shifts a tight connection later', () => {
+    const t = trip();
+    const day = day1(t);
+    day.activities[0]!.durationMinutes = 200;
+    const options = [
+      { id: 'walk', mode: 'walk' as const, label: 'Walk', durationMinutes: 40, source: 'osrm' as const },
+    ];
+    day.activities[0]!.leg = { options, selectedOptionId: 'walk' };
+    const warning = warningsOf(t, 'lunch').find((w) => w.code === 'tight_connection')!;
+    expect(fixFor({ trip: t, day, activity: day.activities[1]!, warning })).toMatchObject({
+      kind: 'apply',
+      text: 'Shift later to 13:00',
+    });
+  });
+
+  it('offers a faster way than a long walk', () => {
+    const t = trip();
+    const day = day1(t);
+    day.activities[0]!.leg = { options: transportOptions(), selectedOptionId: 'walk' };
+    const warning: ActivityWarning = { code: 'far_from_previous', severity: 'warn', message: 'far' };
+    expect(fixFor({ trip: t, day, activity: day.activities[1]!, warning })).toMatchObject({
+      kind: 'apply',
+      text: 'Go by taxi instead, 6 min',
+      ops: [{ activityId: 'duomo', patch: { selectedTransportOptionId: 'drive' } }],
+    });
+  });
+});
+
+describe('saved ideas', () => {
+  const wishlist: Itinerary['wishlist'] = [
+    {
+      id: 'w1',
+      content: 'https://blog.example/florence',
+      type: 'url',
+      source: { title: 'Eating in Florence', author: 'Ada' },
+      places: [
+        {
+          name: 'Mercato Centrale',
+          category: 'food',
+          place: { provider: 'google', id: 'g1', name: 'Google name', address: 'Google address' },
+          location: { lat: 43.7765, lng: 11.2531 },
+        },
+        { name: 'Uffizi' },
+      ],
+    },
+    {
+      id: 'w2',
+      content: 'javascript:alert(1)',
+      type: 'url',
+      analysis: { possibleName: 'A bakery', summary: 'Good', tags: [] },
+    },
+  ];
+
+  it('lists one idea per place, with a safe credit and no Google text', () => {
+    const [market, , bakery] = savedIdeas(wishlist);
+    expect(market).toMatchObject({
+      name: 'Mercato Centrale',
+      place: { provider: 'google', id: 'g1' },
+      credit: { label: 'Eating in Florence, by Ada', url: 'https://blog.example/florence' },
+    });
+    expect(market).not.toHaveProperty('address');
+    expect(ideaActivity(market!)).not.toHaveProperty('location');
+    expect(bakery?.credit).toBeUndefined();
+  });
+
+  it('knows what is already planned and picks the nearest day, else the emptiest', () => {
+    const [market, uffizi, bakery] = savedIdeas(wishlist);
+    const t = trip();
+    expect(dayWithIdea(t, uffizi!)).toBe(1);
+    expect(dayWithIdea(t, market!)).toBeNull();
+    expect(bestDayFor(t, market!)).toEqual({ dayNumber: 1, reason: 'near' });
+    expect(bestDayFor(t, bakery!)).toEqual({ dayNumber: 2, reason: 'room' });
+    expect(bestDayFor(sampleItinerary({ days: [] }), bakery!)).toBeNull();
+  });
+});
+
+describe('suggested changes', () => {
+  it('marks what a suggestion adds, moves, re-times and removes', () => {
+    const before = trip();
+    const result = applyOps(before, [
+      { op: 'remove_activity', activityId: 'lunch' },
+      { op: 'move_activity', activityId: 'gelato', toDayNumber: 1, toIndex: 1 },
+      {
+        op: 'add_activity',
+        dayNumber: 2,
+        activityId: 'new',
+        activity: { title: 'Market', type: 'food', durationMinutes: 30 },
+      },
+    ]);
+    const diff = diffItineraries(before, result.itinerary);
+    const { marks, ghosts, changedDays } = previewMarks(before, result.itinerary, diff);
+    expect(marks.gelato?.[0]).toMatchObject({ kind: 'moved', label: 'Moved from day 2' });
+    expect(marks.new?.[0]).toMatchObject({ kind: 'added' });
+    expect(ghosts[1]).toEqual([{ activity: day1(before).activities[1], after: 'duomo' }]);
+    expect(changedDays).toEqual([1, 2]);
+  });
+});
+
+it('guesses the kind of a typed stop only when the words say so', () => {
+  expect(guessType('Dinner with Anna')).toBe('food');
+  expect(guessType('museum')).toBe('culture');
+  expect(guessType('Work call')).toBe('blocked');
+  expect(guessType('Something')).toBeNull();
+});
