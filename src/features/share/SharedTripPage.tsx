@@ -3,6 +3,7 @@ import { Link2Off } from 'lucide-react';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'wouter';
 import { Page, PageHeader } from '../../app/layout/Page.tsx';
+import { RegionBoundary } from '../../app/trip/RegionBoundary.tsx';
 import {
   Button,
   EmptyState,
@@ -109,13 +110,19 @@ function Shared({ tripId }: { tripId: string }) {
       />
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
         <div className="isolate h-72 overflow-hidden rounded-xl border border-border lg:sticky lg:top-4 lg:order-2 lg:h-[calc(100dvh-7rem)]">
-          <TripMap tripId={tripId} readOnly />
+          <RegionBoundary name="The map">
+            <TripMap tripId={tripId} readOnly />
+          </RegionBoundary>
         </div>
         <div className="min-w-0">
-          <ItineraryWorkspace tripId={tripId} readOnly />
+          <RegionBoundary name="The plan">
+            <ItineraryWorkspace tripId={tripId} readOnly />
+          </RegionBoundary>
         </div>
       </div>
-      <PlaceDetailsPanel tripId={tripId} />
+      <RegionBoundary name="Place details">
+        <PlaceDetailsPanel tripId={tripId} />
+      </RegionBoundary>
     </Page>
   );
 }

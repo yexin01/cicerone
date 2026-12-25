@@ -65,6 +65,7 @@ describe('SharedTripPage', () => {
     expect(screen.getByRole('listitem', { name: 'Duomo' })).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Remove / })).not.toBeInTheDocument();
     expect(useTripsStore.getState().order).toEqual([]);
+    expect(JSON.stringify(localStorage)).not.toContain('Duomo');
 
     await userEvent.click(screen.getByRole('button', { name: 'Save a copy to my trips' }));
     const [saved] = useTripsStore.getState().order;

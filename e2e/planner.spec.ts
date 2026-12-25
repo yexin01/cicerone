@@ -1,4 +1,4 @@
-import { planTrip, stopList } from './support/app.ts';
+import { stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 test('asks for a destination before planning', async ({ page }) => {
@@ -23,7 +23,18 @@ test('plans the number of days that was asked for', async ({ page }) => {
 });
 
 test('keeps a finished plan when the traveler has walked away', async ({ page }) => {
-  await planTrip(page);
+  // Hold the answer back long enough to leave before it arrives.
+  await page.route('**/api/trips/generate', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
   await page.goto('/plan');
-  await expect(page.getByRole('button', { name: 'Plan my trip' })).toBeEnabled();
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Rome');
+  await page.getByRole('option', { name: /Rome/ }).first().click();
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'My trips' }).click();
+
+  await expect(page.getByText('Your trip is ready')).toBeVisible();
+  await expect(page).toHaveURL(/\/trips$/);
+  await expect(page.getByRole('list', { name: 'Your trips' }).getByRole('listitem')).toHaveCount(1);
 });
