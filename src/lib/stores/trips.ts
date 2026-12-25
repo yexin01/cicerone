@@ -122,6 +122,8 @@ export interface TripsState {
   editedDays: Record<string, number[]>;
   /** Internal: where ephemeral trips came from. */
   ephemeralSources: Record<string, { source: Itinerary; adoptedAs?: string }>;
+  /** Internal: the saved trips last changed to match storage (another tab), not by a call in this one. */
+  fromStorage: boolean;
 
   createTrip: (itinerary: Itinerary, options?: { origin?: TripOrigin }) => string;
   replaceTrip: (id: string, itinerary: Itinerary, options?: { history?: boolean; label?: string }) => boolean;
@@ -474,6 +476,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         serverWarnings,
         order: [...kept, ...stored, ...extra],
         skippedEntries: s.skippedEntries + skipped,
+        fromStorage: true,
       };
     };
 
@@ -520,7 +523,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       syncFromStorage();
       const patch = change(get(), nowIso());
       if (!patch) return false;
-      set(patch);
+      set({ ...patch, fromStorage: false });
       write();
       return true;
     };
@@ -721,6 +724,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       hydrated: false,
       persistError: null,
       skippedEntries: 0,
+      fromStorage: true,
 
       createTrip: (itinerary, { origin = 'local' } = {}) => {
         let id = '';
@@ -1138,6 +1142,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           ...memoryOnly(),
           persistError: available ? null : persistError('unavailable'),
           skippedEntries: 0,
+          fromStorage: true,
         });
         syncFromStorage();
         importLegacy();

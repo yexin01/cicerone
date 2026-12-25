@@ -21,7 +21,7 @@ export type Clock = ReturnType<typeof createClock>;
 export function createDevice(
   cloud: FakeCloud,
   clock: Clock,
-  options: { userId?: string; storage?: StorageLike } = {},
+  options: { userId?: string; signedIn?: boolean; storage?: StorageLike } = {},
 ) {
   const storage = options.storage ?? createMemoryStorage();
   const trips = createTripsStore({ storage, listen: false, now: clock });
@@ -29,6 +29,7 @@ export function createDevice(
   const state = createSyncStateStore(storage);
   const stopWatching = watchDeletions(trips, state, clock);
   let userId = options.userId ?? 'user-a';
+  if (options.signedIn ?? true) state.setActive(userId);
 
   const pass = (undoWindowMs = 0) =>
     syncOnce({
@@ -57,20 +58,18 @@ export function createDevice(
         total.failure = next.failure;
         total.uploaded += next.uploaded;
         total.added.push(...next.added);
+        total.returned.push(...next.returned);
         total.updated.push(...next.updated);
         total.removed.push(...next.removed);
         total.conflicts.push(...next.conflicts);
       }
       return total;
     },
-    signIn(next: string) {
+    signIn(next = userId) {
       userId = next;
+      state.setActive(userId);
     },
-    signOut() {
-      state.update((s) => {
-        s.active = null;
-      });
-    },
+    signOut: () => state.setActive(null),
     pending: () => pendingChanges({ trips, profile, state, userId }),
     titles: () => listTrips(trips.getState()).map((e) => e.trip.title),
     saved: () => listTrips(trips.getState()),

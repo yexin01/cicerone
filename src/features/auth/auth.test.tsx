@@ -266,6 +266,26 @@ describe('signed in', () => {
     expect(localStorage.getItem('cicerone.sync.v1')).toContain('"active":null');
   });
 
+  it('says so when a trip deleted while signed out is back, and offers to delete it for good', async () => {
+    addTrip();
+    const user = renderApp();
+    await waitFor(() => expect(cloud.live('user-a')).toHaveLength(1));
+    act(() => supabase.emit('SIGNED_OUT', null));
+    const id = useTripsStore.getState().order[0]!;
+    act(() => void useTripsStore.getState().deleteTrip(id));
+
+    act(() => supabase.emit('SIGNED_IN', session()));
+    expect(await screen.findByText('“Two days in Florence” is back')).toBeInTheDocument();
+    expect(useTripsStore.getState().order).toEqual([id]);
+    expect(screen.queryByText(/Added a trip/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Delete it' }));
+    expect(useTripsStore.getState().order).toEqual([]);
+    expect(localStorage.getItem('cicerone.sync.v1')).toContain(`"deletes":{"${id}"`);
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(useTripsStore.getState().order).toEqual([id]);
+  });
+
   it('signs out without a connection, though the server could not be told', async () => {
     supabase.auth.signOut.mockImplementation(() => {
       supabase.emit('SIGNED_OUT', null);

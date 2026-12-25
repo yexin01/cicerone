@@ -517,13 +517,65 @@ describe('deleting', () => {
     expect(rowsOf()).toEqual([]);
   });
 
-  it('while signed out is not sent: the trip comes back on signing in', async () => {
+  it('while signed out only clears this browser: the trip comes back, and that is said', async () => {
     const { laptop, id } = await twoDevices();
     laptop.signOut();
     laptop.trips.getState().deleteTrip(id);
-    await laptop.sync();
+    laptop.signIn();
+    expect((await laptop.sync()).returned).toEqual([id]);
     expect(laptop.titles()).toEqual(['Two days in Florence']);
     expect(rowsOf()).toHaveLength(1);
+    // Asked once. Deleting it now counts for the account.
+    expect((await laptop.sync()).returned).toEqual([]);
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(rowsOf()).toEqual([]);
+  });
+
+  it('by another account is not sent either', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    laptop.signIn('user-b');
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(rowsOf('user-a')).toHaveLength(1);
+    laptop.signOut();
+    laptop.signIn('user-a');
+    expect((await laptop.sync()).returned).toEqual([id]);
+  });
+
+  it('counts from signing in, before the first sync', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    laptop.signIn();
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(laptop.saved()).toEqual([]);
+    expect(rowsOf()).toEqual([]);
+  });
+
+  it('is never put on an account because a sync was still running when it signed out', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    await laptop.pass();
+    laptop.trips.getState().deleteTrip(id);
+    laptop.signIn();
+    await laptop.sync();
+    expect(rowsOf()).toHaveLength(1);
+  });
+
+  it('in a tab that slept while another one signed out and in again deletes nothing', async () => {
+    const { laptop, id } = await twoDevices();
+    const sleeping = createDevice(cloud, clock, { storage: laptop.storage });
+    laptop.signOut();
+    laptop.trips.getState().deleteTrip(id);
+    laptop.signIn();
+    // It wakes up before the trip is back, and only now hears that it is gone.
+    sleeping.trips.getState().syncFromStorage();
+    expect(sleeping.saved()).toEqual([]);
+    await laptop.sync();
+    expect(rowsOf()).toHaveLength(1);
+    expect(laptop.titles()).toEqual(['Two days in Florence']);
   });
 
   it('never happens because local data was lost', async () => {

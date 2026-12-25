@@ -28,7 +28,6 @@ import { decide, isDirty, settledLink } from './decide.ts';
 import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
-import { emptyAccount } from './state.ts';
 import type { SentTrip, SyncStateStore, TripLink } from './state.ts';
 
 export type TripsStore = ReturnType<typeof createTripsStore>;
@@ -53,6 +52,8 @@ export interface SyncReport {
   removed: Array<{ title: string; restore: () => void }>;
   /** Ids that came from the cloud, and ids whose content was replaced by it. */
   added: string[];
+  /** Those of `added` that were deleted in this browser while the account was not signed in. */
+  returned: string[];
   updated: string[];
   uploaded: number;
   /** Cloud rows this app cannot read. */
@@ -118,7 +119,6 @@ function ownTripIds({ trips, state, userId }: Pick<SyncDeps, 'trips' | 'state' |
 export function claimTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): void {
   const ids = ownTripIds(deps);
   deps.state.update((s) => {
-    s.active = deps.userId;
     for (const id of ids) s.owners[id] = deps.userId;
   });
 }
@@ -186,6 +186,7 @@ export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | '
   deps.state.updateAccount(deps.userId, (account, s) => {
     account.trips = {};
     account.deletes = {};
+    account.away = {};
     account.sent = {};
     account.unreadable = {};
     delete account.lastSyncedAt;
@@ -213,6 +214,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     conflicts: [],
     removed: [],
     added: [],
+    returned: [],
     updated: [],
     uploaded: 0,
     unreadable: 0,
@@ -237,6 +239,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     if (error?.kind === 'newer_version') throw new LocalStorageError(error.message);
   };
 
+  checkStopped();
   refresh();
   claimTrips(deps);
 
@@ -399,6 +402,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     ensureWritable();
     if (row.archived) trips.getState().setTripMeta(added, { archived: true });
     cloudMeta(added, row.rowId);
+    // Read before: adding the trip ended its deletion.
+    if (Object.hasOwn(before.away, id)) report.returned.push(added);
     state.updateAccount(userId, (account, s) => {
       delete account.trips[id];
       delete account.deletes[id];
@@ -639,6 +644,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   }
 
   state.updateAccount(userId, (account) => {
+    account.away = {};
     account.unreadable = Object.fromEntries(unreadable);
     report.rejected = Object.values(account.trips).filter((l) => l.state === 'rejected').length;
   });
@@ -697,7 +703,7 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
 
   const owner = state.read().profileOwner;
   const foreign = owner !== undefined && owner !== userId;
-  const stored = foreign ? undefined : (state.read().accounts[userId] ?? emptyAccount()).profile;
+  const stored = foreign ? undefined : state.account(userId).profile;
   const local = profile.getState().profile;
 
   const remember = (version: string, agreed: TravelerProfile) =>

@@ -61,13 +61,9 @@ function userOf(user: User): AuthUser {
   };
 }
 
-/** Deletions made from now on are nobody's to send. */
-const forgetActiveAccount = () =>
-  syncState.update((s) => {
-    s.active = null;
-  });
-
 function applySession(session: SupabaseSession | null): void {
+  // Offline, a session can be missing for a while: only signing out makes deletions nobody's.
+  if (session) syncState.setActive(session.user.id);
   useAuthStore.setState((s) => {
     if (!session) return s.status === 'signed-out' ? s : { status: 'signed-out', user: null };
     // A refreshed token is the same person: nothing needs to render again.
@@ -92,13 +88,13 @@ export function startAuth(config: SupabaseConfig): Promise<SupabaseClient> {
     const supabase = await loadSupabase(config);
     // Must not call back into the client from here (it holds a lock while notifying).
     supabase.auth.onAuthStateChange((event, session) => {
-      // Only a real sign-out: offline, a session can be missing for a while.
-      if (event === 'SIGNED_OUT') forgetActiveAccount();
+      if (event === 'SIGNED_OUT') syncState.setActive(null);
       applySession(session);
     });
     const { error } = await supabase.auth.initialize();
     removeCallbackFromAddress();
-    const { data } = await supabase.auth.getSession();
+    const { data, error: unread } = await supabase.auth.getSession();
+    if (!data.session && !unread) syncState.setActive(null);
     applySession(data.session);
     useAuthStore.setState({ unavailable: false });
 
@@ -177,7 +173,7 @@ export async function signOutHere(): Promise<Outcome> {
   // the session first, so failing to tell the server about it is not a failure here.
   let outcome = await attempt((client) => client.auth.signOut({ scope: 'local' }));
   if (outcome && !(await accessToken().catch(() => null))) outcome = null;
-  forgetActiveAccount();
+  syncState.setActive(null);
   applySession(null);
   return outcome;
 }
@@ -189,7 +185,7 @@ export async function signOutEverywhere(): Promise<void> {
     await signOutHere();
     return;
   }
-  forgetActiveAccount();
+  syncState.setActive(null);
   applySession(null);
 }
 

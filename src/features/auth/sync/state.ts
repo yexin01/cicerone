@@ -56,6 +56,8 @@ const AccountSchema = z.object({
   trips: z.record(z.string(), LinkSchema).catch({}),
   /** Local trip id -> when it was deleted here, not yet sent. */
   deletes: z.record(z.string(), z.string()).catch({}),
+  /** Local trip id -> when it was deleted here while this account was not signed in. Not sent. */
+  away: z.record(z.string(), z.string()).catch({}),
   /** Local trip id -> writes on their way, latest last. */
   sent: z.record(z.string(), z.array(SentSchema)).catch({}),
   /** Cloud row id -> version of rows this app cannot read; they are left alone. */
@@ -77,10 +79,21 @@ const StateSchema = z.object({
 export type SyncState = z.infer<typeof StateSchema>;
 
 export const emptyState = (): SyncState => ({ version: 1, active: null, owners: {}, accounts: {} });
-export const emptyAccount = (): AccountSync => ({ trips: {}, deletes: {}, sent: {}, unreadable: {} });
+export const emptyAccount = (): AccountSync => ({
+  trips: {},
+  deletes: {},
+  away: {},
+  sent: {},
+  unreadable: {},
+});
+
+export const accountIn = (state: SyncState, userId: string): AccountSync =>
+  (state.accounts[userId] ??= emptyAccount());
 
 export interface SyncStateStore {
   read: () => SyncState;
+  /** Who deletions made from now on belong to: the account signed in, or nobody. */
+  setActive: (userId: string | null) => void;
   /** Reads what is stored, applies the change and writes it back, so writers do not undo each other. */
   update: (change: (state: SyncState) => void) => void;
   /** `update` for the part belonging to one account. */
@@ -104,12 +117,13 @@ export function createSyncStateStore(
   return {
     read,
     update,
-    updateAccount: (userId, change) =>
+    setActive: (userId) => {
+      if (read().active === userId) return;
       update((state) => {
-        const account = state.accounts[userId] ?? emptyAccount();
-        state.accounts[userId] = account;
-        change(account, state);
-      }),
+        state.active = userId;
+      });
+    },
+    updateAccount: (userId, change) => update((state) => change(accountIn(state, userId), state)),
     account: (userId) => read().accounts[userId] ?? emptyAccount(),
   };
 }
