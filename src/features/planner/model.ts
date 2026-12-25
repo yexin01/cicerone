@@ -5,7 +5,8 @@
  */
 
 import { z } from 'zod';
-import { addDays, isValidDate } from '../../../shared/engine/time.ts';
+import { SMALL_HOURS_END } from '../../../shared/engine/schedule.ts';
+import { addDays, isValidDate, parseTime } from '../../../shared/engine/time.ts';
 import { paceSettings } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import {
@@ -15,6 +16,7 @@ import {
   MobilitySchema,
   PaceSchema,
   PlaceRefSchema,
+  TimeSchema,
   TransferTypeSchema,
   TravelModeSchema,
   type TravelPreferences,
@@ -73,8 +75,8 @@ const Overrides = z.object({
   dietary: texts,
   avoid: texts,
   transportModes: z.array(TravelModeSchema).optional().catch(undefined),
-  dayStart: z.string().optional().catch(undefined),
-  dayEnd: z.string().optional().catch(undefined),
+  dayStart: TimeSchema.optional().catch(undefined),
+  dayEnd: TimeSchema.optional().catch(undefined),
 });
 export type Overrides = z.infer<typeof Overrides>;
 
@@ -270,8 +272,13 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
       errors.kidsAges = 'Travelers counts everyone, children included. Raise it or remove an age.';
     }
   }
-  if (value.dayEnd <= value.dayStart) errors.dayEnd = 'The day should end after it starts.';
+  if (!endsAfterStart(value)) errors.dayEnd = 'The day should end after it starts.';
   return errors;
+}
+
+/** "01:00" is the night after a day that starts at 10:00; "08:00" is a slip of the pen. */
+function endsAfterStart({ dayStart, dayEnd }: Pick<Effective, 'dayStart' | 'dayEnd'>): boolean {
+  return dayEnd > dayStart || (dayEnd < dayStart && parseTime(dayEnd) < SMALL_HOURS_END);
 }
 
 function transfer({ type, location, time, address, reference, coordinates }: DraftTransfer) {

@@ -3,6 +3,7 @@ import { TripInputSchema } from '../../../shared/schemas.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { resetDataLayer } from '../../test/msw/server.ts';
+import { timeOptions } from '../profile/options.ts';
 import { parseAmount } from './amount.ts';
 import { flexibleStart, formatStay, upcomingMonths } from './dates.ts';
 import { loadDraft, saveDraft } from './draft.ts';
@@ -137,6 +138,31 @@ describe('the request', () => {
     [{ overrides: { dayStart: '12:00', dayEnd: '11:00' } }, 'dayEnd'],
   ])('refuses %o', (patch, field) => {
     expect(Object.keys(problems(draftOf(patch)))).toContain(field);
+  });
+
+  it.each([
+    ['09:00', '00:00'],
+    ['10:00', '01:30'],
+    ['23:00', '04:59'],
+  ])('takes a day from %s to %s as one that ends in the night', (dayStart, dayEnd) => {
+    expect(problems(draftOf({ overrides: { dayStart, dayEnd } }))).toEqual({});
+  });
+
+  it.each([
+    ['09:00', '09:00'],
+    ['09:00', '08:00'],
+    ['03:00', '03:00'],
+    ['12:00', '05:00'],
+  ])('does not take a day from %s to %s for one that ends in the night', (dayStart, dayEnd) => {
+    expect(Object.keys(problems(draftOf({ overrides: { dayStart, dayEnd } })))).toEqual(['dayEnd']);
+  });
+
+  it('accepts every end of the day that the profile offers', () => {
+    for (const { value } of timeOptions('17:00', '00:00', undefined)) {
+      const late = { ...profile, preferences: { dayStart: '09:30', dayEnd: value } };
+      const draft = draftOf({});
+      expect(validate(draft, effective(draft, late, TODAY), TODAY)).toEqual({});
+    }
   });
 
   it('allows a trip that started yesterday', () => {
