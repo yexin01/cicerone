@@ -11,9 +11,9 @@ test('can be installed and takes links shared from other apps', async ({ request
   for (const icon of manifest.icons) expect((await request.get(icon.src)).ok(), icon.src).toBe(true);
 });
 
-test('asks a browser to check for a new version before using what it has', async ({ request }) => {
-  // A cached start page from before a deployment names files that no longer exist: a blank page.
-  for (const path of ['/', '/index.html', '/trips', '/sw.js', '/manifest.webmanifest', '/theme.js']) {
+test('lets a new deployment be seen at once', async ({ request }) => {
+  // left to guess, a browser may reuse a page whose scripts the server no longer has
+  for (const path of ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/theme.js', '/trips']) {
     expect((await request.get(path)).headers()['cache-control'], path).toBe('no-cache');
   }
 });

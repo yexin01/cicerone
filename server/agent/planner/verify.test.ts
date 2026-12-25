@@ -54,6 +54,22 @@ describe('verifyTrip', () => {
     expect(places.log).toEqual(['id-pantheon', 'id-colosseum']);
   });
 
+  it('searches for no more of a title than a place name can be', async () => {
+    const places = fakePlaces(romePlaces(), { provider: 'google' });
+    const sent: string[] = [];
+    const search = places.searchText.bind(places);
+    places.searchText = (q) => {
+      sent.push(q.query);
+      return search(q);
+    };
+    await verify(
+      changed((a) => ({ ...a, title: 'Hall of Wonders '.repeat(5000), place: undefined })),
+      places,
+    );
+    expect(sent.length).toBeGreaterThan(0);
+    for (const query of sent) expect(query.length).toBeLessThan(320);
+  });
+
   it('says when a stop is closed at its time', async () => {
     const late = changed((a) => (a.title === 'Colosseum' ? { ...a, time: '22:00' } : a));
     const [, colosseum] = (await verify(late)).checks;

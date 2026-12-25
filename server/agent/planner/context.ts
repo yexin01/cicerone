@@ -108,19 +108,16 @@ export function mustVisitNames(text: string | undefined): string[] {
 
 /** Places found in the traveler's imports. All of it is untrusted text from outside. */
 export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
-  const places = (wishlist ?? []).flatMap((item): WishedPlace[] => {
-    const found = item.places?.length
-      ? item.places
-      : item.analysis
-        ? [{ name: item.analysis.possibleName }]
-        : [];
-    return found.map((place) => ({
-      name: cleanName(place.name),
-      note: cleanProse('note' in place ? place.note : undefined, 200) || undefined,
-      city: cleanName('city' in place ? place.city : undefined, 60) || undefined,
-      category: 'category' in place ? place.category : undefined,
-    }));
-  });
+  const found = (wishlist ?? []).flatMap((item) =>
+    item.places?.length ? item.places : item.analysis ? [{ name: item.analysis.possibleName }] : [],
+  );
+  // a request may list any number of places; far more than are kept are still read, for the repeats
+  const places = found.slice(0, CAPS.wishlistPlaces * 10).map((place): WishedPlace => ({
+    name: cleanName(place.name),
+    note: cleanProse('note' in place ? place.note : undefined, 200) || undefined,
+    city: cleanName('city' in place ? place.city : undefined, 60) || undefined,
+    category: 'category' in place ? place.category : undefined,
+  }));
   const named = places.filter((p) => p.name);
   return [...new Map(named.map((p) => [nameKey(p.name), p])).values()].slice(0, CAPS.wishlistPlaces);
 }

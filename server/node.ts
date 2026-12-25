@@ -49,9 +49,17 @@ server.use(
   }),
 );
 server.get('/assets/*', (c) => c.notFound());
-// Everything else keeps its name across deployments. Without this a browser may go on using an old
-// start page for days (it guesses from Last-Modified), and that page asks for files that are gone.
-server.use('*', serveStatic({ root: dist, onFound: (_path, c) => c.header('Cache-Control', 'no-cache') }));
+server.use(
+  '*',
+  serveStatic({
+    root: dist,
+    // These keep their names from one build to the next: left to guess, a browser may reuse a page
+    // whose scripts are gone.
+    onFound: (path, c) => {
+      if (/\.(html|js|webmanifest)$/.test(path)) c.header('Cache-Control', 'no-cache');
+    },
+  }),
+);
 server.get('*', (c) => c.html(indexHtml, 200, { 'Cache-Control': 'no-cache' }));
 
 const http = serve({ fetch: server.fetch, port, hostname: '0.0.0.0' }, (info) => {

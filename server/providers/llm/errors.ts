@@ -283,7 +283,7 @@ export function toLlmError(err: unknown): LlmError {
   const failure = classify(err);
   const [code, message, retryable] = PUBLIC[failure.kind];
   // no `cause`: the upstream error holds the raw body, and errors get logged with their causes
-  return new LlmError(code, message, { retryable, status: failure.status });
+  return new LlmError(code, message, { retryable, status: failure.status, publicMessage: message });
 }
 
 export function requestedTools(grounding: LlmGrounding | undefined): GroundingTool[] {

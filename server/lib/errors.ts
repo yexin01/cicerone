@@ -61,10 +61,12 @@ function fromLlmError(err: LlmError): AppError {
     case 'not_configured':
       return new AppError('llm_not_configured', 'No AI model is configured on this server.', { cause });
     case 'rate_limited':
-      return new AppError('rate_limited', 'The AI service is busy. Please try again in a moment.', {
-        cause,
-        retryable: err.retryable,
-      });
+      // "used up for today" and "try again in a moment" call for different things of the traveler
+      return new AppError(
+        'rate_limited',
+        err.publicMessage ?? 'The AI service is busy. Please try again in a moment.',
+        { cause, retryable: err.retryable },
+      );
     case 'overloaded':
       return new AppError('provider_unavailable', 'The AI service is overloaded. Please try again shortly.', {
         cause,
@@ -86,7 +88,7 @@ function fromLlmError(err: LlmError): AppError {
     case 'timeout':
       return new AppError('timeout', 'The AI service took too long to answer.', { cause });
     case 'upstream':
-      return new AppError('upstream_error', 'The AI service returned an error.', {
+      return new AppError('upstream_error', err.publicMessage ?? 'The AI service returned an error.', {
         cause,
         retryable: err.retryable,
       });

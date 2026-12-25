@@ -34,7 +34,7 @@ import {
   sealItinerary,
 } from './finish.ts';
 import { judge } from './judge.ts';
-import { LIMITS, type Limits } from './limits.ts';
+import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
 import { createResolver, readStay, type Resolver } from './resolve.ts';
@@ -357,8 +357,12 @@ interface Finalize {
 
 function wishlistWithAdded(itinerary: Itinerary): Itinerary['wishlist'] {
   const stops = allStops(itinerary.days).map((a) => a.title);
+  // matching takes a comparison per place and stop: only as many places as planning read are matched
+  let left = CAPS.wishlistPlaces * 10;
   return itinerary.wishlist.map((item) => {
-    const added = item.places?.some((p) => stops.some((title) => includesPlaceName(title, p.name)));
+    const read = item.places?.slice(0, Math.max(0, left)) ?? [];
+    left -= read.length;
+    const added = read.some((p) => stops.some((title) => includesPlaceName(title, p.name)));
     return added ? { ...item, addedToPlan: true } : item;
   });
 }

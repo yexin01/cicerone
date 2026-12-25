@@ -103,3 +103,39 @@ describe('planner prompts', () => {
     expect(prompt).toContain('Colosseum');
   });
 });
+
+describe('the size of a prompt', () => {
+  const huge = 'x'.repeat(1_000_000);
+
+  it('does not grow with a diet list of any length', async () => {
+    const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));
+    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()) });
+    const dietary = [huge, ...Array.from({ length: 5000 }, (_, i) => `vegan ${i}`)];
+    await plan({ durationDays: 1, preferences: { dietary } }, { deps });
+    expect(spy.prompts.length).toBeGreaterThan(0);
+    for (const prompt of spy.prompts) expect(prompt.length).toBeLessThan(20_000);
+    expect(spy.prompts[0]).toContain('vegan 0');
+  });
+
+  it('does not grow with the destination or currency of a trip sent back', async () => {
+    const made = await plan(
+      { durationDays: 1 },
+      {
+        deps: testDeps({
+          llm: scriptedModel(drafts([[stop('Pantheon')]])),
+          places: fakePlaces(romePlaces()),
+        }),
+      },
+    );
+    const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));
+    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()) });
+    const itinerary = { ...made.itinerary, destination: `Rome ${huge}`, currency: huge };
+    await suggestAlternatives(
+      deps,
+      { itinerary, activityId: itinerary.days[0]?.activities[0]?.id ?? '' },
+      live(),
+    ).catch(() => undefined);
+    expect(spy.prompts.length).toBeGreaterThan(0);
+    for (const prompt of spy.prompts) expect(prompt.length).toBeLessThan(20_000);
+  });
+});

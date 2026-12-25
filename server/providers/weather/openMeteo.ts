@@ -7,9 +7,10 @@ import { z } from 'zod';
 import { addDays, diffDays, nowTimeInTimeZone, todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { DailyWeather, HourlyWeather, LatLng, WeatherCondition } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
-import { AppError, throwIfAborted } from '../../lib/errors.ts';
+import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { WeatherProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
+import { upstreamStatus } from '../places/common.ts';
 import { datesBetween, round1, summarize } from './common.ts';
 
 /** Days of forecast, today included. */
@@ -179,11 +180,28 @@ function hoursByDate({ hourly, timezone }: Response): Map<string, HourlyWeather[
   return byDate;
 }
 
+/*
+ * A page asks for the weather from several places and retries each, and typical weather takes a
+ * request per year: without a memory of failures one page load asks a service that is down dozens of
+ * times.
+ */
+const FAILURE_SECONDS = 30;
+const OUTAGES_BEFORE_PAUSE = 3;
+const PAUSE_MS = 30_000;
+
+/** The service not coping, as opposed to refusing this one question. */
+function isOutage(error: AppError): boolean {
+  const status = upstreamStatus(error);
+  return status === undefined || status === 429 || status >= 500;
+}
+
 function createClient(ctx: ProviderContext) {
   const key = ctx.env.openMeteoApiKey;
   const host = (name: 'api' | 'archive-api') => `https://${key ? 'customer-' : ''}${name}.open-meteo.com/v1`;
+  const outages = { api: 0, 'archive-api': 0 };
+  const pausedUntil = { api: 0, 'archive-api': 0 };
 
-  return function request(
+  return async function request(
     url: { name: 'api' | 'archive-api'; path: string },
     location: LatLng,
     params: Record<string, string | number>,
@@ -201,19 +219,38 @@ function createClient(ctx: ProviderContext) {
       ...params,
     };
     const cacheKey = `open-meteo:${url.path}:${Object.values(query).join(':')}`;
+    const failedKey = `failed:${cacheKey}`;
+    const failed = await ctx.cache.get<AppError>(failedKey);
+    if (failed) throw failed;
     return ctx.cache.wrap(cacheKey, ttlSeconds, async () => {
-      const data = await ctx.http.fetchJson<unknown>(address, {
-        query: { ...query, ...(key ? { apikey: key } : {}) },
-        signal,
-        label: `open-meteo.${url.path}`,
-        timeoutMs: 8_000,
-        retries: 1,
-      });
-      const parsed = Response.safeParse(data);
-      if (parsed.success) return parsed.data;
-      throw new AppError('upstream_error', 'The weather service sent an unreadable answer.', {
-        cause: parsed.error,
-      });
+      if (Date.now() < pausedUntil[url.name]) {
+        throw new AppError('upstream_error', 'The weather service is not answering.');
+      }
+      try {
+        const data = await ctx.http.fetchJson<unknown>(address, {
+          query: { ...query, ...(key ? { apikey: key } : {}) },
+          signal,
+          label: `open-meteo.${url.path}`,
+          timeoutMs: 8_000,
+          retries: 1,
+        });
+        outages[url.name] = 0;
+        const parsed = Response.safeParse(data);
+        if (parsed.success) return parsed.data;
+        throw new AppError('upstream_error', 'The weather service sent an unreadable answer.', {
+          cause: parsed.error,
+        });
+      } catch (err) {
+        // a caller that left says nothing about the service
+        if (signal?.aborted) throw err;
+        const error = toAppError(err);
+        await ctx.cache.set(failedKey, error, FAILURE_SECONDS);
+        if (isOutage(error) && ++outages[url.name] >= OUTAGES_BEFORE_PAUSE) {
+          outages[url.name] = 0;
+          pausedUntil[url.name] = Date.now() + PAUSE_MS;
+        }
+        throw error;
+      }
     });
   };
 }

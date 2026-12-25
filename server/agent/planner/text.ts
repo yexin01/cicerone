@@ -49,13 +49,20 @@ const isFactClaim = (sentence: string) =>
 /** `search` ignores the global flag's position, unlike `test`. */
 const hasLink = (sentence: string) => sentence.search(URL_LIKE) >= 0 || sentence.search(DOMAIN_LIKE) >= 0;
 
+/*
+ * Some of what is cleaned comes straight from a request (imported names and notes, the picked
+ * destination), and several patterns above take quadratic time on a long run: 200,000 characters held
+ * the server for most of a minute. Only about as much as could be kept is looked at.
+ */
+const readable = (text: string, max: number) => text.slice(0, max * 4 + 400);
+
 /**
  * Prose from a model: sentences that state links, coordinates, hours, prices or ratings are dropped
  * whole, since only code and providers may state those.
  */
 export function cleanProse(text: string | null | undefined, max: number): string {
   if (!text) return '';
-  const sentences = scrub(text).split(/(?<=[.!?。！？])\s+|\n+/);
+  const sentences = scrub(readable(text, max)).split(/(?<=[.!?。！？])\s+|\n+/);
   const kept = sentences.filter((s) => !hasLink(s) && !isFactClaim(s));
   return clip(collapse(kept.join(' ')), max);
 }
@@ -64,7 +71,7 @@ export function cleanProse(text: string | null | undefined, max: number): string
 export function cleanName(text: string | null | undefined, max = 120): string {
   if (!text) return '';
   const name = collapse(
-    scrub(text)
+    scrub(readable(text, max))
       // "(€18, open 9:00-19:00)" after a name is a claim, not part of the name
       .replace(BRACKETED, (aside) => (isFactClaim(aside) ? ' ' : aside))
       .replace(URL_LIKE, ' ')
@@ -193,6 +200,7 @@ export function matchNames(
   found: string,
   ignore: ReadonlySet<string> = new Set(),
 ): NameMatch {
+  [wanted, found] = [asName(wanted), asName(found)];
   if (LATIN.test(wanted) !== LATIN.test(found)) {
     return { score: 0, match: false, whole: false, incomparable: true };
   }
@@ -210,8 +218,15 @@ export function matchNames(
   };
 }
 
+/*
+ * A place name is a few words. Stop titles and imported names have no length limit of their own, and
+ * comparing two takes time by the square of it.
+ */
+const asName = (text: string) => text.slice(0, 200);
+
 /** The same distinctive words, or all but the same spelling: "Uffizi" and "Uffizi Gallery". */
 export function samePlaceName(a: string, b: string, ignore: ReadonlySet<string> = new Set()): boolean {
+  [a, b] = [asName(a), asName(b)];
   if (nameKey(a) === nameKey(b)) return true;
   if (LATIN.test(a) !== LATIN.test(b)) return false;
   const left = identity(a, ignore);
@@ -224,7 +239,8 @@ export function samePlaceName(a: string, b: string, ignore: ReadonlySet<string> 
  * is not enough, or "Armando al Pantheon" would count as the Pantheon.
  */
 export function includesPlaceName(title: string, wanted: string, ignore?: ReadonlySet<string>): boolean {
-  const parts = [title, ...title.split(/\s+(?:and|&|\+)\s+|\s*[,(–—]\s*/i)];
+  const name = asName(title);
+  const parts = [name, ...name.split(/\s+(?:and|&|\+)\s+|\s*[,(–—]\s*/i)];
   return parts.some((part) => part !== '' && samePlaceName(part, wanted, ignore));
 }
 
@@ -232,23 +248,30 @@ const KEEPING =
   /\b(?:keep|leave|except|besides|other than|don'?t|do not|never|without (?:changing|moving|touching))\b/i;
 
 /**
- * Whether the traveler's request names this stop as something to change. "Keep the Colosseum" names
- * it too, but not for changing.
+ * Tells whether the traveler's request names a stop as something to change. "Keep the Colosseum"
+ * names it too, but not for changing. The request is read once, however many stops there are.
  */
-export function namedForChange(instruction: string, title: string): boolean {
-  const parts = [title, title.split(/\s(?:and|&|-|–)\s|[(:,]/i)[0] ?? title];
-  return instruction
+export function namedForChangeIn(instruction: string): (title: string) => boolean {
+  const sentences = instruction
     .split(/[.!?;\n]+|,?\s+but\s+/i)
     .filter((sentence) => !KEEPING.test(sentence))
-    .some((sentence) => {
-      const said = new Set(words(sentence));
-      return parts.some((part) => {
-        const wanted = identity(part, new Set());
-        const distinctive = wanted.some((w) => !GENERIC.has(w));
-        return distinctive ? wanted.every((w) => said.has(w)) : nameKey(sentence).includes(nameKey(part));
-      });
+    .map((sentence) => ({ said: new Set(words(sentence)), key: nameKey(sentence) }));
+  return (title) => {
+    const name = asName(title);
+    const parts = [name, name.split(/\s(?:and|&|-|–)\s|[(:,]/i)[0] ?? name].map((part) => {
+      const wanted = identity(part, new Set());
+      return { wanted, distinctive: wanted.some((w) => !GENERIC.has(w)), key: nameKey(part) };
     });
+    return sentences.some(({ said, key }) =>
+      parts.some((part) =>
+        part.distinctive ? part.wanted.every((w) => said.has(w)) : key.includes(part.key),
+      ),
+    );
+  };
 }
+
+export const namedForChange = (instruction: string, title: string): boolean =>
+  namedForChangeIn(instruction)(title);
 
 const PLACEHOLDER =
   /^(?:an?|some|any|another|your)\s|\b(?:tbd|tba|placeholder|unknown|example|n\/a)\b|\b(?:nearby|of your choice|free time)\b|\b(?:at|in) an? (?:local|traditional|nice|good|cosy|cozy|small)\b/i;

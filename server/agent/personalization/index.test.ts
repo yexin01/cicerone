@@ -237,3 +237,22 @@ describe('the size of a request', () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 });
+
+describe('what is sent to the model', () => {
+  it('stays whole, however long the ids of the memories are', async () => {
+    const memories = Array.from({ length: 70 }, (_, i) =>
+      memory(`${i}-${'x'.repeat(50_000)}`, `Likes place number ${i}`),
+    );
+    const { generateObject, deps } = model(() => ({ memories: [], contradicted: [] }));
+    await learn(
+      request([did('like', 'A', ['street_food']), did('like', 'B', ['street_food'])], { memories }),
+      deps,
+    );
+    const prompt = generateObject.mock.calls[0]?.[0].prompt ?? '';
+    const line = String(prompt)
+      .split('\n')
+      .find((l) => l.startsWith('{'));
+    expect(() => JSON.parse(line ?? '') as unknown).not.toThrow();
+    expect(String(prompt).length).toBeLessThan(30_000);
+  });
+});
