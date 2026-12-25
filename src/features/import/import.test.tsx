@@ -428,6 +428,8 @@ describe('/import as the share target', () => {
   it('does not open an address that is not a web page', () => {
     open('?url=javascript%3Aalert(1)');
     expect(screen.getByText(/not a web address that can be opened/)).toBeVisible();
+    // quoted once, as refused; not echoed again underneath
+    expect(screen.getAllByText(/javascript:alert/)).toHaveLength(1);
     expect(useImportJobs.getState().jobs).toEqual([]);
     expect(screen.queryByRole('link', { name: /javascript/ })).not.toBeInTheDocument();
   });

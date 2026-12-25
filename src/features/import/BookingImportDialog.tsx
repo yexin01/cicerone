@@ -220,7 +220,7 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
       description={
         read
           ? 'Correct anything that is off. Empty fields change nothing.'
-          : 'Flights, trains, stays and tickets. Your confirmation is sent to the planning service to be read, and is not stored.'
+          : 'Flights, trains, stays and tickets. The confirmation is sent to an AI model to be read; only what you apply is kept.'
       }
       footer={footer}
     >

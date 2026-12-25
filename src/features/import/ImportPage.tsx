@@ -49,13 +49,17 @@ export function ImportPage() {
 }
 
 function Shared({ content, problem }: { content: SharedContent; problem?: string }) {
-  const lines = [content.title, content.url, content.text].filter(
+  // a link that was refused is already quoted in the problem
+  const url = problem ? undefined : content.url;
+  const lines = [content.title, url, content.text].filter(
     (line, index, all): line is string => Boolean(line) && all.indexOf(line) === index,
   );
   return (
     <Callout tone={problem ? 'warning' : 'info'} title="Shared with Cicerone">
       {problem ? <p className="break-words">{problem}</p> : null}
-      <p className="line-clamp-4 break-all whitespace-pre-wrap">{lines.join('\n')}</p>
+      {lines.length > 0 ? (
+        <p className="line-clamp-4 wrap-anywhere whitespace-pre-wrap">{lines.join('\n')}</p>
+      ) : null}
     </Callout>
   );
 }
