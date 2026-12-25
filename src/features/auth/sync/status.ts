@@ -1,0 +1,25 @@
+/** What the account menu shows about syncing. */
+
+export interface CloudStatus {
+  /** `off`: nobody is signed in. */
+  state: 'off' | 'syncing' | 'synced' | 'offline' | 'error';
+  error: string | null;
+  lastSyncedAt: string | null;
+  /** Changes in this browser that the cloud does not have yet. */
+  pending: number;
+  /** Cloud trips this app cannot read, and trips the server will not take. */
+  unreadable: number;
+  rejected: number;
+  /** Trips that stay in this browser until added to the account. */
+  localOnly: number;
+}
+
+export const IDLE_STATUS: CloudStatus = {
+  state: 'off',
+  error: null,
+  lastSyncedAt: null,
+  pending: 0,
+  unreadable: 0,
+  rejected: 0,
+  localOnly: 0,
+};
