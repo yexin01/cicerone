@@ -286,7 +286,7 @@ export default function Alternatives({
       <form onSubmit={submit} className="flex gap-2">
         <Input
           aria-label="Describe what you want instead"
-          placeholder="Or describe what you want"
+          placeholder="Or say what you want"
           maxLength={200}
           value={text}
           leading={<Search aria-hidden="true" />}

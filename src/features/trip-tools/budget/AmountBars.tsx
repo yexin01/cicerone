@@ -21,11 +21,11 @@ export function AmountBars({
 }) {
   return (
     <div aria-hidden="true" className="relative flex flex-col gap-0.5 py-0.5">
-      <div className="h-1.5">
+      <div className="h-1.5 bg-muted">
         <div className="h-full rounded-r-sm bg-input" style={{ width: width(planned, max) }} />
       </div>
       {showPaid ? (
-        <div className="h-1.5">
+        <div className="h-1.5 bg-muted">
           <div className="h-full rounded-r-sm bg-primary" style={{ width: width(paid, max) }} />
         </div>
       ) : null}
