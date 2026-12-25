@@ -221,6 +221,32 @@ describe('parseStructured', () => {
     }
     expect(performance.now() - started).toBeLessThan(2000);
   });
+
+  it('cannot be fooled about the depth by what the parser reads differently', () => {
+    const deep = '<a>'.repeat(65);
+    for (const [label, hidden] of [
+      // a '>' inside a quoted value neither ends the tag nor makes it self-closing
+      ['quoted "/>"', `<a b="/>">`.repeat(65)],
+      ['quoted comment opener', `<x y=">" z="<!--"/>${deep}`],
+      // closing tags that match nothing close nothing
+      ['stray closing tags', '<a></b>'.repeat(65)],
+      ['comment ended by --!>', `<!-- x --!>${deep}<!-- -->`],
+      ['instruction containing ">"', `<?x > <!-- ?>${deep}`],
+      ['declaration that eats its first ">"', `<!><!-- >${deep}`],
+      ['unquoted value ending in "/"', '<a b=/>'.repeat(65)],
+    ] as const) {
+      expect(nestsDeeperThan(`<kml>${hidden}`, 64), label).toBe(true);
+    }
+    // and the same things do not count against an honest file
+    const honest = `<kml a='1>' b="<x><x>"><a b="/>"></a><!-- <y> --!><?pi > <y> ?><c d=e/f></c></kml>`;
+    expect(nestsDeeperThan(honest, 2)).toBe(false);
+
+    // nested placemarks behind the guard would hold the server for minutes
+    const started = performance.now();
+    const nested = `<kml><x b=">" c="<!--"/>${'<Placemark>'.repeat(18_000)}`;
+    expect(parseStructured(nested)).toMatchObject({ seeds: [] });
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
 });
 
 describe('seedsFromStructured', () => {

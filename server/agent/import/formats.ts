@@ -150,22 +150,92 @@ const childText = (node: XmlNode | undefined, tag: string) =>
 /** Map files nest a handful of levels. The parser's work grows with depth times size beyond that. */
 const MAX_XML_DEPTH = 64;
 
+/*
+ * The depth has to be counted exactly as the parser will build the tree: wherever this reader and
+ * htmlparser2 (XML mode) disagree about where a tag, a comment or a quoted value ends, a crafted file
+ * hides any depth it likes.
+ */
+const SPACE = /[ \t\n\f\r]/;
+const COMMENT_END = /--!?>/g;
+
+const endsName = (c: string) => c === '>' || c === '/' || SPACE.test(c);
+
+function skipSpace(text: string, i: number): number {
+  while (i < text.length && SPACE.test(text[i] as string)) i++;
+  return i;
+}
+
+function nameEnd(text: string, i: number): number {
+  while (i < text.length && !endsName(text[i] as string)) i++;
+  return i;
+}
+
+/** The last character of the comment, CDATA section, declaration or instruction at `at`, or -1. */
+function asideEnd(text: string, at: number): number {
+  const last = (found: number, length: number) => (found === -1 ? -1 : found + length - 1);
+  if (text[at + 1] === '?') return last(text.indexOf('?>', at + 2), 2);
+  if (text.startsWith('<!--', at)) {
+    COMMENT_END.lastIndex = at + 4;
+    const found = COMMENT_END.exec(text);
+    return found ? last(found.index, found[0].length) : -1;
+  }
+  if (text.startsWith('<![CDATA[', at)) return last(text.indexOf(']]>', at + 9), 3);
+  let from = at + (text[at + 2] === '-' ? 4 : 3);
+  if (text[at + 2] === '[') while (from < at + 9 && text[from] === '<![CDATA['[from - at]) from++;
+  return text.indexOf('>', from);
+}
+
+/** The `>` of the start tag whose name ends at `i`; one inside a quoted value ends nothing. */
+function startTagEnd(text: string, i: number): { end: number; selfClosing: boolean } {
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (c === '>') return { end: i, selfClosing: false };
+    if (c === '/') {
+      i = skipSpace(text, i + 1);
+      if (text[i] === '>') return { end: i, selfClosing: true };
+    } else if (SPACE.test(c)) i++;
+    else {
+      // an attribute name, whose first character may be anything, then perhaps "= value"
+      i++;
+      while (i < text.length && text[i] !== '=' && !endsName(text[i] as string)) i++;
+      i = skipSpace(text, i);
+      if (text[i] !== '=') continue;
+      i = skipSpace(text, i + 1);
+      const quote = text[i];
+      if (quote === '"' || quote === "'") {
+        const close = text.indexOf(quote, i + 1);
+        if (close === -1) break;
+        i = close + 1;
+      } else while (i < text.length && text[i] !== '>' && !SPACE.test(text[i] as string)) i++;
+    }
+  }
+  return { end: -1, selfClosing: false };
+}
+
 /** Whether markup nests deeper than `limit`, found in one pass without parsing it. */
 export function nestsDeeperThan(text: string, limit: number): boolean {
-  let depth = 0;
+  const open: string[] = [];
   let at = text.indexOf('<');
   while (at !== -1) {
-    let end: number;
-    if (text.startsWith('<!--', at)) end = text.indexOf('-->', at + 4);
-    else if (text.startsWith('<![CDATA[', at)) end = text.indexOf(']]>', at + 9);
-    else {
-      end = text.indexOf('>', at + 1);
-      const next = text.charCodeAt(at + 1);
-      const closing = next === 0x2f; // "</name>"
-      const neither = next === 0x21 || next === 0x3f; // "<!DOCTYPE …>", "<?xml …?>"
-      const selfClosing = end > at && text.charCodeAt(end - 1) === 0x2f; // "<name/>"
-      if (closing) depth = Math.max(0, depth - 1);
-      else if (end !== -1 && !neither && !selfClosing && ++depth > limit) return true;
+    const next = text[at + 1] ?? '';
+    let end = at;
+    if (next === '!' || next === '?') end = asideEnd(text, at);
+    else if (next === '/') {
+      const from = skipSpace(text, at + 2);
+      if (text[from] === '>') end = from;
+      else if (text[from] === '/') end = text.indexOf('>', from + 1);
+      else {
+        const stop = nameEnd(text, from + 1);
+        end = text.indexOf('>', stop);
+        // a closing tag nothing opened closes nothing
+        const opened = open.lastIndexOf(text.slice(from, stop));
+        if (opened !== -1) open.length = opened;
+      }
+    } else if (next !== '' && !endsName(next)) {
+      const stop = nameEnd(text, at + 2);
+      const tag = startTagEnd(text, stop);
+      end = tag.end;
+      if (end !== -1 && !tag.selfClosing && open.push(text.slice(at + 1, stop)) > limit) return true;
     }
     if (end === -1) return false;
     at = text.indexOf('<', end + 1);
