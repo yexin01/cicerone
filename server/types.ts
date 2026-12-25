@@ -381,6 +381,8 @@ export interface MatrixQuery {
 export interface MatrixResult {
   durationsMinutes: (number | null)[][];
   distancesMeters?: (number | null)[][];
+  /** Set by a fallback chain: the provider whose figures these are, such as `estimate`. */
+  provider?: string;
 }
 
 /** An ordered list of stops (one day); legs are the consecutive pairs. */

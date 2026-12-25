@@ -92,11 +92,12 @@ export function routesRoutes(deps: AppDeps): Hono {
   app.post('/routes/legs', jsonBody(LegsRequestSchema), async (c) => {
     const body = c.req.valid('json');
     const options = await requestedLegs(deps, body, c.req.raw.signal);
-    // a credit line under nothing but estimates would pass them off as a service's figures
-    const measured = options.some((leg) => leg.some((option) => option.source !== 'estimate'));
+    // a service's name or credit line over nothing but estimates would pass them off as its figures
+    const all = options.flat();
+    const measured = all.some((option) => option.source !== 'estimate');
     return jsonReply(c, LegsResponseSchema, {
       legs: body.legs.map((leg, i) => ({ id: leg.id, options: options[i] ?? [] })),
-      provider: deps.routing.id,
+      provider: all.length > 0 && !measured ? 'estimate' : deps.routing.id,
       attribution: measured ? deps.routing.attribution?.() : undefined,
     });
   });
@@ -104,7 +105,8 @@ export function routesRoutes(deps: AppDeps): Hono {
   app.post('/routes/matrix', jsonBody(MatrixRequestSchema), async (c) => {
     const { points, mode } = c.req.valid('json');
     const matrix = await deps.routing.computeMatrix({ points, mode, signal: c.req.raw.signal });
-    return jsonReply(c, MatrixResponseSchema, { ...matrix, provider: deps.routing.id });
+    // estimates must not go out under the name of a service that measures
+    return jsonReply(c, MatrixResponseSchema, { ...matrix, provider: matrix.provider ?? deps.routing.id });
   });
 
   return app;

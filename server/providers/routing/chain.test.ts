@@ -81,6 +81,8 @@ describe('createFallbackRouting', () => {
       mode: 'walk',
     });
     expect(matrix.durationsMinutes[0]?.[1]).toBeGreaterThan(0);
+    // the figures are named for who computed them, not for the head of the chain
+    expect(matrix.provider).toBe('estimate');
     expect('computeChain' in routing).toBe(false);
   });
 

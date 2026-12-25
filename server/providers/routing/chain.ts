@@ -141,7 +141,7 @@ export function createFallbackRouting(
     for (const [index, provider] of providers.entries()) {
       if (!supports(provider, q.mode) || resting(index, q.mode)) continue;
       try {
-        const matrix = await provider.computeMatrix(q);
+        const matrix = { ...(await provider.computeMatrix(q)), provider: provider.id };
         downUntil.delete(key(index, q.mode));
         if (hasRoute(matrix)) return matrix;
         empty = matrix;

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LegsResponseSchema, MatrixResponseSchema } from '../../shared/api.ts';
 import type { TransportOption } from '../../shared/schemas.ts';
 import { createApp } from '../app.ts';
+import { createFallbackRouting } from '../providers/routing/chain.ts';
 import { createEstimateRouting } from '../providers/routing/estimate.ts';
 import { createTestDeps, postJson } from '../testing.ts';
 import type { ChainQuery, RoutingProvider } from '../types.ts';
@@ -112,6 +113,7 @@ describe('POST /routes/legs', () => {
     const { post } = setup('estimate');
     const { body } = await post({ legs: [{ id: 'ab', origin: A, destination: B }] });
     expect(body).not.toHaveProperty('attribution');
+    expect(body).toHaveProperty('provider', 'estimate');
   });
 });
 
@@ -121,5 +123,17 @@ describe('POST /routes/matrix', () => {
     const res = await app.request('/api/routes/matrix', postJson({ points: [A, B] }));
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(MatrixResponseSchema.parse(await res.json()).provider).toBe('osrm');
+  });
+
+  it('does not pass estimates off under the name of a router', async () => {
+    const routing = createFallbackRouting([
+      { ...createEstimateRouting(), id: 'osrm', computeMatrix: () => Promise.reject(new Error('down')) },
+      createEstimateRouting(),
+    ]);
+    const res = await createApp(createTestDeps({ routing })).request(
+      '/api/routes/matrix',
+      postJson({ points: [A, B] }),
+    );
+    expect(MatrixResponseSchema.parse(await res.json()).provider).toBe('estimate');
   });
 });
