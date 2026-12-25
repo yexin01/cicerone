@@ -189,11 +189,8 @@ function Conversation({ tripId }: { tripId: string }) {
   }, [chatRequest, loading]);
 
   const importLink = (url: string) => {
-    // The inbox has no way to receive it, so it goes along on the clipboard.
-    void navigator.clipboard?.writeText(url).then(
-      () => toast.info('Link copied', { description: 'Paste it into the inbox to import it.' }),
-      () => toast.info('Paste the link into the inbox to import it.'),
-    );
+    // Into the inbox's box, where the traveler sees it and sends it.
+    useUiStore.getState().setInboxDraft(url);
     if (workspace) workspace.openPanel('inbox');
     else useUiStore.getState().openPanel('inbox');
   };

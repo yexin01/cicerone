@@ -645,16 +645,14 @@ describe('the box', () => {
     expect(screen.getByText(/Too long to send: 2,100 of 2,000/)).toBeVisible();
   });
 
-  it('offers to import a pasted link instead', async () => {
-    const writeText = vi.fn(() => Promise.resolve());
+  it('offers to import a pasted link instead, and hands it to the inbox', async () => {
     open();
     await userEvent.click(box());
     await userEvent.paste('https://blog.example/ten-places');
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     await userEvent.click(screen.getByRole('button', { name: 'Import this link instead' }));
     expect(useUiStore.getState().activePanel).toBe('inbox');
     expect(box()).toHaveValue('');
-    expect(writeText).toHaveBeenCalledWith('https://blog.example/ten-places');
+    expect(useUiStore.getState().inboxDraft).toBe('https://blog.example/ten-places');
   });
 
   it('offers no import for ordinary text', async () => {
