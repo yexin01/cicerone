@@ -20,7 +20,7 @@ import { newId } from '../../../shared/id.ts';
 import { migrateItinerary, migrateSavedPlans } from '../../../shared/migrate.ts';
 import type { ItineraryOp, ProposedChange } from '../../../shared/ops.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
-import type { ActivityWarning, Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
+import type { ActivityWarning, Itinerary, TravelPreferences, WishlistItem } from '../../../shared/schemas.ts';
 import { sanitizeForStorage } from '../../../shared/storage.ts';
 import { effectivePreferences, isEqual, revalidate, sameContent } from '../trip/itinerary.ts';
 import { planProposal, proposalBasis, withStableIds } from '../trip/proposals.ts';
@@ -125,6 +125,15 @@ export interface TripsState {
 
   createTrip: (itinerary: Itinerary, options?: { origin?: TripOrigin }) => string;
   replaceTrip: (id: string, itinerary: Itinerary, options?: { history?: boolean; label?: string }) => boolean;
+  /**
+   * Changes the saved places of a trip as one undo step (the itinerary operations do not cover the
+   * wishlist). `false` for a missing or read-only trip.
+   */
+  setWishlist: (
+    id: string,
+    change: (wishlist: WishlistItem[]) => WishlistItem[],
+    options?: { label?: string },
+  ) => boolean;
   deleteTrip: (id: string) => { restore: () => void };
   duplicateTrip: (id: string) => string | null;
   importTrips: (
@@ -760,6 +769,30 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           };
         });
         return found;
+      },
+
+      setWishlist: (id, change, { label = 'Change saved places' } = {}) => {
+        let ok = false;
+        commit((s, now) => {
+          const trip = own(s.trips, id);
+          const meta = own(s.meta, id);
+          const version = own(s.versions, id);
+          if (!trip || !meta || !version || meta.ephemeral) return null;
+          ok = true;
+          const wishlist = change(trip.wishlist);
+          if (isEqual(wishlist, trip.wishlist)) return null;
+          const entry: HistoryEntry = { label, itinerary: trip, hints: version.hints };
+          return {
+            trips: { ...s.trips, [id]: { ...trip, wishlist, updatedAt: now } },
+            meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
+            versions: { ...s.versions, [id]: { ...version, rev: nextRev(version.rev) } },
+            history: {
+              ...s.history,
+              [id]: { past: [...(own(s.history, id)?.past ?? []), entry].slice(-HISTORY_LIMIT), future: [] },
+            },
+          };
+        });
+        return ok;
       },
 
       deleteTrip: (id) => {
