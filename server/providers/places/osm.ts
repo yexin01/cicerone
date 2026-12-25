@@ -206,23 +206,14 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   }
 
   async function nominatim(q: PlaceTextSearch, query: string, limit: number) {
-    const language = primaryLanguage(q.languageCode) ?? 'en';
-    const params = new URLSearchParams({
-      q: query,
-      format: 'jsonv2',
-      limit: String(Math.min(40, limit + 4)),
-      addressdetails: '1',
-      extratags: '1',
-      namedetails: '1',
-      'accept-language': language,
-    });
+    const params: Record<string, string> = { q: query, limit: String(Math.min(40, limit + 4)) };
     if (q.near) {
       const bounded = q.radiusMeters !== undefined || !splitQuery(query).area;
       const box = boxAround(q.near, q.radiusMeters ?? FAR_METERS);
-      params.set('viewbox', [box.west, box.south, box.east, box.north].join(','));
-      if (bounded) params.set('bounded', '1');
+      params.viewbox = [box.west, box.south, box.east, box.north].join(',');
+      if (bounded) params.bounded = '1';
     }
-    return data.nominatimSearch(params, language, q.signal);
+    return data.nominatimSearch(params, primaryLanguage(q.languageCode) ?? 'en', q.signal);
   }
 
   async function searchText(q: PlaceTextSearch): Promise<PlaceSummary[]> {
@@ -235,10 +226,13 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     if (category && q.near && (!query || fromQuery)) return nearby(q, category, q.near, limit);
     if (!query) return [];
 
+    let answered = false;
     let failure: unknown;
     const attempt = async (search: () => Promise<OsmFeature[]>) => {
       try {
-        return summaries(relevant(await search(), q, query, limit), q, limit);
+        const found = await search();
+        answered = true;
+        return summaries(relevant(found, q, query, limit), q, limit);
       } catch (err) {
         if (isAbortError(err) || q.signal?.aborted) throw err;
         failure = err;
@@ -249,7 +243,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     if (first.length > 0) return first;
     const second = await attempt(() => nominatim(q, query, limit));
     // "nothing found" is only true if somebody actually looked
-    if (second.length === 0 && failure) throw toAppError(failure);
+    if (!answered) throw toAppError(failure);
     return second;
   }
 
@@ -273,15 +267,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   async function lookup(type: string, id: string, language: string, signal?: AbortSignal) {
     let failure: unknown;
     try {
-      const params = new URLSearchParams({
-        osm_ids: `${type[0]!.toUpperCase()}${id}`,
-        format: 'jsonv2',
-        addressdetails: '1',
-        extratags: '1',
-        namedetails: '1',
-        'accept-language': language,
-      });
-      const [found] = await data.nominatimLookup(params, language, signal);
+      const found = await data.nominatimLookup(`${type}/${id}`, language, signal);
       if (found) return found;
     } catch (err) {
       if (isAbortError(err) || signal?.aborted) throw err;

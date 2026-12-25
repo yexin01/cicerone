@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOsmPlaces } from './osm.ts';
 import { lookupOsmHours } from './osmHours.ts';
-import { fakeClock, settle, testContext, type Responder, type Sent } from './testkit.ts';
+import { fakeClock, never, settle, testContext, type Responder, type Sent } from './testkit.ts';
 import * as fx from './__fixtures__/open.ts';
 
 const rome = { lat: 41.9, lng: 12.49 };
@@ -219,15 +219,32 @@ describe('searchText', () => {
     );
     await expect(settle(lame.places.searchText({ query: 'Pantheon' }))).resolves.toHaveLength(1);
 
-    const both = setup(
-      byHost({
-        'photon.komoot.io': down,
-        'nominatim.openstreetmap.org': [],
-      }),
-    );
+    // Nominatim looked and found nothing: that is an answer, not a failure
+    const unknown = setup(byHost({ 'photon.komoot.io': down, 'nominatim.openstreetmap.org': [] }));
+    await expect(settle(unknown.places.searchText({ query: 'Pantheon' }))).resolves.toEqual([]);
+
+    const both = setup(byHost({ 'photon.komoot.io': down, 'nominatim.openstreetmap.org': down }));
     await expect(settle(both.places.searchText({ query: 'Pantheon' }))).rejects.toMatchObject({
       code: 'upstream_error',
     });
+  });
+
+  it('does not look up again what Nominatim just told in full', async () => {
+    const { places, sent } = setup(
+      byHost({
+        'photon.komoot.io': fx.photonAnswer(),
+        'nominatim.openstreetmap.org': [fx.nominatimPantheon],
+      }),
+    );
+    const [found] = await settle(places.searchText({ query: 'Pantheon, Rome', limit: 2 }));
+    const asked = sent.length;
+    const details = await settle(places.getDetails(found!.id, { level: 'planning', forDate: '2027-03-06' }));
+    expect(details).toMatchObject({ name: 'Pantheon', phone: '+39 06 6830 0230' });
+    expect(details?.openingHours).toBeDefined();
+    expect(sent).toHaveLength(asked);
+    // another language has other names
+    await settle(places.getDetails(found!.id, { languageCode: 'it' }));
+    expect(sent).toHaveLength(asked + 1);
   });
 
   it('survives garbage from upstream', async () => {
@@ -277,12 +294,12 @@ describe('open service etiquette', () => {
     expect(sent).toHaveLength(2);
   });
 
-  it('remembers a failure for ten minutes, not longer', async () => {
-    const { places, sent } = setup(() => new Response('down', { status: 500 }));
+  it('remembers a refusal for ten minutes, not longer', async () => {
+    const { places, sent } = setup(() => new Response('bad request', { status: 400 }));
     const search = () => settle(places.searchText({ query: 'Colosseum' })).catch(() => 'failed');
     await search();
     expect(sent).toHaveLength(2);
-    // reading the remembered failure must not renew it
+    // reading the remembered refusal must not renew it
     vi.advanceTimersByTime(6 * 60_000);
     await search();
     expect(sent).toHaveLength(2);
@@ -303,6 +320,78 @@ describe('open service etiquette', () => {
     expect(sent).toHaveLength(4);
   });
 
+  it('asks again as soon as an outage may be over, and rests longer while it is not', async () => {
+    let broken = true;
+    const { places, sent } = setup(() => (broken ? down() : fx.photonAnswer(fx.colosseum)));
+    const suggest = () => settle(places.autocomplete({ input: 'Colosseum', kind: 'place' }));
+    const failsAfter = async (ms: number, requests: number) => {
+      vi.advanceTimersByTime(ms);
+      await expect(suggest()).rejects.toThrow();
+      expect(sent).toHaveLength(requests);
+    };
+    await failsAfter(0, 1);
+    await failsAfter(4_900, 1);
+    await failsAfter(100, 2);
+    await failsAfter(9_900, 2);
+    await failsAfter(100, 3);
+
+    broken = false;
+    vi.advanceTimersByTime(20_000);
+    await expect(suggest()).resolves.toHaveLength(1);
+  });
+
+  it('gives up on a service that hangs while there is time to ask the next one', async () => {
+    const { places, sent } = setup(
+      byHost({ 'photon.komoot.io': never, 'nominatim.openstreetmap.org': [fx.nominatimPantheon] }),
+    );
+    const started = Date.now();
+    const took: number[] = [];
+    const search = async (query: string) => {
+      const found = await places.searchText({ query, limit: 2 });
+      took.push(Date.now() - started);
+      return found;
+    };
+    // four at once, as the planner checks the stops of a trip
+    const names = ['Pantheon', 'Pantheon, Rome', 'The Pantheon', 'Pantheon, Italy'];
+    const found = await settle(Promise.all(names.map(search)));
+    expect(found.map((places) => places.length)).toEqual([1, 1, 1, 1]);
+    expect(Math.max(...took)).toBeLessThan(8_000);
+
+    // and the ones after that do not wait for it again
+    const before = Date.now();
+    await settle(places.searchText({ query: 'Pantheon, Lazio', limit: 2 }));
+    expect(Date.now() - before).toBeLessThan(2_000);
+    expect(hosts(sent).filter((host) => host === 'photon.komoot.io').length).toBeLessThan(4);
+  });
+
+  it('lets one request find out whether a service is back, and serves the others elsewhere', async () => {
+    let answering = false;
+    const { places, sent } = setup(
+      byHost({
+        'photon.komoot.io': () => (answering ? never() : down()),
+        'nominatim.openstreetmap.org': [fx.nominatimPantheon],
+      }),
+    );
+    await settle(places.searchText({ query: 'Pantheon', limit: 2 }));
+    answering = true;
+    vi.advanceTimersByTime(6_000);
+    sent.length = 0;
+    const names = ['The Pantheon', 'Pantheon, Rome', 'Pantheon, Italy'];
+    await settle(Promise.all(names.map((query) => places.searchText({ query, limit: 2 }))));
+    expect(hosts(sent).filter((host) => host === 'photon.komoot.io')).toHaveLength(1);
+  });
+
+  it('does not let one slow answer hold up the others', async () => {
+    const { places } = setup(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      return fx.photonAnswer(fx.colosseum);
+    });
+    const started = Date.now();
+    const inputs = ['Colosseum a', 'Colosseum b', 'Colosseum c'];
+    await settle(Promise.all(inputs.map((input) => places.autocomplete({ input, kind: 'place' }))));
+    expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
   it('does not fail one caller because another one left', async () => {
     const { places } = setup(() => fx.photonAnswer(fx.colosseum));
     const controller = new AbortController();
@@ -319,8 +408,9 @@ describe('open service etiquette', () => {
       places.autocomplete({ input: `Colosseum ${i}`, kind: 'place' }),
     );
     const results = await settle(Promise.allSettled(work));
-    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(5);
-    expect(sent).toHaveLength(40);
+    // one under way and forty waiting
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(4);
+    expect(sent).toHaveLength(41);
   });
 
   it('stops when the caller gives up, and does not remember that as a failure', async () => {

@@ -216,14 +216,7 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
 
     if (results.length === 0 && (minor.length === 0 || context.length > 0)) {
       // Nominatim reads the ", Region" part as a constraint, whatever language it is written in
-      const params = new URLSearchParams({
-        q: query,
-        format: 'jsonv2',
-        limit: String(limit),
-        addressdetails: '1',
-        namedetails: '1',
-        'accept-language': language,
-      });
+      const params = { q: query, limit: String(limit) };
       const found = await attempt(() => data.nominatimSearch(params, language, q.signal));
       results = [...found.filter(matches), ...found.filter((f) => !matches(f))].flatMap(osmResult);
     }

@@ -2,6 +2,7 @@
 import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { RoutePoint, RoutingProvider } from '../../types.ts';
+import { NotAskedError } from '../upstream.ts';
 
 /** How a provider takes part in the fallback chain. */
 export interface ChainedProvider extends RoutingProvider {
@@ -90,23 +91,10 @@ export async function routeRun<T>(
 }
 
 /** Our own queue for a public service is full: skip that router once without calling it "down". */
-export class RouterBusyError extends AppError {
+export class RouterBusyError extends NotAskedError {
   constructor() {
     super('rate_limited', 'The route service is busy. Please try again shortly.');
   }
-}
-
-export function upstreamStatus(err: unknown): number | undefined {
-  if (!(err instanceof AppError)) return undefined;
-  return (err.details as { upstreamStatus?: number } | undefined)?.upstreamStatus;
-}
-
-/** Whether a failure says the service is unusable right now, rather than refusing one request. */
-export function isOutage(err: unknown): boolean {
-  if (err instanceof RouterBusyError) return false;
-  if (err instanceof AppError && err.code === 'aborted') return false;
-  const status = upstreamStatus(err);
-  return status === undefined || status >= 500 || [401, 403, 408, 429].includes(status);
 }
 
 /** Runs `work` for every mode; fails only when every mode failed. */

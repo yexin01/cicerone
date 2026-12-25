@@ -12,15 +12,14 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import type { ChainQuery, MatrixQuery, MatrixResult, RoutePoint } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
+import { isOutage, upstreamStatus } from '../upstream.ts';
 import {
   forEachMode,
-  isOutage,
   MODE_LABELS,
   minutesUp,
   routableRuns,
   routeRun,
   taxiFrom,
-  upstreamStatus,
   type ChainedProvider,
 } from './common.ts';
 
