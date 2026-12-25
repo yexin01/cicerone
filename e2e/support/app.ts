@@ -2,12 +2,12 @@
 
 import { expect, type Locator, type Page } from '@playwright/test';
 
-/** Plans a demo trip through the form and waits for it to be on screen. */
+/** Plans a trip through the form and waits for it to be on screen. */
 export async function planTrip(
   page: Page,
-  options: { destination?: string; startDate?: string } = {},
+  options: { destination?: string; startDate?: string; days?: number } = {},
 ): Promise<string> {
-  const { destination = 'Rome', startDate } = options;
+  const { destination = 'Rome', startDate, days } = options;
   await page.goto('/plan');
   await page.getByRole('combobox', { name: 'Destination' }).fill(destination);
   await page
@@ -15,6 +15,10 @@ export async function planTrip(
     .first()
     .click();
   if (startDate) await page.getByLabel('Start date').fill(startDate);
+  if (days) {
+    await page.getByRole('spinbutton', { name: 'Days' }).fill(String(days));
+    await page.keyboard.press('Enter');
+  }
   await page.getByRole('button', { name: 'Plan my trip' }).click();
   await page.waitForURL(/\/trip\/[^/]+$/);
   await expect(stopList(page, 1)).toBeVisible();
