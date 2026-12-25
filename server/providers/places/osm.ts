@@ -20,6 +20,7 @@ import {
   categoryForQuery,
   categoryForType,
   describeTag,
+  isPhrase,
   primaryTag,
   whereInQuery,
   type PlaceCategory,
@@ -234,7 +235,11 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       (r) => r === radius || r >= SMALLEST_CIRCLE_METERS,
     );
     const find = async (notableOnly: boolean) => {
-      const required = `${category.unnamed ? '' : '["name"]'}${notableOnly ? '["wikidata"]' : ''}`;
+      const required = [
+        category.unnamed ? '' : '["name"]',
+        notableOnly ? '["wikidata"]' : '',
+        category.filter ?? '',
+      ].join('');
       const list = (r: number, filter = '', most = PER_LIST) =>
         ['node', 'way', 'relation'].map((type) => {
           const around = `(around:${r},${center.lat.toFixed(5)},${center.lng.toFixed(5)})${filter}`;
@@ -294,11 +299,18 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     const limit = Math.min(20, Math.max(1, Math.trunc(q.limit ?? 10)));
     // asking for one or two results means looking a name up, however generic it sounds
     const fromQuery = limit > 2 ? categoryForQuery(query) : undefined;
-    const category = (q.type ? categoryForType(q.type) : undefined) ?? fromQuery;
+    const typed = q.type ? categoryForType(q.type) : undefined;
+    // of "ramen" and the type "restaurant" together, neither may be lost
+    const category =
+      typed && typed.type !== fromQuery?.type ? { ...typed, filter: fromQuery?.filter } : fromQuery;
 
     if (category && (!query || fromQuery)) {
       const area = (await areaIn(query, q)) ?? (q.near && { center: q.near });
-      if (area) return nearby(q, category, area, limit);
+      if (area) {
+        const found = await nearby(q, category, area, limit);
+        // "Noodle Bar, Toronto" can be a name after all, "noodles in Toronto" cannot
+        if (found.length > 0 || q.type || isPhrase(query)) return found;
+      }
     }
     if (!query) return [];
 

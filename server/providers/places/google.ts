@@ -26,7 +26,7 @@ import type { ProviderContext } from '../context.ts';
 import { upstreamStatus } from '../upstream.ts';
 import { abortable, isAbortError, languageTag, webUrl } from './common.ts';
 import { lookupOsmHours } from './osmHours.ts';
-import { categoryForQuery, categoryForType } from './osmTypes.ts';
+import { categoryForQuery, categoryForType, isPhrase } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 
@@ -658,7 +658,7 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
       googleMapsUri: `https://www.google.com/maps/search/?${link.toString()}`,
     };
     // a search phrase ("food in Rome") names no place whose hours could be found
-    const phrase = /\s(in|near|around)\s/i.test(name) && categoryForQuery(name) !== undefined;
+    const phrase = isPhrase(name) && categoryForQuery(name) !== undefined;
     if (name && !phrase && (o.level === 'planning' || o.level === 'full')) {
       const found = await lookupOsmHours(ctx, { name, location, forDate: o.forDate, signal: o.signal });
       if (found) {

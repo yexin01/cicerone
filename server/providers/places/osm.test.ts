@@ -217,6 +217,33 @@ describe('searchText', () => {
     expect(alone).toHaveLength(3);
   });
 
+  it('finds restaurants by what they serve, and by name when none does', async () => {
+    const ramen = { name: 'Ichiran', amenity: 'restaurant', cuisine: 'ramen;noodle' };
+    const { places, sent } = setup(({ url, body }) => {
+      if (url.host.startsWith('photon')) return fx.photonAnswer(fx.colosseum);
+      return fx.overpassElements(
+        ...(overpassQuery({ body } as Sent)?.includes('"cuisine"~"ramen"')
+          ? [fx.overpassNode(1, 41.9, 12.49, ramen)]
+          : []),
+      );
+    });
+    const search = (query: string) => settle(places.searchText({ query, near: rome, limit: 3 }));
+
+    expect((await search('best ramen near me')).map((p) => p.name)).toEqual(['Ichiran']);
+    expect(overpassQuery(sent[0])).toContain(
+      'node["amenity"="fast_food"]["name"]["cuisine"~"ramen"](around:',
+    );
+
+    await settle(places.searchText({ query: 'ramen', type: 'restaurant', near: rome, limit: 3 }));
+    expect(overpassQuery(sent.at(-1))).toBe(overpassQuery(sent[0]));
+
+    // nobody serves noodles here, but a place may be called that
+    expect((await search('Noodle Bar, Rome')).map((p) => p.name)).toEqual(['Colosseum']);
+    expect(sent.at(-1)?.url.host).toBe('photon.komoot.io');
+    expect(await search('noodles near me')).toEqual([]);
+    expect(sent.at(-1)?.url.host).toBe('overpass-api.de');
+  });
+
   it.each([
     ['nothing of that name is known', []],
     ['the name is a region, whose middle is nowhere', [fx.nominatimTuscany]],

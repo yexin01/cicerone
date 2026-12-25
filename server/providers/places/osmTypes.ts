@@ -5,6 +5,8 @@ export interface PlaceCategory {
   label: string;
   /** `key=value`; a feature with any of them belongs to the category. */
   tags: readonly string[];
+  /** A further Overpass condition, such as the cuisine. */
+  filter?: string;
   /** How far a nearby search reaches when the caller gives no radius. */
   radiusMeters: number;
   /** Worth a walk: a nearby search puts the notable ones before the closest ones. */
@@ -52,6 +54,7 @@ export const CATEGORIES: readonly PlaceCategory[] = [
   category('zoo', 'Zoo', 'tourism=zoo', CITY, sight),
   category('market', 'Market', 'amenity=marketplace', 4000, sight),
   category('shopping', 'Shopping', 'shop=mall shop=department_store', 4000),
+  category('book_store', 'Bookshop', 'shop=books'),
   category('theatre', 'Theatre', 'amenity=theatre', CITY),
   category('nightclub', 'Nightclub', 'amenity=nightclub', 4000),
   category('hotel', 'Hotel', 'tourism=hotel tourism=hostel tourism=guest_house'),
@@ -105,8 +108,10 @@ export function categoryForType(type: string): PlaceCategory | undefined {
 const QUERY_WORDS = new Map<string, string>(
   Object.entries({
     restaurant: 'restaurant restaurants food eat eats dining dinner lunch eatery eateries',
-    cafe: 'cafe cafes café cafés coffee',
+    cafe: 'cafe cafes café cafés coffee breakfast brunch',
     bar: 'bar bars pub pubs nightlife drinks drink',
+    bakery: 'bakery bakeries',
+    ice_cream: 'gelato gelateria',
     museum: 'museum museums',
     gallery: 'gallery galleries',
     park: 'park parks garden gardens',
@@ -114,7 +119,10 @@ const QUERY_WORDS = new Map<string, string>(
     attraction: 'attraction attractions sight sights sightseeing landmarks highlights monuments',
     market: 'market markets',
     church: 'church churches temple temples',
+    castle: 'castle castles',
     beach: 'beach beaches',
+    shopping: 'shopping mall malls',
+    book_store: 'bookshop bookshops bookstore bookstores',
     hotel: 'hotel hotels hostel hostels accommodation lodging',
     supermarket: 'supermarket supermarkets grocery groceries',
     pharmacy: 'pharmacy pharmacies',
@@ -124,17 +132,36 @@ const QUERY_WORDS = new Map<string, string>(
   }).flatMap(([type, list]) => list.split(' ').map((word) => [word, type] as const)),
 );
 
+/** Food that people ask for by name and OpenStreetMap lists under `cuisine`, in the singular. */
+const CUISINES = new Set(
+  'ramen sushi noodle dumpling curry pizza pasta burger steak barbecue seafood kebab falafel taco sandwich crepe tapas italian french spanish portuguese greek turkish lebanese moroccan ethiopian indian thai vietnamese chinese japanese korean mexican peruvian american german mediterranean asian'.split(
+    ' ',
+  ),
+);
+const DIETS = new Set('vegetarian vegan halal kosher'.split(' '));
+
+/** How OpenStreetMap says that a restaurant serves what the word names. */
+function servedAs(word: string): string | undefined {
+  if (DIETS.has(word)) return `["diet:${word}"~"^(yes|only)$"]`;
+  const cuisine = [word, word.replace(/s$/, ''), word.replace(/es$/, '')].find((form) => CUISINES.has(form));
+  return cuisine && `["cuisine"~"${cuisine}"]`;
+}
+
 const FILLER = new Set(
-  'the a an to of and or best top good great nice some local popular famous must things thing places place spots spot do see visit me art history what for'.split(
+  'the a an to of and or best top good great nice some local popular famous must things thing places place spots spot shops shop do see visit me art history what for'.split(
     ' ',
   ),
 );
 
+/** Lower case. A number is a word too: "Curry 36" is a name. */
 const wordsOf = (text: string) =>
   text
     .toLowerCase()
-    .split(/[^\p{L}]+/u)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
+
+/** "Museums near the station" says where to look, as no name does. */
+export const isPhrase = (query: string) => /\s(?:in|near|around)\s/i.test(query);
 
 /** "best food in Trastevere, Rome": "best food", then "in", then "Trastevere, Rome". */
 function splitWhere(query: string): [subject: string, relation?: string, where?: string] {
@@ -163,20 +190,26 @@ export function whereInQuery(query: string): { place: string; whole: boolean } |
 
 /**
  * The type a query asks for when it names a kind of place rather than a place: "museums",
- * "food in Rome", "things to do near the station". Anything with another word is a name.
+ * "vegan food in Rome", "things to do near the station". Anything with another word is a name.
  */
 export function categoryForQuery(query: string): PlaceCategory | undefined {
   const words = wordsOf(splitWhere(query)[0]);
   const types = new Set<string>();
+  const filters = new Set<string>();
   for (const word of words) {
     const type = QUERY_WORDS.get(word);
+    const served = servedAs(word);
     if (type) types.add(type);
+    else if (served) filters.add(served);
     else if (!FILLER.has(word)) return undefined;
   }
   if (types.size > 1) return undefined;
-  const [type] = types;
-  if (type) return categoryForType(type);
-  return words.includes('things') || words.includes('see') ? categoryForType('attraction') : undefined;
+  const sights = words.includes('things') || words.includes('see');
+  const [type = filters.size > 0 ? 'restaurant' : sights ? 'attraction' : ''] = types;
+  const category = categoryForType(type);
+  if (!category || filters.size === 0) return category;
+  const tags = type === 'restaurant' ? [...category.tags, 'amenity=fast_food'] : category.tags;
+  return { ...category, tags, filter: [...filters].join('') };
 }
 
 /** Keys that say what a feature is, most telling first. */
