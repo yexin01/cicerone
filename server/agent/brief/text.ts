@@ -88,12 +88,18 @@ const HEDGE =
 const isEntryClaim = (sentence: string) =>
   ENTRY_TOPIC.test(sentence) && ENTRY_CLAIM.test(sentence) && !HEDGE.test(sentence);
 
+// The model has no business giving out contacts (the app shows the emergency number from its own
+// data), and an address or number planted in a web page must not end up in a stored trip.
+const CONTACT =
+  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}{2,}|\+\d[\d\s().-]{6,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b|\b0\d{1,3}[\s.-]\d{3,}|\b[a-z0-9-]+\.(?:com|net|org|info|biz|xyz|io|co|ru|cn|top|shop|site|online|app)\b/iu;
+
 const AMOUNT =
   /[€$£¥₹฿]\s?\d|\d[\d.,]*\s?(?:€|£|¥|\$|(?:EUR|USD|GBP|JPY|CHF|CAD|AUD|euros?|dollars?|pounds?|yen)\b)|\b(?:EUR|USD|GBP|JPY|CHF|CAD|AUD)\s?\d/i;
 
 const acceptable = (sentence: string, facts: KnownFacts) =>
   !isWeatherStatement(sentence) &&
   !contradictsFacts(sentence, facts) &&
+  !CONTACT.test(sentence) &&
   !ABSOLUTE_SAFETY.test(sentence) &&
   !isEntryClaim(sentence);
 

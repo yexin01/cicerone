@@ -152,6 +152,12 @@ describe('inspire', () => {
     expect(names(await run(deps))).toEqual(['Porto']);
   });
 
+  it('says so when the map service is down, rather than finding nothing', async () => {
+    const { geocoding } = geocoder({ Atlantis: 'fail', Narnia: 'fail' });
+    const { deps } = setup([idea('Atlantis'), idea('Narnia')], { geocoding });
+    await expect(run(deps)).rejects.toMatchObject({ code: 'upstream_error' });
+  });
+
   it('takes the match in the right country, or drops the idea', async () => {
     const { geocoding, queries } = geocoder({
       'Valencia, Spain': [at('Valencia', 10.16, -68, 'VE'), at('Valencia', 39.47, -0.38, 'ES')],

@@ -21,6 +21,7 @@ import { attempt } from './deadline.ts';
 import { BUDGET_MS, eventsWithin, gatherFacts, locate, tripWindow, type TripWindow } from './facts.ts';
 import { fetchLive, GROUNDING_OK_KEY } from './live.ts';
 import { cleanEntryNote, cleanList, cleanPacking, cleanProse, plain, type KnownFacts } from './text.ts';
+import { articleTitles } from './titles.ts';
 import { packingWeather } from './weather.ts';
 
 /** What the traveler may have to wait in all; the model gets whatever the data lookups left. */
@@ -45,9 +46,6 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
   }
 }
 
-/** The destination as typed, then its first place: "Rome, Italy" is not an article title. */
-const namesOf = (destination: string) => [...new Set([destination.trim(), firstPlace(destination)])];
-
 /** The first answer to any of the `tries`, all within one budget. */
 function firstFound<T>(
   deps: AppDeps,
@@ -67,13 +65,13 @@ function firstFound<T>(
 }
 
 // English Wikivoyage is by far the most complete; the model writes in the traveler's language
-const findGuide = (deps: AppDeps, destination: string, signal: AbortSignal) =>
+const findGuide = (deps: AppDeps, titles: string[], signal: AbortSignal) =>
   firstFound(
     deps,
     'guide',
     BUDGET_MS.guide,
     signal,
-    namesOf(destination).map((name) => (s: AbortSignal) => deps.knowledge.travelGuide(name, 'en', s)),
+    titles.map((title) => (s: AbortSignal) => deps.knowledge.travelGuide(title, 'en', s)),
   );
 
 function sourceFor(title: string, url: string, kind: SourceRef['kind']): SourceRef | undefined {
@@ -85,12 +83,13 @@ function sourceFor(title: string, url: string, kind: SourceRef['kind']): SourceR
 async function encyclopedia(
   deps: AppDeps,
   destination: string,
+  titles: string[],
   language: string,
   signal: AbortSignal,
 ): Promise<{ summary: string; source?: SourceRef }> {
   const languages = [...new Set([language.split('-')[0] ?? 'en', 'en'])];
   const tries = languages.flatMap((lang) =>
-    namesOf(destination).map((name) => (s: AbortSignal) => deps.knowledge.summary(name, lang, s)),
+    titles.map((title) => (s: AbortSignal) => deps.knowledge.summary(title, lang, s)),
   );
   const article = await firstFound(deps, 'summary', BUDGET_MS.summary, signal, tries);
   const extract = plain(article?.extract, 600);
@@ -160,9 +159,9 @@ export async function buildBrief(
   const past = window ? window.end < addDays(today, -1) : false;
   throwIfAborted(signal);
 
-  const guidePromise = findGuide(deps, destination, signal);
   const place = await locate(deps, req, signal);
   throwIfAborted(signal);
+  const titlesPromise = articleTitles(deps, destination, place, signal);
 
   const live =
     llm && deps.env.geminiSearchGrounding && !past
@@ -177,8 +176,8 @@ export async function buildBrief(
 
   const { location } = place;
   const [facts, guide, weather] = await Promise.all([
-    gatherFacts(deps, place, window, req.homeCurrency ?? req.profile?.homeCurrency, signal),
-    guidePromise,
+    gatherFacts(deps, destination, place, window, req.homeCurrency ?? req.profile?.homeCurrency, signal),
+    titlesPromise.then((titles) => findGuide(deps, titles, signal)),
     llm && location && window && !past
       ? attempt(logger, 'weather', BUDGET_MS.weather, signal, (s) => {
           const last = addDays(window.start, WEATHER_DAYS - 1);
@@ -199,7 +198,8 @@ export async function buildBrief(
       throwIfAborted(signal);
     }
     const month = formatDate(window?.start ?? today, 'en-US', { month: 'long', year: 'numeric' });
-    if (needed) search = searchPlan(place.name, place.countryCode, month);
+    // the traveler's own words: a geocoder's short name would search for the wrong Paris
+    if (needed) search = searchPlan(destination, place.countryCode, month);
   }
 
   let composed: Composed | undefined;
@@ -238,7 +238,9 @@ export async function buildBrief(
   }
 
   const written = composed ? cleanProse(composed.draft.summary, facts, 700) : undefined;
-  const fallback = written ? undefined : await encyclopedia(deps, destination, language, signal);
+  const fallback = written
+    ? undefined
+    : await encyclopedia(deps, destination, await titlesPromise, language, signal);
   const answer = live ? (await live).answer : undefined;
   throwIfAborted(signal);
 

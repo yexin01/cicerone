@@ -5,7 +5,6 @@
 import type { GroundedAnswer } from '../../../shared/api.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import { toAppError } from '../../lib/errors.ts';
-import { stableId } from '../../lib/hash.ts';
 import { LlmError, type AppDeps, type LlmProvider } from '../../types.ts';
 import { languageName } from './common.ts';
 import { withDeadline } from './deadline.ts';
@@ -67,7 +66,7 @@ export async function fetchLive(
   try {
     // no time to live: identical requests in flight share one call, and nothing is kept
     const answer = await withDeadline(budgetMs, signal, () =>
-      deps.cache.wrap(stableId('brief.live', system, query), 0, () =>
+      deps.cache.wrap(`brief.live:${JSON.stringify([system, query])}`, 0, () =>
         withDeadline(budgetMs, signal, (s) =>
           llm.generateText({
             tier: 'fast',

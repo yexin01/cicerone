@@ -39,6 +39,20 @@ export function firstPlace(destination: string): string {
   return destination.split(/[,;/|&]|\s+and\s+/i)[0]?.trim() || destination.trim();
 }
 
+/** What follows a comma: "Paris, Texas" -> ["texas"]. Empty for a bare name or an "and" list. */
+export function qualifiersOf(destination: string): string[] {
+  const full = destination.trim();
+  const rest = full.slice(firstPlace(full).length).trim();
+  return rest.startsWith(',') ? rest.split(',').map(matchKey).filter(Boolean) : [];
+}
+
+/** Results whose full name mentions more of the qualifiers first ("Paris" + Texas). Stable otherwise. */
+export function byQualifiers(results: GeocodeResult[], qualifiers: string[]): GeocodeResult[] {
+  const mentioned = ({ displayName }: GeocodeResult) =>
+    qualifiers.filter((q) => ` ${matchKey(displayName)} `.includes(` ${q} `)).length;
+  return [...results].sort((a, b) => mentioned(b) - mentioned(a));
+}
+
 /**
  * The geocoding result to believe. With a known country, a result elsewhere is a different place of
  * the same name (Valencia in Spain or in Venezuela), so it counts as not found.

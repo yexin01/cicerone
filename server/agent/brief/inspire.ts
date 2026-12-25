@@ -10,11 +10,11 @@ import { formatMoney } from '../../../shared/format.ts';
 import { renderProfileForPrompt } from '../../../shared/personalization.ts';
 import { LatLngSchema, type DestinationIdea, type LatLng } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
-import { throwIfAborted } from '../../lib/errors.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import type { AppDeps } from '../../types.ts';
 import { withPayload } from '../payload.ts';
-import { languageName, matchKey, outputLanguage, pickGeocode } from './common.ts';
+import { byQualifiers, languageName, matchKey, outputLanguage, pickGeocode, qualifiersOf } from './common.ts';
 import { attempt, withDeadline } from './deadline.ts';
 import { BUDGET_MS } from './facts.ts';
 import { cleanProse, plain } from './text.ts';
@@ -107,24 +107,23 @@ function candidateOf(idea: z.infer<typeof IdeasSchema>['ideas'][number], currenc
   ];
 }
 
+/** Where the idea is; `null` when there is no such place, `undefined` when we could not look. */
 async function geocodeIdea(deps: AppDeps, idea: Candidate, signal: AbortSignal) {
-  const country = idea.country
-    ? await attempt(deps.logger, 'facts', BUDGET_MS.facts, signal, () =>
-        deps.facts.findCountry(idea.country ?? ''),
-      )
+  const { destination, country } = idea;
+  const facts = country
+    ? await attempt(deps.logger, 'facts', BUDGET_MS.facts, signal, () => deps.facts.findCountry(country))
     : undefined;
-  const queries = idea.country
-    ? [`${idea.destination}, ${idea.country}`, idea.destination]
-    : [idea.destination];
-  for (const query of queries) {
-    const results = await attempt(deps.logger, 'geocoding', GEOCODE_MS, signal, (s) =>
-      deps.geocoding.geocode({ query, limit: 5, signal: s }),
-    );
-    const found = pickGeocode(results ?? [], country?.code);
-    const location = LatLngSchema.safeParse(found?.location);
-    if (found && location.success) return { name: found.name, location: location.data };
-  }
-  return undefined;
+  const full = country ? `${destination}, ${country}` : destination;
+  return attempt(deps.logger, 'geocoding', GEOCODE_MS, signal, async (s) => {
+    for (const query of new Set([full, destination])) {
+      const results = await deps.geocoding.geocode({ query, limit: 5, signal: s });
+      const found = pickGeocode(byQualifiers(results, qualifiersOf(full)), facts?.code);
+      const location = LatLngSchema.safeParse(found?.location);
+      if (found && location.success) return { name: found.name, location: location.data };
+      throwIfAborted(s);
+    }
+    return null;
+  });
 }
 
 async function pictureOf(
@@ -226,6 +225,10 @@ export async function inspire(
     signal,
   );
   throwIfAborted(signal);
+  // an empty list would say "nowhere fits you" when really the map service is down
+  if (located.length > 0 && located.every(({ place }) => place === undefined)) {
+    throw new AppError('upstream_error', 'Could not check the suggestions right now. Please try again.');
+  }
 
   const accepted: { idea: Candidate; location: LatLng }[] = [];
   for (const { idea, place } of located) {

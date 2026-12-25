@@ -12,10 +12,10 @@ import {
   type LatLng,
   type TripEvent,
 } from '../../../shared/schemas.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps, CountryFacts, FxRate, PublicHoliday } from '../../types.ts';
-import { firstPlace, isCitable, matchKey, pickGeocode } from './common.ts';
+import { byQualifiers, firstPlace, isCitable, matchKey, pickGeocode, qualifiersOf } from './common.ts';
 import { attempt } from './deadline.ts';
 
 export const BUDGET_MS = {
@@ -64,8 +64,9 @@ export async function locate(deps: AppDeps, req: BriefRequest, signal: AbortSign
   const found = await attempt(deps.logger, 'geocoding', BUDGET_MS.geocode, signal, async (s) => {
     for (const query of new Set([full, first])) {
       const results = await deps.geocoding.geocode({ query, limit: 5, signal: s });
-      const match = pickGeocode(results, asked);
+      const match = pickGeocode(byQualifiers(results, qualifiersOf(full)), asked);
       if (match) return match;
+      throwIfAborted(s);
     }
     return undefined;
   });
@@ -167,8 +168,14 @@ function currencyOf(
   };
 }
 
+/** A whole country with several zones has no one local time. */
+function spansZones(destination: string, country: CountryFacts | undefined): boolean {
+  return matchKey(destination) === matchKey(country?.name ?? '') && (country?.timeZones?.length ?? 0) > 1;
+}
+
 export async function gatherFacts(
   deps: AppDeps,
+  destination: string,
   place: Destination,
   window: TripWindow | undefined,
   homeCurrency: string | undefined,
@@ -221,7 +228,7 @@ export async function gatherFacts(
     countryName: text(country?.name),
     currency: country ? currencyOf(country, home, fx) : undefined,
     languages: list(country?.languages),
-    timeZone: [zone ?? undefined, onlyZone].find(isTimeZone),
+    timeZone: spansZones(destination, country) ? undefined : [zone ?? undefined, onlyZone].find(isTimeZone),
     plugTypes: list(country?.plugTypes),
     drivingSide: side === 'left' || side === 'right' ? side : undefined,
     emergencyNumber: text(country?.emergencyNumber),

@@ -71,6 +71,21 @@ describe('model text', () => {
     expect(contradictsFacts('For emergencies ask your hotel.', {})).toBe(false);
   });
 
+  it.each([
+    'Book your guide at best-tours.com.',
+    'Write to help@rome-help.example for tickets.',
+    'Call our partner on +39 06 1234 5678.',
+    'Ring 555-010-2030 to reserve.',
+    'Taxis: 06 3570.',
+  ])('does not store contacts the model passes on: %s', (text) => {
+    expect(cleanProse(`Keep your bag close. ${text}`, italy, 500)).toBe('Keep your bag close.');
+  });
+
+  it('keeps ordinary numbers and names', () => {
+    const text = 'Line 64 runs from 05.30. The Domus Aurea reopened in 2027. Use the no. 3 tram.';
+    expect(cleanProse(text, italy, 500)).toBe(text);
+  });
+
   it('removes only the offending sentences', () => {
     expect(
       cleanProse('Keep your bag close. Rome is completely safe. Call 911 in an emergency.', italy, 500),
