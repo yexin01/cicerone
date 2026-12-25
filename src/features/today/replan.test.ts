@@ -294,6 +294,16 @@ describe('start from now', () => {
     expect(timesOf(plan.itinerary)).toEqual(['duomo 12:00', 'lunch 13:15', 'uffizi 14:30']);
   });
 
+  it('never pulls a stop into the past, even when the start is a booking that stays', () => {
+    const itinerary = dayOf('s0 09:00 60 culture | s1 12:00 60 culture B | s2 16:00 60 shopping');
+    const from = (nowMin: number) =>
+      planReplan(request({ itinerary, startId: 's1', doneIds: new Set(['s0']), nowMin, mode: { kind: 'now' } }))!;
+    // still to come: no earlier than now
+    expect(timesOf(from(at(14, 0)).itinerary)).toEqual(['s0 09:00', 's1 12:00', 's2 14:00']);
+    // already under way: it keeps the time it began
+    expect(timesOf(from(at(16, 40)).itinerary)).toEqual(['s0 09:00', 's1 12:00', 's2 16:00']);
+  });
+
   it('waits for the doors rather than arriving before a place opens', () => {
     const opensAtNoon: OpeningHours = {
       periods: Array.from({ length: 7 }, (_, i) => ({

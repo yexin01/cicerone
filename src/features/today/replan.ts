@@ -387,6 +387,9 @@ function simulate(
     if (id === request.startId) notBefore[id] = clock(floor);
     else if (request.mode.kind === 'late' || TIME_BOUND.has(stop.activity.type)) {
       notBefore[id] = stop.activity.time;
+    } else if (now < MINUTES_PER_DAY || stop.start >= MINUTES_PER_DAY) {
+      // Pulled earlier, but never into the past: behind a booking that stays, nothing else says so.
+      notBefore[id] = clock(Math.min(stop.start, now));
     }
   }
   const retimed = () => retimeDay(arranged, { dayStart: clock(floor), notBefore, fixedIds }).day;
