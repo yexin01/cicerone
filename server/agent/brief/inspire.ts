@@ -42,6 +42,8 @@ const GEOCODE_MS = 12_000;
 const MAX_IDEAS = 6;
 /** Spares for ideas that drop out, without geocoding an unbounded list. */
 const MAX_CANDIDATES = 9;
+/** How many interests or exclusions of a request are read. */
+const MAX_LISTED = 30;
 const SAME_PLACE_METERS = 30_000;
 /** An article further from the geocoded point than this is about another place of that name. */
 const ARTICLE_METERS = 300_000;
@@ -168,8 +170,10 @@ export async function inspire(
   const asked = (req.currency ?? req.profile?.homeCurrency ?? '').trim().toUpperCase();
   const currency = /^[A-Z]{3}$/.test(asked) ? asked : 'EUR';
   const origin = req.origin?.trim() || req.profile?.homeCity?.trim();
-  const interests = req.interests ?? req.profile?.interests;
-  const exclude = req.exclude ?? [];
+  // the schema bounds how many there are, not how long: they go into the prompt and into patterns
+  const short = (values: string[] | undefined) => values?.slice(0, MAX_LISTED).map((v) => v.slice(0, 120));
+  const interests = short(req.interests ?? req.profile?.interests);
+  const exclude = short(req.exclude) ?? [];
 
   const instructions = [
     `Suggest ${MAX_IDEAS} destinations for this traveler, best fit first.`,
