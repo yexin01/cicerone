@@ -120,6 +120,13 @@ describe('lookup_places', () => {
     expect(h.of('places')).toEqual([]);
   });
 
+  it('tells the model how to recover when nothing is found', async () => {
+    const h = setup({ search: () => [] });
+    const result = await h.call('lookup_places', { queries: ['Nowhere Bar'] });
+    expect(result.error).toMatch(/Nothing was found\. Try/);
+    expect(h.of('places')).toEqual([]);
+  });
+
   it('rejects invalid arguments without calling the provider', async () => {
     const h = setup();
     for (const args of [

@@ -167,6 +167,9 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
         await emit({ type: 'places', places: [...cards.values()].slice(0, 12) });
       }
       return {
+        ...(cards.size === 0
+          ? { error: 'Nothing was found. Try a more specific name, or a category with an area.' }
+          : {}),
         results: answer,
         ...(anchor.note ? { note: anchor.note } : {}),
         ...(failures > 0 ? { incomplete: 'Some searches failed.' } : {}),

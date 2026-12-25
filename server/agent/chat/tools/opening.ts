@@ -79,7 +79,12 @@ export function checkOpeningTool(turn: Turn): ChatTool {
       };
       const unknown = (reason: string): ToolResult => ({ ...base, open: 'unknown', reason });
       if (!found.id) {
-        return unknown('This stop is not matched to a real place yet. Look it up with lookup_places.');
+        return {
+          ...base,
+          open: 'unknown',
+          error:
+            'This stop is not matched to a real place. Look it up with lookup_places and pass the handle as placeId.',
+        };
       }
 
       const details = await places.getDetails(found.id, {

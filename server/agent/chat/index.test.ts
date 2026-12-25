@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatRequest, ChatStreamEvent } from '../../../shared/api.ts';
+import { createLogger } from '../../lib/logger.ts';
 import { createMockLlm, type MockAgentHandler } from '../../providers/llm/mock.ts';
 import { createTestDeps, type TestDepsOverrides } from '../../testing.ts';
 import { LlmError, type LlmAgentEvent, type LlmAgentRequest, type LlmProvider } from '../../types.ts';
@@ -188,7 +189,7 @@ describe('runChat', () => {
     expect(events.filter((e) => e.type === 'proposal')).toEqual([]);
   });
 
-  it('stops with an abort error when the traveler leaves mid-tool', async () => {
+  it('stops quietly when the traveler leaves mid-tool', async () => {
     const controller = new AbortController();
     const events: ChatStreamEvent[] = [];
     let toolSignal: AbortSignal | undefined;
@@ -212,23 +213,103 @@ describe('runChat', () => {
       controller.signal,
     );
 
-    await expect(promise).rejects.toMatchObject({ code: 'aborted' });
+    await expect(promise).resolves.toBeUndefined();
     expect(toolSignal?.aborted).toBe(true);
     expect(kinds(events)).toEqual(['tool:start']);
   });
 
-  it('throws when the model loop reports that it was aborted, and passes model errors on', async () => {
-    await expect(run(chatRequest('x'), { llm: replay([finish('', 'aborted')]) })).rejects.toMatchObject({
-      code: 'aborted',
-    });
-    const failing = {
-      // eslint-disable-next-line require-yield
+  /** A model loop that yields some events and then fails. */
+  const failingAfter = (events: LlmAgentEvent[], error: Error) =>
+    ({
       async *runAgent() {
-        await Promise.resolve();
-        throw new LlmError('rate_limited', 'slow down');
+        yield* await Promise.resolve(events);
+        throw error;
+      },
+    }) as unknown as LlmProvider;
+
+  it.each([
+    ['finishes as aborted', replay([finish('partly', 'aborted')])],
+    ['throws an abort error', failingAfter([], new LlmError('aborted', 'cancelled'))],
+  ])('treats a loop that %s as a quiet stop', async (_name, llm) => {
+    const logger = createLogger({ level: 'silent' });
+    const warn = vi.spyOn(logger, 'warn');
+    const error = vi.spyOn(logger, 'error');
+    await expect(run(chatRequest('x'), { llm, logger })).resolves.toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the mock',
+      scripted(async function* () {
+        yield await Promise.resolve('never');
+      }),
+    ],
+    ['a provider that throws', failingAfter([], new LlmError('aborted', 'cancelled'))],
+  ])('says nothing for a request cancelled before it starts (%s)', async (_name, llm) => {
+    await expect(run(chatRequest('x'), { llm }, AbortSignal.abort())).resolves.toEqual([]);
+  });
+
+  it('stops quietly when the signal aborts while the mock is answering', async () => {
+    const controller = new AbortController();
+    const events: ChatStreamEvent[] = [];
+    await runChat(
+      createTestDeps({
+        llm: scripted(async function* () {
+          yield 'One ';
+          controller.abort();
+          yield await Promise.resolve('two');
+        }),
+      }),
+      chatRequest('x'),
+      (event) => void events.push(event),
+      controller.signal,
+    );
+    expect(events).toEqual([{ type: 'text', delta: 'One ' }]);
+  });
+
+  it('passes a model error on when nothing useful was produced', async () => {
+    const llm = failingAfter(
+      [{ type: 'text-delta', text: 'Well ' }],
+      new LlmError('rate_limited', 'slow down'),
+    );
+    await expect(run(chatRequest('x'), { llm })).rejects.toBeInstanceOf(LlmError);
+  });
+
+  it('gives up after its own time budget, even if the model never returns', async () => {
+    const hung = {
+      async *runAgent() {
+        yield await new Promise<never>(() => {});
       },
     } as unknown as LlmProvider;
-    await expect(run(chatRequest('x'), { llm: failing })).rejects.toBeInstanceOf(LlmError);
+    await expect(
+      runChat(createTestDeps({ llm: hung }), chatRequest('x'), () => {}, new AbortController().signal, {
+        budgetMs: 20,
+      }),
+    ).rejects.toMatchObject({ code: 'timeout' });
+  });
+
+  it('keeps what was found when the time budget runs out', async () => {
+    const slow = {
+      async *runAgent(req: LlmAgentRequest) {
+        const lookup = req.tools.find((t) => t.name === 'lookup_places');
+        yield { type: 'tool-call', id: '1', name: 'lookup_places', args: { queries: ['a'] } };
+        const result = await lookup?.execute({ queries: ['a'] }, {});
+        yield { type: 'tool-result', id: '1', name: 'lookup_places', result, durationMs: 1 };
+        await new Promise<never>(() => {});
+      },
+    } as unknown as LlmProvider;
+    const events: ChatStreamEvent[] = [];
+    await runChat(
+      createTestDeps({ llm: slow, places: stubPlaces({ search: () => [summary('mock:a', 'A')] }).provider }),
+      chatRequest('x'),
+      (event) => void events.push(event),
+      new AbortController().signal,
+      { budgetMs: 100 },
+    );
+    expect(order(events)).toEqual(['tool:start', 'places', 'tool:done', 'text', 'suggestions']);
+    expect(text(events)).toMatch(/ran out of time/);
   });
 
   it('needs a model', async () => {
