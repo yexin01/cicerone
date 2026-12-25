@@ -191,7 +191,8 @@ function box(south: number, west: number, north: number, east: number): Bounding
     : undefined;
 }
 
-const NAME_TAGS = /^(name(:[a-z]{2,3}(-[a-z]+)?)?|alt_name|official_name|int_name|short_name|brand)$/i;
+const NAME_TAGS =
+  /^(name|alt_name|official_name|int_name|short_name|loc_name|nat_name|brand)(:[a-z]{2,3}(-[a-z]+)?)?$/i;
 
 export function knownNames(tags: Record<string, string>): string[] {
   const values = Object.entries(tags)
