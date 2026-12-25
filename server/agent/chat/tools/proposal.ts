@@ -39,9 +39,10 @@ import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { effectivePreferences, today } from '../prompt.ts';
 import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
-import { dayCenter, findStop, hoursAreOpenData, modelWarning, tripCenter } from '../trip.ts';
+import { findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
 import type { KnownPlace } from './handles.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
+import { placeInView, placeOfDay } from './where.ts';
 
 /* What the model may write ------------------------------------------------------------------- */
 
@@ -519,7 +520,7 @@ async function attachPlaces(
       searches += 1;
       const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
       const area = activity.location || day?.city || itinerary.destination;
-      const near = dayCenter(day) ?? tripCenter(itinerary);
+      const near = await placeOfDay(turn, day, signal);
       return searchPlace(turn, { title: activity.title, area, near, ignore }, signal);
     },
     signal,
@@ -538,7 +539,7 @@ async function attachPlaces(
       {
         title: draft.stay.name,
         area: draft.stay.address || itinerary.destination,
-        near: tripCenter(itinerary),
+        near: await placeInView(turn, signal),
         ignore,
       },
       signal,

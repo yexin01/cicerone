@@ -10,8 +10,9 @@ import {
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { oneLine, words } from '../text.ts';
-import { dayCenter, findStop, tripCenter } from '../trip.ts';
+import { findStop, tripCenter } from '../trip.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
+import { placeInView } from './where.ts';
 
 const NearSchema = z.union([
   z.enum(['trip_center', 'selected_activity', 'user', 'accommodation']),
@@ -32,30 +33,26 @@ const Parameters = z.object({
 });
 
 /** The point a search starts from, with a note when the one asked for is not available. */
-export function anchorFor(turn: Turn, near: Near | undefined): { point?: LatLng; note?: string } {
-  const { itinerary, context } = turn.req;
+export async function anchorFor(
+  turn: Turn,
+  near: Near | undefined,
+  signal: AbortSignal,
+): Promise<{ point?: LatLng; note?: string }> {
   if (typeof near === 'object') return { point: near };
+  if (!near) return { point: await placeInView(turn, signal) };
 
-  const selected = context?.selectedActivityId
-    ? findStop(itinerary, context.selectedActivityId)?.activity.coordinates
-    : undefined;
-  const wanted = {
-    selected_activity: selected,
+  const { itinerary, context } = turn.req;
+  const asked = {
+    selected_activity: findStop(itinerary, context?.selectedActivityId ?? '')?.activity.coordinates,
     user: context?.userLocation,
     accommodation: itinerary?.logistics.accommodation.coordinates,
     trip_center: tripCenter(itinerary),
-  };
-  if (near) {
-    const point = wanted[near];
-    if (point) return { point };
-    const missing = near.replaceAll('_', ' ');
-    return {
-      point: wanted.trip_center ?? context?.userLocation,
-      note: `The ${missing} position is not known; searched around the trip instead.`,
-    };
-  }
-  const selectedDay = itinerary?.days.find((d) => d.dayNumber === context?.selectedDayNumber);
-  return { point: selected ?? dayCenter(selectedDay) ?? wanted.trip_center ?? context?.userLocation };
+  }[near];
+  if (asked) return { point: asked };
+  const point = await placeInView(turn, signal);
+  if (near === 'trip_center') return { point };
+  const missing = near.replaceAll('_', ' ');
+  return { point, note: `The ${missing} position is not known; searched around the trip instead.` };
 }
 
 const nameKey = (name: string) => words(name).join(' ');
@@ -98,7 +95,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       return `Looking up ${shown.join(', ')}${more}`;
     },
     run: async ({ queries, near, type, openNow, limit = 3 }, { signal, emit }) => {
-      const anchor = anchorFor(turn, near);
+      const anchor = await anchorFor(turn, near, signal);
       let failures = 0;
       const found = await mapLimit(
         queries,
