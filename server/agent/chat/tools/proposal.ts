@@ -5,7 +5,6 @@
  * places found through the provider and sends the traveler a proposal to accept or dismiss.
  */
 import { z } from 'zod';
-import { haversineMeters } from '../../../../shared/engine/geo.ts';
 import { applyOps, describeOps } from '../../../../shared/engine/ops.ts';
 import { mergeWarnings, validateItinerary } from '../../../../shared/engine/validate.ts';
 import { newId } from '../../../../shared/id.ts';
@@ -26,6 +25,7 @@ import {
   TimeSchema,
   TransferTypeSchema,
   TravelModeSchema,
+  type Activity,
   type ActivityType,
   type ActivityWarning,
   type Itinerary,
@@ -37,6 +37,11 @@ import {
 } from '../../../../shared/schemas.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
+import { nameSimilarity, SAME_PLACE } from '../../../providers/places/nameMatch.ts';
+import { LIMITS, type Limits } from '../../planner/limits.ts';
+import { CITY_RADIUS_METERS } from '../../planner/research.ts';
+import { createResolver, type Resolver } from '../../planner/resolve.ts';
+import { fold, isPlaceholderName, words as placeWords } from '../../planner/text.ts';
 import { effectivePreferences, today } from '../prompt.ts';
 import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
 import { findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
@@ -55,7 +60,7 @@ const DayNumber = z.number().int().min(1);
 const ActivityId = z.string().min(1).max(200);
 
 const ModelActivity = z.object({
-  title: Title,
+  title: Title.describe('The name of the place itself when the stop is one, so that it can be found'),
   type: ActivityTypeSchema,
   description: z.string().max(2000).optional(),
   location: z.string().max(300).optional().describe('Area or address in words'),
@@ -168,6 +173,8 @@ interface Problem {
 
 /** A new or replacing stop whose place still has to be attached. */
 interface Placement {
+  /** The operation it comes from, as problems name it. */
+  where: string;
   activity: NewActivity;
   dayNumber: number;
   known?: KnownPlace;
@@ -183,10 +190,15 @@ interface Draft {
 
 /** Stops of these kinds are not venues, so there is nothing to look up. */
 const NOT_A_VENUE: ReadonlySet<ActivityType> = new Set(['blocked', 'logistics', 'transport', 'custom']);
-/** A search hit further from the trip than this is a namesake somewhere else. */
-const MAX_PLACE_METERS = 60_000;
 /** Verification searches per proposal; stops beyond that stay unverified. */
 const MAX_SEARCHES = 12;
+/** Places per proposal whose opening hours are read. */
+const MAX_HOURS = 12;
+/**
+ * All searches together may take this long, and so may all reading of details. A map service that is
+ * slow or down then costs a stop its place, not the traveler the proposal.
+ */
+const LOOKUPS: Limits = { ...LIMITS, verifyStageMs: 20_000 };
 
 const clean = (text: string | undefined) => (text === undefined ? undefined : withoutUrls(text));
 const line = (text: string | undefined) => (text === undefined ? undefined : oneLine(withoutUrls(text), 400));
@@ -212,22 +224,32 @@ function newActivity(model: ModelActivity): NewActivity {
   }) as NewActivity;
 }
 
-/** A new title may only be kept on a verified stop if it still names the same venue. */
-function namesSameVenue(before: string, after: string, ignore: string[]): boolean {
-  const a = nameWords(before, ignore);
-  const b = nameWords(after, ignore);
-  if (a.length === 0) return b.length === 0;
-  return a.every((w) => b.includes(w)) || b.every((w) => a.includes(w));
+/** Scripts written without spaces: a name stands inside a run of letters there, not as a word. */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const LATIN = /\p{Script=Latin}/u;
+
+/** Whether a title names a place, in whatever spelling: "Colosseo at dawn" names the "Colosseum". */
+const names = (title: string, place: string) =>
+  nameSimilarity(title, place) >= SAME_PLACE || (UNSPACED.test(place) && fold(title).includes(fold(place)));
+
+/** A located stop keeps its place, so a new title has to go on naming it. */
+function namesSameVenue(stop: Activity, title: string, ignore: string[]): boolean {
+  const unnamed = (text: string) => nameWords(text, ignore).length === 0;
+  if (unnamed(stop.title) && unnamed(title)) return true;
+  return [stop.title, stop.place?.name ?? ''].some((place) => place !== '' && names(title, place));
 }
 
 /** Guards against attaching one place to a stop that names another. */
 function handleFits(activity: NewActivity, known: KnownPlace, ignore: string[]): boolean {
-  const wanted = nameWords(activity.title, ignore);
+  const { title, location = '' } = activity;
+  const wanted = nameWords(title, ignore);
   if (wanted.length === 0) return true;
-  const there = new Set(
-    nameWords([known.label, ...known.queries, activity.location ?? ''].join(' '), ignore),
-  );
-  return wanted.some((word) => there.has(word));
+  const called = [known.label, ...known.queries];
+  const there = new Set(nameWords([...called, location].join(' '), ignore));
+  if (wanted.some((word) => there.has(word)) || called.some((name) => names(title, name))) return true;
+  // names in two scripts cannot be compared: then the choice made stands
+  return LATIN.test(title) !== LATIN.test(known.label);
 }
 
 /**
@@ -251,21 +273,27 @@ function copiedFromGoogle(turn: Turn, itinerary: Itinerary): (text: string) => b
       stay.address,
     ].flatMap(words),
   );
-  const phrase = (text: string) => ` ${words(text).join(' ')} `;
+  const ourRuns = [...ours].filter((word) => UNSPACED.test(word));
+  const said = (word: string) =>
+    ours.has(word) || (UNSPACED.test(word) && ourRuns.some((run) => run.includes(word)));
 
-  return (text) => {
-    const said = phrase(text);
-    return turn.handles.all().some((place) => {
-      const asked = new Set(words(place.queries[0] ?? ''));
-      return [place.label, place.address ?? ''].some((theirs) => {
-        const identifying = nameWords(theirs, ignore);
-        return (
-          identifying.length > 0 &&
-          !identifying.every((word) => ours.has(word) || asked.has(word)) &&
-          said.includes(phrase(theirs))
-        );
-      });
+  const phrase = (text: string) => ` ${words(text).join(' ')} `;
+  const holds = (text: string, theirs: string) =>
+    UNSPACED.test(theirs)
+      ? text.replaceAll(' ', '').includes(theirs.replaceAll(' ', ''))
+      : text.includes(theirs);
+
+  const theirs = turn.handles.all().flatMap((place) => {
+    const asked = phrase(place.queries[0] ?? '');
+    return [place.label, place.address ?? ''].flatMap((text) => {
+      const identifying = nameWords(text, ignore);
+      const known = identifying.every((word) => said(word) || holds(asked, ` ${word} `));
+      return known ? [] : [phrase(text)];
     });
+  });
+  return (text) => {
+    const written = phrase(text);
+    return theirs.some((name) => holds(written, name));
   };
 }
 
@@ -357,10 +385,10 @@ export function draftOps(turn: Turn, itinerary: Itinerary, modelOps: ModelOp[]):
       });
     } else if (known && !handleFits(activity, known, ignore)) {
       draft.problems.push({
-        message: `${where}: ${known.handle} is "${known.label}", but the stop is called "${activity.title}". Use the matching place or name the stop after it.`,
+        message: `${where}: ${known.handle} is "${known.label}", but the stop is called "${activity.title}". Use the matching place, or put its name or the words you searched for in the title.`,
       });
     }
-    draft.placements.push({ activity, dayNumber, known });
+    draft.placements.push({ where, activity, dayNumber, known });
     return activity;
   };
 
@@ -388,10 +416,10 @@ export function draftOps(turn: Turn, itinerary: Itinerary, modelOps: ModelOp[]):
         const located = Boolean(stop?.place ?? stop?.coordinates);
         const movesVenue =
           (patch.location !== undefined && patch.location !== stop?.location) ||
-          (patch.title !== undefined && !namesSameVenue(stop?.title ?? '', patch.title, ignore));
+          (stop && patch.title !== undefined && !namesSameVenue(stop, patch.title, ignore));
         if (located && movesVenue) {
           draft.problems.push({
-            message: `${where}: this stop is matched to a real place. To go somewhere else use replace_activity.`,
+            message: `${where}: this stop is matched to a real place, so its title has to keep that place's name and its location stays. To go somewhere else use replace_activity.`,
           });
         }
         draft.ops.push({ op: model.op, activityId: model.activityId, patch });
@@ -465,89 +493,94 @@ function placeRef(found: {
       }) as PlaceRef);
 }
 
-async function searchPlace(
-  turn: Turn,
-  query: { title: string; area: string; near?: LatLng; ignore: string[] },
-  signal: AbortSignal,
-): Promise<{ place: PlaceRef; coordinates: LatLng } | undefined> {
-  const wanted = nameWords(query.title, query.ignore);
-  // "Coffee break" or "Dinner" names no venue: any hit would be a guess
-  if (wanted.length === 0) return undefined;
-  const { places } = turn.deps;
-  try {
-    const results = await places.searchText({
-      query: oneLine(`${query.title}, ${query.area}`, 200),
-      near: query.near,
-      limit: 3,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-    });
-    // without names there is nothing to compare, so only the best hit of a by-name search counts
-    for (const result of results.slice(0, places.content === 'reference' ? 1 : 3)) {
-      if (!result.location) continue;
-      if (query.near && haversineMeters(query.near, result.location) > MAX_PLACE_METERS) continue;
-      if (places.content === 'full') {
-        const name = nameWords(result.name, query.ignore);
-        const shared = wanted.filter((word) => name.includes(word)).length;
-        if (shared === 0 || (shared * 2 < wanted.length && shared * 2 < name.length)) continue;
-      }
-      return { place: placeRef(result), coordinates: result.location };
-    }
-  } catch {
-    throwIfAborted(signal);
-  }
-  return undefined;
+/** A title may say what is done at a place: "Lunch at Armando" is looked up as "Armando". */
+const venueIn = (title: string) => /\sat\s+(?:the\s+)?(\p{Lu}.*)$/u.exec(title)?.[1] ?? title;
+
+/** "Coffee break" or "Dinner in Trastevere" names no venue: any hit would be a guess. */
+const isVenue = (name: string, city: string) => nameWords(name).length > 0 && !isPlaceholderName(name, city);
+
+interface Attached {
+  /** Titles of new stops that could not be matched to a place. */
+  unverified: string[];
+  /** Opening hours read on the way, by place id. */
+  hours: Record<string, OpeningHours | undefined>;
+  problems: Problem[];
 }
 
-/** Fills in `place` and `coordinates`, and reports which new stops could not be matched. */
+/** Fills in `place` and `coordinates` of new stops, and of a changed accommodation. */
 async function attachPlaces(
   turn: Turn,
   itinerary: Itinerary,
   draft: Draft,
+  resolver: Resolver,
   signal: AbortSignal,
-): Promise<string[]> {
-  const ignore = cityWords(itinerary);
+): Promise<Attached> {
+  const ignore = new Set(cityWords(itinerary).flatMap(placeWords));
   let searches = 0;
-  const matched = await mapLimit(
-    draft.placements,
-    3,
-    async ({ activity, dayNumber, known }) => {
-      if (known) {
-        return (
-          known.location && { place: placeRef({ ...known, name: known.label }), coordinates: known.location }
-        );
-      }
-      if (NOT_A_VENUE.has(activity.type) || searches >= MAX_SEARCHES) return undefined;
-      searches += 1;
-      const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
-      const area = activity.location || day?.city || itinerary.destination;
-      const near = await placeOfDay(turn, day, signal);
-      return searchPlace(turn, { title: activity.title, area, near, ignore }, signal);
-    },
-    signal,
-  );
 
-  const unverified: string[] = [];
-  draft.placements.forEach(({ activity }, i) => {
-    const found = matched[i];
-    if (found) Object.assign(activity, found);
-    else if (!NOT_A_VENUE.has(activity.type)) unverified.push(activity.title);
-  });
+  const search = async (
+    wanted: { name: string; type?: ActivityType; date?: string },
+    where: string,
+    center: LatLng | undefined,
+  ) => {
+    const found = await resolver.resolve({
+      ...wanted,
+      query: oneLine(`${wanted.name}, ${where}`, 200),
+      area: { center, radiusMeters: CITY_RADIUS_METERS },
+      ignore,
+    });
+    if (found.status === 'closed_permanently') return 'closed';
+    // a name in another script cannot be compared, and a stop is either verified or it is not
+    if (found.status !== 'matched' || found.confidence === 'ambiguous') return undefined;
+    const { place, details } = found;
+    return place.location && { place: placeRef(place), coordinates: place.location, details };
+  };
 
-  if (draft.stay?.name) {
-    const found = await searchPlace(
-      turn,
-      {
-        title: draft.stay.name,
-        area: draft.stay.address || itinerary.destination,
-        near: await placeInView(turn, signal),
-        ignore,
-      },
-      signal,
-    );
+  const find = async ({ activity, dayNumber, known }: Placement) => {
+    const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
+    if (known) {
+      const details = await resolver.details(known.id, activity.title, day?.date);
+      if (details?.businessStatus === 'closed_permanently') return 'closed';
+      const { location: coordinates } = known;
+      return coordinates && { place: placeRef({ ...known, name: known.label }), coordinates, details };
+    }
+    const { type, location } = activity;
+    const name = venueIn(activity.title);
+    const city = day?.city ?? itinerary.destination;
+    if (NOT_A_VENUE.has(type) || !isVenue(name, city) || searches >= MAX_SEARCHES) return undefined;
+    searches += 1;
+    return search({ name, type, date: day?.date }, location || city, await placeOfDay(turn, day, signal));
+  };
+
+  const findStay = async (stay: TripLogistics['accommodation']) => {
+    const center = await placeInView(turn, signal);
+    const found = await search({ name: stay.name }, stay.address || itinerary.destination, center);
     // the object is shared with the logistics of the operation
-    if (found) Object.assign(draft.stay, found);
-  }
-  return unverified;
+    if (found && found !== 'closed')
+      Object.assign(stay, { place: found.place, coordinates: found.coordinates });
+  };
+
+  const [matches] = await Promise.all([
+    mapLimit(draft.placements, 3, find, signal),
+    draft.stay?.name ? findStay(draft.stay) : undefined,
+  ]);
+
+  const attached: Attached = { unverified: [], hours: {}, problems: [] };
+  draft.placements.forEach(({ activity, where }, i) => {
+    const match = matches[i];
+    if (match === 'closed') {
+      attached.problems.push({
+        message: `${where}: "${activity.title}" has closed for good. Suggest another place.`,
+        shown: `${activity.title} has closed for good.`,
+      });
+    } else if (match) {
+      Object.assign(activity, { place: match.place, coordinates: match.coordinates });
+      attached.hours[match.place.id] = match.details?.openingHours;
+    } else if (!NOT_A_VENUE.has(activity.type)) {
+      attached.unverified.push(activity.title);
+    }
+  });
+  return attached;
 }
 
 /* Feasibility -------------------------------------------------------------------------------- */
@@ -557,35 +590,26 @@ async function hoursFor(
   turn: Turn,
   itinerary: Itinerary,
   dayNumbers: number[],
+  read: Attached['hours'],
+  resolver: Resolver,
   signal: AbortSignal,
-): Promise<Record<string, OpeningHours | undefined>> {
+): Promise<Attached['hours']> {
   const stops = itinerary.days
     .filter((day) => dayNumbers.includes(day.dayNumber))
-    .flatMap((day) => day.activities.map((activity) => ({ activity, date: day.date })))
-    .filter(({ activity }) => activity.place?.provider === turn.deps.places.id)
-    .slice(0, 12);
+    .flatMap((day) => day.activities.map(({ place, title }) => ({ place, title, date: day.date })))
+    .filter(({ place }) => place?.provider === turn.deps.places.id && !Object.hasOwn(read, place.id))
+    .slice(0, Math.max(0, MAX_HOURS - Object.keys(read).length));
 
   const entries = await mapLimit(
     stops,
     3,
-    async ({ activity, date }) => {
-      const id = activity.place?.id ?? '';
-      try {
-        const details = await turn.deps.places.getDetails(id, {
-          level: 'planning',
-          nameHint: activity.title,
-          forDate: date,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(6_000)]),
-        });
-        return [id, details?.openingHours] as const;
-      } catch {
-        throwIfAborted(signal);
-        return [id, undefined] as const;
-      }
+    async ({ place, title, date }) => {
+      const id = place?.id ?? '';
+      return [id, (await resolver.details(id, title, date))?.openingHours] as const;
     },
     signal,
   );
-  return Object.fromEntries(entries);
+  return { ...read, ...Object.fromEntries(entries) };
 }
 
 const SEVERITY = { error: 0, warn: 1, info: 2 } as const;
@@ -664,9 +688,12 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
         return { error: 'These operations would not change anything.' };
       }
 
-      const unverified = await attachPlaces(turn, itinerary, draft, signal);
-      const after = dryRun(draft.ops);
-      const hours = await hoursFor(turn, after.itinerary, after.changedDayNumbers, signal);
+      const resolver = createResolver(turn.deps, { limits: LOOKUPS, signal });
+      const attached = await attachPlaces(turn, itinerary, draft, resolver, signal);
+      if (attached.problems.length > 0) return refusal(attached.problems);
+
+      const { itinerary: edited, changedDayNumbers } = dryRun(draft.ops);
+      const hours = await hoursFor(turn, edited, changedDayNumbers, attached.hours, resolver, signal);
       throwIfAborted(signal);
 
       const rest = rationale ? oneLine(withoutUrls(rationale), 400) : '';
@@ -682,10 +709,10 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       return {
         proposed: true,
         changeId: change.id,
-        changedDays: after.changedDayNumbers,
+        changedDays: changedDayNumbers,
         changes: describeOps(itinerary, change.ops).slice(0, 12),
-        warningsAfter: warningsAfter(turn, after.itinerary, after.changedDayNumbers, hours),
-        ...(unverified.length > 0 ? { unverified } : {}),
+        warningsAfter: warningsAfter(turn, edited, changedDayNumbers, hours),
+        ...(attached.unverified.length > 0 ? { unverified: attached.unverified } : {}),
         note: 'Pending: the trip is unchanged until the traveler accepts this in the app. Do not say it is done.',
       };
     },

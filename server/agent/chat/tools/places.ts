@@ -67,6 +67,9 @@ function inTrip(turn: Turn, place: PlaceSummary, label: string): boolean {
   return key !== '' && stops.some((a) => nameKey(a.title) === key);
 }
 
+/** For all searches of a call, less than the call itself may take: what was found by then is shown. */
+const SEARCH_MS = 15_000;
+
 export function lookupPlacesTool(turn: Turn): ChatTool {
   const { places: provider } = turn.deps;
   const reference = provider.content === 'reference';
@@ -94,8 +97,9 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       const more = queries.length > 2 ? ` and ${queries.length - 2} more` : '';
       return `Looking up ${shown.join(', ')}${more}`;
     },
-    run: async ({ queries, near, type, openNow, limit = 3 }, { signal, emit }) => {
-      const anchor = await anchorFor(turn, near, signal);
+    run: async ({ queries, near, type, openNow, limit = 3 }, { signal: caller, emit }) => {
+      const anchor = await anchorFor(turn, near, caller);
+      const signal = AbortSignal.any([caller, AbortSignal.timeout(SEARCH_MS)]);
       let failures = 0;
       const found = await mapLimit(
         queries,
@@ -112,12 +116,12 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
             });
             return { query, results: results.slice(0, limit) };
           } catch {
-            throwIfAborted(signal);
+            throwIfAborted(caller);
             failures += 1;
             return { query, results: [] as PlaceSummary[] };
           }
         },
-        signal,
+        caller,
       );
       if (failures === queries.length) return { error: 'Place search is not available right now.' };
 
@@ -152,6 +156,9 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
               ...(reference || !kind ? {} : { type: oneLine(kind, 40) }),
               ...(anchor.point && place.location
                 ? { distanceMeters: Math.round(haversineMeters(anchor.point, place.location) / 10) * 10 }
+                : {}),
+              ...(place.businessStatus?.startsWith('closed_')
+                ? { closed: place.businessStatus.slice('closed_'.length) }
                 : {}),
               inTrip: inTrip(turn, place, label),
             },
