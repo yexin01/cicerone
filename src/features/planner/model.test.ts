@@ -217,6 +217,24 @@ describe('from an idea', () => {
   });
 });
 
+describe('the stored draft', () => {
+  it('keeps only the id of a Google place', () => {
+    const place = { provider: 'google' as const, id: 'ChIJ1', name: 'Their name', address: 'Their street' };
+    saveDraft(
+      draftOf({
+        destination: { name: 'Lisbon', ref: { ...place }, location: { lat: 38.7, lng: -9.1 } },
+        stay: { booked: true, name: 'Casa', address: '', place, coordinates: { lat: 1, lng: 2 } },
+      }),
+    );
+    const stored = loadDraft();
+    expect(stored.destination.ref).toEqual({ provider: 'google', id: 'ChIJ1' });
+    expect(stored.destination.location).toBeUndefined();
+    expect(stored.stay.place).toEqual({ provider: 'google', id: 'ChIJ1' });
+    expect(stored.stay.coordinates).toBeUndefined();
+    expect(localStorage.getItem('cicerone.planner.v1')).not.toMatch(/Their/);
+  });
+});
+
 describe('from a booking', () => {
   const found = {
     logistics: {

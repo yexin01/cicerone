@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, GenerateRequestSchema, type GenerateRequest } from '../../../shared/api.ts';
+import type { WishlistItem } from '../../../shared/schemas.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -20,12 +21,14 @@ import {
   sseResponse,
   url,
 } from '../../test/msw/server.ts';
+import { useInboxStore } from '../import/inbox.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
 
 const server = setupMswServer();
 
 beforeEach(() => {
   resetDataLayer();
+  useInboxStore.getState().reload();
   window.history.replaceState(null, '', '/plan');
   // only the calendar is frozen; timers run as usual
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -184,19 +187,126 @@ describe('the planner form', () => {
     });
   });
 
-  it('fills flights from a pasted booking', async () => {
-    const sent = planning();
-    const { user } = open();
+  async function readBooking(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: /Getting there and away/ }));
     await user.click(screen.getByRole('button', { name: 'Import a booking' }));
-    const dialog = screen.getByRole('dialog', { name: 'Import a booking' });
+    const dialog = await screen.findByRole('dialog', { name: 'Add a booking' });
     await user.type(within(dialog).getByRole('textbox', { name: 'Confirmation text' }), 'Flight AZ 100');
     await user.click(within(dialog).getByRole('button', { name: 'Read booking' }));
-    await user.click(await within(dialog).findByRole('button', { name: 'Use these details' }));
-    expect(screen.getByLabelText('Arrival time')).toHaveValue('10:40');
+    return screen.findByRole('dialog', { name: 'Check what was found' });
+  }
+
+  it('fills the arrival from a reviewed booking, with the traveler’s correction', async () => {
+    const sent = planning();
+    const { user } = open();
+    const review = await readBooking(user);
+    const time = within(review).getByLabelText('Time');
+    expect(time).toHaveValue('10:40');
+    await user.clear(time);
+    await user.type(time, '11:15');
+    await user.click(within(review).getByRole('button', { name: 'Use these details' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import a booking' })).toHaveFocus();
+    expect(screen.getByLabelText('Arrival time')).toHaveValue('11:15');
     await ask(user);
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.input.logistics.arrival).toMatchObject({ location: 'FLR', time: '10:40' });
+    expect(sent[0]!.input.logistics.arrival).toMatchObject({ location: 'FLR', time: '11:15' });
+  });
+
+  it('never writes a booking into a trip that already exists', async () => {
+    const id = useTripsStore.getState().createTrip(sampleItinerary());
+    const before = useTripsStore.getState().trips[id];
+    const { user } = open();
+    const review = await readBooking(user);
+    expect(within(review).queryByRole('combobox', { name: 'Add to trip' })).not.toBeInTheDocument();
+    await user.click(within(review).getByRole('button', { name: 'Use these details' }));
+
+    expect(screen.getByLabelText('Arrival time')).toHaveValue('10:40');
+    expect(useTripsStore.getState().trips[id]).toBe(before);
+    expect(useTripsStore.getState().canUndo(id)).toBe(false);
+  });
+
+  it('keeps the chosen dates and says so when the booking is for another day', async () => {
+    server.use(
+      http.post(url(API_PATHS.importBooking), () =>
+        HttpResponse.json({
+          logistics: { arrival: { type: 'flight', location: 'FLR', time: '10:40' } },
+          startDate: '2026-06-03',
+          kind: 'flight',
+          found: ['Arrival flight'],
+        }),
+      ),
+    );
+    const { user } = open();
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-06-10' } });
+    const review = await readBooking(user);
+    await user.click(within(review).getByRole('button', { name: 'Use these details' }));
+
+    expect(screen.getByLabelText('Start date')).toHaveValue('2026-06-10');
+    expect(screen.getByText(/The booking is for .*Jun 3.*Your start date stays/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-06-03' } });
+    expect(screen.queryByText(/The booking is for/)).not.toBeInTheDocument();
+  });
+});
+
+describe('saved places', () => {
+  const keep = (item: Partial<WishlistItem> & { id: string }) =>
+    useInboxStore.getState().keep({
+      type: 'url',
+      content: 'https://example.com/guide',
+      createdAt: '2026-04-30T10:00:00Z',
+      ...item,
+    });
+  const openPlaces = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole('button', { name: /Must-sees and saved places/ }));
+
+  it('offers what was saved for later, and plans only what is ticked', async () => {
+    keep({
+      id: 'later-1',
+      analysis: { possibleName: 'Rome guide', summary: '', tags: [] },
+      places: [
+        {
+          name: 'Bar Luce',
+          city: 'Rome',
+          place: { provider: 'google', id: 'g1', name: 'Luce from Google', address: 'Google Street 1' },
+        },
+        { name: 'Forte Sconosciuto', city: 'Rome' },
+      ],
+    });
+    // nothing in it that the planner could use
+    keep({ id: 'later-2', type: 'text', content: 'buy sunscreen' });
+    const sent = planning();
+    const { user } = open();
+    await openPlaces(user);
+    expect(screen.queryByRole('checkbox', { name: /sunscreen/ })).not.toBeInTheDocument();
+    const bar = screen.getByRole('checkbox', { name: 'Bar Luce' });
+    expect(bar).toHaveAccessibleDescription('Rome · saved for later');
+    expect(screen.queryByText(/from Google/)).not.toBeInTheDocument();
+    await user.click(bar);
+    await waitFor(() => expect(localStorage.getItem('cicerone.planner.v1')).toContain('bar luce|rome'));
+
+    await ask(user);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input.wishlist).toMatchObject([{ id: 'later-1', places: [{ name: 'Bar Luce' }] }]);
+    expect(sent[0]!.input.wishlist?.[0]?.places).toHaveLength(1);
+    expect(JSON.stringify(sent[0])).not.toMatch(/from Google|Google Street/);
+    // planning copies; the list waiting for later is left as it was
+    expect(useInboxStore.getState().items[1]?.places).toHaveLength(2);
+  });
+
+  it('says how many saved places one plan can work with', async () => {
+    keep({
+      id: 'later-1',
+      places: Array.from({ length: 21 }, (_, i) => ({ name: `Place ${i + 1}` })),
+    });
+    const { user } = open();
+    await openPlaces(user);
+    const boxes = screen.getAllByRole('checkbox', { name: /^Place / });
+    for (const box of boxes.slice(0, 20)) await user.click(box);
+    expect(screen.queryByText(/up to 20 saved places/)).not.toBeInTheDocument();
+    await user.click(boxes[20]!);
+    expect(screen.getByText(/up to 20 saved places/)).toBeInTheDocument();
   });
 });
 
