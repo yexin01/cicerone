@@ -9,7 +9,7 @@ test('a place found nearby can be added to a day', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Search nearby' }).fill('Quokka Lantern');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Add Quokka Lantern to day 1' }).click();
+  await page.getByRole('button', { name: 'Add to day 1: Quokka Lantern' }).click();
   await expect.poll(() => stopTitles(page)).toHaveLength(before.length + 1);
   expect(await stopTitles(page)).toContain('Quokka Lantern');
 });

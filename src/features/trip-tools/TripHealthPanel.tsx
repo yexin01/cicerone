@@ -130,7 +130,7 @@ export function TripHealthPanel({ tripId }: { tripId: string }) {
                   size="sm"
                   variant="ghost"
                   className="self-start"
-                  aria-label={`Show ${activity.title} in the plan`}
+                  aria-label={`Show in plan: ${activity.title}`}
                   onClick={() => show(activity.id)}
                 >
                   Show in plan

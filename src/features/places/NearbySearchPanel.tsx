@@ -140,7 +140,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
                         <Button
                           size="sm"
                           onClick={() => add(place)}
-                          aria-label={`Add ${place.name} to day ${day}`}
+                          aria-label={`Add to day ${day}: ${place.name}`}
                         >
                           Add to day {day}
                         </Button>
