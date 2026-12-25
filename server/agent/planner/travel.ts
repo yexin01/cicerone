@@ -2,9 +2,12 @@
 import {
   addDays,
   estimateLegOptions,
+  formatTime,
+  MINUTES_PER_DAY,
   pickDefaultOption,
   zonedDateTimeToUtc,
 } from '../../../shared/engine/index.ts';
+import { timelineStarts } from '../../../shared/engine/internal.ts';
 import {
   TransportOptionSchema,
   type Activity,
@@ -66,13 +69,24 @@ export function withEstimatedLegs(activities: Activity[], ctx: TravelContext): A
   });
 }
 
-/** Transit and traffic need a departure instant; providers reject dates far from today. */
-function departureTime(date: string, timeZone: string | undefined, now: Date): string | undefined {
-  if (!timeZone) return undefined;
-  const today = now.toISOString().slice(0, 10);
-  if (date < today || date > addDays(today, 90)) return undefined;
-  const instant = zonedDateTimeToUtc(date, '10:00', timeZone);
-  return instant > now ? instant.toISOString() : undefined;
+/**
+ * When each leg of the day starts: as the stop before it ends, on the destination's clock. A stop
+ * after midnight belongs to the next calendar day. Only transit depends on it, and the routing
+ * provider moves dates its timetables do not cover to a typical week.
+ */
+export function departureTimes(
+  activities: Activity[],
+  date: string,
+  timeZone: string | undefined,
+): (string | undefined)[] {
+  const starts = timelineStarts(activities);
+  return activities.slice(0, -1).map((activity, i) => {
+    const start = starts[i];
+    if (!timeZone || start === null || start === undefined) return undefined;
+    const end = start + activity.durationMinutes;
+    const day = addDays(date, Math.floor(end / MINUTES_PER_DAY));
+    return zonedDateTimeToUtc(day, formatTime(end % MINUTES_PER_DAY), timeZone).toISOString();
+  });
 }
 
 /** Runs of consecutive stops that have coordinates, as [start, end) indexes. */
@@ -95,8 +109,8 @@ export async function withRoutedLegs(
   ms: number,
   signal: AbortSignal,
 ): Promise<{ activities: Activity[]; estimated: number }> {
-  const now = deps.now();
-  const computedAt = now.toISOString();
+  const computedAt = deps.now().toISOString();
+  const departures = departureTimes(activities, date, ctx.timeZone);
   const options = new Map<number, TransportOption[]>();
 
   for (const [start, end] of locatedRuns(activities)) {
@@ -111,7 +125,8 @@ export async function withRoutedLegs(
           modes: ctx.modes,
           currency: ctx.currency,
           travelers: ctx.travelers,
-          departureTime: departureTime(date, ctx.timeZone, now),
+          departureTime: departures[start],
+          departureTimes: departures.slice(start, end - 1),
           languageCode: ctx.languageCode,
           signal: s,
         }),
