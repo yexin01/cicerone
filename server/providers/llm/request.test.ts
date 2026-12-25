@@ -104,9 +104,11 @@ describe('request building', () => {
     expect(older.config).toEqual({ temperature: 0.2 });
   });
 
-  it('uses v1beta only for preview models', async () => {
+  it('uses v1beta only for preview models and for video links, which are a preview', async () => {
     const preview = await sent({}, { geminiModelFast: 'gemini-5-flash-preview' });
     expect(preview.config.httpOptions).toEqual({ apiVersion: 'v1beta' });
+    expect((await sent({ media: [video] })).config.httpOptions).toEqual({ apiVersion: 'v1beta' });
+    expect((await sent({ images: [photo] })).config).not.toHaveProperty('httpOptions');
   });
 
   it('refuses remote media on a model that cannot read it', async () => {

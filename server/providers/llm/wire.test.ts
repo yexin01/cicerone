@@ -119,7 +119,7 @@ describe('on the wire', () => {
       maxOutputTokens: 900,
     });
 
-    expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:generateContent');
+    expect(sent[0]!.url.pathname).toBe('/v1beta/models/gemini-helium:generateContent');
     expect(sent[0]!.body).toMatchObject({
       contents: [
         {

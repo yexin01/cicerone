@@ -71,12 +71,15 @@ export function groundingTools(req: Pick<LlmBaseRequest, 'grounding'>): {
 
 /** The settings every request shares; callers add tools, schema and the abort signal. */
 export function baseConfig(
-  req: Pick<LlmBaseRequest, 'system' | 'temperature' | 'maxOutputTokens' | 'thinking'> & { tier: LlmTier },
+  req: Pick<LlmBaseRequest, 'system' | 'temperature' | 'maxOutputTokens' | 'thinking' | 'media'> & {
+    tier: LlmTier;
+  },
   model: string,
   previewFeature = false,
 ): GenerateContentConfig {
   const level = thinkingLevelFor(model, req.tier, req.thinking);
-  const apiVersion = apiVersionFor(model, previewFeature);
+  // reading a video by its link is documented as a preview as well
+  const apiVersion = apiVersionFor(model, previewFeature || Boolean(req.media?.length));
   return {
     ...(req.system ? { systemInstruction: req.system } : {}),
     ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
