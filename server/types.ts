@@ -386,6 +386,11 @@ export interface MatrixResult {
 /** An ordered list of stops (one day); legs are the consecutive pairs. */
 export interface ChainQuery extends Omit<LegQuery, 'origin' | 'destination'> {
   points: RoutePoint[];
+  /**
+   * Departure instant of each leg (`points.length - 1` entries). Only transit depends on it; a leg
+   * without an entry uses `departureTime`.
+   */
+  departureTimes?: readonly (string | undefined)[];
 }
 
 export interface RoutingProvider {
