@@ -7,7 +7,7 @@ import {
   type ToolConfig,
 } from '@google/genai';
 import { LlmError, type LlmBaseRequest, type LlmImage, type LlmMessage, type LlmTier } from '../../types.ts';
-import { acceptsTemperature, apiVersionFor, thinkingLevelFor } from './models.ts';
+import { acceptsTemperature, apiVersionFor, supportsRemoteMedia, thinkingLevelFor } from './models.ts';
 
 const imagePart = ({ mimeType, dataBase64 }: LlmImage): Part => ({
   inlineData: { mimeType, data: dataBase64 },
@@ -41,6 +41,12 @@ export function toContents(req: Pick<LlmBaseRequest, 'prompt' | 'messages' | 'im
     throw new LlmError('unsupported', 'The request must end with a user message.');
   }
   return contents;
+}
+
+export function assertMedia(req: Pick<LlmBaseRequest, 'media'>, model: string): void {
+  if (req.media?.length && !supportsRemoteMedia(model)) {
+    throw new LlmError('unsupported', 'The AI model cannot read remote media.');
+  }
 }
 
 export function groundingTools(req: Pick<LlmBaseRequest, 'grounding'>): {

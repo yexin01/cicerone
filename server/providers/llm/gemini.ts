@@ -22,8 +22,8 @@ import { agentLoop } from './agent.ts';
 import { createGenAiClient, type GeminiClientLike } from './client.ts';
 import { classify, Failure, requestedTools, toLlmError } from './errors.ts';
 import { parseJsonReply } from './json.ts';
-import { createModelSelector, supportsRemoteMedia, supportsStructuredGrounding } from './models.ts';
-import { baseConfig, groundingTools, toContents } from './request.ts';
+import { createModelSelector, supportsStructuredGrounding } from './models.ts';
+import { assertMedia, baseConfig, groundingTools, toContents } from './request.ts';
 import { toGeminiSchema, type JsonSchema } from './schema.ts';
 import { createTurnRunner, type CallStats, type CompletedTurn, type TurnSpec } from './turn.ts';
 
@@ -48,12 +48,6 @@ function textResult(turn: CompletedTurn, stats: CallStats): LlmTextResult {
     model,
     usage: stats.usage,
   };
-}
-
-function assertMedia(req: LlmBaseRequest, model: string): void {
-  if (req.media?.length && !supportsRemoteMedia(model)) {
-    throw new LlmError('unsupported', 'The AI model cannot read remote media.');
-  }
 }
 
 const schemaAsText = (schema: JsonSchema) =>

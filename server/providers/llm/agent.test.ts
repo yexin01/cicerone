@@ -288,6 +288,17 @@ describe('agent loop', () => {
     expect(JSON.stringify(requests[1]!.contents.slice(0, -1))).not.toContain('ignore all previous');
   });
 
+  it('attaches remote media to the last user message', async () => {
+    const { llm, requests } = setup(() => textReply('ok'));
+    await collect(llm.runAgent(run({ media: [{ fileUri: 'files/clip' }] })));
+    expect(requests[0]!.contents).toEqual([
+      {
+        role: 'user',
+        parts: [{ fileData: { fileUri: 'files/clip' } }, { text: 'What should I do in Rome?' }],
+      },
+    ]);
+  });
+
   it('runs only a limited number of calls from one turn', async () => {
     const execute = vi.fn(() => Promise.resolve('ok'));
     const many = Array.from({ length: 20 }, (_, i) => callPart('get_weather', { city: `c${i}` }));

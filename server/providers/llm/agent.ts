@@ -20,7 +20,7 @@ import {
   type Logger,
 } from '../../types.ts';
 import { Failure } from './errors.ts';
-import { baseConfig, toContents } from './request.ts';
+import { assertMedia, baseConfig, toContents } from './request.ts';
 import { toGeminiSchema, type JsonSchema } from './schema.ts';
 import { raceAbort, TIMEOUT_MS, type CallStats, type CompletedTurn, type TurnRunner } from './turn.ts';
 
@@ -123,7 +123,7 @@ export async function* agentLoop(
 ): AsyncGenerator<LlmAgentEvent> {
   const { runTurn, logger, stats } = deps;
   const maxSteps = Math.max(1, Math.floor(req.maxSteps ?? DEFAULT_MAX_STEPS) || DEFAULT_MAX_STEPS);
-  const contents: Content[] = toContents({ messages: req.messages });
+  const contents: Content[] = toContents({ messages: req.messages, media: req.media });
   const stop = new AbortController();
   const execute = createExecutor(req, logger, stop.signal);
   let schemaAsText = false;
@@ -151,18 +151,25 @@ export async function* agentLoop(
           signal: req.signal,
           streamed: true,
           model,
-          traits: { grounding: [], media: false, schema: declarations.length > 0 && !schemaAsText },
+          traits: {
+            grounding: [],
+            media: Boolean(req.media?.length),
+            schema: declarations.length > 0 && !schemaAsText,
+          },
           stats,
-          request: (candidate) => ({
-            contents,
-            config: {
-              ...baseConfig(req, candidate),
-              ...(declarations.length > 0 ? { tools: [{ functionDeclarations: declarations }] } : {}),
-              ...(wrapUp
-                ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } } }
-                : {}),
-            },
-          }),
+          request: (candidate) => {
+            assertMedia(req, candidate);
+            return {
+              contents,
+              config: {
+                ...baseConfig(req, candidate),
+                ...(declarations.length > 0 ? { tools: [{ functionDeclarations: declarations }] } : {}),
+                ...(wrapUp
+                  ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } } }
+                  : {}),
+              },
+            };
+          },
         });
       } catch (err) {
         if (!(err instanceof Failure)) throw err;
