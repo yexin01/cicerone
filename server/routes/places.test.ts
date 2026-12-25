@@ -6,7 +6,7 @@ import * as google from '../providers/places/__fixtures__/google.ts';
 import * as open from '../providers/places/__fixtures__/open.ts';
 import { fakeClock, recordingFetch, settle, type Responder } from '../providers/places/testkit.ts';
 import { createTestDeps } from '../testing.ts';
-import type { Env } from '../types.ts';
+import type { Env, PlacesProvider } from '../types.ts';
 
 const KEYS = { googleMapsServerKey: 'server-key', googleMapsBrowserKey: 'browser-key' };
 const MODES: Record<'open' | 'reference' | 'full', Partial<Env>> = {
@@ -134,6 +134,31 @@ describe('details query', () => {
     const { get, sent } = setup('full');
     await get(API_PATHS.placesDetails, { id: google.COLOSSEUM_ID, session: 'token-1', lang: 'fr' });
     expect(sent[0]?.url.search).toBe('?languageCode=fr&sessionToken=token-1');
+  });
+});
+
+describe('the planned visit date', () => {
+  function detailsApp() {
+    const getDetails = vi.fn<PlacesProvider['getDetails']>(() => Promise.resolve(null));
+    const places = { ...setup('open').deps.places, getDetails };
+    const app = createApp(createTestDeps({ env: { mock: false }, places }));
+    const ask = (forDate: string) =>
+      app.request(
+        `${API_PATHS.placesDetails}?${new URLSearchParams({ id: 'osm:way/1', forDate }).toString()}`,
+      );
+    return { getDetails, ask };
+  }
+
+  it('reaches the provider', async () => {
+    const { getDetails, ask } = detailsApp();
+    await ask('2027-03-06');
+    expect(getDetails).toHaveBeenCalledWith('osm:way/1', expect.objectContaining({ forDate: '2027-03-06' }));
+  });
+
+  it.each(['tomorrow', '06.03.2027', '2027-02-30'])('is rejected when it reads "%s"', async (forDate) => {
+    const { getDetails, ask } = detailsApp();
+    expect((await ask(forDate)).status).toBe(400);
+    expect(getDetails).not.toHaveBeenCalled();
   });
 });
 

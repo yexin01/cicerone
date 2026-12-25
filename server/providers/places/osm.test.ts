@@ -381,7 +381,8 @@ describe('getDetails', () => {
       'Saturday: 09:00 – 19:00',
       'Sunday: 09:00 – 13:00',
     ]);
-    expect(place?.openNow).toBeUndefined();
+    // TEST_NOW is Monday 10:00 in Rome, although the hours were asked for Saturday's week
+    expect(place?.openNow).toBe(true);
     expect(place?.wikipediaUrl).toBeUndefined();
   });
 

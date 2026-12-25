@@ -1,6 +1,7 @@
 /** Autocomplete, search, details and photo redirects. Nothing here may be cached by clients. */
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { isValidDate } from '../../shared/engine/time.ts';
 import {
   AutocompleteQuerySchema,
   AutocompleteResponseSchema,
@@ -28,6 +29,12 @@ const SearchSchema = PlaceSearchQuerySchema.extend(coordinates)
   .refine((q) => Boolean(q.q?.trim()) || (Boolean(q.type) && q.lat !== undefined), {
     message: 'Provide q, or type together with lat and lng.',
   });
+
+// the shared schema checks the shape only; "2027-02-30" is not a day anyone can visit
+const DetailsSchema = PlaceDetailsQuerySchema.refine((q) => !q.forDate || isValidDate(q.forDate), {
+  message: 'forDate is not a calendar date.',
+  path: ['forDate'],
+});
 
 const point = ({ lat, lng }: { lat?: number; lng?: number }) =>
   lat === undefined || lng === undefined ? undefined : { lat, lng };
@@ -104,7 +111,7 @@ export function placesRoutes(deps: AppDeps): Hono {
     });
   });
 
-  app.get('/places/details', queryParams(PlaceDetailsQuerySchema), async (c) => {
+  app.get('/places/details', queryParams(DetailsSchema), async (c) => {
     const query = c.req.valid('query');
     const place = answersFor(deps.places.id, query.provider, query.id)
       ? await deps.places.getDetails(query.id, {
@@ -112,6 +119,7 @@ export function placesRoutes(deps: AppDeps): Hono {
           languageCode: query.lang,
           sessionToken: query.session,
           nameHint: query.name,
+          forDate: query.forDate,
           signal: c.req.raw.signal,
         })
       : null;

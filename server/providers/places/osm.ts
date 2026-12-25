@@ -362,7 +362,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       attributes: attributesOf(tags),
       attributions: [OSM_ATTRIBUTION],
     };
-    if (!opts.forDate) details.openNow = isOpenNow(feature, openingHours);
+    // "open now" is about today, whichever day the hours above are for
+    details.openNow = isOpenNow(feature, opts.forDate ? hoursOf(feature) : openingHours);
 
     if (opts.level === 'full') {
       // open data can hold anything, such as text that no URL can carry
