@@ -9,6 +9,7 @@ import {
   hasLeg,
   hasStay,
   legFrom,
+  otherDay,
   spokenDate,
   type Block,
   type BookingDraft,
@@ -39,7 +40,6 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const open = (key: string) => setOpened((before) => new Set(before).add(key));
   const current: TripLogistics | undefined = trip?.logistics;
-  const start = trip?.days[0]?.date;
 
   const showArrival = hasLeg(draft.arrival) || opened.has('arrival');
   const showDeparture = hasLeg(draft.departure) || opened.has('departure');
@@ -63,11 +63,12 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
           dateLabel="Lands"
           onChange={(arrival) => onChange({ ...draft, arrival })}
         >
-          {start && draft.arrival.date && draft.arrival.date !== start ? (
-            <Callout tone="warning">
-              Your trip starts {spokenDate(start)}, and this arrives {spokenDate(draft.arrival.date)}.
-            </Callout>
-          ) : null}
+          <DateMismatch
+            trip={trip}
+            role="arrival"
+            form={draft.arrival}
+            onChange={(arrival) => onChange({ ...draft, arrival })}
+          />
         </Leg>
       ) : null}
       {showDeparture ? (
@@ -77,7 +78,14 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
           current={current?.departure}
           dateLabel="Leaves"
           onChange={(departure) => onChange({ ...draft, departure })}
-        />
+        >
+          <DateMismatch
+            trip={trip}
+            role="departure"
+            form={draft.departure}
+            onChange={(departure) => onChange({ ...draft, departure })}
+          />
+        </Leg>
       ) : null}
       {showStay ? (
         <Stay
@@ -154,6 +162,40 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
         </Section>
       ) : null}
     </>
+  );
+}
+
+/** Says so when a leg is not dated the trip's first or last day, and keeps its time out. */
+function DateMismatch({
+  trip,
+  role,
+  form,
+  onChange,
+}: {
+  trip: Itinerary | undefined;
+  role: 'arrival' | 'departure';
+  form: LegForm;
+  onChange: (form: LegForm) => void;
+}) {
+  const day = trip ? otherDay(trip, role, form) : undefined;
+  if (!day) return null;
+  const arriving = role === 'arrival';
+  const which = arriving ? 'first' : 'last';
+  return (
+    <Callout tone="warning">
+      <p>
+        Your trip {arriving ? 'starts' : 'ends'} {spokenDate(day)}, and this {arriving ? 'arrives' : 'leaves'}{' '}
+        {spokenDate(form.date)}.
+        {form.time && !form.anyDay ? ` The time is not set for your ${which} day.` : ''}
+      </p>
+      {form.time ? (
+        <Checkbox
+          label={`Use the time for the ${which} day anyway`}
+          checked={Boolean(form.anyDay)}
+          onCheckedChange={(anyDay) => onChange({ ...form, anyDay })}
+        />
+      ) : null}
+    </Callout>
   );
 }
 

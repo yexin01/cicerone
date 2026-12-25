@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asLink, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
-import { platformNote } from './platforms.ts';
+import { platformNote, readLimit } from './platforms.ts';
 
 const kinds = (value: string) => detect(value).inputs.map((input) => input.kind);
 
@@ -73,6 +73,14 @@ describe('platformNote', () => {
     ['https://www.google.com/maps/placelists/list/abc', 'maps_list'],
   ])('%s is %s', (address, kind) => {
     expect(platformNote(address)?.kind).toBe(kind);
+  });
+
+  it('repeats on a result only the limits that no one else reports there', () => {
+    expect(readLimit('https://vm.tiktok.com/x')).toContain('not the video');
+    expect(readLimit('https://www.reddit.com/r/rome')).toContain('not the comments');
+    expect(readLimit('https://youtu.be/x')).toBeUndefined();
+    expect(readLimit('https://www.instagram.com/reel/1')).toBeUndefined();
+    expect(readLimit('https://blog.example/rome')).toBeUndefined();
   });
 
   it('says nothing about ordinary pages, and is not fooled by look-alike hosts', () => {

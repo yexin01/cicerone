@@ -181,6 +181,33 @@ describe('blocks and operations', () => {
     expect(landing).toMatchObject({ time: '10:40', isLocked: true });
   });
 
+  it('keeps a time dated another day off the trip unless the traveler says otherwise', () => {
+    // the trip ends on the 5th; this flight leaves the morning after
+    const late = response({
+      logistics: { departure: { type: 'flight', location: 'FLR', time: '10:15', reference: 'AZ 2' } },
+      items: [
+        {
+          kind: 'transport',
+          role: 'departure',
+          mode: 'flight',
+          number: 'AZ 2',
+          from: { code: 'FLR' },
+          to: { code: 'FCO' },
+          departDate: '2026-05-06',
+          departTime: '10:15',
+        },
+      ],
+    });
+    const draft = draftFrom(late);
+    const after = applyOps(trip, bookingOps(trip, draft, late, [])).itinerary;
+    expect(after.logistics.departure).toMatchObject({ location: 'FLR', reference: 'AZ 2' });
+    expect(after.logistics.departure.time).not.toBe('10:15');
+
+    const anyway = { ...draft, departure: { ...draft.departure, anyDay: true } };
+    const forced = applyOps(trip, bookingOps(trip, anyway, late, [])).itinerary;
+    expect(forced.logistics.departure.time).toBe('10:15');
+  });
+
   it('does not suggest a block the plan already has', () => {
     const applied = applyOps(
       trip,

@@ -209,6 +209,24 @@ describe('being honest about what was read', () => {
     expect(within(card).getByRole('button', { name: 'Add a screenshot' })).toBeVisible();
   });
 
+  it('repeats on the result that a TikTok video itself was not read', async () => {
+    server.use(http.post(url(API_PATHS.importUrl), () => answer({ type: 'url' })));
+    show(<ImportInbox />);
+    await readNotes('https://www.tiktok.com/@a/video/1');
+    expect(await review()).toHaveTextContent('not the video');
+  });
+
+  it('names notes after their first line without the list marker', async () => {
+    server.use(
+      http.post(url(API_PATHS.importText), () =>
+        answer({ analysis: { summary: '', tags: [], possibleName: '- Bar Luce: espresso' } }),
+      ),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await review('Bar Luce: espresso')).toBeVisible();
+  });
+
   it('keeps the link of a pasted caption as its source, without claiming to have opened it', async () => {
     let body: unknown;
     server.use(
@@ -467,6 +485,31 @@ describe('BookingImportDialog', () => {
     act(() => void useTripsStore.getState().undo('trip-florence'));
     expect(trip()?.logistics.arrival.location).toBe('Firenze SMN');
     expect(trip()?.days[0]?.activities).toHaveLength(3);
+  });
+
+  it('keeps a departure dated after the trip off the last day unless asked', async () => {
+    addTrip();
+    booking({
+      logistics: { departure: { type: 'train', location: 'Firenze SMN', time: '09:10' } },
+      items: [
+        {
+          kind: 'transport',
+          role: 'departure',
+          mode: 'train',
+          from: { name: 'Firenze SMN' },
+          to: { city: 'Rome' },
+          departDate: '2026-05-06',
+          departTime: '09:10',
+        },
+      ],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(/The time is not set for your last day/)).toBeVisible();
+    const anyway = screen.getByRole('checkbox', { name: 'Use the time for the last day anyway' });
+    expect(anyway).not.toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.departure.time).toBe('18:00');
   });
 
   it('leaves alone what the booking does not state', async () => {

@@ -117,12 +117,20 @@ export const useImportJobs = create<JobsState>()((set, get) => {
       if (!image) throw new DOMException('Cancelled', 'AbortError');
       return importImage({ ...image, ...context }, { signal });
     }
-    const response = await importText({ text: source.text, ...context }, { signal });
+    const response = unmarked(await importText({ text: source.text, ...context }, { signal }));
     const link = source.sourceUrl && asLink(source.sourceUrl);
     if (!link) return response;
     // the words were read, not the page: the link stays as where they came from
     const host = new URL(link).hostname.replace(/^www\./, '');
     return { ...response, item: { ...response.item, source: { url: link, siteName: host } } };
+  }
+
+  /** Notes named after their first line lose its list marker: "- Bar Luce", "1. Bar Luce". */
+  function unmarked(response: ImportResponse): ImportResponse {
+    const { analysis } = response.item;
+    const name = analysis?.possibleName.replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/, '');
+    if (!analysis || !name || name === analysis.possibleName) return response;
+    return { ...response, item: { ...response.item, analysis: { ...analysis, possibleName: name } } };
   }
 
   async function run(job: ImportJob): Promise<void> {

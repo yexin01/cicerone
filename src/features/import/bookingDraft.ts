@@ -19,6 +19,8 @@ export interface LegForm {
   reference: string;
   /** The day it lands or leaves, when the document says. Never typed, never guessed. */
   date: string;
+  /** The traveler wants the time on the trip although it is dated another day. */
+  anyDay?: boolean;
 }
 
 export interface StayForm {
@@ -162,6 +164,15 @@ export function mergeLogistics(
   };
 }
 
+/**
+ * A trip holds an arrival time for its first day and a departure time for its last one, with no
+ * date of its own. The day a dated leg would be read as, when that is not the day it is on.
+ */
+export function otherDay(trip: Itinerary, role: 'arrival' | 'departure', leg: LegForm): string | undefined {
+  const day = (role === 'arrival' ? trip.days[0] : trip.days.at(-1))?.date;
+  return leg.date && day && day !== leg.date ? day : undefined;
+}
+
 /* Blocks in the plan -------------------------------------------------------------------------- */
 
 export interface Block {
@@ -267,7 +278,10 @@ export function bookingOps(
   response: ImportBookingResponse,
   chosen: readonly Block[],
 ): ItineraryOp[] {
-  const logistics = mergeLogistics(trip.logistics, draft, response);
+  const timed = (role: 'arrival' | 'departure'): LegForm =>
+    otherDay(trip, role, draft[role]) && !draft[role].anyDay ? { ...draft[role], time: '' } : draft[role];
+  const onTrip = { ...draft, arrival: timed('arrival'), departure: timed('departure') };
+  const logistics = mergeLogistics(trip.logistics, onTrip, response);
   const ops: ItineraryOp[] = [];
   if (JSON.stringify(logistics) !== JSON.stringify(trip.logistics)) {
     ops.push({ op: 'update_trip', patch: { logistics } });

@@ -40,7 +40,11 @@ export function describeProblem(error: unknown, { kind, url, online = true }: Pr
 
   switch (error.code) {
     case 'blocked_url':
-      return make('That address cannot be opened', error.message, ...instead);
+      return make(
+        'That address cannot be opened',
+        'Only public web pages can be read. Paste its text or add a screenshot instead.',
+        ...instead,
+      );
     case 'bad_request':
       return make('That could not be read', error.message, ...instead);
     case 'too_large':

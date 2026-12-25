@@ -10,6 +10,7 @@ import {
   Callout,
   Card,
   Checkbox,
+  cn,
   ExternalLink,
   Field,
   IconButton,
@@ -20,6 +21,7 @@ import {
   Select,
   toast,
 } from '../../components/ui/index.ts';
+import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { countLabel, tripName } from '../../lib/trip/labels.ts';
 import { useTrip, useTripList, useTripMeta } from '../../lib/stores/trips.ts';
 import { centroid } from '../../../shared/engine/geo.ts';
@@ -29,7 +31,7 @@ import type { Itinerary, WishlistItem } from '../../../shared/schemas.ts';
 import { addToPlan, keepForLater, saveToTrip } from './actions.ts';
 import { useImportJobs, type ImportJob } from './jobs.ts';
 import { PlaceRow } from './PlaceRow.tsx';
-import { platformNote } from './platforms.ts';
+import { platformNote, readLimit } from './platforms.ts';
 import { coordinatesOf, reviewRows, sourceLink, type ReviewRow } from './places.ts';
 
 export interface ReviewCardProps {
@@ -80,6 +82,7 @@ function Thumbnail({ src }: { src: string }) {
 }
 
 export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles }: ReviewCardProps) {
+  const inTrip = useTripWorkspace() !== null;
   const { toggle, fix, discard } = useImportJobs.getState();
   const [target, setTarget] = useState(LATER);
   const trips = useTripList();
@@ -100,7 +103,12 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
   const previewOnly =
     result.notices.some((notice) => PREVIEW_ONLY.test(notice)) ||
     (link !== undefined && platformNote(link)?.kind === 'login_wall');
-  const notices = result.notices.filter((notice) => !PREVIEW_ONLY.test(notice));
+  // what a site keeps from being read stays said on the result, not only before sending
+  const limit = link === undefined ? undefined : readLimit(link);
+  const notices = [
+    ...(limit ? [limit] : []),
+    ...result.notices.filter((notice) => !PREVIEW_ONLY.test(notice)),
+  ];
   const source = sourceLink(item);
   const thumbnail = job.preview ?? item.source?.thumbnailUrl;
   const showThumbnail = thumbnail !== undefined && (thumbnail === job.preview || isSafeHttpUrl(thumbnail));
@@ -214,7 +222,13 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
         )}
       </div>
 
-      <div className="sticky bottom-0 z-10 flex flex-col gap-3 rounded-b-xl border-t border-border bg-surface px-4 py-3">
+      {/* on a page of its own the tab bar of a phone covers the bottom edge */}
+      <div
+        className={cn(
+          'sticky z-10 flex flex-col gap-3 rounded-b-xl border-t border-border bg-surface px-4 py-3',
+          inTrip ? 'bottom-0' : 'bottom-[calc(var(--toast-offset,0px)+env(safe-area-inset-bottom,0px))]',
+        )}
+      >
         {!tripId && trips.length > 0 ? (
           <Field label="Save to">
             <Select
@@ -227,7 +241,7 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
             />
           </Field>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 *:grow">
           <Button onClick={save} disabled={!canSave}>
             {destination ? `Save to wishlist${noun}` : `Keep for later${noun}`}
           </Button>
@@ -266,7 +280,7 @@ function Selection({
           checked={all}
           indeterminate={!all && chosen.length > 0}
           onCheckedChange={() => onToggle(rows.filter((row) => row.chosen === all).map((row) => row.row))}
-          className="text-caption"
+          className="items-center text-caption"
         />
       ) : null}
     </div>

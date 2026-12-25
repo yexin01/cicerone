@@ -79,4 +79,14 @@ export function platformNote(url: string): PlatformNote | null {
   return partial ? { platform: partial[1], kind: 'partial', message: partial[2] } : null;
 }
 
+/**
+ * The limit to repeat on a result. A sign-in wall has its own callout there, and for a video the
+ * server says whether it could watch it.
+ */
+export function readLimit(url: string): string | undefined {
+  const note = platformNote(url);
+  if (!note || note.kind === 'login_wall' || note.platform === 'YouTube') return undefined;
+  return note.message;
+}
+
 export const isLoginWalled = (url: string): boolean => platformNote(url)?.kind === 'login_wall';
