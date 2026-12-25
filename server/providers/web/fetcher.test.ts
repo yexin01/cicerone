@@ -365,6 +365,9 @@ beforeAll(async () => {
       }, 100);
     },
     '/stuck': () => {},
+    '/late': (_req, res) => {
+      setTimeout(() => res.writeHead(200, { 'content-type': 'text/html' }).end(LONG), 200);
+    },
   });
 });
 
@@ -402,11 +405,15 @@ describe('createPageFetcher', () => {
   it('counts waiting in line against the time budget without remembering it as a failure', async () => {
     const web = local({ timeoutMs: 400 });
     const stuck = [1, 2].map((n) => web.fetchPage(`${srv.base}/stuck?n=${n}`));
-    const waiting = web.fetchPage(`${srv.base}/post?n=3`);
+    // It gets a place only as the stuck ones give up, with too little of its own budget left for a
+    // page that takes a while: a quick one could still slip through on a busy machine.
+    const waiting = web.fetchPage(`${srv.base}/late?n=3`);
     await Promise.all(
       [...stuck, waiting].map((pending) => expect(pending).rejects.toMatchObject({ code: 'timeout' })),
     );
-    await expect(web.fetchPage(`${srv.base}/post?n=3`)).resolves.toMatchObject({ title: 'Post' });
+    await expect(web.fetchPage(`${srv.base}/late?n=3`)).resolves.toMatchObject({
+      url: `${srv.base}/late?n=3`,
+    });
   });
 
   it('reports a cancelled request as cancelled and remembers nothing', async () => {
