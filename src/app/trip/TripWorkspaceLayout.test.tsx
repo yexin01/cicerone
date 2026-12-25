@@ -72,6 +72,18 @@ beforeEach(() => {
   mapUnmounts.mockClear();
 });
 
+describe('the tab bar of the workspace', () => {
+  it('is marked on a phone only, so that toasts stay clear of it', () => {
+    setViewport(390, 844);
+    const { unmount } = render(<Workspace />);
+    expect(views()).toHaveAttribute('data-tabbar');
+    unmount();
+    setViewport(1280, 800);
+    render(<Workspace />);
+    expect(views()).not.toHaveAttribute('data-tabbar');
+  });
+});
+
 describe('TripWorkspaceLayout on a desktop', () => {
   beforeEach(() => setViewport(1280, 800));
 

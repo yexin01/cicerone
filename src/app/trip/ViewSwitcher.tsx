@@ -117,6 +117,8 @@ export function ViewSwitcher({
     <nav
       ref={ref}
       aria-label="Trip views"
+      // lifts toasts above the bar on phones (index.css)
+      data-tabbar={phone ? '' : undefined}
       data-print="hide"
       className={cn(
         'z-(--z-panel) flex shrink-0 bg-surface',
