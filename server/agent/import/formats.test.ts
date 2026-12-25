@@ -124,6 +124,59 @@ describe('parseStructured', () => {
     expect(tabs?.seeds).toMatchObject([{ name: 'Pantheon' }]);
   });
 
+  it.each([
+    ['German', 'Titel,Notiz,URL,Tags,Kommentar'],
+    ['Portuguese', 'Título,Nota,URL,Etiquetas,Comentário'],
+    ['Japanese', 'タイトル,メモ,URL,タグ,コメント'],
+    ['Polish', 'Tytuł,Notatka,URL,Tagi,Komentarz'],
+  ])('reads a Takeout list whose headers are in %s', (_language, header) => {
+    // as exported: a description that runs over lines, a blank row, a place, a dropped pin
+    const file = parseStructured(
+      [
+        '\uFEFF"Places from',
+        'our friends, all tried"',
+        '',
+        header,
+        ',,,,',
+        'Roscioli,ask for Ale,https://www.google.com/maps/place/Roscioli/data=!4m2!3m1!1s0x132f604f:0x1,food,again!',
+        'Dropped pin,,"https://www.google.com/maps/search/41.8,12.4",,',
+      ].join('\r\n'),
+    );
+    expect(file).toMatchObject({ format: 'saved places list', skipped: 0 });
+    expect(file?.seeds).toMatchObject([
+      { name: 'Roscioli', note: 'ask for Ale · again!' },
+      { name: 'Dropped pin', note: undefined, location: { lat: 41.8, lng: 12.4 }, precision: 'pin' },
+    ]);
+  });
+
+  it('knows about where a place of a Takeout list is, which only its id says', () => {
+    const list =
+      'Title,Note,URL,Tags,Comment\nPantheon,,https://www.google.com/maps/place/Pantheon/data=!4m2!3m1!1s0x132f604f678640a9:0xcad165fa2036ce2c,,';
+    const [pantheon] = parseStructured(list)?.seeds ?? [];
+    expect(pantheon?.precision).toBe('area');
+    expect(pantheon?.location?.lat).toBeCloseTo(41.9, 1);
+    expect(pantheon?.location?.lng).toBeCloseTo(12.48, 1);
+  });
+
+  it('reads a sheet of names and coordinates, with decimal points or commas', () => {
+    const comma = parseStructured(
+      'Name;Latitude;Longitude;Notes\nPantheon;41,8986;12,4769;free\nLost;;12,5;',
+    );
+    expect(comma?.seeds).toMatchObject([
+      { name: 'Pantheon', note: 'free', location: { lat: 41.8986, lng: 12.4769 }, precision: 'pin' },
+      // half a position is none
+      { name: 'Lost' },
+    ]);
+    expect(comma?.seeds[1]).not.toHaveProperty('location');
+    const point = parseStructured('id,name,lat,lng\n1,Pantheon,41.8986,12.4769');
+    expect(point?.seeds).toMatchObject([{ name: 'Pantheon', location: { lat: 41.8986, lng: 12.4769 } }]);
+  });
+
+  it('loses no rows to a quote that is never closed', () => {
+    const file = parseStructured('name,url\n"Trattoria, Da Ale",\n"Da Enzo,\nPantheon,\nRoscioli,');
+    expect(file?.seeds.map((s) => s.name)).toEqual(['Trattoria, Da Ale', 'Da Enzo', 'Pantheon', 'Roscioli']);
+  });
+
   it('reads lists of maps links, with a heading or names beside them', () => {
     const file = parseStructured(
       [
@@ -157,6 +210,7 @@ describe('parseStructured', () => {
     '[1,2,3]',
     '<html><body>hello</body></html>',
     'title,other\na,b',
+    'I pasted the name, url, and hours.\nDa Enzo opens at seven.\nRoscioli at noon.\nBoth are great.',
   ])('leaves %j to the reader', (text) => {
     expect(parseStructured(text)).toBeNull();
   });

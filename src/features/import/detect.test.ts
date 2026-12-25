@@ -59,6 +59,8 @@ describe('detect', () => {
     expect(detect('Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x').inputs).toEqual([
       { kind: 'text', text: 'Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x' },
     ]);
+    const italian = 'Voglio andarci\n\nTitolo,Nota,URL\nDa Enzo,,https://maps.google.com/?q=x\nRoscioli,,';
+    expect(detect(italian).inputs).toEqual([{ kind: 'text', text: italian }]);
   });
 });
 

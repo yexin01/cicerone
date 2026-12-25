@@ -393,15 +393,17 @@ function geoJson(text: string): ParsedFile | null {
   return collect(takeout ? 'Google Takeout export' : 'GeoJSON file', root.data.name, entries);
 }
 
-/* Takeout list CSV ------------------------------------------------------------------------------ */
+/* Sheets of places: Takeout lists and other CSV files -------------------------------------------- */
 
-/** RFC 4180 rows, one pass. */
-function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
+/** RFC 4180 rows. A quote nobody closes (the one at `stray`) is dropped, or it would eat the rest. */
+function csvRows(text: string, delimiter: string, maxRows: number, stray = -1): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let opened = -1;
   for (let i = 0; i < text.length && rows.length < maxRows; i++) {
+    if (i === stray) continue;
     const c = text[i] as string;
     if (quoted) {
       if (c !== '"') cell += c;
@@ -409,8 +411,10 @@ function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
         cell += '"';
         i++;
       } else quoted = false;
-    } else if (c === '"' && cell === '') quoted = true;
-    else if (c === delimiter) {
+    } else if (c === '"' && cell === '') {
+      quoted = true;
+      opened = i;
+    } else if (c === delimiter) {
       row.push(cell);
       cell = '';
     } else if (c === '\n') {
@@ -418,39 +422,70 @@ function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
       rows.push(row);
       row = [];
       cell = '';
-    } else if (c !== '\r') cell += c;
+    } else cell += c;
   }
+  if (quoted && stray === -1) return csvRows(text, delimiter, maxRows, opened);
   if (cell || row.length > 0) rows.push([...row, cell]);
   return rows;
 }
 
 const TITLE_HEADERS = new Set(['title', 'name', 'titre', 'titolo', 'título', 'titel', 'nombre', 'nom']);
-const NOTE_HEADERS = new Set(['note', 'notes', 'nota', 'notiz', 'comment', 'commento', 'commentaire']);
+const NOTE_HEADERS = new Set(
+  'note notes nota notiz comment commento commentaire kommentar comentario description'.split(' '),
+);
+const LAT_HEADERS = new Set(['lat', 'latitude', 'latitud', 'latitudine', 'breitengrad']);
+const LNG_HEADERS = new Set(['lng', 'lon', 'long', 'longitude', 'longitud', 'longitudine', 'längengrad']);
+/** A list's own description stands above its header. */
+const HEADER_WITHIN = 10;
+
+interface Columns {
+  title: number;
+  notes: number[];
+  url: number;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * What the columns of a sheet hold. Takeout writes its headers in the traveler's language and leaves
+ * only "URL" alone, always third: title, note, URL, then perhaps tags, and the comment last.
+ */
+function columnsOf(row: readonly string[]): Columns | undefined {
+  const cells = row.map((c) => c.trim().toLowerCase());
+  const column = (names: ReadonlySet<string>) => cells.findIndex((c) => names.has(c));
+  const url = cells.indexOf('url');
+  const [lat, lng] = [column(LAT_HEADERS), column(LNG_HEADERS)];
+  const named = column(TITLE_HEADERS);
+  if (cells.length < 2 || (url === -1 && (named === -1 || lat === -1 || lng === -1))) return undefined;
+  const title = named !== -1 ? named : url === 0 ? 1 : 0;
+  const takeout = url === 2 && title === 0 && cells.length <= 5;
+  const notes = takeout
+    ? [1, ...(cells.length > 3 ? [cells.length - 1] : [])]
+    : cells.flatMap((c, i) => (NOTE_HEADERS.has(c) ? [i] : []));
+  return { title, notes, url, lat, lng };
+}
 
 function csv(text: string): ParsedFile | null {
-  const head = text.slice(0, 2000).split('\n', 5);
   for (const delimiter of [',', ';', '\t']) {
-    const at = head.findIndex((line) => {
-      const cells = (csvRows(line, delimiter, 1)[0] ?? []).map((c) => c.trim().toLowerCase());
-      return cells.includes('url') && cells.some((c) => TITLE_HEADERS.has(c));
-    });
-    if (at < 0) continue;
-    const rows = csvRows(text, delimiter, at + 500);
-    const header = (rows[at] ?? []).map((c) => c.trim().toLowerCase());
-    const urlColumn = header.indexOf('url');
-    const titleColumn = header.findIndex((c) => TITLE_HEADERS.has(c));
-    const noteColumns = header.flatMap((c, i) => (NOTE_HEADERS.has(c) ? [i] : []));
-    const entries = rows
-      .slice(at + 1)
-      .filter((row) => row.some((c) => c.trim()))
-      .map((row): Entry => ({
-        name: row[titleColumn]?.trim() || undefined,
-        note: noteColumns
-          .map((i) => row[i]?.trim())
-          .filter(Boolean)
-          .join(' '),
-        url: row[urlColumn]?.trim() || undefined,
-      }));
+    const rows = csvRows(text, delimiter, HEADER_WITHIN + 500);
+    const at = rows.slice(0, HEADER_WITHIN).findIndex((row) => columnsOf(row) !== undefined);
+    const columns = columnsOf(rows[at] ?? []);
+    if (!columns) continue;
+    const filled = rows.slice(at + 1).filter((row) => row.some((c) => c.trim()));
+    // a sentence may hold ", url," as well: words we do not know are headers when links stand below
+    const known = (rows[at] ?? []).some((c) => TITLE_HEADERS.has(c.trim().toLowerCase()));
+    if (!known && !filled.some((row) => /^https?:/i.test(row[columns.url]?.trim() ?? ''))) continue;
+    const degrees = (cell: string | undefined) =>
+      cell?.trim() ? Number(cell.trim().replace(',', '.')) : Number.NaN;
+    const entries = filled.map((row): Entry => ({
+      name: row[columns.title]?.trim() || undefined,
+      note: columns.notes
+        .map((i) => row[i]?.trim())
+        .filter(Boolean)
+        .join(' · '),
+      url: row[columns.url]?.trim() || undefined,
+      location: validLocation(degrees(row[columns.lat]), degrees(row[columns.lng])),
+    }));
     return collect('saved places list', undefined, entries);
   }
   return null;
@@ -523,7 +558,10 @@ export function mapsSeedsIn(text: string): Seed[] {
 
 /** `null` when the text is not one of these formats and needs a reader. */
 export function parseStructured(input: string): ParsedFile | null {
-  const text = input.replace(/^\uFEFF/, '').trim();
+  const text = input
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
   if (text.startsWith('{')) return geoJson(text);
   if (text.startsWith('<')) {
     const head = text.slice(0, 4000);

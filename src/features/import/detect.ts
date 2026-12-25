@@ -50,7 +50,9 @@ export function linksIn(text: string): string[] {
 
 /** A map file or a sheet of saved places: always text, whatever links it holds. */
 function looksStructured(text: string): boolean {
-  return /^[<{[]/.test(text) || /^(title|name)\s*[,;\t]/i.test(text);
+  if (/^[<{[]/.test(text) || /^(title|name)\s*[,;\t]/i.test(text)) return true;
+  // a Takeout list has its headers in the traveler's language, all but this one
+  return text.split('\n', 10).some((line) => /[,;\t]\s*"?url"?\s*(?:[,;\t]|$)/i.test(line));
 }
 
 /**
