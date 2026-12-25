@@ -20,8 +20,17 @@ const URL_SO_FAR = new RegExp(`^${URL_CHAR}*$`);
 /** An open `[label](target`, or a `]` whose target may still follow. */
 const OPEN_LINK = /(?:\[[^\]\n]{0,200}(?:\](?:\([^)\n]{0,500})?)?|\](?:\([^)\n]{0,500})?)$/;
 
-const withoutTargets = (text: string) =>
-  text.replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1').replace(/\]\([^)\n]*\)/g, ']');
+// a target stops at the next "](" and a label holds no "[", so hostile text stays linear
+const LABELLED_LINK = /\[([^[\]\n]*)\]\((?:(?!\]\()[^)\n])*\)/g;
+const BARE_TARGET = /\]\((?:(?!\]\()[^)\n])*\)/g;
+
+const withoutTargets = (text: string) => text.replace(LABELLED_LINK, '$1').replace(BARE_TARGET, ']');
+
+/**
+ * Markdown also links across lines ("](\n…") and by reference ("[1]: …"), and reads "htt&#112;:" or
+ * "https\:" there as a URL. An escape keeps those as the plain text they look like.
+ */
+const inert = (text: string) => text.replace(/\](?=[(:])/g, ']\\');
 
 /** Where the end of a stream starts to look as if it could still grow into a link. */
 function unfinishedFrom(text: string): number {
@@ -52,12 +61,12 @@ export function createLinkFilter() {
       const cut = unfinishedFrom(held);
       const ready = held.slice(0, cut);
       held = held.slice(cut);
-      return ready.replace(BARE_LINK, '');
+      return inert(ready.replace(BARE_LINK, ''));
     },
     flush(): string {
       const rest = held.replace(BARE_LINK, '');
       held = '';
-      return rest;
+      return inert(rest);
     },
   };
 }
