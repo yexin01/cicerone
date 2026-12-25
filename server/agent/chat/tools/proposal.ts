@@ -241,26 +241,31 @@ function copiedFromGoogle(turn: Turn, itinerary: Itinerary): (text: string) => b
 
   const ignore = cityWords(itinerary);
   const stay = itinerary.logistics.accommodation;
-  const ours = [
-    ...turn.req.messages.filter((m) => m.role === 'user' && !m.isSystem).map((m) => m.text),
-    ...itinerary.days.flatMap((d) => d.activities.flatMap((a) => [a.title, a.location, a.description])),
-    stay.name,
-    stay.address,
-  ].flatMap(words);
+  // one set for all places and texts: a long trip holds hundreds of thousands of words
+  const ours = new Set(
+    [
+      ...turn.req.messages.filter((m) => m.role === 'user' && !m.isSystem).map((m) => m.text),
+      ...itinerary.days.flatMap((d) => d.activities.flatMap((a) => [a.title, a.location, a.description])),
+      stay.name,
+      stay.address,
+    ].flatMap(words),
+  );
   const phrase = (text: string) => ` ${words(text).join(' ')} `;
 
-  return (text) =>
-    turn.handles.all().some((place) => {
-      const mine = new Set([...ours, ...words(place.queries[0] ?? '')]);
+  return (text) => {
+    const said = phrase(text);
+    return turn.handles.all().some((place) => {
+      const asked = new Set(words(place.queries[0] ?? ''));
       return [place.label, place.address ?? ''].some((theirs) => {
         const identifying = nameWords(theirs, ignore);
         return (
           identifying.length > 0 &&
-          !identifying.every((word) => mine.has(word)) &&
-          phrase(text).includes(phrase(theirs))
+          !identifying.every((word) => ours.has(word) || asked.has(word)) &&
+          said.includes(phrase(theirs))
         );
       });
     });
+  };
 }
 
 /** The free text an operation would store. */
