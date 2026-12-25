@@ -143,6 +143,10 @@ describe('buildIcs', () => {
     expect(values(ics, 'DTEND')).toEqual([end]);
   });
 
+  it('caps an absurd duration rather than writing a broken date', () => {
+    expect(values(single({ durationMinutes: 1e12 }), 'DTEND')).toEqual(['20260603T090000']);
+  });
+
   it('writes no end for a stop without duration', () => {
     const ics = single({ durationMinutes: 0 });
     expect(values(ics, 'DTSTART')).toEqual(['20260504T090000']);

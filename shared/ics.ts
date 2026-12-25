@@ -38,6 +38,8 @@ interface CalendarEvent {
 
 /** Arrivals and departures are moments; this makes them visible in a calendar grid. */
 const TRANSFER_MINUTES = 30;
+/** The schema sets no upper bound, and an absurd duration would not fit a calendar date. */
+const MAX_EVENT_MINUTES = 30 * MINUTES_PER_DAY;
 const MAX_LINE_OCTETS = 75;
 const MS_PER_DAY = 86_400_000;
 
@@ -241,7 +243,8 @@ function eventLines(event: CalendarEvent, dtstamp: string, zone: string | undefi
   ];
   // An end equal to the start is not allowed; leaving it out means the same thing.
   if (event.durationMinutes > 0) {
-    lines.push(`DTEND${tz}:${localStamp(event.date, event.startMin + event.durationMinutes)}`);
+    const endMin = event.startMin + Math.min(event.durationMinutes, MAX_EVENT_MINUTES);
+    lines.push(`DTEND${tz}:${localStamp(event.date, endMin)}`);
   }
   lines.push(`SUMMARY:${escapeIcsText(event.summary)}`);
   if (event.location) lines.push(`LOCATION:${escapeIcsText(event.location)}`);
