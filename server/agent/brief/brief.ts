@@ -226,6 +226,7 @@ export async function buildBrief(
         : undefined,
       // sorted, so that reordering the days does not ask for new advice
       activities: hints.length > 0 ? [...new Set(hints)].sort() : undefined,
+      unconfirmed: !location && !facts.countryCode && !guide ? true : undefined,
     };
     composed = await compose(
       deps,

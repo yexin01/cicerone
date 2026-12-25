@@ -293,6 +293,19 @@ describe('the time budget', () => {
 });
 
 describe('the model call', () => {
+  it('is told when nothing could confirm that the place exists', async () => {
+    const base = createTestDeps();
+    const { deps, objects } = setup({
+      geocoding: { ...base.geocoding, geocode: () => Promise.resolve([]) },
+      knowledge: { ...base.knowledge, travelGuide: () => Promise.resolve(null) },
+    });
+    await brief(deps, { destination: 'Xyzzy Springs' });
+    await brief(deps, { destination: 'Rome', countryCode: 'IT' });
+    const [unknown, known] = objects.map((call) => call.prompt);
+    expect(unknown).toContain('could not find this destination');
+    expect(known).not.toContain('could not find this destination');
+  });
+
   it('gets weather, activities, the traveler and the fenced guide', async () => {
     const base = createTestDeps();
     const { deps, objects } = setup({
