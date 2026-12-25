@@ -54,6 +54,7 @@ export function weatherTool(turn: Turn): ChatTool {
       if (forecast.length === 0) return { error: 'No weather data for these dates.' };
       turn.flags.weather = true;
       return {
+        ...(turn.deps.env.mock ? {} : { credit: turn.deps.weather.attribution() }),
         days: forecast.slice(0, MAX_DAYS).map((d) => ({
           date: d.date,
           kind: d.kind,
@@ -75,10 +76,12 @@ export function weatherTool(turn: Turn): ChatTool {
       const [only] = days;
       if (!only) return undefined;
       const typical = days.every((d) => d.kind === 'climate') ? 'Typically ' : '';
-      if (days.length === 1) return `${typical}${readable(only.condition)}, ${only.tempMaxC}°C`;
+      // the line shows the provider's numbers, so it says whose they are
+      const credit = typeof result.credit === 'string' ? ` · ${result.credit}` : '';
+      if (days.length === 1) return `${typical}${readable(only.condition)}, ${only.tempMaxC}°C${credit}`;
       const low = Math.min(...days.map((d) => d.tempMaxC));
       const high = Math.max(...days.map((d) => d.tempMaxC));
-      return `${typical}highs of ${low} to ${high}°C over ${days.length} days`;
+      return `${typical}highs of ${low} to ${high}°C over ${days.length} days${credit}`;
     },
   });
 }

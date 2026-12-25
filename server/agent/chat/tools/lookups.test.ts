@@ -4,6 +4,8 @@ import type { DailyWeather, OpeningHours } from '../../../../shared/schemas.ts';
 import { createMockKnowledge } from '../../../providers/knowledge/mock.ts';
 import type { KnowledgeProvider, RoutingProvider, WeatherProvider } from '../../../types.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
+import { createTestDeps } from '../../../testing.ts';
+import { createChatTools } from './index.ts';
 
 /** Tuesdays 09:00 to 17:00. Day 1 of the trip is a Monday, day 2 a Tuesday. */
 const TUESDAYS: OpeningHours = {
@@ -216,6 +218,50 @@ describe('weather', () => {
       { date: '2026-05-04', kind: 'climate', condition: 'partly_cloudy', tempMaxC: 22, tempMinC: 12 },
     ]);
     expect(result.note).toMatch(/not a forecast/);
+  });
+});
+
+describe('what a tool line quotes', () => {
+  const summaryOf = (h: ReturnType<typeof harness>, name: string, result: Record<string, unknown>) =>
+    createChatTools(h.turn)
+      .find((t) => t.name === name)
+      ?.summarize(result);
+
+  it('says whose weather it is', async () => {
+    const weather = {
+      getDaily: () =>
+        Promise.resolve([
+          { date: '2026-05-04', kind: 'forecast', condition: 'clear', tempMaxC: 21, tempMinC: 12 },
+        ]),
+      attribution: () => 'Weather data by Google',
+    } as never;
+    const h = harness(chatRequest('weather?', { itinerary: romeTrip() }), {
+      env: { mock: false },
+      llm: createTestDeps().llm,
+      weather,
+    });
+    const result = await h.call('weather', { date: '2026-05-04' });
+    expect(summaryOf(h, 'weather', result)).toBe('clear, 21°C · Weather data by Google');
+  });
+
+  it('says whose route it is, and nothing for our own estimate', async () => {
+    const leg = (source: 'google' | 'estimate') =>
+      ({
+        computeLeg: () => Promise.resolve([{ mode: 'drive', durationMinutes: 9, source }]),
+        attribution: () => 'Powered by Google, ©2026 Google · Walking routes are in beta',
+      }) as never;
+    for (const [source, line] of [
+      ['google', '9 min by drive · Powered by Google, ©2026 Google'],
+      ['estimate', '9 min by drive'],
+    ] as const) {
+      const h = harness(chatRequest('how far?', { itinerary: romeTrip() }), {
+        env: { mock: false },
+        llm: createTestDeps().llm,
+        routing: leg(source),
+      });
+      const result = await h.call('travel_time', { from: 'colosseum', to: { lat: 41.9, lng: 12.48 } });
+      expect(summaryOf(h, 'travel_time', result)).toBe(line);
+    }
   });
 });
 
