@@ -111,10 +111,15 @@ function intent(op: ItineraryOp, trip: Itinerary | undefined): string {
   }
 }
 
+/**
+ * One line per operation, described against `trip`. Without it (the change has been made and the
+ * plan before it is gone) each line says what was meant, with names taken from `names`.
+ */
 export function changeLines(
   trip: Itinerary | undefined,
   ops: ItineraryOp[],
   errors: readonly OpFailure[],
+  names: Itinerary | undefined = trip,
 ): ChangeLine[] {
   const described = trip ? describeOps(trip, ops) : [];
   return ops.map((op, index) => {
@@ -124,7 +129,7 @@ export function changeLines(
     return {
       index,
       kind: kindOf(op),
-      text: line === undefined || cannot !== undefined ? intent(op, trip) : line,
+      text: line === undefined || cannot !== undefined ? intent(op, names) : line,
       ...(refusal ? { refusal } : {}),
     };
   });

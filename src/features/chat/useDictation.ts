@@ -50,6 +50,9 @@ export interface Dictation {
   hearing: string;
   problem: string | null;
   start: () => void;
+  /** The traveler is done speaking: what was heard is still delivered. */
+  finish: () => void;
+  /** Ends at once, dropping words not yet final. */
   stop: () => void;
 }
 
@@ -64,7 +67,8 @@ export function useDictation(onText: (text: string) => void): Dictation {
     deliver.current = onText;
   });
 
-  /** Ends the session now; words not yet final are dropped. */
+  const finish = useCallback(() => current.current?.stop(), []);
+
   const stop = useCallback(() => {
     const recognition = current.current;
     current.current = null;
@@ -80,19 +84,28 @@ export function useDictation(onText: (text: string) => void): Dictation {
     recognition.lang = navigator.language;
     recognition.continuous = true;
     recognition.interimResults = true;
+    // a session that was ended can still report: it no longer counts
+    const live = () => current.current === recognition;
     recognition.onresult = ({ resultIndex, results }) => {
+      if (!live()) return;
+      let done = '';
       let pending = '';
       for (let i = resultIndex; i < results.length; i++) {
         const result = results[i];
         const text = result?.[0]?.transcript.trim();
         if (!result || !text) continue;
-        if (result.isFinal) deliver.current(text);
+        if (result.isFinal) done += ` ${text}`;
         else pending += ` ${text}`;
       }
+      // once, so that two results in one report do not overwrite each other
+      if (done) deliver.current(done.trim());
       setHearing(pending.trim());
     };
-    recognition.onerror = ({ error }) => setProblem(PROBLEMS[error] ?? null);
+    recognition.onerror = ({ error }) => {
+      if (live()) setProblem(PROBLEMS[error] ?? null);
+    };
     recognition.onend = () => {
+      if (!live()) return;
       current.current = null;
       setListening(false);
       setHearing('');
@@ -110,5 +123,5 @@ export function useDictation(onText: (text: string) => void): Dictation {
 
   useEffect(() => () => current.current?.abort(), []);
 
-  return { supported, listening, hearing, problem, start, stop };
+  return { supported, listening, hearing, problem, start, finish, stop };
 }

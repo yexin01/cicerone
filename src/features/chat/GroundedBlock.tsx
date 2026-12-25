@@ -12,8 +12,11 @@ const Markdown = lazy(() =>
 const LONG_CHARS = 700;
 const LONG_LINES = 12;
 
-/** Markdown would drop or rewrite these, so such an answer is shown as plain text. */
-const NOT_JUST_TYPOGRAPHY = /<[a-z!/?]|!\[|^ {0,3}\[[^\]]+\]:/im;
+/**
+ * Markdown would drop or rewrite these (tags, pictures, reference lines, and tildes in pairs, which
+ * it strikes through), so such an answer is shown as plain text.
+ */
+const NOT_JUST_TYPOGRAPHY = /<[a-z!/?]|!\[|^ {0,3}\[[^\]]+\]:|~[^~]*~/im;
 
 function retrieved(iso: string): string {
   const at = new Date(iso);

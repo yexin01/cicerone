@@ -25,12 +25,26 @@ export function useStickToBottom(content: unknown) {
     toEnd();
   }, [toEnd]);
 
-  const onScroll = useCallback(() => {
+  const nearEnd = () => {
     const element = scrollRef.current;
-    if (!element) return;
-    const near = element.scrollHeight - element.scrollTop - element.clientHeight < SLACK_PX;
-    pinned.current = near;
-    setAway(!near);
+    return !element || element.scrollHeight - element.scrollTop - element.clientHeight < SLACK_PX;
+  };
+
+  const onScroll = useCallback(() => {
+    pinned.current = nearEnd();
+    setAway(!pinned.current);
+  }, []);
+
+  /**
+   * The reader is about to look at something: stop following before the content moves. A wheel
+   * turned upwards says so before the scroll is reported, and a disclosure grows the content under
+   * the finger that opened it.
+   */
+  const onWheel = useCallback((event: { deltaY: number }) => {
+    if (event.deltaY < 0) pinned.current = false;
+  }, []);
+  const onClickCapture = useCallback((event: { target: EventTarget }) => {
+    if (event.target instanceof Element && event.target.closest('[aria-expanded]')) pinned.current = false;
   }, []);
 
   useLayoutEffect(() => {
@@ -42,10 +56,11 @@ export function useStickToBottom(content: unknown) {
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (pinned.current) toEnd();
+      else setAway(!nearEnd());
     });
     for (const element of [scrollRef.current, contentRef.current]) if (element) observer.observe(element);
     return () => observer.disconnect();
   }, [toEnd]);
 
-  return { scrollRef, contentRef, away, onScroll, follow };
+  return { scrollRef, contentRef, away, onScroll, onWheel, onClickCapture, follow };
 }

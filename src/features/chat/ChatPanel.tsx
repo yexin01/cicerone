@@ -56,7 +56,10 @@ function Conversation({ tripId }: { tripId: string }) {
   const [dismissed, setDismissed] = useState(NOTHING_DISMISSED);
   const now = useNow();
   const input = useRef<HTMLTextAreaElement>(null);
-  const { scrollRef, contentRef, away, onScroll, follow } = useStickToBottom(entries);
+  /** The text last put in the box for the traveler. */
+  const prefilled = useRef('');
+  const { scrollRef, contentRef, away, onScroll, onWheel, onClickCapture, follow } =
+    useStickToBottom(entries);
 
   // Before painting, so that a saved conversation does not flash in after an empty one.
   useLayoutEffect(() => useChatStore.getState().load(tripId), [tripId]);
@@ -71,7 +74,8 @@ function Conversation({ tripId }: { tripId: string }) {
   });
 
   const unavailable = capabilities.status === 'ready' && !capabilities.canPlan;
-  const offline = !online || capabilities.status === 'offline';
+  const unreachable = capabilities.status === 'offline';
+  const offline = !online || unreachable;
   const ready = !unavailable && !offline && wait === 0;
   const streaming = isStreaming(entries);
   const lastEntry = entries.at(-1);
@@ -125,13 +129,13 @@ function Conversation({ tripId }: { tripId: string }) {
             now: now.getTime(),
           }),
         );
-      // Not sent: it waits in the box, after anything already typed there.
+      // Not sent: it waits in the box, after anything typed there. An earlier opening that was
+      // left as it was is replaced, not piled up.
       if (!sent) {
         const typed = useChatStore.getState().drafts[tripId]?.trim();
-        store.setDraft(
-          tripId,
-          typed && typed !== request.text.trim() ? `${typed}\n${request.text}` : request.text,
-        );
+        const keep = typed && typed !== request.text.trim() && typed !== prefilled.current;
+        store.setDraft(tripId, keep ? `${typed}\n${request.text}` : request.text);
+        prefilled.current = request.text.trim();
       }
     }
     input.current?.focus();
@@ -194,6 +198,8 @@ function Conversation({ tripId }: { tripId: string }) {
         <div
           ref={scrollRef}
           onScroll={onScroll}
+          onWheel={onWheel}
+          onClickCapture={onClickCapture}
           role="region"
           aria-label="Conversation"
           tabIndex={0}
@@ -256,7 +262,7 @@ function Conversation({ tripId }: { tripId: string }) {
                       dayInView={context.dayNumber}
                       wait={wait}
                       onRetry={latest && !offline && !unavailable ? retry : undefined}
-                      onAsk={latest ? ask : undefined}
+                      onAsk={latest && !unavailable ? ask : undefined}
                     />
                   );
                 })}
@@ -300,7 +306,8 @@ function Conversation({ tripId }: { tripId: string }) {
           ) : null}
           {offline ? (
             <Callout tone="warning" live>
-              You are offline. The assistant needs a connection; what you type is kept.
+              {online ? 'The server cannot be reached.' : 'You are offline.'} The assistant needs a
+              connection; what you type is kept.
             </Callout>
           ) : null}
           {explainWait ? (

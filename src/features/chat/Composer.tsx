@@ -36,7 +36,7 @@ export function Composer(props: ComposerProps) {
   const phone = useIsMobile();
   const countId = useId();
   const [pasted, setPasted] = useState<string | null>(null);
-  const { supported, listening, hearing, problem, start, stop } = useDictation((text) =>
+  const { supported, listening, hearing, problem, start, finish, stop } = useDictation((text) =>
     onChange(value.trim() ? `${value.trimEnd()} ${text}` : text),
   );
 
@@ -140,7 +140,7 @@ export function Composer(props: ComposerProps) {
             label={listening ? 'Stop dictating' : 'Dictate message'}
             aria-pressed={listening}
             className="pointer-coarse:size-11"
-            onClick={listening ? stop : start}
+            onClick={listening ? finish : start}
           >
             {listening ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
           </IconButton>

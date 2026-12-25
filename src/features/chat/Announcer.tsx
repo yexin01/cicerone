@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useProfileStore } from '../../lib/stores/profile.ts';
 import { nextSentences } from './speech.ts';
 import { replyText, type ReplyEntry } from './thread.ts';
 
@@ -15,8 +16,14 @@ interface Heard {
 }
 
 /** What a finished reply holds besides its words. */
-function cardsIn(reply: ReplyEntry): string[] {
+function cardsIn(reply: ReplyEntry, offersMemory: boolean): string[] {
   return reply.parts.flatMap((part) => {
+    if (part.kind === 'tool' && part.name === 'propose_changes' && part.status === 'error') {
+      return [`A change was refused. ${part.summary ?? ''}`.trim()];
+    }
+    if (part.kind === 'memory' && offersMemory) {
+      return ['Cicerone asks whether to remember something. Nothing is saved until you choose.'];
+    }
     if (part.kind === 'places') {
       return part.places.length === 1 ? ['1 place shown.'] : [`${part.places.length} places shown.`];
     }
@@ -60,7 +67,7 @@ export function Announcer({ reply }: { reply: ReplyEntry | undefined }) {
 
     if (finished) {
       state.over = true;
-      say.push(...cardsIn(reply));
+      say.push(...cardsIn(reply, useProfileStore.getState().learningEnabled));
       if (reply.status === 'done') say.push('Reply complete.');
       else if (reply.status === 'stopped') say.push('Reply stopped.');
       else say.push(`Reply failed. ${reply.error?.message ?? ''}`.trim());

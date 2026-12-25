@@ -178,10 +178,9 @@ export function ProposalCard({ tripId, proposalId, basis }: ProposalCardProps) {
     workspace?.showPlan();
   };
 
-  // What was done is described against the plan it was done to.
-  const lines =
-    preview?.lines ??
-    changeLines(step?.itinerary ?? (status === 'rejected' ? trip : undefined), ops, proposal.errors);
+  // What was done is described against the plan it was done to; what was not, against today's.
+  const described = step?.itinerary ?? (status === 'applied' ? undefined : trip);
+  const lines = preview?.lines ?? changeLines(described, ops, proposal.errors, described ?? trip);
   const applicable = preview?.applicable ?? 0;
   const counts = preview ? summaryOfCounts(preview.counts) : '';
 

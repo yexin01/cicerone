@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,6 +159,32 @@ describe('proposals', () => {
     expect(within(suggestion).getByRole('button', { name: /^Apply/ })).toBeDisabled();
   });
 
+  it('says so when the plan was edited while the reply was on its way', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response()));
+    open();
+    await ask('Skip lunch');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    edit({ op: 'update_activity', activityId: 'duomo', patch: { durationMinutes: 200 } });
+    stream.send(propose('Skip lunch', { op: 'remove_activity', activityId: 'lunch' }), { type: 'done' });
+    stream.end();
+    expect(await card()).toHaveTextContent('Your plan changed since this was suggested.');
+  });
+
+  it('names what could not be applied after all', async () => {
+    answer(propose('Skip lunch', { op: 'remove_activity', activityId: 'lunch' }));
+    open();
+    await ask('Skip lunch');
+    const suggestion = await card();
+    const lunch = titles()?.[1] ?? '';
+    const [proposal] = useTripsStore.getState().proposalsFor(TRIP);
+    edit({ op: 'update_activity', activityId: 'lunch', patch: { isLocked: true } });
+    act(() => void useTripsStore.getState().acceptProposal(TRIP, proposal?.id ?? ''));
+    expect(suggestion).toHaveTextContent('Could not apply');
+    expect(within(suggestion).getByRole('list', { name: 'Changes' })).toHaveTextContent(`Remove "${lunch}"`);
+    expect(suggestion).toHaveTextContent('is locked');
+  });
+
   it('cannot be applied twice', async () => {
     open();
     await ask('Add gelato');
@@ -298,6 +324,23 @@ describe('live web answers', () => {
     expect(more).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(more);
     expect(within(block).getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('does not let tildes strike through what was said', async () => {
+    const tildes = 'Allow ~20 minutes by bus and ~35 on foot.';
+    const source = { title: 'Twice', url: 'https://twice.example' };
+    answer({
+      type: 'grounded',
+      answer: { text: tildes, grounding: { sources: [source, source] }, generatedAt: '2026-05-01T09:30:00Z' },
+    });
+    const errors = vi.spyOn(console, 'error');
+    open();
+    await ask('How far?');
+    const block = await screen.findByRole('region', { name: 'Live web answer' });
+    expect(block).toHaveTextContent(tildes);
+    expect(block.querySelector('del')).toBeNull();
+    expect(within(block).getAllByRole('link', { name: /Twice/ })).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled();
   });
 
   it('puts the sources of grounding events under the reply', async () => {
@@ -509,6 +552,17 @@ describe('questions from elsewhere', () => {
     await waitFor(() => expect(sent[0]).toMatchObject({ context: { selectedActivityId: 'boboli' } }));
   });
 
+  it('replaces an untouched opening with the next, and keeps a touched one', async () => {
+    open();
+    act(() => useUiStore.getState().askAssistant({ text: 'About Duomo: ' }));
+    await waitFor(() => expect(box()).toHaveValue('About Duomo: '));
+    act(() => useUiStore.getState().askAssistant({ text: 'About Boboli: ' }));
+    await waitFor(() => expect(box()).toHaveValue('About Boboli: '));
+    await userEvent.type(box(), 'is it shady?');
+    act(() => useUiStore.getState().askAssistant({ text: 'About Uffizi: ' }));
+    await waitFor(() => expect(box()).toHaveValue('About Boboli: is it shady?\nAbout Uffizi: '));
+  });
+
   it('sends at once when asked to', async () => {
     const sent = answer({ type: 'text', delta: 'Sunny.' });
     open();
@@ -614,11 +668,33 @@ describe('the box', () => {
     say('museums near me', true);
     expect(box()).toHaveValue('museums near me');
 
+    // two results in one report both arrive
+    act(() =>
+      Recognition.latest?.onresult?.({
+        resultIndex: 0,
+        results: [
+          { isFinal: true, 0: { transcript: 'and parks' } },
+          { isFinal: true, 0: { transcript: 'too' } },
+        ],
+      }),
+    );
+    expect(box()).toHaveValue('museums near me and parks too');
+
+    // stopping by hand lets the last words arrive
+    const first = Recognition.latest;
     await userEvent.click(screen.getByRole('button', { name: 'Stop dictating' }));
-    expect(Recognition.latest?.abort).toHaveBeenCalled();
+    expect(first?.stop).toHaveBeenCalled();
+    act(() => first?.onend?.());
     expect(screen.queryByText(/Listening/)).not.toBeInTheDocument();
 
+    // sending ends it at once; what that session still reports no longer counts
     await userEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+    const second = Recognition.latest;
+    await userEvent.click(sendButton());
+    expect(second?.abort).toHaveBeenCalled();
+    await userEvent.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    act(() => second?.onend?.());
+    expect(screen.getByRole('button', { name: 'Stop dictating' })).toBeVisible();
     act(() => Recognition.latest?.onerror?.({ error: 'not-allowed' }));
     expect(screen.getByRole('alert')).toHaveTextContent('microphone is blocked');
   });
@@ -717,7 +793,100 @@ describe('a reply in progress', () => {
   });
 });
 
+describe('scrolling', () => {
+  it('follows a reply, but not while the reader is looking elsewhere', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response()));
+    open();
+    const region = screen.getByRole('region', { name: 'Conversation' });
+    // jsdom lays nothing out, so the sizes are given: a 400px window on `height` of content
+    let height = 1000;
+    let top = 0;
+    Object.defineProperties(region, {
+      scrollHeight: { get: () => height },
+      clientHeight: { get: () => 400 },
+      scrollTop: { get: () => top, set: (value: number) => (top = Math.min(value, height - 400)) },
+    });
+    const atEnd = () => top === height - 400;
+    const grow = async (word: string, to: number) => {
+      height = to;
+      stream.send({ type: 'text', delta: `${word} ` });
+      await waitFor(() => expect(conversation().getByText(new RegExp(word))).toBeVisible());
+    };
+
+    await ask('Tell me');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    await grow('One.', 1200);
+    expect(atEnd()).toBe(true);
+
+    top = 300;
+    fireEvent.scroll(region);
+    await grow('Two.', 1400);
+    expect(top).toBe(300);
+    await userEvent.click(screen.getByRole('button', { name: 'Latest' }));
+    expect(atEnd()).toBe(true);
+
+    // a wheel turned up stops the following before any scroll is reported
+    fireEvent.wheel(region, { deltaY: -40 });
+    await grow('Three.', 1600);
+    expect(top).toBe(1000);
+
+    // opening something to read it must not jump past it
+    fireEvent.scroll(region);
+    await userEvent.click(screen.getByRole('button', { name: 'Latest' }));
+    stream.send({
+      type: 'grounded',
+      answer: { text: 'Long. '.repeat(200), grounding: { sources: [] }, generatedAt: '2026-05-01T09:30:00Z' },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Show the whole answer' }));
+    const reading = top;
+    await grow('Four.', 2400);
+    expect(top).toBe(reading);
+  });
+});
+
 describe('states', () => {
+  it('tells a screen reader about refusals and things to remember', async () => {
+    answer(
+      { type: 'tool', id: 't', name: 'propose_changes', status: 'start', label: 'Drafting changes' },
+      {
+        type: 'tool',
+        id: 't',
+        name: 'propose_changes',
+        status: 'error',
+        label: 'Drafting changes',
+        summary: '"Uffizi" is locked.',
+      },
+      {
+        type: 'memory',
+        items: [
+          {
+            id: 'm1',
+            kind: 'like',
+            text: 'Gardens',
+            source: 'chat',
+            confidence: 1,
+            createdAt: '2026-05-01T10:00:00Z',
+          },
+        ],
+      },
+    );
+    open();
+    await ask('I love gardens, drop the Uffizi');
+    const log = screen.getByRole('log');
+    await waitFor(() => expect(log).toHaveTextContent('Reply complete.'));
+    expect(log).toHaveTextContent('A change was refused. "Uffizi" is locked.');
+    expect(log).toHaveTextContent('asks whether to remember something');
+  });
+
+  it('tells apart a server that cannot be reached', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.error()));
+    open();
+    expect(
+      await screen.findByText(/The server cannot be reached/, undefined, { timeout: 8000 }),
+    ).toBeVisible();
+  }, 15_000);
+
   it('says that demo answers are scripted', async () => {
     server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
     open();
@@ -799,6 +968,15 @@ describe('states', () => {
     expect(starters.getByRole('button', { name: 'What should I book ahead?' })).toBeVisible();
     await userEvent.click(starters.getByRole('button', { name: 'Make day 2 less packed' }));
     await waitFor(() => expect(sent[0]?.messages[0]?.text).toBe('Make day 2 less packed'));
+  });
+
+  it('keeps what was being typed when a suggestion is tapped', async () => {
+    const sent = answer({ type: 'text', delta: 'Done.' });
+    open();
+    await userEvent.type(box(), 'half a thought');
+    await userEvent.click(screen.getByRole('button', { name: 'What should I book ahead?' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(box()).toHaveValue('half a thought');
   });
 
   it('offers the follow-up questions of the latest reply', async () => {
@@ -900,6 +1078,20 @@ describe('the saved conversation', () => {
     act(() => void window.dispatchEvent(new StorageEvent('storage', { key: CHAT_STORAGE_KEY })));
     expect(conversation().getByText('From the other tab')).toBeVisible();
     expect(conversation().getByText('Here.')).toBeVisible();
+  });
+
+  it('survives a page left while the list of trips is empty for unknown reasons', async () => {
+    localStorage.setItem(
+      CHAT_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        conversations: { elsewhere: { updatedAt: '2026-05-01T10:00:00Z', messages: [] } },
+      }),
+    );
+    useTripsStore.setState({ trips: {} });
+    resetChatStore();
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('elsewhere');
   });
 
   it('goes with its trip once the page is left', async () => {

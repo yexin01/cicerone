@@ -41,6 +41,8 @@ const NO_ENTRIES: Entry[] = [];
 const runs = new Map<string, { controller: AbortController; replyId: string }>();
 /** The stored string as last read or written here: a different one means another tab wrote. */
 let lastRaw: string | null | undefined;
+/** Trips that were removed while this page was open. */
+const removed = new Set<string>();
 
 export const isStreaming = (entries: readonly Entry[]) => {
   const last = entries.at(-1);
@@ -123,7 +125,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     persist(tripId);
   };
 
-  const receive = (tripId: string, replyId: string, event: ChatEvent) => {
+  const receive = (tripId: string, replyId: string, basis: string, event: ChatEvent) => {
     const reply = entriesOf(tripId).find((entry) => entry.id === replyId);
     // Stopped, or cleared away: what is still in flight has no effect.
     if (reply?.role !== 'model' || reply.status !== 'streaming') return;
@@ -131,13 +133,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     if (event.type === 'proposal') {
       const trips = useTripsStore.getState();
       const proposalId = trips.addProposal(tripId, event.change, { messageId: replyId });
-      const trip = useTripsStore.getState().trips[tripId];
-      change(tripId, replyId, {
-        type: 'proposal',
-        change: event.change,
-        proposalId,
-        basis: trip ? planSignature(trip) : '',
-      });
+      change(tripId, replyId, { type: 'proposal', change: event.change, proposalId, basis });
       return;
     }
     if (event.type === 'places') {
@@ -163,9 +159,12 @@ export const useChatStore = create<ChatState>()((set, get) => {
 
     const trips = useTripsStore.getState();
     trips.syncFromStorage();
+    const trip = useTripsStore.getState().trips[tripId];
+    // What the agent sees: an edit made while it answers must show on its suggestion.
+    const basis = trip ? planSignature(trip) : '';
     const request = buildChatRequest({
       entries: history,
-      trip: useTripsStore.getState().trips[tripId],
+      trip,
       profile: useProfileStore.getState().learningEnabled ? getProfileForRequest() : undefined,
       context,
       statusOf: (id) => trips.proposalsFor(tripId).find((p) => p.id === id)?.status,
@@ -173,7 +172,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
 
     void streamChat(request, {
       signal: controller.signal,
-      onEvent: (event) => receive(tripId, reply.id, event),
+      onEvent: (event) => receive(tripId, reply.id, basis, event),
     })
       .then(() => finish(tripId, reply.id, { type: 'settle', status: 'done' }))
       .catch((error: unknown) => {
@@ -251,7 +250,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
         text: content,
         createdAt: new Date().toISOString(),
       };
-      get().setDraft(tripId, '');
+      // Only what is sent leaves the box: a tapped suggestion keeps what was being typed.
+      if (get().drafts[tripId]?.trim() === content) get().setDraft(tripId, '');
       run(tripId, [...history, message], [], context);
       return true;
     },
@@ -312,8 +312,16 @@ function onPageHide(event: PageTransitionEvent): void {
   }
   // Deleting a trip can be undone only while the page lives; after that its conversation goes too.
   const { trips, persistError } = useTripsStore.getState();
-  if (!event.persisted && !persistError) forgetConversations((id) => Object.hasOwn(trips, id));
+  if (event.persisted || persistError) return;
+  // With no trips at all, only a removal seen here counts: the list may just not have been read.
+  const listed = Object.keys(trips).length > 0;
+  forgetConversations((id) => Object.hasOwn(trips, id) || !(listed || removed.has(id)));
 }
+
+useTripsStore.subscribe((state, previous) => {
+  if (state.trips === previous.trips) return;
+  for (const id of Object.keys(previous.trips)) if (!Object.hasOwn(state.trips, id)) removed.add(id);
+});
 
 function onStorage(event: StorageEvent): void {
   if (event.key !== null && event.key !== CHAT_STORAGE_KEY) return;
@@ -337,6 +345,7 @@ export function clearChatHistory(): void {
 export function resetChatStore(): void {
   for (const active of runs.values()) active.controller.abort();
   runs.clear();
+  removed.clear();
   lastRaw = undefined;
   useChatStore.setState({ threads: {}, drafts: {}, pinned: {}, waitUntil: 0 });
 }
