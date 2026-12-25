@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { act } from 'react';
@@ -363,6 +363,14 @@ describe('editing', () => {
     expect(note).toBeVisible();
     await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
     expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+  });
+
+  it('removes one stop for a double click, although the next button slides under the pointer', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    // The second click of a double click: same spot, now the next stop's button.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Uffizi' }), { detail: 2 });
+    expect(ids()).toEqual(['duomo', 'uffizi']);
   });
 
   it('does not take back something else when the toast is out of date', async () => {
