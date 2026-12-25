@@ -116,6 +116,12 @@ describe('paintPin', () => {
     expect(element.className).toContain('is-selected');
   });
 
+  it('keeps the number and the name apart, so that the pin’s name contains what is seen', () => {
+    const element = document.createElement('span');
+    paintPin(element, { kind: 'stop', number: 3, hovered: true, label: 'Uffizi' });
+    expect(element.textContent).toBe('3 Uffizi');
+  });
+
   it('changes a pin in place, so that a press in progress still lands', () => {
     const element = document.createElement('span');
     paintPin(element, { kind: 'stop', number: 3, color: 2 });
