@@ -621,6 +621,53 @@ export const ImportBookingRequestSchema = z
   });
 export type ImportBookingRequest = z.infer<typeof ImportBookingRequestSchema>;
 
+const BookingSpotSchema = z.object({
+  /** Airport, station or terminal name. */
+  name: z.string().optional(),
+  /** IATA code and the like. */
+  code: z.string().optional(),
+  city: z.string().optional(),
+});
+
+/** One thing a confirmation states. Every value is as printed; nothing is filled in. */
+export const ImportBookingItemSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('transport'),
+    /** Set on the leg that brings the traveler to the destination, and on the one that leaves it. */
+    role: z.enum(['arrival', 'departure']).optional(),
+    mode: z.enum(['flight', 'train', 'bus', 'ferry']),
+    number: z.string().optional(),
+    from: BookingSpotSchema,
+    to: BookingSpotSchema,
+    departDate: DateSchema.optional(),
+    departTime: TimeSchema.optional(),
+    arriveDate: DateSchema.optional(),
+    arriveTime: TimeSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('stay'),
+    name: z.string().optional(),
+    address: z.string().optional(),
+    city: z.string().optional(),
+    checkIn: DateSchema.optional(),
+    checkOut: DateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('rental'),
+    company: z.string().optional(),
+    pickup: z.string().optional(),
+    from: DateSchema.optional(),
+    to: DateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('activity'),
+    name: z.string(),
+    date: DateSchema.optional(),
+    time: TimeSchema.optional(),
+  }),
+]);
+export type ImportBookingItem = z.infer<typeof ImportBookingItemSchema>;
+
 export const ImportBookingResponseSchema = z.object({
   /** Only the parts that were found. */
   logistics: z.object({
@@ -636,6 +683,10 @@ export const ImportBookingResponseSchema = z.object({
   kind: z.enum(['flight', 'train', 'bus', 'hotel', 'rental', 'activity', 'mixed', 'unknown']),
   /** Human-readable list of what was extracted, for the confirmation step. */
   found: z.array(z.string()).default([]),
+  /** The same findings part by part, for a review that can edit them. Absent when there are none. */
+  items: z.array(ImportBookingItemSchema).optional(),
+  /** Booking or confirmation code, as printed. */
+  bookingReference: z.string().optional(),
 });
 export type ImportBookingResponse = z.infer<typeof ImportBookingResponseSchema>;
 

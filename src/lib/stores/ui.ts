@@ -60,6 +60,8 @@ export interface UiState {
   /** Open side panel of the workspace, e.g. `chat`, `brief`, `health`, `places`. */
   activePanel: string | null;
   chatRequest: ChatRequestSeed | null;
+  /** Something handed to the import box (a link pasted into the chat), for the traveler to send. */
+  inboxDraft: string | null;
   detailsTarget: DetailsTarget | null;
   /** Set only after the traveler explicitly shared their position. */
   userLocation: UserLocation | null;
@@ -82,6 +84,8 @@ export interface UiState {
   togglePanel: (id: string) => void;
   askAssistant: (request: AssistantRequest) => void;
   consumeChatRequest: (nonce: number) => void;
+  /** Put text into the import box; `null` once the box has taken it. */
+  setInboxDraft: (text: string | null) => void;
   openDetails: (target: DetailsTarget) => void;
   closeDetails: () => void;
   setUserLocation: (value: UserLocation) => void;
@@ -111,6 +115,7 @@ const forNoTrip = () => ({
   previewPlaces: null,
   activePanel: null,
   chatRequest: null,
+  inboxDraft: null,
   detailsTarget: null,
 });
 
@@ -162,6 +167,8 @@ export const useUiStore = create<UiState>()((set, get) => {
 
     askAssistant: (request) => set({ chatRequest: { ...request, nonce: ++nonce }, activePanel: 'chat' }),
     consumeChatRequest: (seen) => set((s) => (s.chatRequest?.nonce === seen ? { chatRequest: null } : s)),
+
+    setInboxDraft: (inboxDraft) => set({ inboxDraft }),
 
     openDetails: (target) => set({ detailsTarget: target }),
     closeDetails: () => set({ detailsTarget: null }),

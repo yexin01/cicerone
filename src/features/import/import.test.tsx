@@ -1,83 +1,604 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
-import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { StrictMode, type ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
+import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
+import { Toaster } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
+import { useUiStore } from '../../lib/stores/ui.ts';
 import {
   createQueryWrapper,
+  publicConfig,
   resetDataLayer,
   sampleItinerary,
   setupMswServer,
   url,
 } from '../../test/msw/server.ts';
-import { BookingImportDialog, ImportInbox } from './index.ts';
+import { INBOX_STORAGE_KEY, useInboxStore } from './inbox.ts';
+import { BookingImportDialog, ImportInbox, ImportPage } from './index.ts';
+import { useImportJobs } from './jobs.ts';
 
 const server = setupMswServer();
 beforeEach(() => {
   resetDataLayer();
-  useTripsStore.getState().createTrip(sampleItinerary());
+  useImportJobs.getState().reset();
+  useInboxStore.getState().reload();
+  window.history.replaceState(null, '', '/');
 });
+
+const addTrip = () => useTripsStore.getState().createTrip(sampleItinerary());
 const trip = () => useTripsStore.getState().trips['trip-florence'];
+const user = () => userEvent.setup();
 
-describe('ImportInbox', () => {
-  it('saves only the chosen places to the trip, as an undoable step', async () => {
-    render(<ImportInbox tripId="trip-florence" />, { wrapper: createQueryWrapper() });
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'Paste a link or some notes' }),
-      'Try the market',
-    );
-    await userEvent.click(screen.getByRole('button', { name: 'Read it' }));
-    expect(await screen.findByRole('checkbox', { name: /Mercato Centrale/ })).toBeChecked();
-    expect(trip()?.wishlist).toEqual([]);
+function show(children: ReactNode) {
+  const Wrapper = createQueryWrapper();
+  return render(
+    <Wrapper>
+      {children}
+      <Toaster />
+    </Wrapper>,
+  );
+}
 
-    await userEvent.click(screen.getByRole('button', { name: 'Save to wishlist' }));
-    expect(trip()?.wishlist[0]?.places?.map((p) => p.name)).toEqual(['Mercato Centrale']);
-    expect(useTripsStore.getState().canUndo('trip-florence')).toBe(true);
+const box = () => screen.getByRole('textbox', { name: 'Paste a link or some notes' });
+const review = (name?: string) =>
+  screen.findByRole('region', { name: new RegExp(`^What was found${name ? `: ${name}` : ''}`) });
+
+const PLACES: ExtractedPlace[] = [
+  {
+    name: 'Da Enzo',
+    note: 'Carbonara',
+    category: 'food',
+    place: {
+      provider: 'google',
+      id: 'ChIJenzo',
+      name: 'Trattoria Da Enzo al 29',
+      address: 'Via dei Vascellari 29',
+      location: { lat: 43.7762, lng: 11.2548 },
+    },
+  },
+  { name: 'Boboli terrace', location: { lat: 43.7626, lng: 11.2486 } },
+];
+
+const answer = (item: Partial<WishlistItem> = {}, notices: string[] = []) =>
+  HttpResponse.json({
+    item: { id: 'imp-1', content: 'x', type: 'text', places: PLACES, ...item },
+    notices,
   });
 
-  it('reads shared content once, also under StrictMode', async () => {
+async function readNotes(text = 'Dinner at Da Enzo') {
+  await user().type(box(), text);
+  await user().click(screen.getByRole('button', { name: 'Read it' }));
+}
+
+describe('reviewing before saving', () => {
+  beforeEach(() => {
+    addTrip();
+    server.use(http.post(url(API_PATHS.importText), () => answer()));
+  });
+
+  it('saves only the ticked places to the trip, as a step that can be undone', async () => {
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    const card = await review();
+    expect(within(card).getByRole('checkbox', { name: 'Da Enzo' })).toBeChecked();
+    expect(trip()?.wishlist).toEqual([]);
+
+    await user().click(within(card).getByRole('checkbox', { name: 'Boboli terrace' }));
+    await user().click(within(card).getByRole('button', { name: 'Save to wishlist' }));
+
+    expect(trip()?.wishlist[0]?.places?.map((p) => p.name)).toEqual(['Da Enzo']);
+    expect(screen.queryByRole('region', { name: /What was found/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Saved for this trip' })).toHaveTextContent('Da Enzo');
+
+    await user().click(screen.getByRole('button', { name: 'Undo' }));
+    expect(trip()?.wishlist).toEqual([]);
+    expect(await review()).toBeVisible();
+  });
+
+  it('puts the places into the plan on the days that suit them, in one undo step', async () => {
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    await user().click(within(await review()).getByRole('button', { name: 'Add to itinerary' }));
+    await user().click(screen.getByRole('menuitem', { name: 'Best day for each place' }));
+
+    const [one, two] = trip()!.days;
+    // Da Enzo is beside the first day's lunch, the terrace in the gardens of the second
+    expect(one?.activities.map((a) => a.title)).toContain('Da Enzo');
+    expect(two?.activities.map((a) => a.title)).toContain('Boboli terrace');
+    const added = one?.activities.find((a) => a.title === 'Da Enzo');
+    expect(added?.place).toEqual({ provider: 'google', id: 'ChIJenzo' });
+    expect(added?.location).toBe('');
+    expect(JSON.stringify(trip())).not.toContain('Vascellari');
+
+    act(() => void useTripsStore.getState().undo('trip-florence'));
+    expect(trip()?.days.flatMap((day) => day.activities)).toHaveLength(5);
+  });
+
+  it('lets an unmatched place be matched by hand', async () => {
+    server.use(
+      http.post(url(API_PATHS.importText), () => answer({ places: [{ name: 'Forte di Belvedere' }] })),
+    );
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    const card = await review();
+    expect(card).toHaveTextContent('Not found on the map yet');
+
+    await user().click(within(card).getByRole('button', { name: /Find on the map/ }));
+    await user().click(await screen.findByRole('option', { name: /Forte di Belvedere/ }));
+    await waitFor(() => expect(card).not.toHaveTextContent('Not found on the map yet'));
+    await user().click(within(card).getByRole('button', { name: 'Save to wishlist' }));
+
+    expect(trip()?.wishlist[0]?.places?.[0]?.place).toMatchObject({ provider: 'osm', id: 'osm:node/1' });
+  });
+
+  it('shows only the source’s own words where Google’s must come from Google’s widget', async () => {
+    server.use(
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('googleStrict'))),
+      http.post(url(API_PATHS.importText), () => answer()),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    const card = await review();
+    expect(await within(card).findByRole('button', { name: 'Show Google details' })).toBeVisible();
+    expect(card).not.toHaveTextContent('Trattoria Da Enzo al 29');
+    expect(card).not.toHaveTextContent('Via dei Vascellari');
+    expect(within(card).getByRole('link', { name: /Open in Google Maps/ })).toBeVisible();
+  });
+
+  it('does not make a link out of an unsafe address', async () => {
+    server.use(
+      http.post(url(API_PATHS.importText), () =>
+        answer({ type: 'url', content: 'javascript:alert(1)', source: { url: 'javascript:alert(2)' } }),
+      ),
+    );
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    await review();
+    for (const link of screen.queryAllByRole('link')) {
+      expect(link.getAttribute('href')).toMatch(/^https?:/);
+    }
+    expect(screen.queryByText('Open the source')).not.toBeInTheDocument();
+  });
+});
+
+describe('before there is a trip', () => {
+  beforeEach(() => {
+    server.use(http.post(url(API_PATHS.importText), () => answer()));
+  });
+
+  it('keeps places on the device, without Google’s words, and moves them into a trip later', async () => {
+    const view = show(<ImportInbox />);
+    await readNotes();
+    await user().click(within(await review()).getByRole('button', { name: 'Keep for later' }));
+
+    const stored = localStorage.getItem(INBOX_STORAGE_KEY) ?? '';
+    expect(stored).toContain('Da Enzo');
+    expect(stored).not.toMatch(/al 29|Vascellari/);
+    expect(screen.getByRole('region', { name: 'Saved for later' })).toBeVisible();
+    view.unmount();
+
+    addTrip();
+    show(<ImportInbox tripId="trip-florence" />);
+    await user().click(screen.getByRole('button', { name: /Move to this trip/ }));
+    expect(trip()?.wishlist[0]?.places?.map((p) => p.name)).toEqual(['Da Enzo', 'Boboli terrace']);
+    expect(useInboxStore.getState().items).toEqual([]);
+  });
+
+  it('saves into a chosen trip', async () => {
+    addTrip();
+    show(<ImportInbox />);
+    await readNotes();
+    const card = await review();
+    await user().selectOptions(within(card).getByRole('combobox', { name: 'Save to' }), 'trip-florence');
+    await user().click(within(card).getByRole('button', { name: 'Save to wishlist' }));
+    expect(trip()?.wishlist).toHaveLength(1);
+    expect(useInboxStore.getState().items).toEqual([]);
+  });
+});
+
+describe('being honest about what was read', () => {
+  it('says before sending what a post behind a login wall gives away', async () => {
+    show(<ImportInbox />);
+    await user().type(box(), 'https://www.instagram.com/p/abc');
+    expect(screen.getByText(/only a preview of a post/)).toBeVisible();
+    await user().click(screen.getByRole('button', { name: 'Paste the caption' }));
+    expect(box()).toHaveFocus();
+  });
+
+  it('marks a result that only saw the preview', async () => {
+    server.use(
+      http.post(url(API_PATHS.importUrl), () =>
+        answer({ type: 'url', places: [] }, [
+          'Instagram only shows a preview of this link. For every place in it, paste the caption or upload a screenshot.',
+        ]),
+      ),
+    );
+    show(<ImportInbox />);
+    await readNotes('https://www.instagram.com/p/abc');
+    const card = await review();
+    expect(card).toHaveTextContent('Only the link preview was read');
+    expect(within(card).getByRole('button', { name: 'Add a screenshot' })).toBeVisible();
+  });
+
+  it('repeats on the result that a TikTok video itself was not read', async () => {
+    server.use(http.post(url(API_PATHS.importUrl), () => answer({ type: 'url' })));
+    show(<ImportInbox />);
+    await readNotes('https://www.tiktok.com/@a/video/1');
+    expect(await review()).toHaveTextContent('not the video');
+  });
+
+  it('names notes after their first line without the list marker', async () => {
+    server.use(
+      http.post(url(API_PATHS.importText), () =>
+        answer({ analysis: { summary: '', tags: [], possibleName: '- Bar Luce: espresso' } }),
+      ),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await review('Bar Luce: espresso')).toBeVisible();
+  });
+
+  it('keeps the link of a pasted caption as its source, without claiming to have opened it', async () => {
+    let body: unknown;
+    server.use(
+      http.post(url(API_PATHS.importText), async ({ request }) => {
+        body = await request.json();
+        return answer();
+      }),
+    );
+    show(<ImportInbox />);
+    await readNotes('Gelato near the Pantheon: Giolitti https://www.instagram.com/p/abc');
+    const card = await review();
+    expect(card).toHaveTextContent('the link was not opened');
+    expect(body).toMatchObject({ text: expect.stringContaining('Giolitti') as unknown });
+    expect(within(card).getByRole('link', { name: /Open the source/ })).toHaveAttribute(
+      'href',
+      'https://www.instagram.com/p/abc',
+    );
+  });
+});
+
+describe('when reading fails', () => {
+  it.each([
+    ['blocked_url', 400, 'That address cannot be opened'],
+    ['bad_request', 400, 'That could not be read'],
+    ['too_large', 413, 'That is too much in one go'],
+    ['rate_limited', 429, 'Too many imports for the moment'],
+    ['llm_not_configured', 503, 'Reading this needs the AI model'],
+    ['provider_unavailable', 503, 'The service is unavailable right now'],
+    ['upstream_error', 502, 'That could not be fetched'],
+    ['invalid_model_output', 502, 'The answer came back unreadable'],
+    ['timeout', 504, 'That took too long'],
+    ['unauthorized', 401, 'Sign in to import'],
+    ['internal', 500, 'Something went wrong on the server'],
+  ])('says what %s means', async (code, status, title) => {
+    server.use(
+      http.post(url(API_PATHS.importText), () =>
+        HttpResponse.json({ error: { code, message: 'From the server.' } }, { status }),
+      ),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await screen.findByRole('alert')).toHaveTextContent(title);
+  });
+
+  it('tries again on request, and keeps the failure to itself', async () => {
     let calls = 0;
     server.use(
       http.post(url(API_PATHS.importText), () => {
         calls += 1;
-        return HttpResponse.json({ item: { id: 'w', content: 'x', type: 'text', places: [] }, notices: [] });
+        return calls === 1
+          ? HttpResponse.json({ error: { code: 'upstream_error', message: 'No.' } }, { status: 502 })
+          : answer();
       }),
     );
-    render(
-      <StrictMode>
-        <ImportInbox initialText="Dinner near the river" />
-      </StrictMode>,
-      { wrapper: createQueryWrapper() },
+    show(<ImportInbox />);
+    await readNotes();
+    await user().click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await review()).toBeVisible();
+  });
+
+  it('cannot send while offline', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    show(<ImportInbox />);
+    await user().type(box(), 'Dinner');
+    expect(screen.getByRole('button', { name: 'Read it' })).toBeDisabled();
+    expect(screen.getByText('You are offline')).toBeVisible();
+  });
+});
+
+describe('several at once', () => {
+  it('keeps each result with its own input, and a cancelled one never arrives', async () => {
+    addTrip();
+    const release = new Map<string, () => void>();
+    server.use(
+      http.post(url(API_PATHS.importUrl), async ({ request }) => {
+        const { url: address } = (await request.json()) as { url: string };
+        await new Promise<void>((resolve) => release.set(address, resolve));
+        return answer({ type: 'url', places: [{ name: address.slice(-3) }], source: { title: address } });
+      }),
     );
-    expect(await screen.findByText('0 places found')).toBeVisible();
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes('https://a.example/one{Enter}https://b.example/two{Enter}https://c.example/thr');
+    await waitFor(() => expect(release.size).toBe(3));
+
+    await user().click(screen.getByRole('button', { name: 'Cancel https://b.example/two' }));
+    for (const address of ['https://c.example/thr', 'https://b.example/two', 'https://a.example/one']) {
+      act(() => release.get(address)?.());
+    }
+    const one = await review('https://a.example/one');
+    const three = await review('https://c.example/thr');
+    expect(within(one).getByRole('checkbox', { name: 'one' })).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: 'two' })).not.toBeInTheDocument();
+
+    await user().click(within(three).getByRole('button', { name: 'Save to wishlist' }));
+    expect(trip()?.wishlist.map((saved) => saved.places?.[0]?.name)).toEqual(['thr']);
+    expect(one).toBeVisible();
+  });
+
+  it('does not read the same thing twice', async () => {
+    let calls = 0;
+    server.use(
+      http.post(url(API_PATHS.importText), () => {
+        calls += 1;
+        return answer();
+      }),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    await review();
+    await readNotes();
     expect(calls).toBe(1);
+    expect(screen.getByText('That is already below')).toBeVisible();
+  });
+});
+
+describe('files', () => {
+  const picker = () => screen.getByTestId<HTMLInputElement>('import-files');
+
+  it('reads a map file as text and a picture as an image', async () => {
+    const sent: Record<string, unknown> = {};
+    server.use(
+      http.post(url(API_PATHS.importText), async ({ request }) => {
+        sent.text = await request.json();
+        return answer({ id: 'imp-kml' });
+      }),
+      http.post(url(API_PATHS.importImage), async ({ request }) => {
+        sent.image = await request.json();
+        return answer({ id: 'imp-img', type: 'image' });
+      }),
+    );
+    show(<ImportInbox />);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0, 0, 0, 0]);
+    await userEvent.upload(picker(), [
+      new File(['<kml><Placemark><name>A</name></Placemark></kml>'], 'map.kml'),
+      new File([png], 'rome.png', { type: 'image/png' }),
+    ]);
+    expect(await review('map.kml')).toHaveTextContent('Read from your file');
+    expect(await review('Your picture')).toHaveTextContent('Read from rome.png');
+    expect(sent.text).toEqual({ text: '<kml><Placemark><name>A</name></Placemark></kml>' });
+    expect(sent.image).toMatchObject({ mimeType: 'image/png', fileName: 'rome.png' });
+  });
+
+  it('takes files that are dropped on it or pasted into the box', async () => {
+    server.use(http.post(url(API_PATHS.importText), () => answer()));
+    show(<ImportInbox />);
+    const file = (name: string) => new File([`<kml><Placemark><name>${name}</name></Placemark></kml>`], name);
+    fireEvent.drop(box(), { dataTransfer: { types: ['Files'], files: [file('dropped.kml')] } });
+    fireEvent.paste(box(), { clipboardData: { files: [file('pasted.kml')], getData: () => '' } });
+    expect(await review('dropped.kml')).toBeVisible();
+    expect(await review('pasted.kml')).toBeVisible();
+  });
+
+  it('explains what cannot be read instead of sending it', async () => {
+    show(<ImportInbox />);
+    await userEvent
+      .setup({ applyAccept: false })
+      .upload(picker(), [new File(['x'], 'map.kmz'), new File(['x'], 'clip.mp4', { type: 'video/mp4' })]);
+    expect(screen.getByText(/Export as KML/)).toBeVisible();
+    expect(screen.getByText(/clip\.mp4: not a picture or a map file/)).toBeVisible();
+    expect(useImportJobs.getState().jobs).toEqual([]);
+  });
+});
+
+describe('handed over from the chat', () => {
+  it('puts the link in the box and sends nothing', async () => {
+    addTrip();
+    show(<ImportInbox tripId="trip-florence" />);
+    act(() => useUiStore.getState().setInboxDraft('https://blog.example/ten-places'));
+    await waitFor(() => expect(box()).toHaveValue('https://blog.example/ten-places'));
+    expect(box()).toHaveFocus();
+    expect(useUiStore.getState().inboxDraft).toBeNull();
+    expect(useImportJobs.getState().jobs).toEqual([]);
+  });
+});
+
+describe('/import as the share target', () => {
+  const open = (search: string) => {
+    window.history.replaceState(null, '', `/import${search}`);
+    show(
+      <StrictMode>
+        <ImportPage />
+      </StrictMode>,
+    );
+  };
+
+  it('shows what was shared, reads it once, and saves nothing by itself', async () => {
+    addTrip();
+    let calls = 0;
+    server.use(
+      http.post(url(API_PATHS.importText), () => {
+        calls += 1;
+        return answer();
+      }),
+    );
+    open('?title=Note&text=Dinner%20at%20Da%20Enzo');
+    expect(screen.getByText('Shared with Cicerone')).toBeVisible();
+    const card = await review();
+    expect(calls).toBe(1);
+    expect(trip()?.wishlist).toEqual([]);
+    expect(useInboxStore.getState().items).toEqual([]);
+    expect(within(card).getByRole('combobox', { name: 'Save to' })).toHaveValue('later');
+
+    await user().click(within(card).getByRole('button', { name: 'Keep for later' }));
+    // dealt with: a reload must not read it again
+    await waitFor(() => expect(window.location.search).toBe(''));
+    expect(screen.queryByText('Shared with Cicerone')).not.toBeInTheDocument();
+  });
+
+  it('does not open an address that is not a web page', () => {
+    open('?url=javascript%3Aalert(1)');
+    expect(screen.getByText(/not a web address that can be opened/)).toBeVisible();
+    // quoted once, as refused; not echoed again underneath
+    expect(screen.getAllByText(/javascript:alert/)).toHaveLength(1);
+    expect(useImportJobs.getState().jobs).toEqual([]);
+    expect(screen.queryByRole('link', { name: /javascript/ })).not.toBeInTheDocument();
   });
 });
 
 describe('BookingImportDialog', () => {
-  it('applies what was found without erasing what the trip already knows', async () => {
+  const booking = (body: object) =>
     server.use(
       http.post(url(API_PATHS.importBooking), () =>
-        HttpResponse.json({
-          logistics: { arrival: { type: 'flight', location: '', time: '10:45' } },
-          kind: 'flight',
-          found: ['Arrival at 10:45'],
-        }),
+        HttpResponse.json({ kind: 'mixed', found: ['Something'], logistics: {}, ...body }),
       ),
     );
-    render(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />, {
-      wrapper: createQueryWrapper(),
-    });
-    await userEvent.type(screen.getByRole('textbox', { name: 'Confirmation text' }), 'BA 1 lands 10:45');
-    await userEvent.click(screen.getByRole('button', { name: 'Read booking' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Apply to trip' }));
-    expect(trip()?.logistics.arrival).toMatchObject({
-      type: 'flight',
-      time: '10:45',
-      location: 'Firenze SMN',
-    });
+
+  async function read(text = 'BA 1 lands 10:45') {
+    await user().type(screen.getByRole('textbox', { name: 'Confirmation text' }), text);
+    await user().click(screen.getByRole('button', { name: 'Read booking' }));
+    await screen.findByRole('heading', { name: 'Check what was found' });
+  }
+
+  const flight = {
+    logistics: { arrival: { type: 'flight', location: 'FLR', time: '10:40' } },
+    items: [
+      {
+        kind: 'transport',
+        role: 'arrival',
+        mode: 'flight',
+        number: 'AZ 1',
+        from: { code: 'FCO' },
+        to: { code: 'FLR' },
+        arriveDate: '2026-05-04',
+        arriveTime: '10:40',
+      },
+    ],
+  };
+
+  it('applies the corrected values and the ticked block as one step', async () => {
+    addTrip();
+    booking(flight);
+    const close = vi.fn();
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={close} />);
+    await read();
+
+    const time = screen.getByLabelText('Time');
+    await user().clear(time);
+    await user().type(time, '11:05');
+    expect(screen.getByRole('checkbox', { name: 'Flight AZ 1 arrives at FLR' })).toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+
+    expect(trip()?.logistics.arrival).toMatchObject({ type: 'flight', location: 'FLR', time: '11:05' });
+    const block = trip()?.days[0]?.activities.find((a) => a.type === 'logistics');
+    expect(block).toMatchObject({ time: '11:05', isLocked: true });
     expect(trip()?.logistics.accommodation.name).toBe('Hotel Arno');
+    expect(close).toHaveBeenCalledWith(false);
+
+    act(() => void useTripsStore.getState().undo('trip-florence'));
+    expect(trip()?.logistics.arrival.location).toBe('Firenze SMN');
+    expect(trip()?.days[0]?.activities).toHaveLength(3);
+  });
+
+  it('keeps a departure dated after the trip off the last day unless asked', async () => {
+    addTrip();
+    booking({
+      logistics: { departure: { type: 'train', location: 'Firenze SMN', time: '09:10' } },
+      items: [
+        {
+          kind: 'transport',
+          role: 'departure',
+          mode: 'train',
+          from: { name: 'Firenze SMN' },
+          to: { city: 'Rome' },
+          departDate: '2026-05-06',
+          departTime: '09:10',
+        },
+      ],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(/The time is not set for your last day/)).toBeVisible();
+    const anyway = screen.getByRole('checkbox', { name: 'Use the time for the last day anyway' });
+    expect(anyway).not.toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.departure.time).toBe('18:00');
+  });
+
+  it('leaves alone what the booking does not state', async () => {
+    addTrip();
+    booking({ logistics: { arrival: { type: 'flight', location: '', time: '10:45' } } });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByLabelText('Airport, station or city')).toHaveValue('');
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.arrival).toMatchObject({ time: '10:45', location: 'Firenze SMN' });
+    expect(trip()?.logistics.departure.time).toBe('18:00');
+  });
+
+  it('hands the reviewed values to trip setup, where there is no trip yet', async () => {
+    booking({ ...flight, destination: 'Florence', startDate: '2027-05-04' });
+    const onResult = vi.fn();
+    show(<BookingImportDialog open onOpenChange={() => {}} onResult={onResult} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: 'Use these details' }));
+    expect(onResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destination: 'Florence',
+        startDate: '2027-05-04',
+        logistics: { arrival: { type: 'flight', location: 'FLR', time: '10:40', reference: 'AZ 1' } },
+      }),
+    );
+  });
+
+  it('never writes into an existing trip when it is filling in a new one', async () => {
+    addTrip();
+    const before = trip();
+    booking(flight);
+    const onResult = vi.fn();
+    show(<BookingImportDialog open onOpenChange={() => {}} onResult={onResult} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: 'Use these details' }));
+    expect(onResult).toHaveBeenCalledOnce();
+    expect(trip()).toBe(before);
+  });
+
+  it('stays on the text when nothing was found, and when there is too much of it', async () => {
+    booking({ found: [], kind: 'unknown' });
+    show(<BookingImportDialog open onOpenChange={() => {}} />);
+    await user().type(screen.getByRole('textbox', { name: 'Confirmation text' }), 'hello');
+    await user().click(screen.getByRole('button', { name: 'Read booking' }));
+    expect(await screen.findByText('No travel details found')).toBeVisible();
+
+    await user().click(screen.getByRole('textbox', { name: 'Confirmation text' }));
+    await user().paste('x'.repeat(30_001));
+    expect(screen.getByRole('button', { name: 'Read booking' })).toBeDisabled();
+    expect(screen.getByText(/Only 30,000 characters/)).toBeVisible();
+  });
+
+  it('says why a booking cannot be read without the AI model', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData'))));
+    server.use(
+      http.post(url(API_PATHS.importBooking), () =>
+        HttpResponse.json({ error: { code: 'llm_not_configured', message: 'No.' } }, { status: 503 }),
+      ),
+    );
+    show(<BookingImportDialog open onOpenChange={() => {}} />);
+    await user().type(screen.getByRole('textbox', { name: 'Confirmation text' }), 'hello');
+    await user().click(screen.getByRole('button', { name: 'Read booking' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reading this needs the AI model');
   });
 });
