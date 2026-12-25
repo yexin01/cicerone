@@ -12,14 +12,18 @@ export function PlannerPage() {
   const [, navigate] = useLocation();
   // A plan that finished while the traveler was elsewhere waits to be opened; one that finishes
   // while they watch opens by itself.
-  const [finishedBefore] = useState(() => useGenerationStore.getState().generation?.status === 'succeeded');
+  const [waiting] = useState(() => {
+    const { generation } = useGenerationStore.getState();
+    return generation?.status === 'succeeded' ? generation.tripId : null;
+  });
   const succeeded = run?.status === 'succeeded';
+  const finishedBefore = succeeded && run.tripId === waiting;
   const tripId = run?.tripId;
-  const opened = useRef(false);
+  const opened = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!succeeded || finishedBefore || !tripId || opened.current) return;
-    opened.current = true;
+    if (!succeeded || finishedBefore || !tripId || opened.current === tripId) return;
+    opened.current = tripId;
     navigate(`/trip/${tripId}`);
     useGenerationStore.getState().dismiss();
   }, [succeeded, finishedBefore, tripId, navigate]);
@@ -43,25 +47,24 @@ export function PlannerPage() {
     useGenerationStore.getState().dismiss();
   };
 
-  const notice =
-    succeeded && finishedBefore ? (
-      <Callout
-        tone="success"
-        title="Your last plan is ready"
-        action={
-          <Button size="sm" onClick={open}>
-            Open trip
-          </Button>
-        }
-        onDismiss={() => useGenerationStore.getState().dismiss()}
-      >
-        You can also find it under My trips.
-      </Callout>
-    ) : run?.status === 'cancelled' ? (
-      <Callout tone="info" live onDismiss={() => useGenerationStore.getState().dismiss()}>
-        Planning cancelled. Nothing was saved, and your details are still here.
-      </Callout>
-    ) : undefined;
+  const notice = finishedBefore ? (
+    <Callout
+      tone="success"
+      title="Your last plan is ready"
+      action={
+        <Button size="sm" onClick={open}>
+          Open trip
+        </Button>
+      }
+      onDismiss={() => useGenerationStore.getState().dismiss()}
+    >
+      You can also find it under My trips.
+    </Callout>
+  ) : run?.status === 'cancelled' ? (
+    <Callout tone="info" live onDismiss={() => useGenerationStore.getState().dismiss()}>
+      Planning cancelled. Nothing was saved, and your details are still here.
+    </Callout>
+  ) : undefined;
 
   return (
     <Page width="narrow">

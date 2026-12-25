@@ -324,6 +324,27 @@ describe('planning', () => {
     await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
     expect(sent).toHaveLength(2);
     expect(sent[1]!.input).toEqual(sent[0]!.input);
+    // the retried request is done with too
+    expect(window.localStorage.getItem('cicerone.planner.v1')).toBeNull();
+  });
+
+  it('opens the next plan by itself, even with an earlier one still waiting', async () => {
+    const { stream } = driven();
+    const first = open();
+    await ask(first.user);
+    await requested(stream);
+    first.unmount();
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    stream.end();
+    await waitFor(() => expect(useGenerationStore.getState().generation?.status).toBe('succeeded'));
+
+    planning();
+    const { user } = open();
+    expect(screen.getByText('Your last plan is ready')).toBeInTheDocument();
+    await ask(user, 'Porto');
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    expect(window.location.pathname).toBe(`/trip/${useTripsStore.getState().order[0]}`);
+    expect(useTripsStore.getState().order).toHaveLength(2);
   });
 
   it('goes back to the details after a failure', async () => {

@@ -47,8 +47,9 @@ function settle(run: PlanRun<GenerateInput>): void {
   }
 
   const draft = loadDraft();
-  // Edits made while the plan was being written are the start of the next one.
-  if (run.status === 'succeeded' && draft.submitted === draft.revision) clearDraft();
+  // Edits made while the plan was being written are the start of the next one. (A retry plans the
+  // same request again, so the revision it came from still counts.)
+  if (run.status === 'succeeded' && draft.revision === requested) clearDraft();
   else if (draft.submitted !== undefined) saveDraft({ ...draft, submitted: undefined });
 
   const { tripId } = run;
@@ -67,6 +68,8 @@ function settle(run: PlanRun<GenerateInput>): void {
 }
 
 let watching = false;
+/** The revision of the draft that was last sent off. */
+let requested: number | null = null;
 
 function watch(): void {
   if (watching) return;
@@ -82,6 +85,7 @@ function watch(): void {
 /** Starts planning the draft. The run itself keeps the outcome, including a failure. */
 export function startPlanning(draft: PlannerDraft, today: string, wishlist: WishlistItem[]): void {
   watch();
+  requested = draft.revision;
   const profile = getProfileForRequest();
   const value = effective(draft, profile, today);
   saveDraft({ ...draft, intake: undefined, submitted: draft.revision });
