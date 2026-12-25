@@ -375,7 +375,7 @@ export function createWikimediaKnowledge(
       if (!page?.extract || page.missing || isDisambiguation(page)) return null;
       const guide = parseGuide(page.extract, wiki);
       // "Paris, Tennessee" must not be answered with the guide to Paris, France
-      if (!target.qualified && wiki === 'en' && !mentionsQualifier(guide, place.qualifiers)) return null;
+      if (!target.qualified && !mentionsQualifier(guide, place.qualifiers, wiki)) return null;
 
       const sections: Record<string, string> = { ...guide.sections };
       if (!sections.understand && guide.lead) sections.understand = guide.lead;

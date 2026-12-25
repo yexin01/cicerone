@@ -21,12 +21,6 @@ interface Entry<T> {
   value: T;
 }
 
-function isAbort(err: unknown): boolean {
-  return (
-    err instanceof Error && (err.name === 'AbortError' || (err as { code?: unknown }).code === 'aborted')
-  );
-}
-
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return work;
   return new Promise((resolve, reject) => {
@@ -51,7 +45,8 @@ export async function cachedLookup<T>(
       try {
         return { ok: true, value: await load() };
       } catch (err) {
-        if (signal?.aborted || isAbort(err)) throw abortedError(err);
+        // only the caller's own signal counts: an upstream's "abort" is a failure like any other
+        if (signal?.aborted) throw abortedError(err);
         deps.logger.warn('lookup failed', { label, error: err });
         return { ok: false, value: fallback };
       }

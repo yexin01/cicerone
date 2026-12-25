@@ -139,6 +139,15 @@ describe('summary', () => {
     await expect(knowledge.summary('Rome')).resolves.toMatchObject({ title: 'Rome' });
   });
 
+  it('treats a response body that breaks off as a failure, not as the caller giving up', async () => {
+    const broken = new ReadableStream({
+      start: (stream) => stream.error(new DOMException('cut off', 'AbortError')),
+    });
+    const { knowledge } = provider(() => new Response(broken));
+
+    await expect(knowledge.summary('Rome')).resolves.toBeNull();
+  });
+
   it('lets a second caller of the same lookup abort, or take over when the first one aborts', async () => {
     let answer = false;
     const { knowledge, calls } = provider((call) => (answer ? json(summaryRome) : hang(call)));
@@ -379,7 +388,7 @@ describe('travelGuide', () => {
 
   it('reads the localized edition with its own headings', async () => {
     const extract =
-      'Roma.\n\n== Da sapere ==\nStoria.\n== Come spostarsi ==\nMetro.\n== Cosa vedere ==\nMusei.\n' +
+      'Roma è la capitale d’Italia.\n\n== Da sapere ==\nStoria.\n== Come spostarsi ==\nMetro.\n== Cosa vedere ==\nMusei.\n' +
       '== Sicurezza ==\nBorseggiatori.';
     const { knowledge, calls } = provider((call) =>
       query(call).prop?.startsWith('extracts')
@@ -495,6 +504,53 @@ describe('travelGuide', () => {
     await expect(knowledge.travelGuide('Paris, TX, USA')).resolves.toBeNull();
     await expect(knowledge.travelGuide('Paris, France')).resolves.toMatchObject({ title: 'Paris' });
     expect(query(calls[2]).titles).toBe('Paris, TX, USA|Paris (Texas)|Paris (USA)|Paris');
+  });
+
+  /** An edition that has only the bare page, with this article. */
+  const onlyBare = (title: string, extract: string) => (call: Call) => {
+    const params = query(call);
+    if (params.list === 'search') return { query: { search: [] } };
+    if (params.prop?.startsWith('extracts')) return { query: { pages: [{ title, extract }] } };
+    const titles = (params.titles ?? '').split('|');
+    return { query: { pages: titles.map((t) => ({ title: t, missing: t !== title })) } };
+  };
+
+  it.each([
+    ['Florence, Italy', 'Florence', 'The cradle of the Italian Renaissance.'],
+    ['Florence, Italia', 'Florence', 'A city in Italy.'],
+    ['Toronto, ON, CA', 'Toronto', 'The largest city in Canada.'],
+    ['Portland, OR', 'Portland', 'The largest city in Oregon.'],
+    ['Istanbul, Turkey', 'Istanbul', 'Turkish coffee and two continents.'],
+    ['Istanbul, Turkey', 'Istanbul', 'The largest city of Türkiye.'],
+    ['Edinburgh, UK', 'Edinburgh', 'The capital of Scotland.'],
+    ['Florence, Tuscany, Italy', 'Florence', 'The capital of Tuscany.'],
+  ])('accepts the bare page for %s when its opening agrees', async (destination, title, text) => {
+    const { knowledge } = provider(onlyBare(title, `${text}\n\n== See ==\nSights.`));
+
+    await expect(knowledge.travelGuide(destination)).resolves.toMatchObject({ title });
+  });
+
+  it.each([
+    ['Paris, TX, USA', 'Paris', 'The capital of France, loved by American writers from the United States.'],
+    ['Paris, Texas, United States', 'Paris', 'The capital of France, popular in the United States.'],
+    ['Portland, OR', 'Portland', 'Visit in summer or in spring, whichever suits us.'],
+    ['Paris, US', 'Paris', 'Join us in the capital of France.'],
+    ['Cambridge, MA', 'Cambridge', 'A university city in England.'],
+    ['Florence, Alabama', 'Florence', 'The capital of Tuscany.'],
+  ])('refuses the bare page for %s when it is about somewhere else', async (destination, title, text) => {
+    const { knowledge } = provider(onlyBare(title, `${text}\n\n== See ==\nSights.`));
+
+    await expect(knowledge.travelGuide(destination)).resolves.toBeNull();
+  });
+
+  it('checks a namesake in localized editions too, in their own words', async () => {
+    const french =
+      'La capitale de la France.\n== Comprendre ==\nVille.\n== Voir ==\nMusées.\n== Manger ==\nBistrots.';
+    const { knowledge, calls } = provider(onlyBare('Paris', french));
+
+    await expect(knowledge.travelGuide('Paris, France', 'fr')).resolves.toMatchObject({ title: 'Paris' });
+    expect(calls.every((c) => c.url.host === 'fr.wikivoyage.org')).toBe(true);
+    await expect(knowledge.travelGuide('Paris, Tennessee', 'fr')).resolves.toBeNull();
   });
 
   it('prefers the qualified namesake and knows that New York is filed as New York City', async () => {

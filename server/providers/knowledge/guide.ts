@@ -2,6 +2,7 @@
  * Pure reading of a Wikivoyage article: which destination string means which page, and the article's
  * plain-text extract cut into the sections a traveler needs, under English keys in every language.
  */
+import { countryCodeFor } from '../facts/names.ts';
 import { plainText, truncate } from './text.ts';
 
 export const SECTION_KEYS = [
@@ -183,6 +184,8 @@ export interface ParsedGuide {
   /** Text before the first heading. */
   lead: string;
   sections: Partial<Record<SectionKey, string>>;
+  /** Where an article says which place it is about: lead, "Understand" and "Get in", less cut. */
+  opening: string;
 }
 
 /** Splits an extract made with `explaintext=1&exsectionformat=wiki`. */
@@ -220,7 +223,10 @@ export function parseGuide(extract: string, lang: string): ParsedGuide {
     const text = clean(bodies.get(key) ?? []);
     if (text) sections[key] = text;
   }
-  return { lead: clean(lead), sections };
+  const opening = [lead, bodies.get('understand') ?? [], bodies.get('get_in') ?? []]
+    .map((lines) => lines.join('\n').slice(0, SECTION_CHARS * 3))
+    .join('\n');
+  return { lead: clean(lead), sections, opening };
 }
 
 /* ------------------------------------------------------------------ */
@@ -302,6 +308,7 @@ const US_STATES = new Map(
 );
 
 const expandState = (part: string) => US_STATES.get(part) ?? part;
+const STATE_NAMES = new Set([...US_STATES.values()].map((name) => name.toLowerCase()));
 
 /** Names the English edition files under another title. Only used when the qualifiers agree. */
 const ENGLISH_TITLES = new Map([
@@ -329,24 +336,55 @@ export function guideTitles(place: Destination, lang: string): { title: string; 
   return titles;
 }
 
-const EQUIVALENTS: Record<string, string[]> = {
-  usa: ['united states', 'american', 'usa'],
-  us: ['united states', 'american', 'usa'],
-  'united states': ['united states', 'american', 'usa'],
-  uk: ['united kingdom', 'uk', 'england', 'scotland', 'wales', 'britain', 'british', 'northern ireland'],
-  'united kingdom': ['united kingdom', 'uk', 'england', 'scotland', 'wales', 'britain', 'british'],
-  holland: ['netherlands', 'holland', 'dutch'],
-  'czech republic': ['czech', 'czechia'],
-  turkiye: ['turkey', 'turkiye', 'turkish'],
-};
+/** Other words an article uses for a country, keyed by its folded English name. */
+const ALSO = new Map(
+  (
+    'argentina:argentine|australia:australian|austria:austrian|belgium:belgian|brazil:brazilian|' +
+    'canada:canadian|china:chinese|colombia:colombian|croatia:croatian|cuba:cuban|czechia:czech|' +
+    'denmark:danish|egypt:egyptian|finland:finnish|france:french|germany:german|greece:greek|' +
+    'hungary:hungarian|iceland:icelandic|india:indian|indonesia:indonesian|ireland:irish|italy:italian|' +
+    'japan:japanese|mexico:mexican|morocco:moroccan|netherlands:dutch,holland|norway:norwegian|' +
+    'peru:peruvian|poland:polish|portugal:portuguese|russia:russian|south korea:korea,korean|' +
+    'spain:spanish|sweden:swedish|switzerland:swiss|thailand:thai|turkiye:turkey,turkish|' +
+    'united arab emirates:emirati,emirates|united kingdom:britain,british,england,scotland,wales|' +
+    'united states:usa|vietnam:vietnamese'
+  )
+    .split('|')
+    .map((entry) => {
+      const [name = '', words = ''] = entry.split(':');
+      return [name, words.split(',')] as const;
+    }),
+);
 
-/** Whether the article's opening speaks of at least one of the things that narrow the destination down. */
-export function mentionsQualifier(guide: ParsedGuide, qualifiers: string[]): boolean {
-  const opening = ` ${foldWords(
-    [guide.lead, guide.sections.understand, guide.sections.get_in].filter(Boolean).join(' '),
-  )} `;
-  return qualifiers.some((qualifier) => {
-    const name = foldWords(expandState(qualifier));
-    return (EQUIVALENTS[name] ?? [name]).some((word) => word !== '' && opening.includes(` ${word} `));
-  });
+function countryName(code: string, lang: string): string | undefined {
+  return new Intl.DisplayNames([lang], { type: 'region', fallback: 'none' }).of(code);
+}
+
+/** Everything that may stand for `qualifier` in an article written in `lang`. */
+function spellings(qualifier: string, lang: string): string[] {
+  // "CA" is California and Canada; either will do
+  const codes = [countryCodeFor(qualifier), /^[A-Z]{2}$/.test(qualifier) ? qualifier : null];
+  const names = [qualifier, US_STATES.get(qualifier)];
+  for (const code of codes) {
+    if (code) names.push(countryName(code, 'en'), countryName(code, lang));
+  }
+  return (
+    names
+      .map((name) => foldWords(name ?? ''))
+      .flatMap((name) => [name, ...(ALSO.get(name) ?? [])])
+      // "or", "in", "me" and "us" are words of their own; abbreviations are only ever expanded
+      .filter((word) => word.length > 2)
+  );
+}
+
+/**
+ * Whether the article's opening speaks of what narrows the destination down. A US state has to be
+ * named itself: "United States" would not tell the many towns of one name apart.
+ */
+export function mentionsQualifier(guide: ParsedGuide, qualifiers: string[], lang: string): boolean {
+  const opening = ` ${foldWords(guide.opening)} `;
+  const states = qualifiers.filter((q) => US_STATES.has(q) || STATE_NAMES.has(q.toLowerCase()));
+  return (states.length > 0 ? states : qualifiers).some((qualifier) =>
+    spellings(qualifier, lang).some((word) => opening.includes(` ${word} `)),
+  );
 }
