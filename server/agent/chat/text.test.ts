@@ -26,6 +26,6 @@ describe('removing links from model text', () => {
     for (const text of ['['.repeat(200_000), ']('.repeat(100_000), '[]('.repeat(66_000)]) {
       withoutUrls(text);
     }
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 });

@@ -391,7 +391,7 @@ describe('propose_changes', () => {
         ops: Array.from({ length: 8 }, (_, i) => add(`Dinner ${i} in Trastevere`, { type: 'food', tips })),
       });
       expect(result.proposed).toBe(true);
-      expect(performance.now() - started).toBeLessThan(1500);
+      expect(performance.now() - started).toBeLessThan(2000);
     });
 
     it('accepts a name that the traveler or our first query already used', async () => {

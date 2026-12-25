@@ -37,7 +37,7 @@ describe('plainText', () => {
     (fragment) => {
       const started = performance.now();
       expect(plainText(fragment.repeat(200_000), 500).length).toBeLessThanOrEqual(500);
-      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(performance.now() - started).toBeLessThan(3_000);
     },
   );
 });

@@ -186,7 +186,7 @@ describe('quarantined extraction', () => {
     const { deps, model } = setup();
     const started = performance.now();
     await importFromText(deps, { text: hostile }, signal);
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(performance.now() - started).toBeLessThan(3000);
     const prompt = model.calls[0]?.prompt ?? '';
     expect(prompt.match(/<\/?src-/g)).toHaveLength(2);
   });

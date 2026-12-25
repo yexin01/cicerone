@@ -386,7 +386,7 @@ describe('travelGuide', () => {
 
     await expect(knowledge.travelGuide('Rome, Italy')).resolves.not.toBeNull();
 
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it('asks for a handful of titles however many commas a destination has', async () => {

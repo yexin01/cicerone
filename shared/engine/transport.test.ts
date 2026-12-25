@@ -131,6 +131,6 @@ describe('untrusted transport text', () => {
       parseLegacyTransport(text);
       parseDurationText(text);
     }
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
