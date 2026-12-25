@@ -80,4 +80,55 @@ describe('createAuth', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: null });
   });
+
+  describe('with legacy tokens, which only the auth server can check', () => {
+    const legacy = (claims: object) => `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}.c2ln`;
+    const claims = (sub: string) => ({ sub, role: 'authenticated', exp: inAMinute() });
+
+    function legacySetup() {
+      const good = legacy(claims('user-1'));
+      const fetchMock = vi.fn<typeof fetch>((_url, init) =>
+        Promise.resolve(
+          new Headers(init?.headers).get('authorization') === `Bearer ${good}`
+            ? Response.json({ id: 'user-1' })
+            : Response.json({ msg: 'bad jwt' }, { status: 401 }),
+        ),
+      );
+      let time = Date.now();
+      const env = testEnv({
+        supabaseUrl: 'https://demo.supabase.co',
+        supabaseAnonKey: 'sb_publishable_test',
+      });
+      const auth = createAuth(env, { fetchImpl: fetchMock, now: () => time });
+      const app = new Hono<AuthEnv>().get('/', auth.optionalUser, (c) => c.text(c.get('userId') ?? '-'));
+      const call = async (token: string, ip = '203.0.113.9') =>
+        (await app.request('/', { headers: { Authorization: `Bearer ${token}`, 'x-real-ip': ip } })).text();
+      return { good, call, fetchMock, advance: (ms: number) => void (time += ms) };
+    }
+
+    it('stops asking about an address that keeps sending bad ones, for a while', async () => {
+      const { good, call, fetchMock, advance } = legacySetup();
+      expect(await call(good)).toBe('user-1');
+      // all at once: nothing has failed yet when the last one arrives
+      await Promise.all(Array.from({ length: 500 }, (_, i) => call(legacy(claims(`forged-${i}`)))));
+      expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(61);
+      // a token already seen to be good is still honoured, and so are other addresses
+      expect(await call(good)).toBe('user-1');
+      const before = fetchMock.mock.calls.length;
+      await call(legacy(claims('elsewhere')), '203.0.113.10');
+      expect(fetchMock.mock.calls.length).toBe(before + 1);
+      advance(60_000);
+      await call(legacy(claims('later')));
+      expect(fetchMock.mock.calls.length).toBe(before + 2);
+    });
+
+    it('remembers a good token briefly instead of asking with every request', async () => {
+      const { good, call, fetchMock, advance } = legacySetup();
+      for (let i = 0; i < 50; i++) expect(await call(good)).toBe('user-1');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      advance(30_000);
+      expect(await call(good)).toBe('user-1');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+  });
 });

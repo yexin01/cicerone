@@ -2,18 +2,34 @@
  * Optional Supabase authentication. Tokens are verified against the project's signing keys; when
  * Supabase is not configured both middlewares let every request through.
  */
+import { createHash } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { isSupabaseConfigured } from './env.ts';
 import { AppError, errorResponse } from './lib/errors.ts';
+import { clientKey, slidingWindow } from './lib/rateLimit.ts';
 import type { Env } from './types.ts';
 
 export interface AuthEnv {
   Variables: { userId: string; accessToken: string };
 }
 
-export function createAuth(env: Env, opts: { fetchImpl?: typeof fetch } = {}) {
+/*
+ * Checking a token can mean a request to the auth server (every legacy HS256 token, and any unknown
+ * key id), and it happens before the request limits, which need to know the user. So an accepted token
+ * is remembered for a little while, and a client that keeps sending ones that fail is not listened to
+ * beyond this many a minute.
+ */
+const UNPROVEN_PER_MINUTE = 60;
+const REMEMBER_MS = 30_000;
+const REMEMBERED_MAX = 1000;
+
+export function createAuth(env: Env, opts: { fetchImpl?: typeof fetch; now?: () => number } = {}) {
+  const now = opts.now ?? Date.now;
+  const unproven = slidingWindow({ limit: UNPROVEN_PER_MINUTE, now });
+  /** Accepted tokens by hash, oldest first. */
+  const accepted = new Map<string, { userId: string; until: number }>();
   const configured = isSupabaseConfigured(env);
   // one client per instance: it caches the project's JWKS
   let verifier: SupabaseClient | undefined;
@@ -22,6 +38,17 @@ export function createAuth(env: Env, opts: { fetchImpl?: typeof fetch } = {}) {
     if (c.get('userId')) return true;
     const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
     if (!token || !env.supabaseUrl || !env.supabaseAnonKey) return false;
+    const signedIn = (userId: string) => {
+      c.set('userId', userId);
+      c.set('accessToken', token);
+      return true;
+    };
+    const hash = createHash('sha256').update(token).digest('base64url');
+    const known = accepted.get(hash);
+    if (known && known.until > now()) return signedIn(known.userId);
+    // taken before asking, so that a burst cannot outrun its own failures; given back on success
+    const attempt = unproven(clientKey(c));
+    if (attempt.refused) return false;
     try {
       verifier ??= createClient(env.supabaseUrl, env.supabaseAnonKey, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -30,9 +57,14 @@ export function createAuth(env: Env, opts: { fetchImpl?: typeof fetch } = {}) {
       // asymmetric keys are verified locally; legacy HS256 tokens cost a call to the auth server
       const { data, error } = await verifier.auth.getClaims(token);
       if (error || !data || data.claims.role !== 'authenticated') return false;
-      c.set('userId', data.claims.sub);
-      c.set('accessToken', token);
-      return true;
+      attempt.refund();
+      accepted.delete(hash);
+      accepted.set(hash, {
+        userId: data.claims.sub,
+        until: Math.min(now() + REMEMBER_MS, data.claims.exp * 1000),
+      });
+      if (accepted.size > REMEMBERED_MAX) accepted.delete(accepted.keys().next().value as string);
+      return signedIn(data.claims.sub);
     } catch {
       return false;
     }
