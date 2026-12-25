@@ -775,13 +775,17 @@ describe('states', () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     open();
     await user.type(box(), 'Add gelato{Enter}');
-    expect(await screen.findByText(/You can send the next one in (20|19) s/)).toBeVisible();
-    expect(screen.getByRole('button', { name: /^Try again in \d+ s$/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /^Try again in (20|19) s$/ })).toBeDisabled();
     expect(sendButton()).toBeDisabled();
     expect(box()).toHaveValue('Add gelato');
+    // once is enough, while the refused reply is on screen
+    expect(screen.queryByText(/You can send the next one/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear conversation' }));
+    expect(screen.getByText(/You can send the next one in \d+ s/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
 
     await act(() => vi.advanceTimersByTimeAsync(21_000));
-    expect(screen.queryByText(/You can send the next one/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Try again in/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await card()).toBeVisible();
     vi.useRealTimers();

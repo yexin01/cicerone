@@ -76,6 +76,8 @@ function Conversation({ tripId }: { tripId: string }) {
   const streaming = isStreaming(entries);
   const lastEntry = entries.at(-1);
   const lastReply = lastEntry?.role === 'model' ? lastEntry : undefined;
+  // The refused reply itself already counts down; say it only where that reply is not the last thing.
+  const explainWait = wait > 0 && lastReply?.error?.code !== 'rate_limited';
 
   const send = (text: string, about = context) => {
     const sent = useChatStore.getState().send(tripId, text, requestContext(about));
@@ -195,7 +197,8 @@ function Conversation({ tripId }: { tripId: string }) {
           role="region"
           aria-label="Conversation"
           tabIndex={0}
-          className="h-full overflow-y-auto overscroll-contain px-4 py-4 -outline-offset-2"
+          // Contains the hidden labels inside: they would otherwise make the whole panel scroll.
+          className="relative h-full overflow-y-auto overscroll-contain px-4 py-4 -outline-offset-2"
         >
           <div ref={contentRef} className="flex min-h-full flex-col gap-5">
             {entries.length === 0 ? (
@@ -287,7 +290,7 @@ function Conversation({ tripId }: { tripId: string }) {
         ) : null}
       </div>
 
-      {unavailable || offline || wait > 0 ? (
+      {unavailable || offline || explainWait ? (
         <div className="flex shrink-0 flex-col gap-2 px-3 pb-2">
           {unavailable ? (
             <Callout tone="info">
@@ -300,7 +303,7 @@ function Conversation({ tripId }: { tripId: string }) {
               You are offline. The assistant needs a connection; what you type is kept.
             </Callout>
           ) : null}
-          {wait > 0 ? (
+          {explainWait ? (
             <Callout tone="warning">
               That was a lot of messages at once. You can send the next one in {wait} s.
             </Callout>

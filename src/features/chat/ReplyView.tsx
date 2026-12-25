@@ -46,11 +46,18 @@ function segments(parts: ReplyPart[]): Segment[] {
 
 const DROPPED: Record<DroppedKind, string> = {
   places: 'place cards',
-  web: 'live web results',
-  change: 'the suggested change',
+  web: 'web sources',
+  change: 'the suggestion card',
 };
 
 const listed = new Intl.ListFormat('en', { type: 'conjunction' });
+
+/** What a reply restored after a reload no longer shows. */
+function gone(dropped: readonly DroppedKind[]): string {
+  if (dropped.every((kind) => kind === 'change')) return 'The suggestion card of this reply is not saved.';
+  const names = listed.format(dropped.map((kind) => DROPPED[kind]));
+  return `Live results are not saved: ${names} from this reply are gone.`;
+}
 
 export interface ReplyViewProps {
   tripId: string;
@@ -143,10 +150,7 @@ export function ReplyView({ tripId, reply, dayInView, onRetry, wait, onAsk }: Re
       ) : null}
 
       {reply.dropped?.length ? (
-        <p className="text-caption text-muted-foreground italic">
-          Live results are not saved: {listed.format(reply.dropped.map((kind) => DROPPED[kind]))} from this
-          reply {reply.dropped.length === 1 && reply.dropped[0] === 'change' ? 'is' : 'are'} gone.
-        </p>
+        <p className="text-caption text-muted-foreground italic">{gone(reply.dropped)}</p>
       ) : null}
 
       {thinking ? (
