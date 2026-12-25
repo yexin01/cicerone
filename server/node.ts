@@ -45,7 +45,9 @@ server.use(
   }),
 );
 server.get('/assets/*', (c) => c.notFound());
-server.use('*', serveStatic({ root: dist }));
+// Everything else keeps its name across deployments. Without this a browser may go on using an old
+// start page for days (it guesses from Last-Modified), and that page asks for files that are gone.
+server.use('*', serveStatic({ root: dist, onFound: (_path, c) => c.header('Cache-Control', 'no-cache') }));
 server.get('*', (c) => c.html(indexHtml, 200, { 'Cache-Control': 'no-cache' }));
 
 const port = Number(process.env.PORT ?? 3000);
