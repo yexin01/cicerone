@@ -31,7 +31,8 @@ export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-2.5', className)}>
       <LogoMark />
-      <span className="text-lg font-bold tracking-tight">Cicerone</span>
+      {/* too narrow for the word beside the header buttons; it stays in the link's name */}
+      <span className="text-lg font-bold tracking-tight max-[22rem]:sr-only">Cicerone</span>
     </span>
   );
 }
