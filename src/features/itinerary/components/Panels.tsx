@@ -6,10 +6,13 @@ import type { Itinerary } from '../../../../shared/schemas.ts';
 import { toastWithUndo, type ActionHost, type ItineraryActions } from '../actions.ts';
 import type { Panel } from '../context.ts';
 import { locate } from '../model/drag.ts';
+import { Unavailable } from './Unavailable.tsx';
+import { dialogChunks } from './dialogChunks.ts';
 
-const AddStopDialog = lazy(() => import('./AddStopDialog.tsx'));
-const MoveStopDialog = lazy(() => import('./MoveStopDialog.tsx'));
-const FindPlaceDialog = lazy(() => import('./FindPlaceDialog.tsx'));
+const unavailable = () => ({ default: Unavailable });
+const AddStopDialog = lazy(() => dialogChunks.add().catch(unavailable));
+const MoveStopDialog = lazy(() => dialogChunks.move().catch(unavailable));
+const FindPlaceDialog = lazy(() => dialogChunks.match().catch(unavailable));
 
 export interface PanelsProps extends ActionHost {
   tripId: string;

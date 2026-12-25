@@ -23,12 +23,14 @@ import { createActions, toastWithUndo } from './actions.ts';
 import { DaySection } from './components/DaySection.tsx';
 import { DayStrip } from './components/DayStrip.tsx';
 import { Panels } from './components/Panels.tsx';
+import { preloadDialogs } from './components/dialogChunks.ts';
 import { ProposalBar } from './components/ProposalBar.tsx';
 import { TimelineProvider } from './components/TimelineProvider.tsx';
 import { TripNotices } from './components/TripNotices.tsx';
 import { WishlistTray } from './components/WishlistTray.tsx';
 import type { EditField, Panel, TimelineEnv } from './context.ts';
 import type { DragKit } from './dnd/kit.ts';
+import type { DragLayerProps } from './dnd/DragLayer.tsx';
 import { staticKit } from './dnd/static.tsx';
 import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
 import { legsSignature } from './model/lookups.ts';
@@ -36,8 +38,12 @@ import { previewMarks } from './model/preview.ts';
 import { relativeTime } from './model/relativeTime.ts';
 import { savedIdeas } from './model/wishlist.ts';
 
-// Heavy, and of no use to someone only reading.
-const DragLayer = lazy(() => import('./dnd/DragLayer.tsx'));
+// Heavy, and of no use to someone only reading. Without it everything but dragging still works.
+const DragLayer = lazy(() => import('./dnd/DragLayer.tsx').catch(() => ({ default: WithoutDragging })));
+
+function WithoutDragging({ children }: DragLayerProps) {
+  return <>{children(staticKit)}</>;
+}
 
 export interface ItineraryWorkspaceProps {
   tripId: string;
@@ -133,6 +139,13 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
     );
     stop?.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' });
   }, [selectedId, reducedMotion]);
+
+  // Soon after opening, while there is surely still a connection.
+  useEffect(() => {
+    if (!canEdit) return;
+    const timer = setTimeout(preloadDialogs, 1500);
+    return () => clearTimeout(timer);
+  }, [canEdit]);
 
   // Travel times arrive in the background: say so, without moving anything or taking focus.
   useEffect(() => {

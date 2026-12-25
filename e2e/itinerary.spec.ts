@@ -119,6 +119,23 @@ test('something of your own can be added between two stops', async ({ page }) =>
   await expect.poll(() => stopTitles(page)).toEqual(before);
 });
 
+test('a stop can still be added when the connection drops', async ({ page, context, expectProblem }) => {
+  expectProblem(/ERR_INTERNET_DISCONNECTED/);
+  // The dialogs are fetched shortly after the plan opens.
+  const fetched = page.waitForResponse(/\/assets\/AddStopDialog-/);
+  await planTrip(page);
+  await fetched;
+  const before = await stopTitles(page);
+
+  await context.setOffline(true);
+  await page.getByRole('button', { name: `Add a stop after ${before[0]}`, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a stop' });
+  await dialog.getByRole('combobox', { name: 'Place or activity' }).fill('Coffee break');
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: 'Add stop' }).click();
+  await expect.poll(() => stopTitles(page)).toContain('Coffee break');
+});
+
 test('a suggested change can be looked at in the plan before it is applied', async ({ page }) => {
   await planTrip(page);
   const before = await stopTitles(page);
