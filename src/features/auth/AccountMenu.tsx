@@ -54,7 +54,7 @@ export function AccountMenu() {
     if (left > 0) {
       const anyway = await confirm({
         title: 'Sign out with unsent changes?',
-        body: `${plural(left, 'change has', 'changes have')} not reached your account yet. They stay in this browser and are sent the next time you sign in here.`,
+        body: `${plural(left, 'change has', 'changes have')} not reached your account yet. They stay in this browser and are sent the next time you sign in here. Unsent changes to your profile are lost if another account signs in here first.`,
         confirmLabel: 'Sign out',
         cancelLabel: 'Stay signed in',
       });
