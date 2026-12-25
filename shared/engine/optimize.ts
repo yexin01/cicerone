@@ -212,7 +212,8 @@ export function clusterByProximity(points: ReadonlyArray<ClusterPoint>, k: numbe
   const count = Math.min(Math.floor(k), points.length);
   if (!(count >= 1)) return [];
 
-  const sorted = [...points].sort((a, b) => a.id.localeCompare(b.id));
+  // Code-unit order: `localeCompare` would group differently on a server and in a browser.
+  const sorted = [...points].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const distance = (a: number, b: number) => haversineMeters(sorted[a]!.location, sorted[b]!.location);
   const indexes = sorted.map((_, i) => i);
   const spread = (center: number, members: number[]) =>

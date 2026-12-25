@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, day, random } from '../__fixtures__/builders.ts';
 import type { Activity } from '../schemas.ts';
 import { clusterByProximity, isOrderAnchor, optimizeDayOrder } from './optimize.ts';
@@ -108,6 +108,17 @@ describe('clusterByProximity', () => {
       .map((g) => [...g].sort())
       .sort();
     expect(shuffled).toEqual(groups.map((g) => [...g].sort()).sort());
+  });
+
+  it('breaks ties the same way whatever the locale of the machine', () => {
+    const tied = ['aa', 'b', 'z'].map((id) => point(id, 0, 0));
+    const expected = clusterByProximity(tied, 2);
+    // Danish collation sorts "aa" after "z".
+    const danish = new Intl.Collator('da-DK');
+    vi.spyOn(String.prototype, 'localeCompare').mockImplementation(function (this: string, other: string) {
+      return danish.compare(String(this), other);
+    });
+    expect(clusterByProximity(tied, 2)).toEqual(expected);
   });
 
   it('handles degenerate inputs', () => {
