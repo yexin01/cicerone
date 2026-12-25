@@ -1,0 +1,201 @@
+/** Our generic place types <-> OpenStreetMap tags, and readable labels for what comes back. */
+
+export interface PlaceCategory {
+  type: string;
+  label: string;
+  /** `key=value`; a feature with any of them belongs to the category. */
+  tags: readonly string[];
+  /** How far a nearby search reaches when the caller gives no radius. */
+  radiusMeters: number;
+  /** Nearby search keeps only features notable enough to have a Wikidata item. */
+  notableOnly?: boolean;
+  /** Features of this kind usually have no name. */
+  unnamed?: boolean;
+}
+
+const category = (
+  type: string,
+  label: string,
+  tags: string,
+  radiusMeters = 2000,
+  extra: Partial<PlaceCategory> = {},
+): PlaceCategory => ({ type, label, tags: tags.split(' '), radiusMeters, ...extra });
+
+const CITY = 6000;
+const notable = { notableOnly: true };
+const unnamed = { unnamed: true };
+
+export const CATEGORIES: readonly PlaceCategory[] = [
+  category('restaurant', 'Restaurant', 'amenity=restaurant'),
+  category('cafe', 'Café', 'amenity=cafe'),
+  category('bar', 'Bar', 'amenity=bar amenity=pub amenity=biergarten'),
+  category('fast_food', 'Fast food', 'amenity=fast_food'),
+  category('bakery', 'Bakery', 'shop=bakery'),
+  category('ice_cream', 'Ice cream', 'amenity=ice_cream'),
+  category('museum', 'Museum', 'tourism=museum', CITY),
+  category('gallery', 'Art gallery', 'tourism=gallery', CITY),
+  category('park', 'Park', 'leisure=park leisure=garden', 4000),
+  category('viewpoint', 'Viewpoint', 'tourism=viewpoint', CITY),
+  category(
+    'attraction',
+    'Attraction',
+    'tourism=attraction tourism=museum historic=monument historic=castle historic=ruins historic=archaeological_site',
+    CITY,
+    notable,
+  ),
+  category('church', 'Place of worship', 'amenity=place_of_worship', CITY, notable),
+  category('castle', 'Castle', 'historic=castle', CITY),
+  category('beach', 'Beach', 'natural=beach', CITY),
+  category('zoo', 'Zoo', 'tourism=zoo', CITY),
+  category('market', 'Market', 'amenity=marketplace', 4000),
+  category('shopping', 'Shopping', 'shop=mall shop=department_store', 4000),
+  category('theatre', 'Theatre', 'amenity=theatre', CITY),
+  category('nightclub', 'Nightclub', 'amenity=nightclub', 4000),
+  category('hotel', 'Hotel', 'tourism=hotel tourism=hostel tourism=guest_house'),
+  category('supermarket', 'Supermarket', 'shop=supermarket', 1500),
+  category('pharmacy', 'Pharmacy', 'amenity=pharmacy', 1500),
+  category('atm', 'ATM', 'amenity=atm', 1000, unnamed),
+  category('toilets', 'Toilets', 'amenity=toilets', 1000, unnamed),
+  category('station', 'Station', 'railway=station public_transport=station amenity=bus_station', 3000),
+  category('airport', 'Airport', 'aeroway=aerodrome', 50_000),
+];
+
+const ALIASES: Record<string, string> = {
+  art_gallery: 'gallery',
+  art_museum: 'museum',
+  history_museum: 'museum',
+  tourist_attraction: 'attraction',
+  landmark: 'attraction',
+  sight: 'attraction',
+  historical_landmark: 'attraction',
+  monument: 'attraction',
+  temple: 'church',
+  shrine: 'church',
+  place_of_worship: 'church',
+  lodging: 'hotel',
+  hostel: 'hotel',
+  guest_house: 'hotel',
+  coffee: 'cafe',
+  coffee_shop: 'cafe',
+  pub: 'bar',
+  garden: 'park',
+  national_park: 'park',
+  transit_station: 'station',
+  train_station: 'station',
+  public_bathroom: 'toilets',
+  restroom: 'toilets',
+  toilet: 'toilets',
+  grocery: 'supermarket',
+  grocery_store: 'supermarket',
+  drugstore: 'pharmacy',
+  shopping_mall: 'shopping',
+  mall: 'shopping',
+  night_club: 'nightclub',
+};
+
+export function categoryForType(type: string): PlaceCategory | undefined {
+  const key = type.trim().toLowerCase().replace(/\s+/g, '_');
+  const name = Object.hasOwn(ALIASES, key) ? ALIASES[key] : key;
+  return CATEGORIES.find((c) => c.type === name);
+}
+
+const QUERY_WORDS = new Map<string, string>(
+  Object.entries({
+    restaurant: 'restaurant restaurants food eat eats dining dinner lunch eatery eateries',
+    cafe: 'cafe cafes café cafés coffee',
+    bar: 'bar bars pub pubs nightlife drinks drink',
+    museum: 'museum museums',
+    gallery: 'gallery galleries',
+    park: 'park parks garden gardens',
+    viewpoint: 'viewpoint viewpoints view views panorama',
+    attraction: 'attraction attractions sight sights sightseeing landmarks highlights monuments',
+    market: 'market markets',
+    church: 'church churches temple temples',
+    beach: 'beach beaches',
+    hotel: 'hotel hotels hostel hostels accommodation lodging',
+    supermarket: 'supermarket supermarkets grocery groceries',
+    pharmacy: 'pharmacy pharmacies',
+    atm: 'atm atms',
+    toilets: 'toilet toilets restroom restrooms wc',
+    station: 'station stations',
+  }).flatMap(([type, list]) => list.split(' ').map((word) => [word, type] as const)),
+);
+
+const FILLER = new Set(
+  'the a an to of and or best top good great nice some local popular famous must things thing places place spots spot do see visit me art history what for'.split(
+    ' ',
+  ),
+);
+
+/**
+ * The type a query asks for when it names a kind of place rather than a place: "museums",
+ * "food in Rome", "things to do near the station". Anything with another word is a name.
+ */
+export function categoryForQuery(query: string): PlaceCategory | undefined {
+  const subject = (query.split(',')[0] ?? '').toLowerCase().split(/\s(?:in|near|around)\s/)[0] ?? '';
+  const words = subject.split(/[^\p{L}]+/u).filter(Boolean);
+  const types = new Set<string>();
+  for (const word of words) {
+    const type = QUERY_WORDS.get(word);
+    if (type) types.add(type);
+    else if (!FILLER.has(word)) return undefined;
+  }
+  if (types.size > 1) return undefined;
+  const [type] = types;
+  if (type) return categoryForType(type);
+  return words.includes('things') || words.includes('see') ? categoryForType('attraction') : undefined;
+}
+
+/** Keys that say what a feature is, most telling first. */
+const PRIMARY_KEYS = [
+  'amenity',
+  'tourism',
+  'historic',
+  'shop',
+  'leisure',
+  'natural',
+  'aeroway',
+  'railway',
+  'public_transport',
+  'place',
+  'man_made',
+  'building',
+  'highway',
+];
+
+export function primaryTag(tags: Record<string, string>): [string, string] | undefined {
+  for (const key of PRIMARY_KEYS) {
+    const value = tags[key];
+    if (value) return [key, value];
+  }
+  return undefined;
+}
+
+const WORSHIP: Record<string, string> = {
+  christian: 'Church',
+  buddhist: 'Temple',
+  hindu: 'Temple',
+  shinto: 'Shrine',
+  muslim: 'Mosque',
+  jewish: 'Synagogue',
+};
+
+const FOOD = new Set(['restaurant', 'cafe', 'fast_food', 'bakery', 'ice_cream', 'market']);
+
+const titleCase = (text: string) => text.replaceAll('_', ' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+
+/** Generic type, label and type tags of one OSM feature, from its primary `key=value`. */
+export function describeTag(
+  key: string,
+  value: string,
+  tags: Record<string, string> = {},
+): { primaryType: string; label: string; types: string[] } {
+  const tag = `${key}=${value}`;
+  // the more specific category wins: a museum is a museum before it is an attraction
+  const found = CATEGORIES.find((c) => c.tags.includes(tag));
+  const primaryType = found?.type ?? (value === 'yes' ? key : value);
+  let label = found?.label ?? titleCase(primaryType);
+  if (tag === 'amenity=place_of_worship') label = WORSHIP[tags.religion ?? ''] ?? label;
+  const types = [primaryType, ...(FOOD.has(primaryType) ? ['food'] : []), tag];
+  return { primaryType, label, types: [...new Set(types)] };
+}

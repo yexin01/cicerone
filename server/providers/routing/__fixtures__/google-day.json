@@ -1,0 +1,14 @@
+{
+  "routes": [
+    {
+      "legs": [
+        {
+          "distanceMeters": 1210,
+          "duration": "960s",
+          "polyline": { "encodedPolyline": "ytt~Fm{fkAiMhVwNze@" }
+        },
+        { "distanceMeters": 640, "duration": "510s", "polyline": { "encodedPolyline": "{ru~Fg}dkAoNjP_FpO" } }
+      ]
+    }
+  ]
+}
