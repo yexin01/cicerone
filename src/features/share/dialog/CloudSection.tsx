@@ -145,6 +145,12 @@ function Links({
     else toast.info('Copy the link yourself', { description: 'This browser did not allow copying.' });
   };
 
+  const share = async (address: string) => {
+    if (!(await shareNatively({ title: tripName(trip), url: address }))) {
+      toast.error('This device could not open its share menu. Copy the link instead.');
+    }
+  };
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {url ? (
@@ -173,7 +179,7 @@ function Links({
               <Button
                 variant="outline"
                 leadingIcon={<Share2 aria-hidden="true" className="size-4" />}
-                onClick={() => void shareNatively({ title: tripName(trip), url })}
+                onClick={() => void share(url)}
               >
                 Share short link…
               </Button>
