@@ -76,6 +76,17 @@ function rewind(element: HTMLElement | null) {
   if (top < limit) element.scrollIntoView({ block: 'start' });
 }
 
+/** A plan made in the demo holds invented places. Inside the demo its badge says so already. */
+function DemoPlanNotice({ trip }: { trip: Itinerary }) {
+  const { status, mode } = useCapabilities();
+  if (trip.generatedBy?.mode !== 'mock' || status !== 'ready' || mode === 'demo') return null;
+  return (
+    <Callout tone="warning" title="Made with demo data">
+      The places, hours and travel times in this plan are made up. Plan the trip again for real ones.
+    </Callout>
+  );
+}
+
 /** The days and their headers show the forecast, so whoever it came from is credited under them. */
 function WeatherCredit({ trip }: { trip: Itinerary }) {
   const credits = useCapabilities().attributions.filter((line) => /weather/i.test(line));
@@ -351,6 +362,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
             onDismiss={dismiss}
           />
         ) : null}
+
+        <DemoPlanNotice trip={shown} />
 
         <TripNotices tripId={tripId} />
 

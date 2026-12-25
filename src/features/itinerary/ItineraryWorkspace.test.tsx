@@ -520,6 +520,23 @@ describe('the weather beside the days', () => {
   });
 });
 
+describe('a plan made in the demo', () => {
+  const madeUp = () => sampleItinerary({ generatedBy: { mode: 'mock' } });
+
+  it('says that it is made up, once it is opened on a server with real data', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData'))));
+    await open(madeUp());
+    expect(await screen.findByText('Made with demo data')).toBeVisible();
+  });
+
+  it('leaves that to the demo badge while the app itself is the demo', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    await open(madeUp());
+    expect(await screen.findByRole('list', { name: 'Day 1 stops' })).toBeInTheDocument();
+    expect(screen.queryByText('Made with demo data')).not.toBeInTheDocument();
+  });
+});
+
 describe('adding a stop', () => {
   it('adds something typed, after the stop where "+" was pressed', async () => {
     const { user } = await open();

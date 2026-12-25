@@ -68,6 +68,11 @@ describe('the printed plan', () => {
     expect(screen.getByText(/© OpenStreetMap contributors/)).toBeInTheDocument();
   });
 
+  it('says on paper when the places are made up', () => {
+    show(create(sampleItinerary({ generatedBy: { mode: 'mock' } })));
+    expect(screen.getByText(/Made with demo data/)).toBeInTheDocument();
+  });
+
   it('adds the emergency number only when the briefing has already been fetched', () => {
     const id = create();
     const first = show(id);

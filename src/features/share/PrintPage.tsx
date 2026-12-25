@@ -209,6 +209,9 @@ export function PrintPage({ tripId }: { tripId: string }) {
             Times are local to the destination. Amounts marked “about” are estimates. Check opening hours
             before you go.
           </p>
+          {printable.generatedBy?.mode === 'mock' ? (
+            <p>Made with demo data: the places, hours and travel times here are made up.</p>
+          ) : null}
           {usesOpenStreetMap(printable) ? <p>Places and routes © OpenStreetMap contributors.</p> : null}
         </footer>
       </article>
