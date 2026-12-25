@@ -30,7 +30,7 @@ function anchorOf(trip: Itinerary, selectedId: string | null): { name: string; a
   }
   const stay = trip.logistics.accommodation;
   if (stay.coordinates) return { name: stay.name || 'your stay', at: stay.coordinates };
-  if (trip.center) return { name: `the centre of ${trip.destination}`, at: trip.center };
+  if (trip.center) return { name: `the center of ${trip.destination}`, at: trip.center };
   const first = locatedStops(trip)[0];
   return first?.activity.coordinates ? { name: first.activity.title, at: first.activity.coordinates } : null;
 }

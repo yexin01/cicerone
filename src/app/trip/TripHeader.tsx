@@ -148,7 +148,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
 
   if (!trip) return null;
   const name = tripName(trip);
-  const facts = [formatTripDates(trip), countLabel(trip.travelers ?? 1, 'traveller')].filter(Boolean);
+  const facts = [formatTripDates(trip), countLabel(trip.travelers ?? 1, 'traveler')].filter(Boolean);
   const phone = workspace?.mode === 'phone';
 
   const step = (direction: 'undo' | 'redo') => {
@@ -165,7 +165,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-      <div className="min-w-0 flex-1 basis-52">
+      <div className="min-w-0 flex-1 basis-40 md:basis-52">
         {editing ? (
           <>
             <h1 tabIndex={-1} className="sr-only">
@@ -190,7 +190,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
         <p className="truncate text-caption text-muted-foreground">{facts.join(' · ')}</p>
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
         <BudgetChip tripId={tripId} />
         <HealthChip tripId={tripId} />
       </div>
@@ -225,7 +225,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
           leadingIcon={<Share2 aria-hidden="true" className="size-4" />}
           onClick={() => setSharing(true)}
         >
-          Share
+          <span className="max-sm:sr-only">Share</span>
         </Button>
         <ExportMenu tripId={tripId} />
       </div>

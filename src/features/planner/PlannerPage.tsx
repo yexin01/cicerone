@@ -127,7 +127,9 @@ function Form({ form, onChange }: { form: PlannerForm; onChange: (form: PlannerF
       .getState()
       .startGeneration({ input })
       .then((id) => {
-        if (window.location.pathname === '/plan') return;
+        // Say so only to someone who is neither watching nor already looking at the new trip.
+        const path = window.location.pathname;
+        if (path === '/plan' || path === `/trip/${id}`) return;
         toast.success('Your trip is ready', {
           action: { label: 'Open', onClick: () => navigate(`/trip/${id}`) },
         });
@@ -166,7 +168,7 @@ function Form({ form, onChange }: { form: PlannerForm; onChange: (form: PlannerF
         </Field>
         <Stepper label="Days" min={1} max={30} value={form.days} onValueChange={(days) => set({ days })} />
         <Stepper
-          label="Travellers"
+          label="Travelers"
           min={1}
           max={50}
           value={form.travelers}

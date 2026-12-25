@@ -13,6 +13,10 @@ export interface PlaceCardProps {
 
 export function PlaceCard({ place, compact = false, actions }: PlaceCardProps) {
   const credit = place.photo?.attributions?.map((a) => a.name).join(', ');
+  // Credits the provider requires beside its content, each once.
+  const sources = [
+    ...new Set([...(place.attributions ?? []), ...(place.provider === 'google' ? ['Google Maps'] : [])]),
+  ];
   return (
     <Card as="article" aria-label={place.name} className={cn('flex flex-col gap-2', compact ? 'p-3' : 'p-4')}>
       {!compact && place.photo ? (
@@ -45,7 +49,7 @@ export function PlaceCard({ place, compact = false, actions }: PlaceCardProps) {
         </p>
         {place.address ? <p className="text-caption text-muted-foreground">{place.address}</p> : null}
         {!compact && place.blurb ? <p className="text-sm">{place.blurb}</p> : null}
-        {place.provider === 'google' ? <p className="text-xs text-muted-foreground">Google Maps</p> : null}
+        {sources.length > 0 ? <p className="text-xs text-muted-foreground">{sources.join(' · ')}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </Card>

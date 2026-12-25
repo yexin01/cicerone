@@ -20,10 +20,10 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
         size="sm"
         variant="ghost"
         leadingIcon={<Route aria-hidden="true" className="size-4" />}
-        aria-label={`Optimise day ${dayNumber}`}
+        aria-label={`Optimize day ${dayNumber}`}
         onClick={() => setOpen(true)}
       >
-        Optimise
+        Optimize
       </Button>
       {open ? <Proposal tripId={tripId} day={day} onClose={() => setOpen(false)} /> : null}
     </>
@@ -37,7 +37,7 @@ function Proposal({ tripId, day, onClose }: { tripId: string; day: DayPlan; onCl
 
   const apply = () => {
     editTrip(tripId, [{ op: 'reorder_day', dayNumber: day.dayNumber, activityIds: result.activityIds }], {
-      label: `Optimise day ${day.dayNumber}`,
+      label: `Optimize day ${day.dayNumber}`,
     });
     onClose();
     toast.success(`Day ${day.dayNumber} reordered`);
@@ -49,7 +49,7 @@ function Proposal({ tripId, day, onClose }: { tripId: string; day: DayPlan; onCl
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={`Optimise day ${day.dayNumber}`}
+      title={`Optimize day ${day.dayNumber}`}
       size="sm"
       footer={
         result.changed ? (

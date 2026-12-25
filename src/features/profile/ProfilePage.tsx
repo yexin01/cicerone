@@ -67,7 +67,7 @@ export function ProfilePage() {
         </div>
       </Section>
 
-      <Section title="Interests" description="Cicerone favours places that match these.">
+      <Section title="Interests" description="Cicerone favors places that match these.">
         <div role="group" aria-label="Interests" className="flex flex-wrap gap-2">
           {INTEREST_OPTIONS.map((interest) => (
             <ToggleChip

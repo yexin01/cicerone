@@ -160,47 +160,49 @@ export function ItineraryWorkspace({ tripId, readOnly = false }: ItineraryWorksp
         {announcement}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Days shown" className="flex min-w-0 flex-1 gap-2 overflow-x-auto py-1">
-          {trip.days.length > 1 ? (
-            <>
+        {trip.days.length > 1 ? (
+          <div role="group" aria-label="Days shown" className="flex flex-wrap gap-2">
+            <ToggleChip
+              selected={selectedDay === null}
+              onSelectedChange={() => useUiStore.getState().selectDay(null)}
+              className="whitespace-nowrap"
+            >
+              All days
+            </ToggleChip>
+            {trip.days.map((day) => (
               <ToggleChip
-                selected={selectedDay === null}
-                onSelectedChange={() => useUiStore.getState().selectDay(null)}
+                key={day.dayNumber}
+                selected={selectedDay === day.dayNumber}
+                onSelectedChange={(on) => useUiStore.getState().selectDay(on ? day.dayNumber : null)}
+                className="whitespace-nowrap"
               >
-                All days
+                Day {day.dayNumber}
               </ToggleChip>
-              {trip.days.map((day) => (
-                <ToggleChip
-                  key={day.dayNumber}
-                  selected={selectedDay === day.dayNumber}
-                  onSelectedChange={(on) => useUiStore.getState().selectDay(on ? day.dayNumber : null)}
-                >
-                  Day {day.dayNumber}
-                </ToggleChip>
-              ))}
+            ))}
+          </div>
+        ) : null}
+        <div className="ml-auto flex items-center gap-1">
+          {ownHistoryButtons ? (
+            <>
+              <IconButton label="Undo" disabled={!history.canUndo} onClick={() => stepHistory('undo')}>
+                <Undo2 aria-hidden="true" />
+              </IconButton>
+              <IconButton label="Redo" disabled={!history.canRedo} onClick={() => stepHistory('redo')}>
+                <Redo2 aria-hidden="true" />
+              </IconButton>
             </>
           ) : null}
+          {editable ? (
+            <Button
+              size="sm"
+              variant="outline"
+              leadingIcon={<WandSparkles aria-hidden="true" className="size-4" />}
+              onClick={() => setRefine(0)}
+            >
+              Re-plan trip
+            </Button>
+          ) : null}
         </div>
-        {ownHistoryButtons ? (
-          <>
-            <IconButton label="Undo" disabled={!history.canUndo} onClick={() => stepHistory('undo')}>
-              <Undo2 aria-hidden="true" />
-            </IconButton>
-            <IconButton label="Redo" disabled={!history.canRedo} onClick={() => stepHistory('redo')}>
-              <Redo2 aria-hidden="true" />
-            </IconButton>
-          </>
-        ) : null}
-        {editable ? (
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<WandSparkles aria-hidden="true" className="size-4" />}
-            onClick={() => setRefine(0)}
-          >
-            Re-plan trip
-          </Button>
-        ) : null}
       </div>
 
       {trip.days.length === 0 ? (
@@ -216,11 +218,12 @@ export function ItineraryWorkspace({ tripId, readOnly = false }: ItineraryWorksp
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span
                 aria-hidden="true"
-                className={`flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold ${color.bg} ${color.fg}`}
+                className="flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold"
+                style={{ backgroundColor: color.bg, color: color.fg }}
               >
                 {day.dayNumber}
               </span>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-44">
                 <h2
                   id={headingId}
                   data-focus={`day:${day.dayNumber}`}

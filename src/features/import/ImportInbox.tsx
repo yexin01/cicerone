@@ -72,7 +72,8 @@ export function ImportInbox({ tripId, initialText = '' }: { tripId?: string; ini
   }, [initialText]);
 
   return (
-    <div className="flex flex-col gap-4 p-4 text-sm">
+    // Inside the trip's side panel it needs its own padding; on its own page it does not.
+    <div className={tripId ? 'flex flex-col gap-4 p-4 text-sm' : 'flex flex-col gap-4 text-sm'}>
       <form onSubmit={submit} className="flex flex-col gap-2">
         <Field label="Paste a link or some notes" hint="Cicerone picks out the places for you to check.">
           <Textarea

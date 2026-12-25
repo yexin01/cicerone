@@ -19,7 +19,7 @@ export function formatTripDates(trip: Itinerary, locale?: string): string | null
   return `${formatDate(start, locale, sameYear ? short : full)} – ${formatDate(end, locale, full)}`;
 }
 
-/** "1 traveller", "3 travellers". */
+/** "1 traveler", "3 travelers". */
 export function countLabel(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
