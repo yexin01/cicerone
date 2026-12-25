@@ -174,7 +174,7 @@ function Row({
               Cost
             </Button>
           ) : null}
-          <DetailsButton activity={activity} date={date} size="sm" />
+          <DetailsButton activity={activity} date={date} size="sm" iconOnly />
         </div>
         {costing ? (
           <CostForm

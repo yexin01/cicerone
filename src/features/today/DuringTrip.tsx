@@ -171,6 +171,7 @@ export function DuringTrip({
               variant="outline"
               leadingIcon={<TimerReset aria-hidden="true" />}
               aria-disabled={openStops.length === 0 || undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               onClick={() => {
                 if (openStops.length > 0) setRetime({ kind: 'late', delayMinutes: 30 });
               }}
@@ -197,7 +198,7 @@ export function DuringTrip({
             role="status"
             className="flex items-center justify-between gap-3 rounded-lg bg-muted px-3 py-1.5 text-sm"
           >
-            <span>Your plan was changed: {change.label.toLowerCase()}.</span>
+            <span>Last change: {change.label}.</span>
             <Button
               variant="ghost"
               size="sm"

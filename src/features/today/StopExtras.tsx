@@ -1,7 +1,15 @@
 /** What a traveler needs at the door of a stop: booking, links, their own note and the address. */
 
 import { Copy, Info, Navigation, Ticket } from 'lucide-react';
-import { Badge, Button, Checkbox, ExternalLink, buttonClass, toast } from '../../components/ui/index.ts';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  ExternalLink,
+  IconButton,
+  buttonClass,
+  toast,
+} from '../../components/ui/index.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import {
   activityMapPoint,
@@ -54,25 +62,35 @@ export function DetailsButton({
   activity,
   date,
   size,
+  variant = 'ghost',
+  iconOnly = false,
 }: {
   activity: Activity;
   date: string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
+  variant?: 'ghost' | 'outline';
+  /** In a row of actions, where there is no room for the word. */
+  iconOnly?: boolean;
 }) {
-  return (
+  const label = `Details for ${activity.title}`;
+  const open = () =>
+    useUiStore.getState().openDetails({
+      activityId: activity.id,
+      name: activity.title,
+      forDate: date,
+      ...(activity.place ? { place: activity.place } : {}),
+    });
+  return iconOnly ? (
+    <IconButton label={label} variant={variant} size={size} onClick={open}>
+      <Info aria-hidden="true" />
+    </IconButton>
+  ) : (
     <Button
-      variant="ghost"
+      variant={variant}
       size={size}
       leadingIcon={<Info aria-hidden="true" />}
-      aria-label={`Details for ${activity.title}`}
-      onClick={() =>
-        useUiStore.getState().openDetails({
-          activityId: activity.id,
-          name: activity.title,
-          forDate: date,
-          ...(activity.place ? { place: activity.place } : {}),
-        })
-      }
+      aria-label={label}
+      onClick={open}
     >
       Details
     </Button>

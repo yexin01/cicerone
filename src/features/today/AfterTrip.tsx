@@ -1,6 +1,7 @@
 /** After the trip: what got done, and what it cost against what was planned. */
 
 import { Card, LinkButton } from '../../components/ui/index.ts';
+import { countLabel } from '../../lib/trip/labels.ts';
 import { computeBudget } from '../../../shared/engine/budget.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import { formatMoney } from '../../../shared/format.ts';
@@ -32,17 +33,20 @@ export function AfterTrip({ trip, done }: { trip: Itinerary; done: ReadonlySet<s
             value={ticked > 0 ? `${ticked} of ${stops.length}` : String(stops.length)}
           />
           <Figure
-            label={`Spent (${recorded} ${recorded === 1 ? 'cost' : 'costs'} noted)`}
-            value={recorded > 0 ? money(budget.actual) : 'None noted'}
+            label={recorded > 0 ? `Spent (${countLabel(recorded, 'cost')} noted)` : 'Spent'}
+            value={recorded > 0 ? money(budget.actual) : 'Not noted'}
           />
           <Figure label="Plan estimated" value={money(budget.planned)} />
           {budget.hasBudget ? <Figure label="Budget" value={money(trip.totalBudget ?? 0)} /> : null}
         </dl>
         {budget.hasBudget ? (
           <p className="text-sm">
+            {recorded > 0
+              ? `With estimates where no cost was noted, the trip came to about ${money(budget.total)}: `
+              : `Going by the estimates, the trip came to about ${money(budget.total)}: `}
             {budget.overBudget
-              ? `With estimates where no cost was noted, the trip came to ${money(budget.total)}: ${money(-budget.remaining)} over budget.`
-              : `With estimates where no cost was noted, the trip came to ${money(budget.total)}: ${money(budget.remaining)} under budget.`}
+              ? `${money(-budget.remaining)} over budget.`
+              : `${money(budget.remaining)} under budget.`}
           </p>
         ) : null}
       </Card>

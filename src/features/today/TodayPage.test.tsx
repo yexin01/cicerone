@@ -244,7 +244,7 @@ describe('during the trip', () => {
     server.events.on('request:start', ({ request }) => asked.push(new URL(request.url).pathname));
     create();
     open('2026-05-04T07:30:00Z');
-    expect(screen.getByText('You are offline')).toBeVisible();
+    expect(screen.getByText(/^Offline: your plan/)).toBeVisible();
     expect(now().getByRole('heading', { name: 'Duomo' })).toBeVisible();
     expect(now().getByText('Duomo, Florence')).toBeVisible();
     expect(screen.getByText('The forecast needs a connection.')).toBeVisible();

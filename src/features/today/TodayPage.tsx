@@ -66,18 +66,18 @@ function Today({ tripId, trip }: { tripId: string; trip: Itinerary }) {
       />
 
       {!online ? (
-        <Callout tone="warning" title="You are offline" live>
-          Your plan, times, addresses and notes are all here. Weather, nearby places, opening hours and new
-          travel times need a connection.
+        <Callout tone="info" live>
+          Offline: your plan, times, addresses and notes are all here. Weather, nearby places, opening hours
+          and new travel times need a connection.
         </Callout>
       ) : null}
-      {elsewhere ? (
+      {elsewhere && view.phase === 'during' ? (
         <p className="text-sm text-muted-foreground">
           Times are local to {trip.destination} ({clock.zone.replace(/_/g, ' ')}). On your device it is{' '}
           {wallTime(now, clock.deviceZone)}.
         </p>
       ) : null}
-      {!clock.zoneKnown ? (
+      {!clock.zoneKnown && view.phase === 'during' ? (
         <p className="text-sm text-muted-foreground">
           This trip has no time zone, so the clock of this device is used.
         </p>

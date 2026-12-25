@@ -18,6 +18,7 @@ import {
 import { usePlaceSearch } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { countLabel } from '../../lib/trip/labels.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { estimateTravel, haversineMeters } from '../../../shared/engine/geo.ts';
@@ -94,6 +95,8 @@ export function NearMe({
   const profile = useProfileStore((s) => s.profile);
   const { status, placeDetailsUi } = useCapabilities();
   const [category, setCategory] = useState<Category>();
+  /** Asked for when nothing is open: the closed places are worth knowing too. */
+  const [closedToo, setClosedToo] = useState(false);
   const around: Anchor | undefined = location.here ? { name: 'you', at: location.here } : anchor;
 
   const query = usePlaceSearch(
@@ -103,7 +106,7 @@ export function NearMe({
           lat: around.at.lat,
           lng: around.at.lng,
           radius: 1500,
-          openNow: true,
+          openNow: !closedToo,
           limit: 12,
         }
       : null,
@@ -115,8 +118,11 @@ export function NearMe({
   const suits = (place: PlaceSummary) =>
     category ? scoreForProfile({ type: category.kind, tags: place.types ?? [] }, profile) : 0;
   const results = (query.data?.places ?? [])
-    .filter((place) => place.openNow !== false)
-    .sort((a, b) => step(a) - step(b) || suits(b) - suits(a))
+    .filter((place) => closedToo || place.openNow !== false)
+    .sort(
+      (a, b) =>
+        Number(a.openNow === false) - Number(b.openNow === false) || step(a) - step(b) || suits(b) - suits(a),
+    )
     .slice(0, SHOWN);
 
   // Where Google's names may only be shown by Google's own component, the card says what was asked.
@@ -155,7 +161,7 @@ export function NearMe({
   return (
     <Card as="section" aria-labelledby="near-me" className="flex flex-col gap-3 p-4">
       <h2 id="near-me" className="text-subheading">
-        Near me now
+        Near me
       </h2>
       {!online ? (
         <p className="text-sm text-muted-foreground">Looking for places needs a connection.</p>
@@ -201,14 +207,17 @@ export function NearMe({
                   <ToggleChip
                     key={c.type}
                     selected={category?.type === c.type}
-                    onSelectedChange={(on) => setCategory(on ? c : undefined)}
+                    onSelectedChange={(on) => {
+                      setCategory(on ? c : undefined);
+                      setClosedToo(false);
+                    }}
                   >
                     {c.label}
                   </ToggleChip>
                 ))}
               </div>
               <p role="status" className="sr-only">
-                {category && query.data ? `${results.length} open places found.` : ''}
+                {category && query.data ? `${countLabel(results.length, 'place')} found.` : ''}
               </p>
               {!category ? null : query.isError ? (
                 <ErrorState
@@ -224,9 +233,16 @@ export function NearMe({
                   <Skeleton className="h-20 w-full" />
                 </div>
               ) : results.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Nothing open turned up within a short walk of {around.name}.
-                </p>
+                <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+                  <p>
+                    Nothing {closedToo ? '' : 'open '}turned up within a short walk of {around.name}.
+                  </p>
+                  {closedToo ? null : (
+                    <Button size="sm" variant="outline" onClick={() => setClosedToo(true)}>
+                      Show closed places too
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {results.map((place, i) => {

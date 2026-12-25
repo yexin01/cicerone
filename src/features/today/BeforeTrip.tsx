@@ -83,7 +83,11 @@ export function BeforeTrip({
                 ? 'Saved on this device, so you can read it without a connection.'
                 : 'Entry rules, money, plugs, holidays and useful phrases.'}
             </p>
-            <Link href={`/trip/${tripId}`} onClick={openBriefing} className="self-start font-semibold">
+            <Link
+              href={`/trip/${tripId}`}
+              onClick={openBriefing}
+              className="touch-target self-start font-semibold text-primary underline"
+            >
               Open the briefing
             </Link>
           </Item>
@@ -129,7 +133,11 @@ export function BeforeTrip({
                 ? 'Your checklist is in the briefing.'
                 : 'Start a packing list in the briefing.'}
             </p>
-            <Link href={`/trip/${tripId}`} onClick={openBriefing} className="self-start font-semibold">
+            <Link
+              href={`/trip/${tripId}`}
+              onClick={openBriefing}
+              className="touch-target self-start font-semibold text-primary underline"
+            >
               Open the packing list
             </Link>
           </Item>

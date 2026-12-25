@@ -204,9 +204,9 @@ export function NextCard({
             units={units}
             onRunningLate={onRunningLate}
           />
-          <DirectionsButton trip={trip} activity={next.activity} city={city} mode={travel?.mode} primary />
-          <div className="flex justify-end">
-            <DetailsButton activity={next.activity} date={date} />
+          <div className="flex gap-2 [&>a]:flex-1">
+            <DirectionsButton trip={trip} activity={next.activity} city={city} mode={travel?.mode} primary />
+            <DetailsButton activity={next.activity} date={date} size="lg" variant="outline" />
           </div>
           <StopExtras tripId={tripId} activity={next.activity} booked={booked.has(next.activity.id)} />
         </>
