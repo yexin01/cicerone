@@ -1,6 +1,6 @@
 /**
  * Builds the country data bundled with the server:
- *   server/providers/facts/countries.json     one `CountryFacts` record per line
+ *   server/providers/facts/countries.json     one `CountryFacts` record per country
  *   server/providers/facts/countryNames.json  other names per country, for lookup by name
  *
  * Run `node scripts/build-country-data.ts` (needs raw.githubusercontent.com). `--cache <dir>` keeps
@@ -21,6 +21,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { format, resolveConfig } from 'prettier';
 import { z } from 'zod';
 import { mapLimit } from '../server/lib/concurrency.ts';
 import type { CountryFacts } from '../server/types.ts';
@@ -472,18 +473,16 @@ async function main(): Promise<void> {
       'Left-hand traffic list derived from Wikidata (CC0)',
     ],
   };
-  const header = `"notice": ${JSON.stringify(notice.notice)},\n"sources": ${JSON.stringify(notice.sources)},`;
-  await writeFile(
-    path.join(OUT_DIR, 'countries.json'),
-    `{\n${header}\n"countries": [\n${records.map((r) => JSON.stringify(r)).join(',\n')}\n]\n}\n`,
-  );
-  await writeFile(
-    path.join(OUT_DIR, 'countryNames.json'),
-    `{\n${header}\n"names": {\n${Object.entries(names)
-      .map(([code, tiers]) => `${JSON.stringify(code)}: ${JSON.stringify(tiers)}`)
-      .join(',\n')}\n}\n}\n`,
-  );
+  await writeJson('countries.json', { ...notice, countries: records });
+  await writeJson('countryNames.json', { ...notice, names });
   report(records);
+}
+
+/** Formatted the way the repository's format check wants it, so a rebuild needs no second step. */
+async function writeJson(name: string, value: unknown): Promise<void> {
+  const file = path.join(OUT_DIR, name);
+  const options = await resolveConfig(file);
+  await writeFile(file, await format(JSON.stringify(value, null, 2), { ...options, filepath: file }));
 }
 
 function check(records: CountryFacts[], source: SourceCountry[]): void {
