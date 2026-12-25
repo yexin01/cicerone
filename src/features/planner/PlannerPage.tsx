@@ -70,7 +70,13 @@ export function PlannerPage() {
     <Page width="narrow">
       <div ref={top}>
         <PageHeader
-          title={planning ? `Planning ${run.request.input.destination}` : 'Plan your trip'}
+          title={
+            !planning
+              ? 'Plan your trip'
+              : run.status === 'failed'
+                ? `${run.request.input.destination} is not planned yet`
+                : `Planning ${run.request.input.destination}`
+          }
           description={
             planning
               ? run.status === 'failed'
