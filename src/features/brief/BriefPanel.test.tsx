@@ -175,13 +175,16 @@ describe('BriefPanel', () => {
     );
   });
 
-  it('shows the live answer exactly as returned, with its sources, and never keeps it', async () => {
+  it('shows the live answer as returned, with its sources, and never keeps it', async () => {
     answer(FULL);
     open();
     const live = section('Live updates');
-    const text = await live.findByText(/tram/);
-    // Not rendered as Markdown: the answer stays exactly as returned.
-    expect(text.textContent).toBe(FULL.live!.text);
+    // Markdown is set as type: every word as returned, no symbols.
+    expect((await live.findByText('tram')).tagName).toBe('STRONG');
+    for (const line of FULL.live!.text.replaceAll('**', '').split('\n')) {
+      const words = line.replace(/^- /, '');
+      if (words) expect(live.getByText((_, node) => node?.textContent === words)).toBeVisible();
+    }
     expect(live.getByRole('link', { name: /City notice/ })).toHaveAttribute('href', 'https://city.example/n');
     expect(live.getByTitle('Google Search Suggestions')).toHaveAttribute('sandbox');
     await waitFor(() => expect(stored()).toContain('A walkable city'));

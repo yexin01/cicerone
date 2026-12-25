@@ -1,22 +1,13 @@
 import { Globe } from 'lucide-react';
-import { lazy, Suspense, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { GroundedAnswer } from '../../../shared/api.ts';
 import { cn } from '../../components/ui/cn.ts';
+import { GroundedText } from '../../components/ui/GroundedText.tsx';
 import { SandboxedHtml } from '../../components/ui/index.ts';
 import { SourceList } from './SourceList.tsx';
 
-const Markdown = lazy(() =>
-  import('../../components/ui/Markdown.tsx').then((m) => ({ default: m.Markdown })),
-);
-
 const LONG_CHARS = 700;
 const LONG_LINES = 12;
-
-/**
- * Markdown would drop or rewrite these (tags, pictures, reference lines, and tildes in pairs, which
- * it strikes through), so such an answer is shown as plain text.
- */
-const NOT_JUST_TYPOGRAPHY = /<[a-z!/?]|!\[|^ {0,3}\[[^\]]+\]:|~[^~]*~/im;
 
 function retrieved(iso: string): string {
   const at = new Date(iso);
@@ -34,7 +25,6 @@ export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
   const id = useId();
   const { text, grounding, generatedAt } = answer;
   const long = text.length > LONG_CHARS || text.split('\n').length > LONG_LINES;
-  const plain = <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{text}</p>;
 
   return (
     <section
@@ -59,13 +49,7 @@ export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
           long && !open && 'max-h-56 overflow-hidden mask-[linear-gradient(to_bottom,#000_70%,transparent)]',
         )}
       >
-        {NOT_JUST_TYPOGRAPHY.test(text) ? (
-          plain
-        ) : (
-          <Suspense fallback={plain}>
-            <Markdown>{text}</Markdown>
-          </Suspense>
-        )}
+        <GroundedText text={text} />
       </div>
       {long ? (
         <button

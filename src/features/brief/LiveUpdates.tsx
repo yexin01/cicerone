@@ -4,6 +4,7 @@
  */
 
 import { RefreshCw } from 'lucide-react';
+import { GroundedText } from '../../components/ui/GroundedText.tsx';
 import { Button, ExternalLink, SandboxedHtml } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import type { GroundedAnswer } from '../../../shared/api.ts';
@@ -23,7 +24,7 @@ function Answer({ answer }: { answer: GroundedAnswer }) {
       <p className="text-caption text-muted-foreground">
         From a web search, retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
       </p>
-      <p className="break-words whitespace-pre-wrap">{text}</p>
+      <GroundedText text={text} />
       {grounding.sources.length > 0 ? (
         <ol
           aria-label="Sources of the live updates"

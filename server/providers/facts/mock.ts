@@ -230,7 +230,8 @@ function factsOf({ holidays: _holidays, localName: _localName, ...facts }: Info)
   return facts;
 }
 
-export function createMockFacts(_ctx?: ProviderContext): FactsProvider {
+export function createMockFacts(ctx?: ProviderContext): FactsProvider {
+  const today = () => (ctx?.now() ?? new Date()).toISOString().slice(0, 10);
   return {
     country(code) {
       const info = COUNTRIES.find((c) => c.code === code.toUpperCase());
@@ -263,7 +264,7 @@ export function createMockFacts(_ctx?: ProviderContext): FactsProvider {
               base: base.toUpperCase(),
               quote: quote.toUpperCase(),
               rate: Number((to / from).toPrecision(6)),
-              date: '2027-03-01',
+              date: today(),
               provider: 'mock',
             }
           : null,
