@@ -63,11 +63,12 @@ export function WeatherNow({
     (day.hourly ?? []).map((h) => ({ ...h, date: day.date })),
   );
   const from = hourly.findIndex((h) => h.date === date && Math.floor(parseTime(h.time) / 60) === hour);
-  const ahead = from === -1 ? [] : hourly.slice(from, from + HOURS_AHEAD + 1);
+  // What is usual for the date says nothing about this hour: no "now" or "next hours" from it.
+  const forecast = today?.kind !== 'climate';
+  const ahead = !forecast || from === -1 ? [] : hourly.slice(from, from + HOURS_AHEAD + 1);
   const [current, ...coming] = ahead;
   const wet = ahead.find((h) => WET.has(h.condition) || (h.precipProbability ?? 0) >= RAIN_LIKELY);
   const dailyWet = ahead.length === 0 && today && (today.precipProbability ?? 0) >= RAIN_LIKELY;
-  const forecast = today?.kind !== 'climate';
 
   let content;
   if (!online) {

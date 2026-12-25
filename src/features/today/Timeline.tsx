@@ -145,11 +145,11 @@ function Row({
             size="sm"
             variant={done ? 'ghost' : 'outline'}
             aria-pressed={done}
+            aria-label={`Done: ${activity.title}`}
             leadingIcon={<Check aria-hidden="true" />}
             onClick={() => onDone(stop, !done)}
           >
             Done
-            <span className="sr-only">: {activity.title}</span>
           </Button>
           {!readOnly && !done ? (
             <Button

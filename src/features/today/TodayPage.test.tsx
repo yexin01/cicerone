@@ -254,6 +254,33 @@ describe('during the trip', () => {
     server.events.removeAllListeners();
   });
 
+  it('gives no hour by hour from what is merely usual for the date', async () => {
+    server.use(
+      http.get(url(API_PATHS.weather), () =>
+        HttpResponse.json({
+          provider: 'test',
+          days: [
+            {
+              date: '2026-05-04',
+              condition: 'clear',
+              tempMaxC: 22,
+              tempMinC: 11,
+              kind: 'climate',
+              hourly: [{ time: '09:00', condition: 'rain', tempC: 14, precipProbability: 90 }],
+            },
+          ],
+        }),
+      ),
+    );
+    create();
+    open('2026-05-04T07:30:00Z');
+    const weather = within(screen.getByRole('region', { name: 'Weather' }));
+    expect(await weather.findByText(/Typical for the date, not a forecast/)).toBeVisible();
+    expect(weather.getByText('22° / 11°')).toBeVisible();
+    expect(weather.queryByRole('list', { name: 'Next hours' })).not.toBeInTheDocument();
+    expect(weather.queryByText(/umbrella/)).not.toBeInTheDocument();
+  });
+
   it('offers nothing that changes a shared, read-only trip', () => {
     const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
     open('2026-05-04T07:30:00Z', id);
