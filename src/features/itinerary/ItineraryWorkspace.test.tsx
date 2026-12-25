@@ -13,6 +13,7 @@ import { syncLegs } from '../../lib/trip/legSync.ts';
 import {
   createQueryWrapper,
   placeSummary,
+  publicConfig,
   resetDataLayer,
   sampleItinerary,
   setupMswServer,
@@ -500,6 +501,21 @@ describe('travel between stops', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() =>
       expect(screen.queryByText('Travel times could not be updated')).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe('the weather beside the days', () => {
+  it('is credited to whoever it came from', async () => {
+    const attributions = ['Weather data by Google', 'Weather data by Open-Meteo.com'];
+    server.use(
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData', { attributions }))),
+    );
+    await open();
+    expect(await screen.findByText(/Weather data by Google/)).toBeVisible();
+    expect(screen.getByRole('link', { name: /Weather data by Open-Meteo/ })).toHaveAttribute(
+      'href',
+      'https://open-meteo.com/',
     );
   });
 });
