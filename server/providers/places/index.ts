@@ -5,17 +5,25 @@ import { createGooglePlaces } from './google.ts';
 import { createMockPlaces } from './mock.ts';
 import { createOsmPlaces } from './osm.ts';
 
-/** Search and details from one provider, keystroke suggestions from another. */
-function withAutocomplete(base: PlacesProvider, suggestions: PlacesProvider): PlacesProvider {
+/**
+ * Google for search and details. OpenStreetMap answers for its own ids (an imported or older trip
+ * may hold them), and for suggestions when Google's may not be shown.
+ */
+function withOpenData(
+  google: PlacesProvider,
+  osm: PlacesProvider,
+  googleAutocomplete: boolean,
+): PlacesProvider {
+  const suggestions = googleAutocomplete ? google : osm;
   return {
-    id: base.id,
-    content: base.content,
+    id: google.id,
+    content: google.content,
     autocompleteProviderId: suggestions.autocompleteProviderId ?? suggestions.id,
-    searchText: (q) => base.searchText(q),
-    getDetails: (placeId, opts) => base.getDetails(placeId, opts),
+    searchText: (q) => google.searchText(q),
+    getDetails: (placeId, opts) => (placeId.startsWith('osm:') ? osm : google).getDetails(placeId, opts),
     autocomplete: (q) => suggestions.autocomplete(q),
-    resolvePhoto: (ref, maxWidthPx, signal) => base.resolvePhoto(ref, maxWidthPx, signal),
-    attributions: () => base.attributions(),
+    resolvePhoto: (ref, maxWidthPx, signal) => google.resolvePhoto(ref, maxWidthPx, signal),
+    attributions: () => google.attributions(),
   };
 }
 
@@ -31,5 +39,5 @@ export function createPlacesProvider(ctx: ProviderContext): PlacesProvider {
     content: env.googleMapsEea ? 'reference' : 'full',
     autocomplete,
   });
-  return autocomplete ? google : withAutocomplete(google, createOsmPlaces(ctx));
+  return withOpenData(google, createOsmPlaces(ctx), autocomplete);
 }
