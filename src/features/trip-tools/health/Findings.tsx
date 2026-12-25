@@ -37,7 +37,10 @@ function Message({ warning }: { warning: ActivityWarning }) {
 function Fixes({ item, actions }: { item: Item; actions: FindingActions }) {
   const fixes = actions.fixesFor(item);
   if (fixes.length === 0) return null;
-  const moved = [...new Set(fixes.flatMap((f) => (f.kind === 'apply' ? f.alsoMoves : [])))];
+  // Said per button: one way out may move another stop where the next does not.
+  const moves = fixes.flatMap((f) =>
+    f.kind === 'apply' && f.alsoMoves.length > 0 ? [{ text: f.text, moved: f.alsoMoves.join(', ') }] : [],
+  );
   return (
     <div className="flex flex-col gap-1 pl-6">
       <div className="flex flex-wrap gap-2">
@@ -54,9 +57,11 @@ function Fixes({ item, actions }: { item: Item; actions: FindingActions }) {
           </Button>
         ))}
       </div>
-      {moved.length > 0 ? (
-        <p className="text-caption text-muted-foreground">Changing times also moves {moved.join(', ')}.</p>
-      ) : null}
+      {moves.map(({ text, moved }) => (
+        <p key={text} className="text-caption text-muted-foreground">
+          “{text}” also moves {moved}.
+        </p>
+      ))}
     </div>
   );
 }

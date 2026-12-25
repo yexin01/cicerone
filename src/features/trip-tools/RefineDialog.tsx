@@ -1,8 +1,9 @@
 /** Re-plan one day or the whole trip from an instruction. */
 
-import { lazy, Suspense, useState } from 'react';
-import { Dialog, LoadingBlock, toast } from '../../components/ui/index.ts';
-import { useGenerationStore, useRefinement } from '../../lib/stores/generation.ts';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Dialog, LoadingBlock } from '../../components/ui/index.ts';
+import { useRefinement } from '../../lib/stores/generation.ts';
+import { watch } from './refine/run.ts';
 import { Unavailable } from './shared/Unavailable.tsx';
 
 const Refine = lazy(() => import('./refine/Refine.tsx').catch(() => ({ default: Unavailable })));
@@ -31,17 +32,9 @@ function OpenRefineDialog({
   // A run that is going on, or has just ended, says what it was about.
   const scope = run?.status === 'running' || run?.status === 'succeeded' ? run.request.dayNumber : picked;
 
-  const close = () => {
-    const { refinements, dismiss, cancel } = useGenerationStore.getState();
-    if (refinements[tripId]?.status === 'running') {
-      toast.info('Still re-planning', {
-        id: `refining-${tripId}`,
-        description: 'It carries on, and you will be told when it is ready.',
-        action: { label: 'Stop', onClick: () => cancel(tripId) },
-      });
-    } else dismiss(tripId);
-    onOpenChange(false);
-  };
+  // Here rather than in the lazy inside: the dialog can be closed before that has arrived.
+  useEffect(() => watch(tripId), [tripId]);
+  const close = () => onOpenChange(false);
 
   return (
     <Dialog

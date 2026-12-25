@@ -1,7 +1,7 @@
 /** The inside of the re-plan dialog: ask, watch it work, see what changed. */
 
 import { Lock } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import {
   Button,
   Callout,
@@ -20,7 +20,7 @@ import { countLabel } from '../../../lib/trip/labels.ts';
 import { undoIfLatest } from '../shared/undo.ts';
 import { Result } from './Result.tsx';
 import { Running } from './Running.tsx';
-import { startReplan, useOutcomeStore, watch } from './run.ts';
+import { startReplan, useOutcomeStore } from './run.ts';
 
 const PRESETS = [
   { label: 'Slower pace', text: 'Slower pace, with fewer stops and more time at each.' },
@@ -58,14 +58,12 @@ export default function Refine({
   const { status, canPlan } = useCapabilities();
   const online = useOnlineStatus();
   const [instruction, setInstruction] = useState(
-    () =>
-      (run && run.status !== 'succeeded' ? run.request.instruction : undefined) ?? initialInstruction ?? '',
+    // Wording handed in (from a warning) comes before that of a run that did not finish.
+    () => initialInstruction ?? (run && run.status !== 'succeeded' ? run.request.instruction : ''),
   );
   const [undone, setUndone] = useState(false);
   const hintId = useId();
   const form = useRef<HTMLFormElement>(null);
-
-  useEffect(() => watch(tripId), [tripId]);
 
   if (!trip) return null;
   if (readOnly) {

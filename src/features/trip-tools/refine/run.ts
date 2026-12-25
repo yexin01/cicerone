@@ -1,6 +1,7 @@
 /**
- * Starting a re-plan and keeping what it replaced. The run itself lives in the generation store, so
- * it outlives the dialog; this remembers the plan as it was, to say what changed and to undo it.
+ * Starting a re-plan, keeping what it replaced, and stopping it when its dialog goes away. The run
+ * lives in the generation store; this remembers the plan as it was, to say what changed and to undo
+ * it.
  */
 
 import { create } from 'zustand';
@@ -8,7 +9,7 @@ import { toast } from '../../../components/ui/index.ts';
 import { useGenerationStore, type RefineInput } from '../../../lib/stores/generation.ts';
 import { useTripsStore } from '../../../lib/stores/trips.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
-import { offerUndo, revisionOf } from '../shared/undo.ts';
+import { revisionOf } from '../shared/undo.ts';
 
 export interface Outcome {
   /** The run it belongs to. */
@@ -21,12 +22,33 @@ export interface Outcome {
 
 export const useOutcomeStore = create<Record<string, Outcome>>()(() => ({}));
 
-/** Open dialogs per trip: while there is one, it reports the result itself. */
+/** Open dialogs per trip. */
 const watching = new Map<string, number>();
 
+/** Stops what is still running, and forgets what has been seen. */
+function leave(tripId: string): void {
+  const { refinements, cancel, dismiss } = useGenerationStore.getState();
+  const status = refinements[tripId]?.status;
+  if (status === 'running') {
+    cancel(tripId);
+    toast.info('Re-planning stopped', {
+      id: `refining-${tripId}`,
+      description: 'Your plan is as it was. Open Re-plan to start again.',
+    });
+    // A stopped run is kept, so that its wording is there the next time.
+  } else if (status === 'succeeded' || status === 'failed') dismiss(tripId);
+}
+
+/** Held by an open dialog. When the last one goes, so does the request behind it. */
 export function watch(tripId: string): () => void {
   watching.set(tripId, (watching.get(tripId) ?? 0) + 1);
-  return () => void watching.set(tripId, (watching.get(tripId) ?? 1) - 1);
+  return () => {
+    watching.set(tripId, (watching.get(tripId) ?? 1) - 1);
+    // Deferred, so that being mounted again at once (as React does in development) keeps the run.
+    queueMicrotask(() => {
+      if (!watching.get(tripId)) leave(tripId);
+    });
+  };
 }
 
 export function startReplan(tripId: string, request: RefineInput): void {
@@ -41,19 +63,8 @@ export function startReplan(tripId: string, request: RefineInput): void {
       const replaced = useTripsStore.getState().history[tripId]?.past.at(-1)?.itinerary;
       const before = revision === startRevision ? null : (replaced ?? null);
       useOutcomeStore.setState({ [tripId]: { startedAt, before, revision } });
-      if (watching.get(tripId)) return;
-      toast.dismiss(`refining-${tripId}`);
-      const summary = useGenerationStore.getState().refinements[tripId]?.changeSummary ?? undefined;
-      useGenerationStore.getState().dismiss(tripId);
-      if (before) offerUndo(tripId, 'Plan updated', summary);
-      else toast.info('Nothing needed to change', summary ? { description: summary } : {});
     },
-    () => {
-      // Shown in the dialog; the toast is for someone who has closed it. A stop is not a failure.
-      const run = useGenerationStore.getState().refinements[tripId];
-      if (watching.get(tripId) || run?.status !== 'failed') return;
-      toast.dismiss(`refining-${tripId}`);
-      toast.error('Re-planning did not work', run.error ? { description: run.error.message } : {});
-    },
+    // The dialog says why, from the run itself.
+    () => undefined,
   );
 }

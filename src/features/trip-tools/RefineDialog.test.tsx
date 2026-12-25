@@ -169,37 +169,35 @@ describe('RefineDialog', () => {
     await waitFor(() => expect(signal?.aborted).toBe(true));
   });
 
-  it('carries on when closed, then says it is done with a way back', async () => {
-    const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+  it('stops the request when the dialog is closed, and keeps the wording', async () => {
     const info = vi.spyOn(toast, 'info').mockReturnValue('id');
     const stream = controlledStream();
-    server.use(http.post(url(API_PATHS.tripsRefine), stream.response));
+    let signal: AbortSignal | undefined;
+    server.use(
+      http.post(url(API_PATHS.tripsRefine), ({ request }) => {
+        signal = request.signal;
+        return stream.response();
+      }),
+    );
     show(1);
     await userEvent.type(await field(), 'Lighter');
     await submit();
     await waitFor(() => expect(stream.requested()).toBe(true));
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(info).toHaveBeenCalledWith('Still re-planning', expect.anything());
-
-    stream.send(...planStream(without('uffizi')(sampleItinerary()), { changeSummary: 'Lighter.' }));
-    stream.end();
-    await waitFor(() => expect(success).toHaveBeenCalledOnce());
-    const [title, options] = success.mock.calls[0]!;
-    expect(title).toBe('Plan updated');
-    expect(options).toMatchObject({ description: 'Lighter.', action: { label: 'Undo' } });
-    // the next time the dialog opens it asks afresh
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    expect(info).toHaveBeenCalledWith('Re-planning stopped', expect.anything());
+    expect(useTripsStore.getState().trips['trip-florence']!.days[0]!.activities).toHaveLength(3);
     await userEvent.click(screen.getByRole('button', { name: 'open' }));
-    expect(await field()).toHaveValue('');
+    expect(await field()).toHaveValue('Lighter');
+    expect(screen.getByText('Stopped. Your plan is as it was.')).toBeVisible();
   });
 
-  it('reports the result in the dialog only, when it is open', async () => {
-    const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+  it('starts afresh after a finished run is closed', async () => {
     planner(without('uffizi'));
     show(1);
     await userEvent.type(await field(), 'Lighter');
     await submit();
     await screen.findByText('Plan updated');
-    expect(success).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'open' }));

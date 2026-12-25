@@ -64,7 +64,7 @@ export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel
         })}
       </ol>
       <p className="text-caption text-muted-foreground">
-        You can close this and keep looking at your plan. It changes only when the work is done.
+        Your plan changes only when the work is done. Closing this stops it.
       </p>
       <Button variant="outline" className="self-start" onClick={onCancel}>
         Cancel
