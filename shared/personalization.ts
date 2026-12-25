@@ -68,7 +68,9 @@ function promptSafe(text: string, maxLength: number): string {
     .replace(/\s+/g, ' ')
     .replace(/^[\s#*=>-]+/, '')
     .trim();
-  return clean.length > maxLength ? `${clean.slice(0, maxLength - 1)}…` : clean;
+  if (clean.length <= maxLength) return clean;
+  // Cutting inside a surrogate pair would leave half a character behind.
+  return `${clean.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
 const humanize = (value: string) => value.replace(/_/g, ' ');

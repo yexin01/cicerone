@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { extractAmounts, parseLocalizedNumber } from './currency.ts';
+import { detectCurrency, extractAmounts, parseLocalizedNumber } from './currency.ts';
 import { formatDistance, formatDuration, formatMoney } from './format.ts';
 import { newId } from './id.ts';
 
@@ -72,5 +72,17 @@ describe('newId', () => {
     const a = newId();
     expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(newId()).not.toBe(a);
+  });
+});
+
+describe('currency words', () => {
+  it.each([
+    ['$3000 ALL IN', 'USD'],
+    ['TRY to stay under 900 €', 'EUR'],
+    ['about 2000 all included', undefined],
+    ['5000 TRY', 'TRY'],
+    ['AUD $2000', 'AUD'],
+  ])('reads the currency of %j', (text, code) => {
+    expect(detectCurrency(text)).toBe(code);
   });
 });

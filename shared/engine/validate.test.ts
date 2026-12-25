@@ -255,9 +255,35 @@ describe('mergeWarnings', () => {
 
   it('removes the field when nothing is left', () => {
     const source = trip([
-      [act('a', '09:00', { ...verified, warnings: [{ code: 'closed', severity: 'error', message: 'old' }] })],
+      [
+        act('a', '09:00', {
+          ...verified,
+          warnings: [{ code: 'overlap', severity: 'error', message: 'old' }],
+        }),
+      ],
     ]);
     const merged = mergeWarnings(source, validateItinerary(source));
     expect(merged.days[0]?.activities[0]).not.toHaveProperty('warnings');
+  });
+});
+
+describe('closures verified earlier', () => {
+  const closed = { code: 'closed' as const, severity: 'error' as const, message: '"a" is closed on Monday.' };
+  const museum = act('a', '10:00', { ...verified, warnings: [closed] });
+  const itinerary = trip([[museum]]);
+
+  it('survive a check made without opening hours', () => {
+    const result = validateItinerary(itinerary);
+    expect(result.byActivity.a).toEqual([closed]);
+    expect(result.score).toBeLessThan(100);
+    expect(mergeWarnings(itinerary, result)).toBe(itinerary);
+    expect(validateItinerary(itinerary, { hoursByPlaceId: {} }).byActivity.a).toEqual([closed]);
+  });
+
+  it('are replaced once hours are known', () => {
+    const hoursByPlaceId = { [museum.place!.id]: { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] } };
+    const result = validateItinerary(itinerary, { hoursByPlaceId });
+    expect(result.byActivity.a).toBeUndefined();
+    expect(mergeWarnings(itinerary, result).days[0]?.activities[0]).not.toHaveProperty('warnings');
   });
 });

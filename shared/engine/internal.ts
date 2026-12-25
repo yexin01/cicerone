@@ -5,7 +5,7 @@ import type { Activity } from '../schemas.ts';
 /** A title safe to quote inside a one-line message. */
 export function quoted(title: string): string {
   const clean = title.replace(/\s+/g, ' ').trim() || 'Untitled stop';
-  return `"${clean.length > 80 ? `${clean.slice(0, 79)}…` : clean}"`;
+  return `"${clean.length > 80 ? `${clean.slice(0, 79).replace(/[\uD800-\uDBFF]$/, '')}…` : clean}"`;
 }
 
 /** Drops the leg (and its v1 predecessors) of an activity; returns the same object if it had none. */

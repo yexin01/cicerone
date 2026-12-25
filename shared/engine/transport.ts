@@ -76,13 +76,14 @@ function priceOf(...values: Array<string | undefined>): number | undefined {
 
 function parseCost(segment: string): number | undefined {
   const bracketed = [...segment.matchAll(/\(([^)]*)\)/g)].map((m) => m[1] ?? '');
-  if (/\bfree\b/i.test(segment)) return 0;
   for (const text of [...bracketed, segment.replace(/\([^)]*\)/g, ' ')]) {
     const after = PRICE_AFTER_MARK.exec(text);
     if (after) return priceOf(after[1], after[2]);
     const before = PRICE_BEFORE_MARK.exec(text);
     if (before) return priceOf(before[1], before[2]);
   }
+  // Checked after prices, so that "$15, free cancellation" is not read as free.
+  if (/\bfree\b/i.test(segment)) return 0;
   // A number on its own counts only inside brackets: elsewhere it may be a line number.
   for (const text of bracketed) {
     const bare = BARE_PRICE.exec(text);

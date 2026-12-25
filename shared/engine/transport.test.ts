@@ -116,3 +116,10 @@ describe('choosing an option', () => {
     expect(legMinutes(act('a', '09:00', { leg: leg() }), 0)).toBe(0);
   });
 });
+
+describe('legacy prices', () => {
+  it('does not read "free cancellation" as a free ride', () => {
+    expect(parseLegacyTransport('Taxi: 10m ($15, free cancellation)')[0]?.cost).toBe(15);
+    expect(parseLegacyTransport('Walk: 10m (car-free streets)')[0]?.cost).toBe(0);
+  });
+});

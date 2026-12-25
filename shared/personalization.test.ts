@@ -185,3 +185,11 @@ describe('summarizeProfile', () => {
     expect(summarizeProfile(createDefaultProfile())).toEqual([]);
   });
 });
+
+describe('truncation', () => {
+  it('never leaves half of an emoji behind', () => {
+    const notes = `${'a'.repeat(398)}🍕${'b'.repeat(20)}`;
+    const text = renderProfileForPrompt(profile({ preferences: { notes } }));
+    expect(text).not.toMatch(/\p{Cs}/u);
+  });
+});

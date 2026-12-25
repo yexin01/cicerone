@@ -578,3 +578,50 @@ describe('diffItineraries', () => {
     expect(diffItineraries(before, after).moved).toEqual(['uffizi']);
   });
 });
+
+describe('warnings and edits', () => {
+  const stale = { code: 'closed' as const, severity: 'error' as const, message: 'closed at 09:00' };
+  const rain = { code: 'weather' as const, severity: 'info' as const, message: 'rain' };
+  const before = trip([
+    [act('a', '09:00', { warnings: [stale, rain] }), act('b', '11:00', { warnings: [stale] })],
+  ]);
+
+  it('drops feasibility warnings from activities that changed slot, keeping the others', () => {
+    const { itinerary } = applyOps(before, [
+      { op: 'update_activity', activityId: 'a', patch: { time: '10:00' } },
+    ]);
+    const [a] = itinerary.days[0]!.activities;
+    expect(a?.warnings).toEqual([rain]);
+  });
+
+  it('keeps them where nothing about the slot changed', () => {
+    const { itinerary } = applyOps(before, [
+      { op: 'update_activity', activityId: 'a', patch: { userNotes: 'hi' } },
+    ]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[stale, rain], [stale]]);
+  });
+
+  it('drops them when the whole trip moves to other dates', () => {
+    const { itinerary } = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[rain], undefined]);
+  });
+});
+
+describe('start date and protected time', () => {
+  it('does not move blocked time to other dates under respectLocks', () => {
+    const before = trip([[act('busy', '09:00', { type: 'blocked' })]]);
+    const result = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }], {
+      respectLocks: true,
+    });
+    expect(result.itinerary).toBe(before);
+    expect(result.errors).toHaveLength(1);
+  });
+
+  it('starts an empty day at the hour the trip prefers', () => {
+    const before = trip([[]], { preferences: { dayStart: '10:30' } });
+    const { itinerary } = applyOps(before, [
+      { op: 'add_activity', dayNumber: 1, activity: { title: 'x', type: 'culture', durationMinutes: 60 } },
+    ]);
+    expect(itinerary.days[0]!.activities[0]?.time).toBe('10:30');
+  });
+});

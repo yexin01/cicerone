@@ -18,6 +18,7 @@ import { clearStaleLegs, nextActivityIds, quoted } from './internal.ts';
 import { retimeDay } from './schedule.ts';
 import { addDays, formatDate, formatTime, isValidDate, roundUpMinutes, tryParseTime } from './time.ts';
 import { legMinutes } from './transport.ts';
+import { ENGINE_WARNING_CODES } from './validate.ts';
 
 export interface ApplyOpsOptions {
   /** For AI proposals: refuse to move, remove, replace or re-time locked and blocked activities. */
@@ -118,6 +119,31 @@ function touch(day: DayState, reschedule = true): void {
 
 const timeOf = (activity: Activity) => tryParseTime(activity.time) ?? 0;
 
+const preferredDayStart = (state: State) =>
+  mergePreferences(state.trip.preferences, state.options.preferences).dayStart;
+
+/** Feasibility warnings describe one slot at one place; once either changes they are stale. */
+function dropStaleWarnings(
+  activity: Activity,
+  date: string,
+  before: { activity: Activity; date: string } | undefined,
+): Activity {
+  if (!before || !activity.warnings) return activity;
+  const old = before.activity;
+  const same =
+    date === before.date &&
+    activity.time === old.time &&
+    activity.durationMinutes === old.durationMinutes &&
+    activity.place?.id === old.place?.id;
+  if (same) return activity;
+  const kept = activity.warnings.filter((w) => !ENGINE_WARNING_CODES.has(w.code));
+  if (kept.length === activity.warnings.length) return activity;
+  const next = { ...activity };
+  if (kept.length > 0) next.warnings = kept;
+  else delete next.warnings;
+  return next;
+}
+
 /** Index at which an activity starting at `time` keeps the list in time order. */
 function indexByTime(activities: Activity[], time: string): number {
   const minutes = tryParseTime(time) ?? 0;
@@ -144,7 +170,7 @@ function provisionalTime(state: State, activities: Activity[], index: number): s
   const previous = activities[index - 1];
   if (previous)
     return formatTime(roundUpMinutes(timeOf(previous) + previous.durationMinutes + legMinutes(previous), 5));
-  return activities[0]?.time ?? state.options.preferences?.dayStart ?? '09:00';
+  return activities[0]?.time ?? preferredDayStart(state) ?? '09:00';
 }
 
 function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity' }>): void {
@@ -360,7 +386,7 @@ function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }
   if (startDate !== undefined) {
     if (!isValidDate(startDate)) throw new OpError(`"${startDate}" is not a valid start date.`);
     const shifted = state.days.filter((d) => d.plan.date !== addDays(startDate, d.plan.dayNumber - 1));
-    const locked = shifted.some((d) => d.activities.some((a) => a.isLocked));
+    const locked = shifted.some((d) => d.activities.some(isProtected));
     if (state.options.respectLocks && locked) {
       throw new OpError('Changing the start date would move locked activities to other dates.');
     }
@@ -445,10 +471,7 @@ function reschedule(state: State, day: DayState, originals: Map<string, Activity
   });
 
   const dayStart =
-    starts.sort()[0] ??
-    state.options.preferences?.dayStart ??
-    list.find((a) => originals.has(a.id))?.time ??
-    '09:00';
+    starts.sort()[0] ?? preferredDayStart(state) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00';
   return retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
 }
 
@@ -504,13 +527,24 @@ export function applyOps(
   const originals = new Map(originalDays.flat().map((a) => [a.id, a]));
   const previousNext = nextActivityIds(originalDays);
 
+  const slots = new Map(
+    itinerary.days.flatMap((d) => d.activities.map((activity) => [activity.id, { activity, date: d.date }])),
+  );
+
   const days = state.days.map((day) => {
     if (!day.touched) return day.source;
-    if (!day.reschedule) return { ...day.plan, activities: day.activities };
-    day.activities = clearStaleLegs(previousNext, day.activities, state.relocated);
-    return opts.retime === false
-      ? { ...day.plan, activities: day.activities }
-      : reschedule(state, day, originals);
+    let plan: DayPlan = { ...day.plan, activities: day.activities };
+    if (day.reschedule) {
+      day.activities = clearStaleLegs(previousNext, day.activities, state.relocated);
+      plan =
+        opts.retime === false
+          ? { ...day.plan, activities: day.activities }
+          : reschedule(state, day, originals);
+    }
+    return {
+      ...plan,
+      activities: plan.activities.map((a) => dropStaleWarnings(a, plan.date, slots.get(a.id))),
+    };
   });
 
   const next: Itinerary = { ...state.trip, days };

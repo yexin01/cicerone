@@ -97,6 +97,18 @@ const WORDS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bfrancs?\b/i, 'CHF'],
 ];
 
+/** Real codes that are also everyday words ("ALL IN", "TRY"). */
+const AMBIGUOUS_CODES: ReadonlySet<string> = new Set([
+  'ALL',
+  'TRY',
+  'TOP',
+  'CUP',
+  'GEL',
+  'MOP',
+  'MAD',
+  'PEN',
+]);
+
 /** "€" -> "EUR", "usd" -> "USD". Returns `undefined` for anything that is not a currency. */
 export function currencyFromSymbol(sym: string): string | undefined {
   if (typeof sym !== 'string') return undefined;
@@ -112,15 +124,9 @@ export function currencyFromSymbol(sym: string): string | undefined {
 /** Finds a currency mentioned anywhere inside a longer text. */
 export function detectCurrency(text: string): string | undefined {
   if (typeof text !== 'string') return undefined;
-  // Upper-case words are unambiguous codes; lower-case ones must sit next to a number
-  // so that ordinary words ("all", "try", "top") are not mistaken for currencies.
+  // Most to least certain: an upper-case code, a symbol, then a code that sits next to a number.
   for (const match of text.matchAll(/(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])/g)) {
-    if (KNOWN_CODES.has(match[0])) return match[0];
-  }
-  const adjacent = /\d\s*k?\s*([a-z]{3})(?![a-z])|(?<![a-z])([a-z]{3})\s*\d/gi;
-  for (const match of text.matchAll(adjacent)) {
-    const code = (match[1] ?? match[2] ?? '').toUpperCase();
-    if (KNOWN_CODES.has(code)) return code;
+    if (KNOWN_CODES.has(match[0]) && !AMBIGUOUS_CODES.has(match[0])) return match[0];
   }
   const lower = text.toLowerCase();
   for (const [symbol, code] of SYMBOLS) {
@@ -131,6 +137,13 @@ export function detectCurrency(text: string): string | undefined {
     ) {
       return code;
     }
+  }
+  const adjacent = /\d\s*k?\s*([a-z]{3})(?![a-z])|(?<![a-z])([a-z]{3})\s*\d/gi;
+  for (const match of text.matchAll(adjacent)) {
+    const written = match[1] ?? match[2] ?? '';
+    const code = written.toUpperCase();
+    // In lower case an ambiguous code is far more likely to be the word.
+    if (KNOWN_CODES.has(code) && (written === code || !AMBIGUOUS_CODES.has(code))) return code;
   }
   return WORDS.find(([pattern]) => pattern.test(text))?.[1];
 }

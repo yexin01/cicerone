@@ -36,7 +36,10 @@ import {
 import { getSelectedOption, walkLimitMinutes } from './transport.ts';
 
 export interface ValidationContext {
-  /** Opening hours by `activity.place.id`. Omit when hours have not been looked up. */
+  /**
+   * Opening hours by `activity.place.id`. Where none are given, a `closed` warning already on the
+   * activity (verified earlier) is carried forward rather than lost.
+   */
   hoursByPlaceId?: Record<string, OpeningHours | undefined>;
   /** Overrides `itinerary.preferences` field by field. */
   preferences?: TravelPreferences;
@@ -247,18 +250,25 @@ function checkDayWindow(items: Timed[], prefs: TravelPreferences, warn: Warn): v
 function checkHours(
   date: string,
   items: Timed[],
-  hoursByPlaceId: Record<string, OpeningHours | undefined>,
+  hoursByPlaceId: Record<string, OpeningHours | undefined> | undefined,
   warn: Warn,
 ): void {
   if (!isValidDate(date)) return;
   const weekday = formatDate(date, 'en-US', { weekday: 'long' });
   for (const { activity, start, end } of items) {
-    if (STRUCTURAL_TYPES.has(activity.type) || !activity.place) continue;
-    const id = activity.place.id;
-    const hours = Object.hasOwn(hoursByPlaceId, id) ? hoursByPlaceId[id] : undefined;
+    const id = activity.place?.id;
+    const hours =
+      id !== undefined && hoursByPlaceId && Object.hasOwn(hoursByPlaceId, id)
+        ? hoursByPlaceId[id]
+        : undefined;
+    if (!hours) {
+      const known = activity.warnings?.find((w) => w.code === 'closed');
+      if (known) warn(activity.id, known);
+    }
+    if (STRUCTURAL_TYPES.has(activity.type) || id === undefined || !hoursByPlaceId) continue;
     const name = quoted(activity.title);
     if (!hours) {
-      if (HOURS_MATTER.has(activity.type)) {
+      if (HOURS_MATTER.has(activity.type) && !activity.warnings?.some((w) => w.code === 'closed')) {
         warn(activity.id, {
           code: 'hours_unknown',
           severity: 'info',
@@ -362,7 +372,7 @@ export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext =
     checkConnections(day.activities, prefs, warn);
     checkTravelDays(itinerary, day, items, warn);
     checkDayWindow(items, prefs, warn);
-    if (ctx.hoursByPlaceId) checkHours(day.date, items, ctx.hoursByPlaceId, warn);
+    checkHours(day.date, items, ctx.hoursByPlaceId, warn);
     checkVenues(day.activities, warn);
     trip.push(...dayAdvice(day, items, prefs));
   }
