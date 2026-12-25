@@ -149,7 +149,7 @@ export function webResearchTool(turn: Turn): ChatTool {
     run: async ({ question }, run) =>
       (await grounded(turn, question, run)) ?? (await searched(turn, question, run)),
     summarize: (result) => {
-      if (result.shown === true) return 'Live answer with sources';
+      if (result.shown === true) return turn.deps.env.mock ? 'Demo answer' : 'Live answer with sources';
       if (typeof result.count === 'number') return `${result.count} web results`;
       return result.error === undefined ? undefined : 'Live search is not available';
     },

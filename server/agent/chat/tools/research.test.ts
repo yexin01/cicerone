@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LlmError, type LlmProvider, type LlmTextResult, type WebSearchProvider } from '../../../types.ts';
 import { chatRequest, harness, romeTrip } from '../testkit.ts';
+import { createChatTools } from './index.ts';
 
 /** Text that a rewrite, a trim or a URL filter would change. */
 const GROUNDED =
@@ -19,11 +20,12 @@ function setup(opts: {
   grounding?: boolean;
   generate?: () => Promise<LlmTextResult>;
   search?: WebSearchProvider['search'] | null;
+  mock?: boolean;
 }) {
   const generateText = vi.fn(opts.generate ?? (() => Promise.resolve(answer)));
   const search = opts.search ? vi.fn(opts.search) : null;
   const h = harness(chatRequest('any strikes?', { itinerary: romeTrip() }), {
-    env: { geminiSearchGrounding: opts.grounding ?? true },
+    env: { geminiSearchGrounding: opts.grounding ?? true, mock: opts.mock ?? true },
     llm: { generateText } as unknown as LlmProvider,
     search: search ? { id: 'mock', search } : null,
   });
@@ -76,6 +78,16 @@ describe('web_research with search grounding', () => {
         prompt: expect.stringContaining('Rome, 2026-05-04 to 2026-05-05') as string,
       }),
     );
+  });
+
+  it.each([
+    [false, 'Checking the web', 'Live answer with sources'],
+    [true, 'Preparing a demo answer', 'Demo answer'],
+  ])('claims a live check only outside the demo (demo: %s)', (mock, label, summary) => {
+    const h = setup({ search: results, mock });
+    const tool = createChatTools(h.turn).find((t) => t.name === 'web_research');
+    expect(tool?.label(ask)).toContain(label);
+    expect(tool?.summarize({ shown: true })).toBe(summary);
   });
 
   it.each([

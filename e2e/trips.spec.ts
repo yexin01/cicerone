@@ -62,6 +62,19 @@ test('a trip under way leads to its Today view', async ({ page }) => {
   await expect(page).toHaveURL(/\/trip\/[^/]+\/today$/);
 });
 
+test('a phone says demo mode on the trip itself, in full', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await planTrip(page);
+  const facts = page.getByText(/· Demo mode$/);
+  await expect(facts).toBeVisible();
+  // an expression, not a function: the end-to-end files are typed without the browser's globals
+  const clipped = await page.evaluate<boolean>(`(() => {
+    const line = [...document.querySelectorAll('p')].find((p) => p.textContent.endsWith('Demo mode'));
+    return line.scrollWidth > line.clientWidth;
+  })()`);
+  expect(clipped).toBe(false);
+});
+
 test('an unknown trip has a way forward', async ({ page }) => {
   await page.goto('/trip/no-such-trip');
   await expect(page.getByRole('heading', { level: 1, name: 'We could not find that trip' })).toBeVisible();

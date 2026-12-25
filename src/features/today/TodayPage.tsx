@@ -3,6 +3,7 @@
  * opens without a connection; live extras (weather, nearby places, hours) are added when there is one.
  */
 
+import { useDocumentTitle } from '../../components/ui/hooks/useDocumentTitle.ts';
 import { ArrowLeft, CalendarDays } from 'lucide-react';
 import { useMemo } from 'react';
 import { PageHeader, Page } from '../../app/layout/Page.tsx';
@@ -50,12 +51,14 @@ function Today({ tripId, trip }: { tripId: string; trip: Itinerary }) {
 
   const clock = tripClock(trip.timeZone, now);
   const view = todayView(trip, clock, done);
+  const heading = view.phase === 'before' ? 'Getting ready' : view.phase === 'after' ? 'Trip recap' : 'Today';
+  useDocumentTitle(`${heading} · ${tripName(trip)}`);
   const elsewhere = clock.zoneKnown && zoneDifference(clock.zone, clock.deviceZone, now) !== 0;
 
   return (
     <Page width={view.phase === 'during' ? 'default' : 'narrow'} className="gap-5 sm:gap-6">
       <PageHeader
-        title={view.phase === 'before' ? 'Getting ready' : view.phase === 'after' ? 'Trip recap' : 'Today'}
+        title={heading}
         eyebrow={tripName(trip)}
         description={`${formatDate(clock.date, undefined, { weekday: 'long', month: 'long', day: 'numeric' })}, ${clock.time} local time`}
         actions={

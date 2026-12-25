@@ -208,7 +208,10 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
             )}
           </div>
         )}
-        <p className="truncate text-caption text-muted-foreground">{facts.join(' · ')}</p>
+        {/* cut off, "Demo mode" would be the part that goes */}
+        <p className={cn('text-caption text-muted-foreground', !(phone && demo) && 'truncate')}>
+          {facts.join(' · ')}
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
