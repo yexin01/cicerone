@@ -48,9 +48,9 @@ export function AccountMenu() {
   const attention = signedInUser !== null && needsAttention(sync);
 
   const leave = async () => {
-    const saving = toast.info('Saving your changes…', { id: 'account', duration: Infinity });
+    const saving = sync.pending > 0 ? toast.info('Saving your changes…', { duration: Infinity }) : null;
     const left = await unsentChanges();
-    toast.dismiss(saving);
+    if (saving) toast.dismiss(saving);
     if (left > 0) {
       const anyway = await confirm({
         title: 'Sign out with unsent changes?',

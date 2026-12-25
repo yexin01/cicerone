@@ -1,10 +1,10 @@
 /**
- * The part of accounts that only a server with accounts needs: syncing while signed in, short share
- * links and the news about both. Renders nothing.
+ * The part of accounts that only a server with accounts needs, fetched when there is one: syncing
+ * while signed in (with news of what it changed) and short share links. Renders nothing.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 import { useLocation } from 'wouter';
 import { toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -12,7 +12,7 @@ import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { hydrateTrip, useHydrationStore } from '../../lib/trip/hydrate.ts';
 import { registerShareBackend } from '../share/index.ts';
-import { dismissReturnError, startAuth, useAuthStore } from './authStore.ts';
+import { startAuth, useAuthStore } from './authStore.ts';
 import { getSyncController, setSyncController, syncState, useCloudStore } from './runtime.ts';
 import { createShareBackend } from './shareBackend.ts';
 import { startSyncController } from './sync/controller.ts';
@@ -24,10 +24,7 @@ export function CloudRuntime() {
   const config = useSupabaseConfig();
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
-  const status = useAuthStore((s) => s.status);
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const returned = useAuthStore((s) => s.returned);
-  const returnError = useAuthStore((s) => s.returnError);
 
   useEffect(() => {
     if (!config) return undefined;
@@ -110,26 +107,5 @@ export function CloudRuntime() {
     });
   }, [userId, queryClient]);
 
-  // Signing in is news; a session restored on page load is not.
-  const previous = useRef(status);
-  useEffect(() => {
-    const was = previous.current;
-    previous.current = status;
-    if (status === 'signed-in' && was === 'signed-out') announceSignIn();
-  }, [status]);
-  useEffect(() => {
-    if (returned) announceSignIn();
-  }, [returned]);
-
-  useEffect(() => {
-    if (!returnError) return;
-    toast.error('Sign-in did not work', { id: 'account', description: returnError });
-    dismissReturnError();
-  }, [returnError]);
-
   return null;
-}
-
-function announceSignIn() {
-  toast.success('Signed in', { id: 'account', description: 'Your trips are now synced.' });
 }
