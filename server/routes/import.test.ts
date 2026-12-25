@@ -1,0 +1,93 @@
+/** The four import endpoints: success in demo mode, and how their failures reach the client. */
+import { describe, expect, it } from 'vitest';
+import {
+  API_PATHS,
+  ImportBookingResponseSchema,
+  ImportResponseSchema,
+  type ApiErrorBody,
+} from '../../shared/api.ts';
+import { failingLlm, stubWeb } from '../agent/import/__fixtures__/stubs.ts';
+import { createApp } from '../app.ts';
+import { createTestDeps, postJson } from '../testing.ts';
+import type { AppDeps } from '../types.ts';
+
+const app = createApp(createTestDeps());
+
+async function failure(path: string, body: unknown, over: Partial<AppDeps> = {}) {
+  const res = await createApp(createTestDeps(over)).request(path, postJson(body));
+  const { error } = (await res.json()) as ApiErrorBody;
+  return { status: res.status, code: error.code, message: error.message };
+}
+
+describe('import routes', () => {
+  it.each([
+    [API_PATHS.importUrl, { url: 'https://blog.example.com/lisbon' }, ImportResponseSchema],
+    [API_PATHS.importText, { text: 'Colosseum, then Da Enzo al 29' }, ImportResponseSchema],
+    [API_PATHS.importImage, { imageBase64: 'aGVsbG8=', mimeType: 'image/png' }, ImportResponseSchema],
+    [API_PATHS.importBooking, { text: 'Flight AZ 611 JFK -> FCO 2027-04-05' }, ImportBookingResponseSchema],
+  ])('answers %s in demo mode', async (path, body, schema) => {
+    const res = await app.request(path, postJson(body));
+    expect(res.status).toBe(200);
+    expect(schema.safeParse(await res.json()).success).toBe(true);
+  });
+
+  it.each([
+    ['blocked_url', 400, 'blocked_url'],
+    ['too_large', 413, 'too_large'],
+    ['timeout', 504, 'timeout'],
+    ['unsupported', 400, 'bad_request'],
+    ['upstream', 502, 'upstream_error'],
+  ] as const)('maps a %s page to %i %s', async (thrown, status, code) => {
+    const url = 'https://example.com/x';
+    const web = stubWeb({ [url]: thrown }).web;
+    expect(await failure(API_PATHS.importUrl, { url }, { web, llm: null })).toMatchObject({ status, code });
+  });
+
+  it('refuses private addresses in demo mode', async () => {
+    for (const url of ['http://localhost/x', 'http://169.254.169.254/latest/meta-data/']) {
+      expect(await failure(API_PATHS.importUrl, { url })).toMatchObject({ status: 400, code: 'blocked_url' });
+    }
+  });
+
+  it('maps model failures without repeating what the provider said', async () => {
+    const result = await failure(
+      API_PATHS.importText,
+      { text: 'the Pantheon' },
+      { llm: failingLlm('rate_limited').llm },
+    );
+    expect(result).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(result.message).not.toContain('upstream detail');
+  });
+
+  it('says when a model is needed, and still reads files without one', async () => {
+    expect(await failure(API_PATHS.importText, { text: 'the Pantheon' }, { llm: null })).toMatchObject({
+      status: 503,
+      code: 'llm_not_configured',
+    });
+    const res = await createApp(createTestDeps({ llm: null })).request(
+      API_PATHS.importText,
+      postJson({ text: 'name,url\nPantheon,' }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    [API_PATHS.importUrl, { url: 'not a url' }],
+    [API_PATHS.importUrl, { url: `https://example.com/${'a'.repeat(2100)}` }],
+    [API_PATHS.importUrl, { url: 'file:///etc/passwd' }],
+    [API_PATHS.importText, { text: '' }],
+    [API_PATHS.importText, { text: 'x'.repeat(20_001) }],
+    [API_PATHS.importImage, { imageBase64: 'aGVsbG8=', mimeType: 'image/svg+xml' }],
+    [API_PATHS.importImage, { imageBase64: '<<<', mimeType: 'image/png' }],
+    [API_PATHS.importBooking, { text: 'x'.repeat(30_001) }],
+  ])('rejects bad input to %s', async (path, body) => {
+    expect(await failure(path, body)).toMatchObject({ status: 400, code: 'bad_request' });
+  });
+
+  it('rejects oversized uploads', async () => {
+    const overSchema = { imageBase64: 'A'.repeat(6_000_001), mimeType: 'image/png' };
+    expect((await failure(API_PATHS.importImage, overSchema)).status).toBeGreaterThanOrEqual(400);
+    const overLimit = { imageBase64: 'A'.repeat(5_700_000), mimeType: 'image/png' };
+    expect(['too_large', 'bad_request']).toContain((await failure(API_PATHS.importImage, overLimit)).code);
+  });
+});
