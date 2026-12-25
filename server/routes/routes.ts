@@ -12,6 +12,7 @@ import { zonedDateTimeToUtc } from '../../shared/engine/time.ts';
 import type { TransportOption } from '../../shared/schemas.ts';
 import { mapLimit } from '../lib/concurrency.ts';
 import { AppError } from '../lib/errors.ts';
+import { workLimit } from '../lib/rateLimit.ts';
 import { computeLegChain } from '../lib/routing.ts';
 import { jsonBody, jsonReply } from '../lib/validate.ts';
 import type { AppDeps } from '../types.ts';
@@ -94,8 +95,21 @@ async function requestedLegs(
   return routed.flat();
 }
 
+/** Upstream computations a legs request asks for: each chain once per mode, transit leg by leg. */
+function legsWork({ legs, modes }: LegsRequest): number {
+  const wanted = new Set(modes);
+  const transit = wanted.delete('transit') ? legs.length : 0;
+  return chains(legs).length * wanted.size + transit;
+}
+
+/** Units a minute: never less than two of the largest matrices. */
+const workPerMinute = (requestsPerMinute: number) => Math.max(1250, requestsPerMinute * 40);
+
 export function routesRoutes(deps: AppDeps): Hono {
   const app = new Hono();
+  // The request limit counts requests, but routing is billed by what each one asks for (a 25-point
+  // matrix is 625 elements), so that is counted as well.
+  const work = workLimit({ limit: workPerMinute(deps.env.rateLimitPerMinute) });
 
   app.use('/routes/*', async (c, next) => {
     await next();
@@ -104,6 +118,8 @@ export function routesRoutes(deps: AppDeps): Hono {
 
   app.post('/routes/legs', jsonBody(LegsSchema), async (c) => {
     const body = c.req.valid('json');
+    const refused = work(c, legsWork(body));
+    if (refused) return refused;
     const options = await requestedLegs(deps, body, c.req.raw.signal);
     // a service's name or credit line over nothing but estimates would pass them off as its figures
     const all = options.flat();
@@ -117,6 +133,8 @@ export function routesRoutes(deps: AppDeps): Hono {
 
   app.post('/routes/matrix', jsonBody(MatrixSchema), async (c) => {
     const { points, mode } = c.req.valid('json');
+    const refused = work(c, points.length ** 2);
+    if (refused) return refused;
     const matrix = await deps.routing.computeMatrix({ points, mode, signal: c.req.raw.signal });
     // estimates must not go out under the name of a service that measures
     return jsonReply(c, MatrixResponseSchema, { ...matrix, provider: matrix.provider ?? deps.routing.id });

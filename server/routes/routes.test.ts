@@ -156,3 +156,71 @@ describe('POST /routes/matrix', () => {
     expect(MatrixResponseSchema.parse(await res.json()).provider).toBe('estimate');
   });
 });
+
+describe('the price of routing requests', () => {
+  const headers = { 'x-real-ip': '203.0.113.9' };
+  const grid = (n: number, row: number) =>
+    Array.from({ length: n }, (_, i) => ({ location: { lat: 41 + row / 1000, lng: 12 + i / 1000 } }));
+
+  function priced() {
+    let elements = 0;
+    let computations = 0;
+    const routing: RoutingProvider = {
+      ...createEstimateRouting(),
+      computeChain: (q) => {
+        computations += q.modes.length;
+        return Promise.resolve(q.points.slice(1).map(() => []));
+      },
+      computeMatrix: (q) => {
+        elements += q.points.length ** 2;
+        return Promise.resolve({ durationsMinutes: [], distancesMeters: [] });
+      },
+    };
+    const app = createApp(createTestDeps({ routing, env: { rateLimitPerMinute: 30 } }));
+    return { app, billed: () => ({ elements, computations }) };
+  }
+
+  it('limits the elements of matrices, which are billed one by one', async () => {
+    const { app, billed } = priced();
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      const res = await app.request('/api/routes/matrix', postJson({ points: grid(25, i) }, headers));
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 3)).toEqual([200, 200, 429]);
+    expect(billed().elements).toBe(1250);
+    // an ordinary day is still cheap enough for someone else
+    const other = await app.request(
+      '/api/routes/matrix',
+      postJson({ points: grid(6, 0) }, { 'x-real-ip': '203.0.113.10' }),
+    );
+    expect(other.status).toBe(200);
+  });
+
+  it('counts a request for many unconnected legs as what it is', async () => {
+    const { app, billed } = priced();
+    const legs = Array.from({ length: 40 }, (_, i) => ({
+      id: String(i),
+      origin: { location: { lat: 1 + i / 100, lng: 2 } },
+      destination: { location: { lat: 3 + i / 100, lng: 4 } },
+    }));
+    const body = { legs, modes: ['walk', 'bicycle', 'drive', 'transit'] };
+    let refused;
+    for (let i = 0; i < 12 && !refused; i++) {
+      const res = await app.request('/api/routes/legs', postJson(body, headers));
+      if (res.status === 429) refused = res;
+    }
+    expect(refused?.headers.get('retry-after')).toMatch(/^\d+$/);
+    expect(billed().computations).toBeLessThanOrEqual(1250);
+  });
+
+  it('leaves room for the legs of a month-long trip, day by day', async () => {
+    const { app } = priced();
+    for (let day = 0; day < 30; day++) {
+      const points = grid(10, day);
+      const legs = points.slice(1).map((destination, i) => ({ id: `${i}`, origin: points[i], destination }));
+      const res = await app.request('/api/routes/legs', postJson({ legs }, headers));
+      expect(res.status, `day ${day + 1}`).toBe(200);
+    }
+  });
+});

@@ -26,7 +26,7 @@ function network(ip: string): string {
   return `${groups.map((group) => parseInt(group, 16).toString(16)).join(':')}::/64`;
 }
 
-function clientKey(c: Context<AuthEnv>): string {
+export function clientKey(c: Context<AuthEnv>): string {
   const userId: string | undefined = c.get('userId');
   if (userId) return `user:${userId}`;
   // x-real-ip is written by the standalone server (socket or trusted proxy chain) and by Vercel;
@@ -35,43 +35,84 @@ function clientKey(c: Context<AuthEnv>): string {
   return ip ? `ip:${network(ip.slice(0, 64))}` : 'anon';
 }
 
-export function rateLimit(opts: {
-  perMinute: number;
-  keyPrefix: string;
+export interface WindowOptions {
+  /** Units each key may spend in a minute. */
+  limit: number;
   now?: () => number;
-  /** Upper bound on tracked clients. */
+  /** Upper bound on tracked keys. */
   maxKeys?: number;
-}) {
-  const { perMinute, keyPrefix, now = Date.now, maxKeys = 5000 } = opts;
-  const hits = new Map<string, number[]>();
+}
+
+export type Spend = { refused: false; refund: () => void } | { refused: true; retryAfter: number };
+
+interface Hit {
+  at: number;
+  units: number;
+}
+
+/** What each key has spent in the last minute. A refused request spends nothing. */
+export function slidingWindow({ limit, now = Date.now, maxKeys = 5000 }: WindowOptions) {
+  const spent = new Map<string, Hit[]>();
   let nextSweep = 0;
 
-  return createMiddleware<AuthEnv>(async (c, next) => {
+  return function spend(key: string, units = 1): Spend {
     const time = now();
     if (time >= nextSweep) {
-      for (const [key, times] of hits) if ((times.at(-1) ?? 0) <= time - WINDOW_MS) hits.delete(key);
+      for (const [k, hits] of spent) if ((hits.at(-1)?.at ?? 0) <= time - WINDOW_MS) spent.delete(k);
       nextSweep = time + WINDOW_MS;
     }
 
-    const key = `${keyPrefix}:${clientKey(c)}`;
-    const recent = (hits.get(key) ?? []).filter((t) => t > time - WINDOW_MS);
-    const limited = recent.length >= perMinute;
-    if (!limited) recent.push(time);
-    hits.delete(key); // re-insert: the map's order is the eviction order
-    hits.set(key, recent);
-    for (const oldest of hits.keys()) {
-      if (hits.size <= maxKeys) break;
-      hits.delete(oldest);
+    const recent = (spent.get(key) ?? []).filter((hit) => hit.at > time - WINDOW_MS);
+    let total = recent.reduce((sum, hit) => sum + hit.units, 0);
+    const refused = total + units > limit;
+    const own = { at: time, units };
+    if (!refused) recent.push(own);
+    spent.delete(key); // re-insert: the map's order is the eviction order
+    spent.set(key, recent);
+    for (const oldest of spent.keys()) {
+      if (spent.size <= maxKeys) break;
+      spent.delete(oldest);
     }
+    if (!refused) return { refused, refund: () => void (own.units = 0) };
 
-    if (limited) {
-      const retryAfter = Math.max(1, Math.ceil(((recent[0] ?? time) + WINDOW_MS - time) / 1000));
-      c.header('Retry-After', String(retryAfter));
-      return errorResponse(
-        c,
-        new AppError('rate_limited', `Too many requests. Try again in ${retryAfter} seconds.`),
-      );
+    // the time at which enough of the old spending has left the window
+    let free = time;
+    for (const hit of recent) {
+      if (total + units <= limit) break;
+      total -= hit.units;
+      free = hit.at + WINDOW_MS;
     }
+    return { refused, retryAfter: Math.max(1, Math.ceil((free - time) / 1000)) };
+  };
+}
+
+function tooMany(c: Context, retryAfter: number): Response {
+  c.header('Retry-After', String(retryAfter));
+  return errorResponse(
+    c,
+    new AppError('rate_limited', `Too many requests. Try again in ${retryAfter} seconds.`),
+  );
+}
+
+export function rateLimit(opts: Omit<WindowOptions, 'limit'> & { perMinute: number; keyPrefix: string }) {
+  const { perMinute, keyPrefix, ...rest } = opts;
+  const spend = slidingWindow({ ...rest, limit: perMinute });
+
+  return createMiddleware<AuthEnv>(async (c, next) => {
+    const spent = spend(`${keyPrefix}:${clientKey(c)}`);
+    if (spent.refused) return tooMany(c, spent.retryAfter);
     await next();
   });
+}
+
+/**
+ * A second allowance for requests whose price depends on what they ask for, counted by the handler
+ * in the units the provider bills. Returns the refusal to send, or nothing to go on.
+ */
+export function workLimit(opts: WindowOptions) {
+  const spend = slidingWindow(opts);
+  return (c: Context, units: number): Response | undefined => {
+    const spent = spend(clientKey(c as Context<AuthEnv>), units);
+    return spent.refused ? tooMany(c, spent.retryAfter) : undefined;
+  };
 }
