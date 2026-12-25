@@ -45,7 +45,17 @@ server.use(
   }),
 );
 server.get('/assets/*', (c) => c.notFound());
-server.use('*', serveStatic({ root: dist }));
+server.use(
+  '*',
+  serveStatic({
+    root: dist,
+    // These keep their names from one build to the next: left to guess, a browser may reuse a page
+    // whose scripts are gone.
+    onFound: (path, c) => {
+      if (/\.(html|js|webmanifest)$/.test(path)) c.header('Cache-Control', 'no-cache');
+    },
+  }),
+);
 server.get('*', (c) => c.html(indexHtml, 200, { 'Cache-Control': 'no-cache' }));
 
 const port = Number(process.env.PORT ?? 3000);

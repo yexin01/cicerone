@@ -11,6 +11,13 @@ test('can be installed and takes links shared from other apps', async ({ request
   for (const icon of manifest.icons) expect((await request.get(icon.src)).ok(), icon.src).toBe(true);
 });
 
+test('lets a new deployment be seen at once', async ({ request }) => {
+  // left to guess, a browser may reuse a page whose scripts the server no longer has
+  for (const path of ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/trips']) {
+    expect((await request.get(path)).headers()['cache-control'], path).toBe('no-cache');
+  }
+});
+
 test('opens offline and keeps no answer of the API', async ({ page, context, expectProblem }) => {
   await page.goto('/');
   // expressions, not functions: the end-to-end files are typed without the browser's globals
