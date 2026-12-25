@@ -19,8 +19,7 @@ import type {
   Itinerary,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
-import type { ActivityCheckDetails } from '../../../lib/trip/hydrate.ts';
-import { slotOf } from './checked.ts';
+import { sameVisit, type ActivityCheckDetails, type CheckSubject } from '../../../lib/trip/hydrate.ts';
 
 /* Findings ------------------------------------------------------------- */
 
@@ -153,7 +152,7 @@ const SAVE_GRACE_MS = 60_000;
 export function hoursState(
   trip: Itinerary,
   checks: Readonly<Record<string, ActivityCheckDetails>>,
-  checkedSlots: Readonly<Record<string, string>> | undefined,
+  subjects: Readonly<Record<string, CheckSubject>> | undefined,
   now: number,
 ): HoursState {
   const stops = placeStops(trip);
@@ -166,11 +165,12 @@ export function hoursState(
     editedSince: false,
   };
 
-  if (checkedSlots && Object.keys(checks).length > 0) {
+  if (subjects && Object.keys(checks).length > 0) {
     for (const { activity, date } of stops) {
       const check = checks[activity.id];
-      if (!check || checkedSlots[activity.id] !== slotOf(date, activity)) {
-        if (checkedSlots[activity.id] !== undefined) base.moved += 1;
+      const subject = subjects[activity.id];
+      if (!check || !subject || !sameVisit(subject, date, activity)) {
+        if (subject) base.moved += 1;
         continue;
       }
       if (check.openAtScheduledTime === undefined) base.unpublished += 1;

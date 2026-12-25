@@ -20,7 +20,7 @@ import { AlternativesDialog } from './AlternativesDialog.tsx';
 import { RefineDialog } from './RefineDialog.tsx';
 import { Cautions } from './health/Cautions.tsx';
 import { ChecksList } from './health/ChecksList.tsx';
-import { useCheckedStore, useRecheckStore } from './health/checked.ts';
+import { useRecheckStore } from './health/checked.ts';
 import { Findings, type FindingActions } from './health/Findings.tsx';
 import { fixesFor, type Fix } from './health/fixes.ts';
 import { HealthSummary } from './health/HealthSummary.tsx';
@@ -56,7 +56,6 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const warnings = useTripWarnings(tripId);
   const profile = useProfileStore((s) => s.profile.preferences);
   const hydration = useHydrationStore((s) => s.byTrip[tripId]);
-  const checkedSlots = useCheckedStore((s) => s.byTrip[tripId]);
   const result = useRecheckStore((s) => s.byTrip[tripId]);
   const weather = useTripWeather(tripId);
   const holidays = useCachedHolidays(trip);
@@ -116,7 +115,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
     items,
     preferences,
     places,
-    hours: hoursState(trip, hydration?.checks ?? {}, checkedSlots, now.getTime()),
+    hours: hoursState(trip, hydration?.checks ?? {}, hydration?.subjects, now.getTime()),
     travel: travelState(trip),
     weather: { days: weather.days.size, kinds, concerns: rough.length },
     holidays: holidays?.length,
