@@ -203,7 +203,9 @@ export async function compose(
   const { input, guide, search } = request;
   try {
     const key = `brief.compose:v1:${await digest({
-      input: { ...input, destination: matchKey(input.destination) },
+      // anything the model reads must be in the key: punctuation, emoji and invisible characters can
+      // carry words of their own, and would otherwise reach whoever asks for the plain name
+      input: { ...input, destination: input.destination.toLowerCase() },
       guide,
       search,
     })}`;
