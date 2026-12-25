@@ -52,6 +52,8 @@ const TOKEN_WAIT_MS = 4000;
 export const REQUIRED_TOKEN_WAIT_MS = 15_000;
 
 let started: { key: string; client: Promise<SupabaseClient> } | null = null;
+/** The question for the token that has not been answered yet. */
+let asked: { at: number; token: Promise<string | null> } | null = null;
 
 function userOf(user: User): AuthUser {
   const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
@@ -131,16 +133,22 @@ function current(): Promise<SupabaseClient> {
 /**
  * For API requests: the session's token, or `null` when signed out. Loading the library or renewing
  * an expired session can take half a minute while the sign-in service does not answer; planning,
- * maps and weather must not stand still for that long, so it is given up after `waitMs`.
+ * maps and weather must not stand still for that long, so it is given up after `waitMs`. Requests
+ * made meanwhile wait for the same answer, and not all over again.
  */
 export async function accessToken(waitMs = TOKEN_WAIT_MS): Promise<string | null> {
   if (!started) return null;
-  const token = started.client
-    .then((client) => client.auth.getSession())
-    .then(({ data }) => data.session?.access_token ?? null);
+  asked ??= {
+    at: Date.now(),
+    token: started.client
+      .then((client) => client.auth.getSession())
+      .then(({ data }) => data.session?.access_token ?? null)
+      .finally(() => (asked = null)),
+  };
+  const { at, token } = asked;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const givenUp = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), waitMs);
+    timer = setTimeout(() => resolve(null), at + waitMs - Date.now());
   });
   return Promise.race([token, givenUp]).finally(() => clearTimeout(timer));
 }
@@ -215,5 +223,6 @@ export const setSignInPrompt = (prompt: boolean) => useAuthStore.setState({ prom
 /** For tests. */
 export function resetAuth(): void {
   started = null;
+  asked = null;
   useAuthStore.setState(initial, true);
 }

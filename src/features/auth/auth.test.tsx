@@ -292,7 +292,11 @@ describe('signed in', () => {
     renderApp();
     await signedIn();
     supabase.auth.getSession.mockReturnValue(new Promise(() => {}));
-    await expect(accessToken(20)).resolves.toBeNull();
+    await expect(accessToken(50)).resolves.toBeNull();
+    // Later requests do not start waiting from the beginning.
+    const start = performance.now();
+    for (let i = 0; i < 10; i++) await expect(accessToken(50)).resolves.toBeNull();
+    expect(performance.now() - start).toBeLessThan(300);
   });
 
   it('signs out of this browser only and keeps the trips', async () => {
