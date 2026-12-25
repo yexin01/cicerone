@@ -51,6 +51,8 @@ const runs = new Map<string, Run>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Journeys the router had no answer for, so they are not asked about again and again. */
 const unroutable = new Map<string, Set<string>>();
+/** Journeys of a failed request. They wait for a retry, not for the next unrelated change. */
+const failed = new Map<string, Set<string>>();
 
 const tripOf = (tripId: string): Itinerary | undefined => {
   const { trips } = useTripsStore.getState();
@@ -149,13 +151,11 @@ async function run(
   force: boolean,
   signal: AbortSignal,
 ): Promise<void> {
-  const facts = new Map<string, LegFact>();
-  const dayNumbers = [...new Set(hops.map((h) => h.dayNumber))];
   let provider: string | null = null;
   let attribution: string | null = null;
-  let failure: ApiError | null = null;
+  const queue = batches(hops);
 
-  for (const batch of batches(hops)) {
+  for (const [index, batch] of queue.entries()) {
     try {
       const response = await getLegs(requestFor(itinerary, batch), { signal });
       if (signal.aborted) return;
@@ -163,6 +163,7 @@ async function run(
       attribution = response.attribution ?? null;
       const computedAt = new Date().toISOString();
       const answers = new Map(response.legs.map((leg) => [leg.id, leg.options]));
+      const facts = new Map<string, LegFact>();
       for (const hop of batch) {
         const options = answers.get(hop.from.id) ?? [];
         if (options.every((o) => o.source === 'llm')) {
@@ -173,20 +174,18 @@ async function run(
           facts.set(hop.key, { options, computedAt });
         }
       }
+      // Stored at once: what has arrived survives a later failure or a newer edit.
+      apply(tripId, facts, [batch[0]!.dayNumber], force);
     } catch (cause) {
       if (signal.aborted) return;
-      failure = toApiError(cause);
-      break;
+      failed.set(tripId, new Set(queue.slice(index).flatMap((b) => b.map((h) => h.key))));
+      setState(tripId, { status: 'error', error: toApiError(cause) });
+      return;
     }
   }
 
-  // What was learned before a failure is still worth keeping.
-  apply(tripId, facts, dayNumbers, force);
-  if (failure) {
-    setState(tripId, { status: 'error', error: failure });
-    return;
-  }
-  useTripsStore.getState().clearEditedDays(tripId, dayNumbers);
+  failed.delete(tripId);
+  useTripsStore.getState().clearEditedDays(tripId, [...new Set(hops.map((h) => h.dayNumber))]);
   setState(tripId, {
     status: 'idle',
     error: null,
@@ -281,6 +280,7 @@ export function cancelLegSync(tripId: string): void {
 export function resetLegSync(): void {
   for (const id of [...timers.keys(), ...runs.keys()]) cancelLegSync(id);
   unroutable.clear();
+  failed.clear();
   useLegSyncStore.setState({ byTrip: {} });
 }
 
@@ -304,11 +304,21 @@ export function useLegSync(tripId: string | null | undefined): LegSync {
 
   useEffect(() => (tripId ? retain(tripId) : undefined), [tripId]);
   useEffect(() => {
-    if (tripId && signature && online) scheduleLegSync(tripId);
+    if (!tripId) return;
+    // Coming back online is a reason to try failed journeys again.
+    if (!online) {
+      failed.delete(tripId);
+      return;
+    }
+    const itinerary = tripOf(tripId);
+    if (!signature || !itinerary) return;
+    const given = failed.get(tripId);
+    if (!missingHops(tripId, itinerary).every((h) => given?.has(h.key))) scheduleLegSync(tripId);
   }, [tripId, signature, online]);
 
   const retry = useCallback(() => {
     if (!tripId) return Promise.resolve();
+    failed.delete(tripId);
     unroutable.delete(tripId);
     return syncLegs(tripId);
   }, [tripId]);

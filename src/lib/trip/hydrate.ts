@@ -8,7 +8,7 @@ import { useCallback, useEffect } from 'react';
 import { create } from 'zustand';
 import type { ActivityCheck } from '../../../shared/api.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
-import { needsRehydration } from '../../../shared/storage.ts';
+import { isGooglePlace, needsRehydration } from '../../../shared/storage.ts';
 import { verifyTrip } from '../api/endpoints.ts';
 import { toApiError } from '../api/errors.ts';
 import type { ApiError } from '../api/errors.ts';
@@ -94,7 +94,11 @@ export function hydrateTrip(tripId: string, options: HydrateOptions = {}): Promi
   if (!itinerary || itinerary.days.every((d) => d.activities.length === 0)) return Promise.resolve();
 
   const needs = needsRehydration(itinerary, new Date().toISOString());
-  if (!options.force && !needs.coordinates && !needs.verification) {
+  // `needs.coordinates` also covers the accommodation, which a verify call cannot restore.
+  const coordinates =
+    needs.coordinates &&
+    itinerary.days.some((d) => d.activities.some((a) => isGooglePlace(a.place) && !a.coordinates));
+  if (!options.force && !coordinates && !needs.verification) {
     scheduleLegSync(tripId, 0);
     return Promise.resolve();
   }

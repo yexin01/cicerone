@@ -88,3 +88,25 @@ describe('dates and times', () => {
     expect(ids([found.current, found.next])).toEqual([current, next]);
   });
 });
+
+describe('a day that runs past midnight', () => {
+  const late = trip([
+    [stop('dinner', '20:00', { type: 'food' }), stop('bar', '00:30', { type: 'nightlife' })],
+    [stop('museum', '10:00')],
+  ]);
+
+  it.each([
+    ['2026-05-04', '23:00', undefined, 'bar'],
+    ['2026-05-05', '00:10', undefined, 'bar'],
+    ['2026-05-05', '00:40', 'bar', 'museum'],
+  ])('reads the small hours as the evening before: %s %s', (date, time, current, next) => {
+    const found = currentAndNextStop(late, { date, time });
+    expect(ids([found.current, found.next])).toEqual([current, next]);
+  });
+
+  it('still counts as today while the last night out is going', () => {
+    const night = trip([late.days[0]!.activities], { timeZone: 'UTC' });
+    expect(isTripHappeningToday(night, new Date('2026-05-05T00:40:00Z'))).toBe(true);
+    expect(isTripHappeningToday(night, new Date('2026-05-05T03:00:00Z'))).toBe(false);
+  });
+});

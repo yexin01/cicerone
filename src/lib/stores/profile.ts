@@ -164,13 +164,23 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
   const storage = available ?? createMemoryStorage();
   let rev = 0;
   let lastRaw: string | null = null;
-  let readOnly = false;
+  /** A newer app version wrote what is stored: never overwrite it. */
+  let newer = false;
+  /** Unreadable stored data without a backup yet: do not overwrite it until there is one. */
+  let unsaved: string | null = null;
 
   const store = create<ProfileState>()((set, get) => {
     const report = (error: PersistError | null) => {
       if (get().persistError?.kind !== error?.kind) set({ persistError: error });
     };
     const unavailable = () => report(available ? null : persistError('unavailable'));
+
+    const backUp = (): PersistError | null => {
+      if (unsaved === null) return null;
+      const error = writeItem(storage, `${PROFILE_STORAGE_KEY}.corrupt`, unsaved);
+      if (!error) unsaved = null;
+      return error;
+    };
 
     const syncFromStorage = () => {
       const raw = readItem(storage, PROFILE_STORAGE_KEY);
@@ -181,18 +191,19 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       }
       const envelope = parseJson(raw);
       if (!isRecord(envelope)) {
-        // Keep a copy before anything overwrites it; without one, leave it alone.
-        readOnly = writeItem(storage, `${PROFILE_STORAGE_KEY}.corrupt`, raw) !== null;
+        // Keep a copy before anything overwrites it.
+        unsaved = raw;
+        backUp();
         lastRaw = raw;
         return;
       }
       lastRaw = raw;
       if (typeof envelope.version === 'number' && envelope.version > ENVELOPE_VERSION) {
-        readOnly = true;
+        newer = true;
         report(persistError('newer_version'));
         return;
       }
-      readOnly = false;
+      newer = false;
       const storedRev = typeof envelope.rev === 'number' ? envelope.rev : 0;
       if (storedRev < rev) return;
       rev = storedRev;
@@ -200,7 +211,9 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
     };
 
     const write = () => {
-      if (readOnly) return report(persistError('newer_version'));
+      if (newer) return report(persistError('newer_version'));
+      const blocked = backUp();
+      if (blocked) return report(blocked);
       let raw: string;
       try {
         raw = JSON.stringify({ version: ENVELOPE_VERSION, rev, ...dataOf(get()) });
@@ -399,7 +412,8 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       rehydrate: () => {
         rev = 0;
         lastRaw = null;
-        readOnly = false;
+        newer = false;
+        unsaved = null;
         set({ ...emptyData(), persistError: null });
         unavailable();
         syncFromStorage();

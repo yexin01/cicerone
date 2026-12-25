@@ -26,23 +26,13 @@ vi.mock('../../../shared/storage.ts', async (importOriginal) => {
   const original = await importOriginal<typeof StorageModule>();
   return {
     ...original,
-    /** A stand-in for the real rules: strips names, coordinates of Google places and Google legs. */
-    sanitizeForStorage: (itinerary: Itinerary): Itinerary => ({
-      ...itinerary,
-      days: itinerary.days.map((d) => ({
-        ...d,
-        activities: d.activities.map((activity) => {
-          if (activity.title === 'explode') throw new Error('cannot sanitise');
-          const copy = { ...activity };
-          if (copy.place?.provider === 'google') {
-            copy.place = { provider: 'google', id: copy.place.id };
-            delete copy.coordinates;
-          }
-          if (copy.leg?.options.some((o) => o.source === 'google')) delete copy.leg;
-          return copy;
-        }),
-      })),
-    }),
+    /** The real rules, with a way to make them fail. */
+    sanitizeForStorage: (itinerary: Itinerary, opts: { now: string }): Itinerary => {
+      if (itinerary.days.some((d) => d.activities.some((a) => a.title === 'explode'))) {
+        throw new Error('cannot sanitise');
+      }
+      return original.sanitizeForStorage(itinerary, opts);
+    },
   };
 });
 
@@ -799,5 +789,158 @@ describe('budget and warnings', () => {
     expect(result.trip.filter((w) => w.code === 'weather')).toHaveLength(1);
     expect(result.score).toBeLessThan(100);
     expect(tripWarningsOf(undefined).count).toBe(0);
+  });
+});
+
+describe('provider terms', () => {
+  const google = () =>
+    trip(
+      [
+        [
+          stop('a', '09:00', {
+            place: { provider: 'google', id: 'ChIJa', name: 'Secret name' },
+            coordinates: { lat: 43.77, lng: 11.25 },
+            leg: { ...leg(option('walk', 10, { source: 'google' })), preferredMode: 'walk' },
+          }),
+          stop('b', '11:00'),
+        ],
+      ],
+      { verifiedAt: '2026-04-30T00:00:00Z' },
+    );
+
+  it('keeps only the chosen mode of a route that may not be stored', () => {
+    const storage = createMemoryStorage();
+    const id = open(storage).getState().createTrip(google());
+    expect(stored(storage).trips[id]?.itinerary.days[0]?.activities[0]?.leg).toEqual({
+      options: [],
+      preferredMode: 'walk',
+    });
+  });
+
+  it('removes expired coordinates from storage as soon as it loads, without waiting for an edit', () => {
+    const storage = createMemoryStorage();
+    const id = open(storage).getState().createTrip(google());
+    expect(storage.getItem(TRIPS_STORAGE_KEY)).toContain('43.77');
+
+    const later = createTripsStore({ storage, listen: false, now: () => new Date('2026-07-01T00:00:00Z') });
+    expect(storage.getItem(TRIPS_STORAGE_KEY)).not.toContain('43.77');
+    expect(stopIn(later, id, 'a').coordinates).toBeUndefined();
+  });
+});
+
+describe('merging with the stored copy', () => {
+  const setDuomo = (store: Store, id: string, closed: boolean, verifiedAt: string) =>
+    store.getState().applyBackground(id, (it) => ({
+      ...it,
+      verifiedAt,
+      days: it.days.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.id === 'duomo'
+            ? {
+                ...a,
+                warnings: closed
+                  ? [{ code: 'closed' as const, message: 'Closed', severity: 'error' as const }]
+                  : [],
+              }
+            : a,
+        ),
+      })),
+    }));
+  const isClosed = (store: Store, id: string) =>
+    stopIn(store, id, 'duomo').warnings?.some((w) => w.code === 'closed') ?? false;
+
+  it('does not bring back what a newer check in another tab cleared', () => {
+    const storage = createMemoryStorage();
+    const a = open(storage);
+    const id = a.getState().createTrip(sampleItinerary());
+    const b = open(storage);
+    setDuomo(a, id, true, '2026-05-01T00:00:00Z');
+    b.getState().syncFromStorage();
+    expect(isClosed(b, id)).toBe(true);
+
+    setDuomo(b, id, false, '2026-05-01T09:00:00Z');
+    a.getState().syncFromStorage();
+    expect(isClosed(a, id)).toBe(false);
+  });
+
+  it('keeps its provider content when the other tab only opened the trip', () => {
+    const storage = createMemoryStorage();
+    const a = open(storage);
+    const id = a.getState().createTrip(
+      trip([
+        [
+          stop('a', '09:00', {
+            place: { provider: 'google', id: 'ChIJa', name: 'Secret name' },
+            coordinates: { lat: 43.77, lng: 11.25 },
+            leg: leg(option('walk', 10, { source: 'google' })),
+          }),
+          stop('b', '11:00'),
+        ],
+      ]),
+    );
+    const before = tripIn(a, id);
+    const b = open(storage);
+    b.getState().touchOpened(id);
+    a.getState().syncFromStorage();
+    expect(tripIn(a, id)).toEqual(before);
+  });
+
+  it('does not overwrite unreadable data until it could be backed up', () => {
+    const storage = createMemoryStorage({ [TRIPS_STORAGE_KEY]: '{"trips":' });
+    let full = true;
+    const flaky: StorageLike = {
+      getItem: (key) => storage.getItem(key),
+      removeItem: (key) => storage.removeItem(key),
+      setItem: (key, value) => {
+        if (full) throw new DOMException('full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    const store = open(flaky);
+    store.getState().createTrip(sampleItinerary());
+    expect(store.getState().persistError?.kind).toBe('quota');
+    expect(storage.getItem(TRIPS_STORAGE_KEY)).toBe('{"trips":');
+
+    full = false;
+    editTitle(store, 'trip-florence', 'duomo', 'Cathedral');
+    expect(storage.getItem(`${TRIPS_STORAGE_KEY}.corrupt`)).toBe('{"trips":');
+    expect(open(storage).getState().order).toEqual(['trip-florence']);
+    expect(store.getState().persistError).toBeNull();
+  });
+});
+
+describe('must-do stops and undo labels', () => {
+  const setup = () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    store
+      .getState()
+      .applyOps(id, [{ op: 'update_activity', activityId: 'lunch', patch: { isMandatory: true } }], {
+        source: 'user',
+      });
+    return { store, id };
+  };
+  const ops = [
+    { op: 'remove_activity' as const, activityId: 'lunch' },
+    { op: 'update_activity' as const, activityId: 'duomo', patch: { title: 'Cathedral' } },
+  ];
+
+  it('labels a step with what was applied, not with what was refused', () => {
+    const { store, id } = setup();
+    const result = store.getState().applyOps(id, ops, { source: 'assistant' })!;
+    expect(result.errors.map((e) => e.index)).toEqual([0]);
+    expect(store.getState().lastUndoLabel(id)).toContain('Cathedral');
+    expect(store.getState().lastUndoLabel(id)).not.toContain('Trattoria');
+  });
+
+  it('reports a refused removal per operation when accepting a proposal', () => {
+    const { store, id } = setup();
+    const pid = store.getState().addProposal(id, { id: 'c', summary: 'Drop lunch, rename', ops })!;
+    const result = store.getState().acceptProposal(id, pid)!;
+    expect(result.applied).toBe(1);
+    expect(result.errors).toEqual([{ index: 0, message: expect.stringContaining('must-do') as string }]);
+    expect(store.getState().lastUndoLabel(id)).not.toBe('Drop lunch, rename');
+    expect(stopIn(store, id, 'lunch')).toBeDefined();
   });
 });

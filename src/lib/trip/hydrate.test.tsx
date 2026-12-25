@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, VerifyRequestSchema } from '../../../shared/api.ts';
 import type { VerifyResponse } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
@@ -19,7 +19,15 @@ import { syncLegs } from './legSync.ts';
 
 const server = setupMswServer();
 
-beforeEach(resetDataLayer);
+beforeEach(() => {
+  resetDataLayer();
+  // Before the fixture trip: a trip that is over is not verified again.
+  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const trips = () => useTripsStore.getState();
 const create = (itinerary: Itinerary = sampleItinerary()) => trips().createTrip(itinerary);
@@ -206,5 +214,29 @@ describe('useTripHydration', () => {
     expect(seen).toHaveLength(0);
     act(() => void create());
     await waitFor(() => expect(result.current.status).toBe('done'));
+  });
+});
+
+describe('stored trips', () => {
+  it('does not verify a trip that is over, but still fills in its journeys', async () => {
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+    const { seen } = watch();
+    const id = create();
+    await hydrateTrip(id);
+    await waitFor(() => expect(stopOf(id, 'duomo').leg).toBeDefined());
+    expect(seen).toHaveLength(0);
+  });
+
+  it('keeps the chosen mode when verification finds the stop somewhere else', async () => {
+    watch((itinerary) =>
+      verifyResponse(itinerary, (a) => (a.id === 'lunch' ? { coordinates: { lat: 43.79, lng: 11.28 } } : {})),
+    );
+    const itinerary = sampleItinerary();
+    itinerary.days[0]!.activities[0]!.leg = { options: [], preferredMode: 'drive' };
+    const id = create(itinerary);
+    await hydrateTrip(id);
+
+    await waitFor(() => expect(stopOf(id, 'duomo').leg?.options).toHaveLength(3));
+    expect(stopOf(id, 'duomo').leg).toMatchObject({ selectedOptionId: 'drive', preferredMode: 'drive' });
   });
 });

@@ -7,7 +7,9 @@
 
 import type { ActivityCheck } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { SMALL_HOURS_END, timelineStarts } from '../../../shared/engine/internal.ts';
 import { retimeDay } from '../../../shared/engine/schedule.ts';
+import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
@@ -74,6 +76,39 @@ export interface LegApplyOptions {
 }
 
 /**
+ * The leg to store for freshly fetched options. The selected option is, in this order: the mode the
+ * traveler picked (`preferredMode`, or the remembered pick for these two stops), the mode selected
+ * before, the engine's default. The pick is kept even when it is not offered this time.
+ */
+function legFrom(
+  previous: TravelLeg | undefined,
+  fact: LegFact,
+  choice: TravelChoice | undefined,
+  preferences: TravelPreferences,
+): TravelLeg | undefined {
+  const preferredMode = previous?.preferredMode ?? choice;
+  const before = previous?.options.find((o) => o.id === previous.selectedOptionId)?.mode;
+  const offered = (mode: TravelChoice | undefined) => fact.options.find((o) => o.mode === mode);
+  const selected = offered(preferredMode) ?? offered(before) ?? pickDefaultOption(fact.options, preferences);
+  if (!selected) return undefined;
+  return {
+    options: fact.options,
+    selectedOptionId: selected.id,
+    computedAt: fact.computedAt,
+    ...(preferredMode ? { preferredMode } : {}),
+  };
+}
+
+/** Whether a time the traveler asked for is at or before where the stop sits on its day. */
+function notAfter(asked: string, start: number | null | undefined): boolean {
+  const minutes = tryParseTime(asked);
+  if (minutes === null || start === null || start === undefined) return false;
+  // "00:30" asked for a stop that runs past midnight means the night after.
+  const late = start >= MINUTES_PER_DAY && minutes < SMALL_HOURS_END;
+  return (late ? minutes + MINUTES_PER_DAY : minutes) <= start;
+}
+
+/**
  * Re-times a day that received travel data. Nothing up to the first new journey moves. On a day the
  * traveler just edited, later stops follow the reducer's rules; otherwise (a trip being opened)
  * stops are only ever pushed later, so reopening never rewrites the schedule.
@@ -82,11 +117,12 @@ function retimeAfterLegs(day: DayPlan, first: number, options: LegApplyOptions):
   const edited = options.editedDays?.includes(day.dayNumber) ?? false;
   const notBefore: Record<string, string> = {};
   const fixedIds: string[] = [];
+  const starts = timelineStarts(day.activities);
   day.activities.forEach((activity, i) => {
     if (i <= first || activity.type === 'logistics') fixedIds.push(activity.id);
     const asked = options.pinned?.[activity.id];
     if (!edited || TIME_BOUND.has(activity.type)) notBefore[activity.id] = activity.time;
-    else if (asked !== undefined && asked <= activity.time) notBefore[activity.id] = asked;
+    else if (asked !== undefined && notAfter(asked, starts[i])) notBefore[activity.id] = asked;
   });
   // Unknown journeys keep the gap they have unless the day is being rescheduled anyway.
   return retimeDay(day, { notBefore, fixedIds, ...(edited ? {} : { defaultTravelMinutes: 0 }) }).day;
@@ -105,13 +141,9 @@ export function applyLegFacts(
       const fact = key ? facts.get(key) : undefined;
       if (!to || !fact || (!options.force && !needsLeg(from))) return from;
 
-      const current = from.leg?.options.find((o) => o.id === from.leg?.selectedOptionId);
-      const wanted = options.choices?.[choiceKey(from.id, to.id)] ?? current?.mode;
-      const selected =
-        fact.options.find((o) => o.mode === wanted) ?? pickDefaultOption(fact.options, options.preferences);
-      if (!selected) return from;
-      const leg = { options: fact.options, selectedOptionId: selected.id, computedAt: fact.computedAt };
-      if (isEqual(from.leg, leg)) return from;
+      const choice = options.choices?.[choiceKey(from.id, to.id)];
+      const leg = legFrom(from.leg, fact, choice, options.preferences);
+      if (!leg || isEqual(from.leg, leg)) return from;
       if (first === -1) first = i;
       return withLeg(from, leg);
     });
@@ -122,6 +154,12 @@ export function applyLegFacts(
 /* ------------------------------------------------------------------ */
 /* Verification                                                        */
 /* ------------------------------------------------------------------ */
+
+/** The journey has to be recomputed; which mode the traveler picked for it still holds. */
+function withoutRoute(activity: Activity): Activity {
+  const preferredMode = activity.leg?.preferredMode;
+  return withLeg(activity, preferredMode ? { options: [], preferredMode } : undefined);
+}
 
 /** What a stop looked like when it was sent to be verified. */
 export interface VerifiedInput {
@@ -192,7 +230,7 @@ export function applyChecks(
     return {
       ...day,
       // Journeys to and from a relocated stop describe the wrong place.
-      activities: activities.map((a, i) => (moved.has(i) || moved.has(i + 1) ? withLeg(a, undefined) : a)),
+      activities: activities.map((a, i) => (moved.has(i) || moved.has(i + 1) ? withoutRoute(a) : a)),
     };
   });
   return next.verifiedAt === result.checkedAt ? next : { ...next, verifiedAt: result.checkedAt };
@@ -202,7 +240,12 @@ export function applyChecks(
 /* Merging two copies of a trip                                        */
 /* ------------------------------------------------------------------ */
 
-function fill(activity: Activity, date: string, from: { activity: Activity; date: string }): Activity {
+function fill(
+  activity: Activity,
+  date: string,
+  from: { activity: Activity; date: string },
+  outdatedChecks: boolean,
+): Activity {
   const source = from.activity;
   if (source.title !== activity.title || source.location !== activity.location) return activity;
   if (activity.place && activity.place.id !== source.place?.id) return activity;
@@ -217,7 +260,11 @@ function fill(activity: Activity, date: string, from: { activity: Activity; date
   }
   if (!next.coordinates && source.coordinates) next.coordinates = source.coordinates;
   if (!next.googleMapsUrl && source.googleMapsUrl) next.googleMapsUrl = source.googleMapsUrl;
-  if (source.verification === 'verified' && next.verification !== 'verified') next.verification = 'verified';
+  // What an older check found must not come back over a newer one.
+  if (outdatedChecks) return isEqual(next, activity) ? activity : next;
+  if (source.verification === 'verified' && next.verification !== 'verified') {
+    next.verification = 'verified';
+  }
   if (slotOf(date, activity) === slotOf(from.date, source)) {
     const have = new Set(activity.warnings?.map((w) => w.code));
     const hours = (source.warnings ?? []).filter(
@@ -247,10 +294,11 @@ export function carryViewData(target: Itinerary, source: Itinerary): Itinerary {
   const stops = new Map(
     source.days.flatMap((d) => d.activities.map((activity) => [activity.id, { activity, date: d.date }])),
   );
+  const outdatedChecks = (source.verifiedAt ?? '') < (target.verifiedAt ?? '');
   const filled = mapDays(target, (day) => {
     const activities = day.activities.map((a) => {
       const from = stops.get(a.id);
-      return from ? fill(a, day.date, from) : a;
+      return from ? fill(a, day.date, from, outdatedChecks) : a;
     });
     return activities.every((a, i) => a === day.activities[i]) ? day : { ...day, activities };
   });
@@ -269,7 +317,15 @@ export function carryViewData(target: Itinerary, source: Itinerary): Itinerary {
       const key = to ? hopKey(filled, from, to) : null;
       const leg = key ? legs.get(key) : undefined;
       if (!leg) return from;
-      if (needsLeg(from)) return withLeg(from, leg);
+      if (needsLeg(from)) {
+        const preferredMode = from.leg?.preferredMode;
+        const picked = leg.options.find((o) => o.mode === preferredMode);
+        return withLeg(from, {
+          ...leg,
+          ...(preferredMode ? { preferredMode } : {}),
+          ...(picked ? { selectedOptionId: picked.id } : {}),
+        });
+      }
       const completed = completeLeg(from.leg!, leg);
       return completed === from.leg ? from : { ...from, leg: completed };
     });
@@ -279,4 +335,21 @@ export function carryViewData(target: Itinerary, source: Itinerary): Itinerary {
   const verifiedAt = [routed.verifiedAt, source.verifiedAt].filter((v) => v !== undefined).sort();
   const latest = verifiedAt[verifiedAt.length - 1];
   return latest && latest !== routed.verifiedAt ? { ...routed, verifiedAt: latest } : routed;
+}
+
+/** Selects, on every journey with a remembered pick, the option of that mode. */
+export function applyChoices(
+  itinerary: Itinerary,
+  choices: Readonly<Record<string, TravelChoice>>,
+): Itinerary {
+  return mapDays(itinerary, (day) => {
+    const activities = day.activities.map((from, i) => {
+      const to = day.activities[i + 1];
+      const mode = to ? choices[choiceKey(from.id, to.id)] : undefined;
+      const option = mode ? from.leg?.options.find((o) => o.mode === mode) : undefined;
+      if (!option || !from.leg || from.leg.selectedOptionId === option.id) return from;
+      return { ...from, leg: { ...from.leg, selectedOptionId: option.id } };
+    });
+    return activities.every((a, i) => a === day.activities[i]) ? day : { ...day, activities };
+  });
 }

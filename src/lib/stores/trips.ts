@@ -25,7 +25,7 @@ import { sanitizeForStorage } from '../../../shared/storage.ts';
 import { effectivePreferences, isEqual, revalidate, sameContent } from '../trip/itinerary.ts';
 import { planProposal, proposalBasis, withStableIds } from '../trip/proposals.ts';
 import type { OpFailure, ProposalStatus, TripProposal } from '../trip/proposals.ts';
-import { carryViewData, choiceKey } from '../trip/viewData.ts';
+import { applyChoices, carryViewData, choiceKey } from '../trip/viewData.ts';
 import {
   browserStorage,
   createMemoryStorage,
@@ -187,8 +187,11 @@ const memoryOnly = () => ({
   ephemeralSources: {} as Record<string, { source: Itinerary; adoptedAs?: string }>,
 });
 
-function labelFor(before: Itinerary, ops: ItineraryOp[]): string {
-  const lines = describeOps(before, ops).filter((line) => !line.startsWith('Cannot apply:'));
+/** The undo label: what was applied. Operations the reducer refused are left out. */
+function labelFor(before: Itinerary, ops: ItineraryOp[], errors: ApplyOpsResult['errors']): string {
+  const refused = new Set(errors.map((e) => e.index));
+  const applied = ops.filter((_, index) => !refused.has(index));
+  const lines = describeOps(before, applied).filter((line) => !line.startsWith('Cannot apply:'));
   const [first] = lines;
   if (!first) return 'Edit trip';
   return lines.length > 1 ? `${first} (+${lines.length - 1} more)` : first;
@@ -275,7 +278,10 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
   let tombstones: Record<string, number> = {};
   let unreadable: Record<string, unknown> = {};
   let lastRaw: string | null = null;
-  let readOnly = false;
+  /** A newer app version wrote what is stored: never overwrite it. */
+  let newer = false;
+  /** Unreadable stored data without a backup yet: do not overwrite it until there is one. */
+  let unsaved: string | null = null;
   const persisted = new Map<string, string>();
   const serialized = new Map<string, { inputs: unknown[]; json: string }>();
 
@@ -327,8 +333,17 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       }
     };
 
+    const backUp = (): PersistError | null => {
+      if (unsaved === null) return null;
+      const error = writeItem(storage, `${TRIPS_STORAGE_KEY}.corrupt`, unsaved);
+      if (!error) unsaved = null;
+      return error;
+    };
+
     const write = () => {
-      if (readOnly) return report(persistError('newer_version'));
+      if (newer) return report(persistError('newer_version'));
+      const blocked = backUp();
+      if (blocked) return report(blocked);
       const s = get();
       const now = nowIso();
       const entries: Array<[string, string]> = [];
@@ -395,7 +410,15 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         let nextMeta: TripMeta = metaRev > mine.metaRev ? storedMeta : currentMeta;
         let nextVersion: TripVersion = { ...mine, metaRev: Math.max(metaRev, mine.metaRev) };
         if (rev >= mine.rev) {
-          const merged = carryViewData(itinerary, current);
+          // Without an edit or a newer check elsewhere, memory is the richer copy of the same plan
+          // (storage has provider content removed), so it only takes over what it lacks.
+          const storedLeads = rev > mine.rev || (itinerary.verifiedAt ?? '') > (current.verifiedAt ?? '');
+          const merged = storedLeads
+            ? revalidate(
+                applyChoices(carryViewData(itinerary, current), hints.modes),
+                preferencesFor(itinerary),
+              )
+            : carryViewData(current, itinerary);
           if (!isEqual(merged, current)) trips[id] = merged;
           nextVersion = { ...nextVersion, rev, hints };
           nextMeta = { ...nextMeta, updatedAt: storedMeta.updatedAt };
@@ -449,15 +472,32 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       }
       const envelope = parseEnvelope(raw);
       if (envelope.status === 'corrupt') {
-        // Keep a copy before anything overwrites it; without one, leave it alone.
-        readOnly = writeItem(storage, `${TRIPS_STORAGE_KEY}.corrupt`, raw) !== null;
+        // Keep a copy before anything overwrites it.
+        unsaved = raw;
+        backUp();
         set((s) => ({ skippedEntries: s.skippedEntries + 1 }));
         return;
       }
       // Data of a newer app version is shown as far as it can be read, and never overwritten.
-      readOnly = envelope.newer;
+      newer = envelope.newer;
       set(merge(get(), envelope));
-      if (readOnly) report(persistError('newer_version'));
+      if (newer) report(persistError('newer_version'));
+    };
+
+    /** Provider coordinates expire: they must not lie in storage until someone edits something. */
+    const dropExpired = () => {
+      const now = nowIso();
+      const trips = { ...get().trips };
+      let expired = false;
+      for (const [id, trip] of Object.entries(trips)) {
+        const allowed = sanitizeForStorage(trip, { now });
+        if (isEqual(allowed, trip)) continue;
+        trips[id] = allowed;
+        expired = true;
+      }
+      if (!expired) return;
+      set({ trips });
+      write();
     };
 
     /** Applies a change to the latest stored state and saves it. `null` means nothing to change. */
@@ -545,7 +585,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const next = { ...revalidate(result.itinerary, preferences), updatedAt: now };
         outcome = { ...result, itinerary: next };
         const entry: HistoryEntry = {
-          label: options.label ?? labelFor(trip, prepared),
+          label: options.label ?? labelFor(trip, prepared, result.errors),
           itinerary: trip,
           hints: version.hints,
           ...(proposalId ? { proposalId } : {}),
@@ -739,6 +779,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             source: own(s.ephemeralSources, id),
           };
           if (!meta.ephemeral) tombstones[id] = nextRev(version.rev);
+          serialized.delete(id);
           return remove(s, id);
         });
         return {
@@ -952,9 +993,15 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const proposal = findProposal(id, proposalId);
         if (!trip || !proposal || proposal.status !== 'pending') return null;
         const plan = planProposal(trip, proposal);
+        // The summary names everything proposed, so it only labels the step if all of it can apply.
+        const complete = plan.stale.length === 0 && dryRun(trip, proposal).errors.length === 0;
+        const options: ApplyOptions = {
+          source: 'assistant',
+          ...(complete ? { label: proposal.change.summary } : {}),
+        };
         const result: ApplyOpsResult =
           plan.ops.length > 0
-            ? (apply(id, plan.ops, { source: 'assistant', label: proposal.change.summary }, proposalId) ?? {
+            ? (apply(id, plan.ops, options, proposalId) ?? {
                 itinerary: trip,
                 changedDayNumbers: [],
                 applied: 0,
@@ -1032,7 +1079,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         tombstones = {};
         unreadable = {};
         lastRaw = null;
-        readOnly = false;
+        newer = false;
+        unsaved = null;
         persisted.clear();
         serialized.clear();
         set({
@@ -1046,6 +1094,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         });
         syncFromStorage();
         importLegacy();
+        dropExpired();
         set({ hydrated: true });
       },
     };

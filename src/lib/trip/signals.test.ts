@@ -1,27 +1,10 @@
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, LearnRequestSchema } from '../../../shared/api.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
-import type * as StorageModule from '../../../shared/storage.ts';
 import { resetDataLayer, sampleItinerary, url, setupMswServer } from '../../test/msw/server.ts';
 import { PROFILE_STORAGE_KEY, useProfileStore } from '../stores/profile.ts';
 import { useTripsStore } from '../stores/trips.ts';
 import { acceptProposalWithSignals, editTrip, learnFromSignals, recordWishlistSave } from './signals.ts';
-
-vi.mock('../../../shared/storage.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof StorageModule>();
-  return {
-    ...original,
-    /** Stands in for the real rules: a Google place gives away nothing but its id. */
-    sanitizeForStorage: (itinerary: Itinerary): Itinerary => ({
-      ...itinerary,
-      days: itinerary.days.map((d) => ({
-        ...d,
-        activities: d.activities.map((a) => (a.place?.provider === 'google' ? { ...a, description: '' } : a)),
-      })),
-    }),
-  };
-});
 
 const server = setupMswServer();
 
@@ -76,14 +59,14 @@ describe('editTrip', () => {
     expect(kinds()).toEqual(['like:Duomo']);
   });
 
-  it('records from the trip as it may be stored', () => {
+  it('keeps nothing of a provider place in the stored profile', () => {
     const itinerary = sampleItinerary();
     const first = itinerary.days[0]!.activities[0]!;
-    first.place = { provider: 'google', id: 'ChIJ' };
-    first.description = 'Review text from the provider';
+    first.place = { provider: 'google', id: 'ChIJ', name: 'Provider name', address: 'Provider address' };
+    first.coordinates = { lat: 43.7731, lng: 11.256 };
     const id = useTripsStore.getState().createTrip(itinerary);
     editTrip(id, [{ op: 'remove_activity', activityId: 'duomo' }]);
-    expect(localStorage.getItem(PROFILE_STORAGE_KEY)).not.toContain('Review text');
+    expect(localStorage.getItem(PROFILE_STORAGE_KEY)).not.toMatch(/Provider|43\.77/);
     expect(kinds()).toEqual(['removed:Duomo']);
   });
 

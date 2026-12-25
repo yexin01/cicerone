@@ -7,7 +7,14 @@ import { act as stop, trip } from '../../../shared/__fixtures__/builders.ts';
 import { API_PATHS, LegsRequestSchema } from '../../../shared/api.ts';
 import type { LegsRequest } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
-import { legsResponse, resetDataLayer, sampleItinerary, url, setupMswServer } from '../../test/msw/server.ts';
+import {
+  legsResponse,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+  transportOptions,
+  url,
+} from '../../test/msw/server.ts';
 import { useTripsStore } from '../stores/trips.ts';
 import { cancelLegSync, scheduleLegSync, syncLegs, useLegSync, useLegSyncStore } from './legSync.ts';
 
@@ -287,5 +294,80 @@ describe('useLegSync', () => {
     unmount();
     await waitFor(() => expect(aborted).toEqual([0]));
     expect(status(id)?.status).toBe('idle');
+  });
+});
+
+describe('the chosen travel mode', () => {
+  const picked = (preferredMode: 'walk' | 'transit' | 'drive' | 'bicycle') => {
+    const itinerary = sampleItinerary();
+    // What storage keeps of a route it may not store: no options, only the traveler's pick.
+    itinerary.days[0]!.activities[0]!.leg = { options: [], preferredMode };
+    return create(itinerary);
+  };
+
+  it('is selected again when fresh options arrive, and stays recorded', async () => {
+    const id = picked('drive');
+    await syncLegs(id);
+    expect(chosen(id, 'duomo')).toBe('drive');
+    expect(stopOf(id, 'duomo').leg?.preferredMode).toBe('drive');
+  });
+
+  it('is remembered while the router does not offer it', async () => {
+    const id = picked('bicycle');
+    await syncLegs(id);
+    expect(chosen(id, 'duomo')).toBe('walk');
+    expect(stopOf(id, 'duomo').leg?.preferredMode).toBe('bicycle');
+  });
+
+  it('gives way to the previous selection, then to the default', async () => {
+    const itinerary = sampleItinerary();
+    itinerary.days[0]!.activities[0]!.leg = { options: transportOptions(), selectedOptionId: 'transit' };
+    const id = create(itinerary);
+    await syncLegs(id, { force: true });
+    expect(chosen(id, 'duomo')).toBe('transit');
+    expect(chosen(id, 'lunch')).toBe('walk');
+  });
+
+  it('survives a reload of a trip with provider routes', async () => {
+    watch(async (body) =>
+      HttpResponse.json({
+        legs: body.legs.map((l) => ({
+          id: l.id,
+          options: transportOptions().map((o) => ({ ...o, source: 'google' as const })),
+        })),
+        provider: 'google',
+      }),
+    );
+    const id = create();
+    await syncLegs(id);
+    trips().applyOps(
+      id,
+      [{ op: 'update_activity', activityId: 'duomo', patch: { selectedTransportOptionId: 'drive' } }],
+      { source: 'user' },
+    );
+    trips().rehydrate();
+    expect(stopOf(id, 'duomo').leg).toEqual({ options: [], preferredMode: 'drive' });
+
+    await syncLegs(id);
+    expect(chosen(id, 'duomo')).toBe('drive');
+  });
+});
+
+describe('after a failed request', () => {
+  it('waits for a new journey or a retry, not for any change', async () => {
+    vi.useFakeTimers();
+    const { seen } = watch(async () => new HttpResponse(null, { status: 500 }));
+    const id = create();
+    const { result } = renderHook(() => useLegSync(id));
+    await act(() => vi.advanceTimersByTimeAsync(700));
+    await vi.waitFor(() => expect(result.current.status).toBe('error'));
+
+    // Removing the last stop of a day creates no new journey.
+    act(
+      () => void trips().applyOps(id, [{ op: 'remove_activity', activityId: 'uffizi' }], { source: 'user' }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(seen).toHaveLength(1);
+    vi.useRealTimers();
   });
 });

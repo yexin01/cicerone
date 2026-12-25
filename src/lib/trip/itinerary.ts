@@ -72,9 +72,12 @@ export function hopsOf(itinerary: Itinerary, dayNumbers?: ReadonlyArray<number>)
   });
 }
 
-/** No travel data yet, or only the figures the v1 language model made up. */
+/**
+ * No travel data yet: no leg, a leg without options (what storage keeps of a Google route: only the
+ * chosen mode), or only the figures the v1 language model made up.
+ */
 export function needsLeg(from: Activity): boolean {
-  return !from.leg || from.leg.options.every((o) => o.source === 'llm');
+  return !from.leg?.options.length || from.leg.options.every((o) => o.source === 'llm');
 }
 
 /**
