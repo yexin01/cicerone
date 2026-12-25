@@ -46,6 +46,11 @@ const initial: AuthState = {
 
 export const useAuthStore = create<AuthState>()(() => initial);
 
+/** Enough for a normal renewal. A request without the token is answered as a visitor's. */
+const TOKEN_WAIT_MS = 4000;
+/** Where the server turns visitors away, waiting is better than being refused. */
+export const REQUIRED_TOKEN_WAIT_MS = 15_000;
+
 let started: { key: string; client: Promise<SupabaseClient> } | null = null;
 
 function userOf(user: User): AuthUser {
@@ -123,11 +128,21 @@ function current(): Promise<SupabaseClient> {
   return started?.client ?? Promise.reject(new TypeError('Sign-in is not ready yet.'));
 }
 
-/** For API requests: the session's token, or `null` when signed out. */
-export async function accessToken(): Promise<string | null> {
+/**
+ * For API requests: the session's token, or `null` when signed out. Loading the library or renewing
+ * an expired session can take half a minute while the sign-in service does not answer; planning,
+ * maps and weather must not stand still for that long, so it is given up after `waitMs`.
+ */
+export async function accessToken(waitMs = TOKEN_WAIT_MS): Promise<string | null> {
   if (!started) return null;
-  const { data } = await (await started.client).auth.getSession();
-  return data.session?.access_token ?? null;
+  const token = started.client
+    .then((client) => client.auth.getSession())
+    .then(({ data }) => data.session?.access_token ?? null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const givenUp = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), waitMs);
+  });
+  return Promise.race([token, givenUp]).finally(() => clearTimeout(timer));
 }
 
 type Outcome = string | null;

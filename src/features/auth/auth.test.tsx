@@ -21,7 +21,7 @@ import {
   setupMswServer,
   url,
 } from '../../test/msw/server.ts';
-import { resetAuth, useAuthStore } from './authStore.ts';
+import { accessToken, resetAuth, useAuthStore } from './authStore.ts';
 import { resetSupabase } from './client.ts';
 import { AccountMenu, CloudSync } from './index.ts';
 import { setSyncController, useCloudStore } from './runtime.ts';
@@ -153,6 +153,7 @@ describe('signing in', () => {
     await signedIn();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(await screen.findByText('Your trips are synced.')).toBeInTheDocument();
     expect(supabase.auth.verifyOtp).toHaveBeenLastCalledWith({
       email: 'ann@example.com',
       token: EMAIL_CODE,
@@ -170,6 +171,17 @@ describe('signing in', () => {
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/trips?sort=date` },
     });
+  });
+
+  it('does not claim that trips are synced on a server that cannot store them yet', async () => {
+    withAccounts();
+    cloud.outdated = true;
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-out'));
+    act(() => supabase.emit('SIGNED_IN', session()));
+    expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(await screen.findByText(/only saved in this browser until this server/)).toBeInTheDocument();
+    expect(screen.queryByText(/are synced/)).not.toBeInTheDocument();
   });
 
   it('says why an email could not be sent', async () => {
@@ -250,6 +262,13 @@ describe('signed in', () => {
     await signedIn();
     await call(API_PATHS.health);
     expect(header).toBe('Bearer token-of-user-a');
+  });
+
+  it('does not hold up other requests while the sign-in service is not answering', async () => {
+    renderApp();
+    await signedIn();
+    supabase.auth.getSession.mockReturnValue(new Promise(() => {}));
+    await expect(accessToken(20)).resolves.toBeNull();
   });
 
   it('signs out of this browser only and keeps the trips', async () => {
