@@ -71,6 +71,10 @@ export function deriveCapabilities(config: PublicConfig | undefined, status: Con
   if (!google || /osrm|valhalla/i.test(providers?.routing ?? ''))
     attributions.push('© OpenStreetMap contributors');
   if (/meteo/i.test(providers?.weather ?? '')) attributions.push('Weather data by Open-Meteo.com');
+  // The server knows exactly which providers answer; its list completes what is derived above.
+  for (const credit of config.attributions ?? []) {
+    if (!attributions.includes(credit)) attributions.push(credit);
+  }
 
   return {
     status: 'ready',
