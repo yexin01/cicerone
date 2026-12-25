@@ -56,9 +56,10 @@ export function MapFilesDialog({ trip, onClose }: { trip: Itinerary; onClose: ()
                 size="sm"
                 className="touch-target shrink-0"
                 leadingIcon={<Download aria-hidden="true" className="size-4" />}
+                aria-label={`Download ${label}`}
                 onClick={() => download(format)}
               >
-                Download<span className="sr-only"> {label}</span>
+                Download
               </Button>
             </li>
           ))}

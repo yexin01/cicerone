@@ -65,6 +65,7 @@ export function LinkSection({
       toast.success('Link copied', { id: 'link-copied' });
       return;
     }
+    field.current?.focus();
     field.current?.select();
     toast.info('Copy the selected link yourself', { description: 'This browser did not allow copying.' });
   };
