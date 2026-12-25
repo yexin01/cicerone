@@ -267,9 +267,13 @@ describe('when suggestions cannot be had', () => {
 });
 
 describe('credits under the list', () => {
-  const show = async (provider: string, attributions: string[] = []) => {
+  const show = async (
+    provider: string,
+    attributions: string[] = [],
+    config: 'openData' | 'googleStrict' = 'openData',
+  ) => {
     server.use(
-      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData', { attributions }))),
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig(config, { attributions }))),
     );
     autocomplete(() => [suggestion({ provider: provider as AutocompleteSuggestion['provider'] })], provider);
     const { box } = setup();
@@ -285,6 +289,18 @@ describe('credits under the list', () => {
   it('names OpenStreetMap for open data', async () => {
     await show('osm');
     expect(screen.getByText('© OpenStreetMap contributors')).toBeVisible();
+  });
+
+  // under Google, the server's list names GeoNames but says nothing of the other suggestion service
+  it('names OpenStreetMap for its suggestions whatever else the server lists', async () => {
+    await show(
+      'osm',
+      ['Google Maps', 'Place names from GeoNames (CC BY 4.0) via Open-Meteo'],
+      'googleStrict',
+    );
+    const credit = await screen.findByText(/GeoNames/);
+    expect(credit).toHaveTextContent('© OpenStreetMap contributors');
+    expect(credit).not.toHaveTextContent('Google');
   });
 
   it('adds the credits the server asks for', async () => {

@@ -46,6 +46,6 @@ export function SuggestionCredit({
   // Google's name is not translated.
   if (provider === 'google') return <span translate="no">Google Maps</span>;
   if (provider === 'mock') return <span>Demo data</span>;
-  const open = attributions.filter((line) => /GeoNames|OpenStreetMap/.test(line));
-  return <span>{open.join(' · ') || '© OpenStreetMap contributors'}</span>;
+  const gazetteer = attributions.filter((line) => /GeoNames/.test(line));
+  return <span>{['© OpenStreetMap contributors', ...gazetteer].join(' · ')}</span>;
 }
