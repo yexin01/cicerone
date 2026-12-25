@@ -134,6 +134,20 @@ describe('reviewing before saving', () => {
     expect(trip()?.wishlist[0]?.places?.[0]?.place).toMatchObject({ provider: 'osm', id: 'osm:node/1' });
   });
 
+  it('shows only the source’s own words where Google’s must come from Google’s widget', async () => {
+    server.use(
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('googleStrict'))),
+      http.post(url(API_PATHS.importText), () => answer()),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    const card = await review();
+    expect(await within(card).findByRole('button', { name: 'Show Google details' })).toBeVisible();
+    expect(card).not.toHaveTextContent('Trattoria Da Enzo al 29');
+    expect(card).not.toHaveTextContent('Via dei Vascellari');
+    expect(within(card).getByRole('link', { name: /Open in Google Maps/ })).toBeVisible();
+  });
+
   it('does not make a link out of an unsafe address', async () => {
     server.use(
       http.post(url(API_PATHS.importText), () =>
