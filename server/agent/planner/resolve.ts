@@ -5,10 +5,10 @@
 import { haversineMeters } from '../../../shared/engine/index.ts';
 import type { ActivityType, PlaceDetails, PlaceRef, PlaceSummary } from '../../../shared/schemas.ts';
 import type { AppDeps } from '../../types.ts';
-import { attempt, stageClock } from './async.ts';
+import { attempt, busyClock } from './async.ts';
 import { CAPS, type Limits } from './limits.ts';
 import type { Area } from './research.ts';
-import { matchNames, type NameMatch } from './text.ts';
+import { isVagueName, matchNames, type NameMatch } from './text.ts';
 
 export interface PlaceQuery {
   /** The stop's own name. */
@@ -88,9 +88,10 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
   const located = results.filter((r) => r.location);
   const inside = located.filter((r) => insideArea(query.area, r));
   if (content === 'reference') {
-    // the name only echoes our own label, so distance is the one thing that can be checked
-    if (inside[0]) return { place: inside[0], confidence: 'verified' };
-    return located.length > 0 ? 'elsewhere' : null;
+    // the name only echoes our own label, so position, and the kind when given, is all there is to check
+    const fitting = inside.find((place) => !wrongKind(query, place, false));
+    if (fitting) return { place: fitting, confidence: 'verified' };
+    return inside.length === 0 && located.length > 0 ? 'elsewhere' : null;
   }
   const scored = located.map((place) => {
     const names = compare(query, place.name);
@@ -110,29 +111,37 @@ export function createResolver(
   options: { limits: Limits; signal: AbortSignal; languageCode?: string },
 ): Resolver {
   const { limits, signal, languageCode } = options;
-  const clock = stageClock(limits.verifyStageMs);
   const searches = new Map<string, Promise<Resolution>>();
   let failures = 0;
-  let consecutive = 0;
 
-  /** A provider call that respects the breaker and the stage budget. */
-  async function call<T>(work: (signal: AbortSignal) => Promise<T>): Promise<{ value: T } | null> {
-    if (consecutive >= CAPS.breakerFailures || clock.expired()) {
+  /**
+   * Searches and detail fetches each have their own time budget and breaker: slow opening hours
+   * must not stop stops from being confirmed.
+   */
+  const lane = (ms: number) => ({ ms, clock: busyClock(limits.verifyStageMs), consecutive: 0 });
+  const lanes = { search: lane(limits.lookupMs), details: lane(limits.detailsMs) };
+
+  /** A provider call that respects its lane. `null` when it was not made or did not succeed. */
+  async function call<T>(
+    on: (typeof lanes)['search'],
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<{ value: T } | null> {
+    if (on.consecutive >= CAPS.breakerFailures || on.clock.expired()) {
       failures++;
       return null;
     }
-    const result = await attempt(work, clock.left(limits.lookupMs), signal);
+    const result = await on.clock.run(() => attempt(work, on.clock.left(on.ms), signal));
     if (result.ok) {
-      consecutive = 0;
+      on.consecutive = 0;
       return { value: result.value };
     }
     failures++;
-    consecutive++;
+    on.consecutive++;
     return null;
   }
 
   async function details(placeId: string, nameHint: string, date?: string) {
-    const answer = await call((s) =>
+    const answer = await call(lanes.details, (s) =>
       deps.places.getDetails(placeId, {
         level: 'planning',
         nameHint,
@@ -145,17 +154,21 @@ export function createResolver(
   }
 
   async function lookUp(query: PlaceQuery): Promise<Resolution> {
-    const answer = await call((s) =>
+    const { content } = deps.places;
+    const city = query.query.split(',').at(-1)?.trim() ?? '';
+    if (content === 'reference' && isVagueName(query.name, city)) return { status: 'not_found' };
+    const answer = await call(lanes.search, (s) =>
       deps.places.searchText({
-        query: query.query,
+        query: searchPhrase(query, content),
         near: query.area.center,
-        limit: 3,
+        // one or two results means "find this name", not "browse this kind of place"
+        limit: 2,
         languageCode,
         signal: s,
       }),
     );
     if (!answer) return { status: 'failed' };
-    const picked = pickPlace(answer.value, query, deps.places.content);
+    const picked = pickPlace(answer.value, query, content);
     if (picked === 'elsewhere') return { status: 'elsewhere' };
     if (!picked) return { status: 'not_found' };
     const { place, confidence } = picked;
@@ -173,6 +186,10 @@ export function createResolver(
       const key = [query.query.toLowerCase(), name.toLowerCase(), type, center?.lat, center?.lng].join('|');
       let pending = searches.get(key);
       if (!pending) {
+        if (searches.size >= CAPS.lookupsPerRun) {
+          failures++;
+          return Promise.resolve<Resolution>({ status: 'failed' });
+        }
         pending = lookUp(query);
         searches.set(key, pending);
       }
@@ -181,6 +198,17 @@ export function createResolver(
     details,
     failures: () => failures,
   };
+}
+
+/**
+ * The search for one stop. A provider that returns no names gets the stop's own name and city: with
+ * nothing to compare the answer against, the query is all that decides which place comes back.
+ */
+export function searchPhrase(query: PlaceQuery, content: 'full' | 'reference'): string {
+  if (content === 'full') return query.query;
+  const parts = query.query.split(',').map((part) => part.trim());
+  const city = parts.length > 1 ? parts.at(-1) : undefined;
+  return city ? `${query.name}, ${city}` : query.name;
 }
 
 /** What may be kept on an activity. Google names and addresses are view-time content. */

@@ -6,7 +6,14 @@ import type { GroundingInfo } from '../../../shared/api.ts';
 import { formatDate, haversineMeters } from '../../../shared/engine/index.ts';
 import type { DailyWeather, LatLng, SourceRef } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
-import type { AppDeps, CountryFacts, GeocodeResult, PublicHoliday, WebSearchResult } from '../../types.ts';
+import type {
+  AppDeps,
+  CountryFacts,
+  GeocodeResult,
+  PublicHoliday,
+  WebSearchResult,
+  WikiSummary,
+} from '../../types.ts';
 import { tolerate } from './async.ts';
 import type { TripRequest } from './context.ts';
 import { languageCode } from './context.ts';
@@ -33,6 +40,8 @@ export interface Research extends Area {
   weather: Map<string, DailyWeather>;
   guide: { title: string; url: string; sections: Record<string, string> } | null;
   search: WebSearchResult[];
+  /** Names of notable things near the centre, from an encyclopaedia rather than the places service. */
+  nearby: string[];
   grounded?: { text: string; grounding: GroundingInfo };
 }
 
@@ -134,6 +143,33 @@ async function webResearch(
   return [...unique.values()].slice(0, CAPS.sources);
 }
 
+/**
+ * Candidate material that may be shown whatever the places provider returns: with Google in
+ * reference mode a category search only echoes the query, so it is never used for this.
+ */
+async function nearbyPages(
+  deps: AppDeps,
+  name: string,
+  area: Area,
+  lang: string | undefined,
+  ms: number,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const { center, radiusMeters } = area;
+  if (!center || !name) return [];
+  const pages = await tolerate(
+    (s) => deps.knowledge.search({ query: name, near: center, lang, limit: 20, signal: s }),
+    [] as WikiSummary[],
+    ms,
+    signal,
+  );
+  const titles = pages
+    .filter((page) => page.location && haversineMeters(center, page.location) <= radiusMeters)
+    .map((page) => cleanName(page.title, 80))
+    .filter((title) => title && fold(title) !== fold(name));
+  return [...new Set(titles)];
+}
+
 /** Opt-in only: a Search-grounded look at the dates. Its sources are shown, never stored. */
 async function groundedResearch(
   deps: AppDeps,
@@ -189,7 +225,7 @@ export async function researchTrip(
   const lang = languageCode(request.preferences)?.slice(0, 2);
   const guideFor = cleanName(request.input.destinationPlace?.name) || firstPart(request.destination) || '';
 
-  const [country, timeZone, guide, holidays, weather, search, grounded] = await Promise.all([
+  const [country, timeZone, guide, holidays, weather, search, grounded, nearby] = await Promise.all([
     code ? tolerate(() => deps.facts.country(code), null, ms, signal) : null,
     center ? tolerate((s) => deps.geocoding.timeZone(center, s), null, ms, signal) : null,
     tolerate((s) => deps.knowledge.travelGuide(guideFor, lang, s), null, ms, signal),
@@ -211,6 +247,7 @@ export async function researchTrip(
       : [],
     webResearch(deps, request, code, ms, signal),
     groundedResearch(deps, request, dates, ms * 2, signal),
+    nearbyPages(deps, guideFor, place, lang, ms, signal),
   ]);
 
   return {
@@ -222,6 +259,7 @@ export async function researchTrip(
     weather: new Map(weather.map((day) => [day.date, day])),
     search,
     grounded,
+    nearby,
   };
 }
 
@@ -234,6 +272,7 @@ export function researchNotes(research: Research): ResearchNotes {
     .map(([name, text]) => [name, clip(text, 1200)] as const);
   return {
     guide: sections.length > 0 ? Object.fromEntries(sections) : undefined,
+    nearby: research.nearby.length > 0 ? research.nearby : undefined,
     search: research.search.length
       ? research.search.map((r) => ({ title: clip(r.title, 160), snippet: clip(r.snippet, 400) }))
       : undefined,

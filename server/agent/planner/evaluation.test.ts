@@ -12,8 +12,8 @@ import {
   parseTime,
   timelineStarts,
 } from '../../../shared/engine/index.ts';
-import { paceSettings, type Pace } from '../../../shared/personalization.ts';
-import { ItinerarySchema, type Itinerary, type TripInput } from '../../../shared/schemas.ts';
+import { paceSettings } from '../../../shared/personalization.ts';
+import { ItinerarySchema, type Itinerary, type Pace, type TripInput } from '../../../shared/schemas.ts';
 import { MONDAY, plan, refine, stopsOf, testDeps } from './testkit.ts';
 
 const arrival = (time: string) => ({ type: 'flight' as const, location: 'FCO', time });
@@ -59,7 +59,7 @@ const CASES: Case[] = [
 
 const NOT_PLACES = new Set(['logistics', 'blocked', 'transport', 'custom']);
 
-const paceOf = (c: Case) => (c.input.preferences as { pace?: Pace } | undefined)?.pace;
+const paceOf = (c: Case) => c.input.preferences?.pace;
 
 /** The hours a traveler of this case can be out on a day, worked out apart from the planner. */
 function expectedWindow(c: Case, itinerary: Itinerary, dayNumber: number) {
@@ -173,7 +173,7 @@ describe.each(CASES)('a demo plan for $name', (c) => {
   it('adds up', () => {
     const budget = computeBudget(trip);
     expect(budget.byDay.reduce((sum, d) => sum + d.total, 0)).toBeCloseTo(budget.total, 2);
-    const given = c.input.budgetAmount as number | undefined;
+    const given = c.input.budgetAmount;
     if (given === undefined) {
       expect(trip.totalBudget).toBeGreaterThanOrEqual(budget.total);
     } else {

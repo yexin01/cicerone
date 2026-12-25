@@ -7,7 +7,7 @@ import { formatTime, normalizeTime, parseTime } from '../../../shared/engine/ind
 import type { Activity, ActivityWarning, Itinerary } from '../../../shared/schemas.ts';
 import { STOP_TYPES, type DraftStop, type StopType } from './llmSchemas.ts';
 import { placeRef, type Resolution } from './resolve.ts';
-import { cleanList, cleanName, cleanProse, cleanTags, fold, words } from './text.ts';
+import { cleanList, cleanName, cleanProse, cleanTags, fold } from './text.ts';
 
 export interface Proposal {
   name: string;
@@ -62,21 +62,6 @@ export function toProposal(stop: Partial<DraftStop>, city: string): Proposal | u
     cost: money(stop.estimatedCost),
     priceNote: cleanProse(stop.priceNote, 160),
   };
-}
-
-const PLACEHOLDER =
-  /^(?:an?|some|any|another|your)\s|\b(?:tbd|tba|placeholder|unknown|example|n\/a)\b|\b(?:nearby|of your choice|free time)\b/i;
-const CATEGORY = new Set(
-  'lunch dinner breakfast brunch meal snack coffee drinks restaurant cafe bar local traditional nice good time free explore stroll walk rest relax in at the near'.split(
-    ' ',
-  ),
-);
-
-/** "Lunch at a local trattoria" or "Free time" is a wish, not a place. */
-export function isPlaceholderName(name: string, city: string): boolean {
-  if (PLACEHOLDER.test(name)) return true;
-  const own = words(name).filter((w) => !CATEGORY.has(w) && !words(city).includes(w));
-  return own.length === 0;
 }
 
 export interface PlanMoney {

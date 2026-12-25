@@ -143,9 +143,14 @@ export async function generateTrip(
   });
 
   const proposed = draft.days.reduce((sum, d) => sum + d.stops.length, 0);
-  const plan = await stage('verify', `Checking ${count(proposed, 'stop')} against real places`, () =>
-    assembleDays(assembling, draft.days, wishes),
-  );
+  const plan = await stage('verify', `Checking ${count(proposed, 'stop')} against real places`, () => {
+    // free map services answer about once a second, so say how far along it is
+    const step = Math.max(2, Math.ceil(proposed / 6));
+    const onChecked = async (done: number, total: number) => {
+      if (done % step === 0 && done < total) await progress(`Checked ${done} of ${total} places`);
+    };
+    return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
+  });
   if (allStops(plan.days).length === 0) {
     throw new AppError(
       'invalid_model_output',

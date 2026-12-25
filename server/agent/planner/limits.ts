@@ -13,8 +13,10 @@ export interface Limits {
   /** One day draft, and the whole drafting stage. */
   dayMs: number;
   draftStageMs: number;
-  /** One place lookup (search or details), and all lookups of a run together. */
+  /** One place search, and one fetch of details (opening hours can queue behind a slow service). */
   lookupMs: number;
+  detailsMs: number;
+  /** The time spent searching, and separately fetching details, over a whole run. */
   verifyStageMs: number;
   /** Legs of one day. */
   routingMs: number;
@@ -37,7 +39,8 @@ export const LIMITS: Limits = {
   dayMs: 45_000,
   draftStageMs: 60_000,
   lookupMs: 8_000,
-  verifyStageMs: 30_000,
+  detailsMs: 15_000,
+  verifyStageMs: 45_000,
   routingMs: 12_000,
   repairMs: 25_000,
   editMs: 90_000,
@@ -50,6 +53,8 @@ export const CAPS = {
   draftConcurrency: 3,
   /** Consecutive provider failures after which the rest of a run stops asking. */
   breakerFailures: 5,
+  /** Place searches of one run, whatever the trip asks for. */
+  lookupsPerRun: 160,
   mustVisit: 15,
   wishlistPlaces: 20,
   /** Edits accepted from one model answer. */

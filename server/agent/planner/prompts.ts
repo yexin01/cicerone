@@ -94,6 +94,7 @@ const PLAN_ROLE =
 
 export interface ResearchNotes {
   guide?: Record<string, string>;
+  nearby?: string[];
   search?: { title: string; snippet: string }[];
   liveResearch?: string;
 }

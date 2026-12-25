@@ -1,0 +1,214 @@
+/**
+ * The pipeline against the ways a real places service behaves: Google without names (reference
+ * mode), outages, a full request queue and slow answers.
+ */
+import { describe, expect, it } from 'vitest';
+import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
+import { AppError } from '../../lib/errors.ts';
+import type { LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import {
+  drafts,
+  fakePlaces,
+  near,
+  plan,
+  romePlaces,
+  scriptedModel,
+  spyModel,
+  stop,
+  stopNamed,
+  stopsOf,
+  testDeps,
+} from './testkit.ts';
+
+const slug = (text: string) => text.toLowerCase().replace(/\W+/g, '-');
+
+/**
+ * Google under EEA terms: ids and positions only. `name` echoes the query, so a result is only as
+ * good as what was asked.
+ */
+function referencePlaces() {
+  const searches: string[] = [];
+  const places: PlacesProvider = {
+    ...fakePlaces([]),
+    id: 'google',
+    content: 'reference',
+    searchText: ({ query }) => {
+      searches.push(query);
+      const found: PlaceSummary = {
+        provider: 'google',
+        id: `ref-${slug(query)}`,
+        name: query,
+        location: near(searches.length / 2000),
+      };
+      return Promise.resolve([found]);
+    },
+    getDetails: (id, opts) =>
+      Promise.resolve({ provider: 'google', id, name: opts?.nameHint ?? '', location: near(0) }),
+  };
+  return { places, searches };
+}
+
+describe('planning with a provider that returns no names', () => {
+  const days = [
+    [
+      stop('Pantheon', { placeQuery: 'things to do near the Pantheon, Rome' }),
+      stop('Trevi Fountain'),
+      stop('Lunch in Trastevere', { type: 'food' }),
+      stop('Stroll through Monti'),
+    ],
+  ];
+
+  async function run() {
+    const reference = referencePlaces();
+    const spy = spyModel(scriptedModel(drafts(days)));
+    const searchedBeforeDrafting: number[] = [];
+    const llm: LlmProvider = {
+      ...spy.llm,
+      generateObject: (req) => {
+        searchedBeforeDrafting.push(reference.searches.length);
+        return spy.llm.generateObject(req);
+      },
+    };
+    const result = await plan({}, { deps: testDeps({ llm, places: reference.places }) });
+    return { ...result, ...reference, prompts: spy.prompts, searchedBeforeDrafting };
+  }
+
+  it('asks the places service nothing before the model has named the stops', async () => {
+    const { searchedBeforeDrafting, prompts, searches } = await run();
+    expect(searchedBeforeDrafting[0]).toBe(0);
+    for (const query of searches) expect(prompts[0]).not.toContain(query);
+  });
+
+  it('confirms each stop with a search for its own name and city, keeping the model’s words', async () => {
+    const { itinerary, searches } = await run();
+    expect(searches.sort()).toEqual(['Pantheon, Rome', 'Trevi Fountain, Rome']);
+    for (const activity of stopsOf(itinerary).filter((a) => a.place)) {
+      expect(activity.place).toEqual({
+        provider: 'google',
+        id: `ref-${slug(`${activity.title}, Rome`)}`,
+        name: activity.title,
+      });
+      expect(activity.coordinates).toBeDefined();
+      expect(activity.location).not.toContain('things to do');
+    }
+    expect(JSON.stringify(itinerary)).not.toContain('things to do');
+  });
+
+  it('never attaches whatever comes back to a name that is no particular place', async () => {
+    const { itinerary, changeSummary } = await run();
+    expect(stopsOf(itinerary).map((a) => a.title)).not.toContain('Lunch in Trastevere');
+    expect(changeSummary).toContain('not a specific place');
+    const stroll = stopNamed(itinerary, 'Stroll through Monti');
+    expect(stroll.place).toBeUndefined();
+    expect(stroll.verification).toBe('unverified');
+  });
+
+  it('takes candidate material from the encyclopaedia and the guide instead', async () => {
+    const spy = spyModel(scriptedModel(drafts(days)));
+    const page = (title: string, dLat: number): WikiSummary => ({
+      title,
+      extract: '',
+      url: 'https://en.wikipedia.org/wiki/x',
+      lang: 'en',
+      location: near(dLat),
+    });
+    const base = testDeps();
+    const deps = testDeps({
+      llm: spy.llm,
+      places: referencePlaces().places,
+      knowledge: {
+        ...base.knowledge,
+        search: () => Promise.resolve([page('Keats-Shelley House', 0.001), page('Far Away Castle', 20)]),
+      },
+    });
+    await plan({}, { deps });
+    expect(spy.prompts[0]).toContain('Keats-Shelley House');
+    expect(spy.prompts[0]).not.toContain('Far Away Castle');
+  });
+});
+
+/** Every call fails in the given way. */
+function brokenPlaces(fail: () => Promise<never>): PlacesProvider {
+  return { ...fakePlaces([]), searchText: fail, getDetails: fail };
+}
+
+const FAILURES: [string, () => Promise<never>][] = [
+  [
+    'throws',
+    () => {
+      throw new Error('boom');
+    },
+  ],
+  [
+    'rejects because its queue is full',
+    () => Promise.reject(new AppError('rate_limited', 'A free map data service is busy.')),
+  ],
+  ['never answers', () => new Promise<never>(() => undefined)],
+];
+
+describe.each(FAILURES)('planning when the places service %s', (_name, fail) => {
+  it('still returns a valid plan, with every stop flagged and a warning for the trip', async () => {
+    const llm = scriptedModel(drafts([[stop('Pantheon'), stop('Colosseum')], [stop('Trevi Fountain')]]));
+    const { itinerary, warnings, events } = await plan(
+      { durationDays: 2, mustVisit: 'Spanish Steps' },
+      {
+        deps: testDeps({ llm, places: brokenPlaces(fail) }),
+        limits: { lookupMs: 30, detailsMs: 30, verifyStageMs: 200 },
+      },
+    );
+    expect(ItinerarySchema.safeParse(itinerary).success).toBe(true);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(stopsOf(itinerary).map((a) => a.title)).toEqual(
+      expect.arrayContaining(['Pantheon', 'Colosseum', 'Trevi Fountain', 'Spanish Steps']),
+    );
+    for (const activity of stopsOf(itinerary)) {
+      expect(activity.verification).toBe('unverified');
+      expect(activity.place).toBeUndefined();
+      expect(activity.warnings?.map((w) => w.code)).toContain('unverified_place');
+    }
+    expect(warnings?.map((w) => w.message).join(' ')).toContain('places service did not answer');
+    expect(itinerary.verifiedAt).toBeUndefined();
+  });
+});
+
+describe('the time budget of the lookups', () => {
+  const two = () => drafts([[stop('Pantheon'), stop('Colosseum')]]);
+
+  it('is not used up by a slow model', async () => {
+    const inner = scriptedModel(two());
+    const llm: LlmProvider = {
+      ...inner,
+      generateObject: async (req) => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return inner.generateObject(req);
+      },
+    };
+    const { itinerary } = await plan(
+      { mustVisit: 'Trevi Fountain' },
+      { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }), limits: { verifyStageMs: 80 } },
+    );
+    expect(stopsOf(itinerary).map((a) => a.verification)).toEqual(['verified', 'verified', 'verified']);
+  });
+
+  it('for opening hours does not stop places from being confirmed', async () => {
+    const places = fakePlaces(romePlaces(), { provider: 'google', content: 'reference' });
+    const llm = scriptedModel(drafts([['Pantheon', 'Colosseum', 'Piazza Navona'].map((n) => stop(n))]));
+    const slow: PlacesProvider = { ...places, getDetails: () => new Promise(() => undefined) };
+    const { itinerary } = await plan(
+      {},
+      { deps: testDeps({ llm, places: slow }), limits: { detailsMs: 20, verifyStageMs: 30 } },
+    );
+    expect(stopsOf(itinerary).every((a) => a.place && a.coordinates)).toBe(true);
+  });
+
+  it('is reported as it goes', async () => {
+    const names = romePlaces()
+      .slice(0, 6)
+      .map((p) => p.name);
+    const llm = scriptedModel(drafts([names.map((n) => stop(n))]));
+    const { events } = await plan({}, { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) });
+    const messages = events.flatMap((e) => (e.type === 'progress' ? [e.message] : []));
+    expect(messages).toContain('Checked 2 of 6 places');
+    expect(messages).toContain('Confirmed 6 of 6 stops');
+  });
+});

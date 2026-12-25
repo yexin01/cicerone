@@ -23,8 +23,8 @@ import type { StopType } from './llmSchemas.ts';
 import { CITY_RADIUS_METERS, type Area, type Research } from './research.ts';
 import type { Resolution, Resolver } from './resolve.ts';
 import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
-import { isPlaceholderName, proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
-import { includesPlaceName, nameKey, words } from './text.ts';
+import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
+import { includesPlaceName, isPlaceholderName, nameKey, words } from './text.ts';
 
 export interface Wish {
   name: string;
@@ -41,6 +41,8 @@ export interface AssembleContext {
   money: PlanMoney;
   limits: Limits;
   signal: AbortSignal;
+  /** Called as drafted stops come back from the places service. */
+  onChecked?: (done: number, total: number) => Promise<void>;
 }
 
 export interface Assembled {
@@ -159,21 +161,23 @@ export async function assembleDays(
     notes,
   };
 
+  const proposals = drafted.flatMap((day) => day.stops.map((proposal) => ({ day, proposal })));
+  let done = 0;
   const lookups = await mapLimit(
-    drafted.flatMap((day) => day.stops.map((proposal) => ({ day, proposal }))),
+    proposals,
     CAPS.lookupConcurrency,
-    async ({ day, proposal }) => ({
-      day,
-      proposal,
-      resolution: await resolver.resolve({
+    async ({ day, proposal }) => {
+      const resolution = await resolver.resolve({
         name: proposal.name,
         query: proposal.query,
         type: proposal.type,
         area: await areaFor(day.city),
         date: day.date,
         ignore: areaWords(request, day.city),
-      }),
-    }),
+      });
+      await ctx.onChecked?.(++done, proposals.length);
+      return { day, proposal, resolution };
+    },
     signal,
   );
 

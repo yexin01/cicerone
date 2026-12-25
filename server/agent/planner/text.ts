@@ -242,3 +242,30 @@ export function namedForChange(instruction: string, title: string): boolean {
       });
     });
 }
+
+const PLACEHOLDER =
+  /^(?:an?|some|any|another|your)\s|\b(?:tbd|tba|placeholder|unknown|example|n\/a)\b|\b(?:nearby|of your choice|free time)\b|\b(?:at|in) an? (?:local|traditional|nice|good|cosy|cozy|small)\b/i;
+/** "Dinner in Trastevere" names a neighbourhood, not somewhere to eat. */
+const MEAL_SOMEWHERE =
+  /^(?:breakfast|brunch|lunch|dinner|supper|drinks|coffee|aperitivo|snack)\b.*\b(?:in|near|around)\b/i;
+const WALK_SOMEWHERE =
+  /^(?:(?:morning|afternoon|evening) )?(?:stroll|walk|wander|explore|relax)\b.*\b(?:in|near|around|through)\b/i;
+const CATEGORY = new Set(
+  'lunch dinner breakfast brunch meal snack coffee drinks restaurant cafe bar local traditional nice good time free explore stroll walk rest relax in at the near'.split(
+    ' ',
+  ),
+);
+
+/** "Lunch at a local trattoria" or "Free time" is a wish, not a place. */
+export function isPlaceholderName(name: string, city: string): boolean {
+  if (PLACEHOLDER.test(name) || MEAL_SOMEWHERE.test(name)) return true;
+  const own = words(name).filter((w) => !CATEGORY.has(w) && !words(city).includes(w));
+  return own.length === 0;
+}
+
+/**
+ * A name a text search cannot be trusted with when the provider returns no names to compare: it
+ * would answer with whatever it likes best nearby.
+ */
+export const isVagueName = (name: string, city: string) =>
+  isPlaceholderName(name, city) || WALK_SOMEWHERE.test(name);

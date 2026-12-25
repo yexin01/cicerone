@@ -20,15 +20,8 @@ import { STRUCTURAL } from './board.ts';
 import { CAPS } from './limits.ts';
 import type { Edit } from './llmSchemas.ts';
 import type { Resolution } from './resolve.ts';
-import {
-  isPlaceholderName,
-  priceOf,
-  proposedActivity,
-  toProposal,
-  withPlace,
-  type Proposal,
-} from './stops.ts';
-import { samePlaceName } from './text.ts';
+import { priceOf, proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
+import { samePlaceName, isPlaceholderName } from './text.ts';
 import type { Unconfirmed } from './judge.ts';
 
 export interface EditGuards {

@@ -18,7 +18,7 @@ export function providerWarnings(unchecked: number, estimatedLegs: number): Acti
     warnings.push({
       code: 'unverified_place',
       severity: 'warn',
-      message: 'Some places could not be checked because the places service did not answer.',
+      message: 'Some places could not be checked: the places service did not answer in time.',
     });
   }
   if (estimatedLegs > 0) {
