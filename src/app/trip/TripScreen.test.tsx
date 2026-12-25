@@ -92,6 +92,8 @@ describe('TripScreen', () => {
 
   it('opens a panel asked for from inside the plan and takes focus along', async () => {
     open('trip-florence');
+    // until drag and drop has arrived (a chunk of its own) the plan takes no input
+    await waitFor(() => expect(document.querySelector('[inert][aria-busy="true"]')).toBeNull());
     await userEvent.click(screen.getByRole('button', { name: 'More actions for Duomo' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Ask Cicerone' }));
     const box = await screen.findByRole('textbox', { name: 'Message Cicerone' });
