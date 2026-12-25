@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLogger, type LogLevel } from './logger.ts';
+import { createLogger, redactText, type LogLevel } from './logger.ts';
 
 function capture(level: LogLevel = 'debug') {
   const lines: string[] = [];
@@ -31,6 +31,13 @@ describe('createLogger', () => {
     expect(lines[0]).toContain('q=ok');
     expect(lines[0]).toContain('"inputTokens":12');
     expect(lines[0]).toContain('[circular]');
+  });
+
+  it('stays fast on a long path made to look like credentials', () => {
+    const started = performance.now();
+    redactText(`/api//${':'.repeat(100_000)}`);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(redactText('postgres://user:pa:ss@db.example/x')).toBe('postgres://[redacted]@db.example/x');
   });
 
   it('respects the level', () => {
