@@ -41,8 +41,8 @@ export interface ImportJob {
   /** Order of completion, so that the latest result can be announced. */
   finished?: number;
   problem?: Problem;
-  /** Rows the traveler switched away from their default choice. */
-  toggled: number[];
+  /** What the traveler ticked or unticked, by row; other rows follow the default. */
+  choices: Record<number, boolean>;
   /** Places the traveler matched by hand, by row. */
   fixed: Record<number, PlaceSummary>;
 }
@@ -91,7 +91,7 @@ interface JobsState {
   retry: (id: string) => void;
   /** Stops it if it is running and takes it off the list. Returns how to put a finished one back. */
   discard: (id: string) => () => void;
-  toggle: (id: string, rows: number[]) => void;
+  choose: (id: string, rows: number[], on: boolean) => void;
   fix: (id: string, row: number, place: PlaceSummary) => void;
   reset: () => void;
 }
@@ -205,7 +205,7 @@ export const useImportJobs = create<JobsState>()((set, get) => {
           context,
           label: labelOf(source),
           status: 'waiting',
-          toggled: [],
+          choices: {},
           fixed: {},
           ...(source.kind === 'image' ? previewOf(source.file) : {}),
         });
@@ -252,15 +252,10 @@ export const useImportJobs = create<JobsState>()((set, get) => {
         });
     },
 
-    toggle(id, rows) {
-      patch(id, (job) => {
-        const toggled = new Set(job.toggled);
-        for (const row of rows) {
-          if (toggled.has(row)) toggled.delete(row);
-          else toggled.add(row);
-        }
-        return { toggled: [...toggled] };
-      });
+    choose(id, rows, on) {
+      patch(id, (job) => ({
+        choices: { ...job.choices, ...Object.fromEntries(rows.map((row) => [row, on])) },
+      }));
     },
 
     fix(id, row, place) {

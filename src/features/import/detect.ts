@@ -33,8 +33,15 @@ export function asLink(value: string): string | null {
   return address;
 }
 
+const TRAILING = new Set('.,;:!?)]}');
+
 /** A link at the end of a sentence drags its punctuation along. */
-const withoutPunctuation = (url: string) => url.replace(/[.,;:!?)\]}]+$/, '');
+function withoutPunctuation(url: string): string {
+  // by hand: an end-anchored pattern takes seconds on a long run of dots
+  let end = url.length;
+  while (end > 0 && TRAILING.has(url.charAt(end - 1))) end -= 1;
+  return url.slice(0, end);
+}
 
 export function linksIn(text: string): string[] {
   const found = (text.match(URL_IN_TEXT) ?? []).map(withoutPunctuation).filter((url) => isSafeHttpUrl(url));

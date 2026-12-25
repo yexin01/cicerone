@@ -538,6 +538,18 @@ describe('BookingImportDialog', () => {
     );
   });
 
+  it('never writes into an existing trip when it is filling in a new one', async () => {
+    addTrip();
+    const before = trip();
+    booking(flight);
+    const onResult = vi.fn();
+    show(<BookingImportDialog open onOpenChange={() => {}} onResult={onResult} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: 'Use these details' }));
+    expect(onResult).toHaveBeenCalledOnce();
+    expect(trip()).toBe(before);
+  });
+
   it('stays on the text when nothing was found, and when there is too much of it', async () => {
     booking({ found: [], kind: 'unknown' });
     show(<BookingImportDialog open onOpenChange={() => {}} />);

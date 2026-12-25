@@ -83,7 +83,7 @@ function Thumbnail({ src }: { src: string }) {
 
 export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles }: ReviewCardProps) {
   const inTrip = useTripWorkspace() !== null;
-  const { toggle, fix, discard } = useImportJobs.getState();
+  const { choose, fix, discard } = useImportJobs.getState();
   const [target, setTarget] = useState(LATER);
   const trips = useTripList();
   const chosenTrip = tripId ?? (target === LATER ? undefined : target);
@@ -206,14 +206,14 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
           <p className="text-sm">There are no places to choose. You can still keep this as a note.</p>
         ) : (
           <>
-            <Selection rows={rows} chosen={chosen} onToggle={(which) => toggle(job.id, which)} />
+            <Selection rows={rows} chosen={chosen} onChoose={(which, on) => choose(job.id, which, on)} />
             <ul className="flex flex-col divide-y divide-border">
               {rows.map((row) => (
                 <PlaceRow
                   key={`${row.row}-${row.extracted.name}`}
                   review={row}
                   {...(near ? { near } : {})}
-                  onToggle={() => toggle(job.id, [row.row])}
+                  onToggle={() => choose(job.id, [row.row], !row.chosen)}
                   onMatch={(place) => fix(job.id, row.row, place)}
                 />
               ))}
@@ -264,11 +264,11 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
 function Selection({
   rows,
   chosen,
-  onToggle,
+  onChoose,
 }: {
   rows: ReviewRow[];
   chosen: ReviewRow[];
-  onToggle: (rows: number[]) => void;
+  onChoose: (rows: number[], on: boolean) => void;
 }) {
   const all = chosen.length === rows.length;
   return (
@@ -279,7 +279,12 @@ function Selection({
           label={`All (${chosen.length} of ${rows.length} chosen)`}
           checked={all}
           indeterminate={!all && chosen.length > 0}
-          onCheckedChange={() => onToggle(rows.filter((row) => row.chosen === all).map((row) => row.row))}
+          onCheckedChange={() =>
+            onChoose(
+              rows.map((row) => row.row),
+              !all,
+            )
+          }
           className="items-center text-caption"
         />
       ) : null}

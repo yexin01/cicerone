@@ -16,7 +16,7 @@ const item: WishlistItem = {
     { name: 'Mercato Centrale', category: 'food' },
   ],
 };
-const noEdits = { toggled: [], fixed: {} };
+const noEdits = { choices: {}, fixed: {} };
 
 describe('reviewRows', () => {
   it('leaves what the plan or the wishlist already has unticked', () => {
@@ -29,12 +29,10 @@ describe('reviewRows', () => {
       [true, undefined],
       [false, 'saved'],
     ]);
-    // the traveler may still tick them
-    expect(reviewRows(item, { toggled: [0, 1], fixed: {} }, saved).map((row) => row.chosen)).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    // the traveler may still tick them, and what was unticked stays unticked against another trip
+    const edits = { choices: { 0: true, 1: false }, fixed: {} };
+    expect(reviewRows(item, edits, saved).map((row) => row.chosen)).toEqual([true, false, false]);
+    expect(reviewRows(item, edits).map((row) => row.chosen)).toEqual([true, false, true]);
   });
 });
 

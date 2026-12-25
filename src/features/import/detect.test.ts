@@ -62,6 +62,16 @@ describe('detect', () => {
   });
 });
 
+describe('hostile text', () => {
+  it('does not stall on a link trailed by a very long run of punctuation', () => {
+    const text = `look http://a.io/${'.'.repeat(100_000)}a and http://b.io/${')'.repeat(50_000)}`;
+    const started = performance.now();
+    expect(detect(text).inputs).toHaveLength(1);
+    // linear work takes milliseconds; the backtracking pattern took about ten seconds
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
 describe('platformNote', () => {
   it.each([
     ['https://www.instagram.com/reel/1', 'login_wall'],

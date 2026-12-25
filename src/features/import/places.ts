@@ -70,7 +70,7 @@ export interface ReviewRow {
 
 export function reviewRows(
   item: WishlistItem,
-  edits: { toggled: readonly number[]; fixed: Readonly<Record<number, PlaceSummary>> },
+  edits: { choices: Readonly<Record<number, boolean>>; fixed: Readonly<Record<number, PlaceSummary>> },
   trip?: Itinerary,
 ): ReviewRow[] {
   return (item.places ?? []).map((original, row) => {
@@ -83,7 +83,8 @@ export function reviewRows(
         : trip && isSaved(trip.wishlist, extracted)
           ? { kind: 'saved' }
           : undefined;
-    const chosen = edits.toggled.includes(row) ? already !== undefined : already === undefined;
+    // a choice made stays made, whichever trip it is then compared with
+    const chosen = edits.choices[row] ?? already === undefined;
     return { row, extracted, chosen, ...(already ? { already } : {}) };
   });
 }

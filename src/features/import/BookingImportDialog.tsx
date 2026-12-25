@@ -58,7 +58,9 @@ export function BookingImportDialog({ open, ...props }: BookingImportDialogProps
 function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialogProps, 'open'>) {
   const trips = useTripList();
   const [picked, setPicked] = useState('');
-  const target = tripId ?? (picked || (trips.length === 1 ? trips[0]?.id : undefined));
+  // trip setup (`onResult`) is about a new trip: never write into one that happens to exist
+  const own = onResult ? undefined : picked || (trips.length === 1 ? trips[0]?.id : undefined);
+  const target = tripId ?? own;
   const trip = useTrip(target);
   const readOnly = useTripMeta(target)?.ephemeral === true;
   const online = useOnlineStatus();
