@@ -71,6 +71,46 @@ describe('reading', () => {
   });
 });
 
+describe('the table of the first version', () => {
+  /** As PostgREST answers while the new columns are missing. */
+  const old = (rows: Record<string, unknown>[]) =>
+    http.get(TRAVELS, ({ request }) => {
+      const columns = new URL(request.url).searchParams.get('select')!;
+      if (/client_id|updated_at/.test(columns)) {
+        return refusal(400, '42703', 'column travels.client_id does not exist');
+      }
+      const picked = rows.map((r) =>
+        Object.fromEntries(columns.split(',').map((c) => [c.trim(), r[c.trim()]])),
+      );
+      return HttpResponse.json(picked, {
+        headers: { 'content-range': `0-${rows.length - 1}/${rows.length}` },
+      });
+    });
+  const saved = { id: 1765637000001, user_id: 'user-a', destination: 'Rome', trip_data: { days: [] } };
+
+  it('can be read, and says that nothing may be written to it', async () => {
+    server.use(old([{ ...saved, created_at: VERSION }]));
+    const cloud = remote();
+    const [row] = await cloud.listTrips();
+    expect(cloud.readOnly?.()).toBe(true);
+    expect(row).toMatchObject({ rowId: '1765637000001', clientId: null, deletedAt: null, schemaVersion: 1 });
+    const [doc] = await cloud.getTrips([row!.rowId]);
+    expect(doc).toMatchObject({ destination: 'Rome', data: { days: [] }, createdAt: VERSION });
+    expect(doc!.version).toBe(row!.version);
+  });
+
+  it('is left behind as soon as the migrations have been run', async () => {
+    server.use(old([]));
+    const cloud = remote();
+    await cloud.listTrips();
+    server.use(
+      http.get(TRAVELS, () => HttpResponse.json([row('1')], { headers: { 'content-range': '0-0/1' } })),
+    );
+    await expect(cloud.listTrips()).resolves.toMatchObject([{ clientId: 'trip-1', version: VERSION }]);
+    expect(cloud.readOnly?.()).toBe(false);
+  });
+});
+
 describe('writing', () => {
   it('inserts for this account and returns the version', async () => {
     let sent: Record<string, unknown> = {};
@@ -147,7 +187,7 @@ describe('failures', () => {
   it.each([
     [401, 'PGRST301', 'JWT expired', 'auth'],
     [404, '42P01', 'relation "travels" does not exist', 'setup'],
-    [400, '42703', 'column travels.client_id does not exist', 'setup'],
+    [400, '42703', 'column travels.created_at does not exist', 'setup'],
     [403, '42501', 'permission denied for table travels', 'setup'],
     [403, '42501', 'new row violates row-level security policy', 'rejected'],
     [429, '', 'slow down', 'server'],

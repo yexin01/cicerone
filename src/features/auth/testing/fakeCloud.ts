@@ -20,6 +20,8 @@ export class FakeCloud {
   readonly answersLost = new Set<Method>();
   /** Rows the server refuses to take, by trip id. */
   readonly refused = new Set<string>();
+  /** The migrations have not been run: the table has no versions and nothing may be written to it. */
+  outdated = false;
   offline = false;
   private ticks = 0;
 
@@ -81,19 +83,22 @@ export class FakeCloud {
     };
 
     return {
+      readOnly: () => this.outdated,
       listTrips: () =>
         run('listTrips', () =>
           [...this.rows.values()]
             .filter((r) => r.userId === userId)
-            .map(({ rowId, clientId, version, deletedAt, archived, schemaVersion, shareToken }) => ({
-              rowId,
-              clientId,
-              version,
-              deletedAt,
-              archived,
-              schemaVersion,
-              shareToken,
-            })),
+            .map(
+              ({ rowId, clientId, version, deletedAt, archived, schemaVersion, shareToken, createdAt }) => ({
+                rowId,
+                clientId,
+                version: this.outdated ? `first:${createdAt}` : version,
+                deletedAt,
+                archived,
+                schemaVersion,
+                shareToken,
+              }),
+            ),
         ),
       getTrips: (rowIds) => run('getTrips', () => rowIds.flatMap((id) => structuredClone(mine(id) ?? []))),
       insertTrip: (rowId, clientId, upload) =>

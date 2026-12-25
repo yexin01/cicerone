@@ -40,6 +40,11 @@ export interface ProfileRow {
  */
 export interface RemoteStore {
   listTrips: () => Promise<TripRow[]>;
+  /**
+   * Whether `listTrips` found the table of the app's first version, which has no place for versions
+   * or deletions: its trips can be read, and nothing may be written until it is updated.
+   */
+  readOnly?: () => boolean;
   getTrips: (rowIds: string[]) => Promise<TripDoc[]>;
   insertTrip: (rowId: string, clientId: string, upload: TripUpload) => Promise<string | null>;
   updateTrip: (rowId: string, version: string, upload: TripUpload) => Promise<string | null>;

@@ -158,6 +158,75 @@ describe('rows of the first version of the app', () => {
   });
 });
 
+describe('a project whose table has not been updated yet', () => {
+  const other = { ...v1Trip, id: '1765637000002', destination: 'Paris', title: 'Paris' };
+  beforeEach(() => {
+    cloud.outdated = true;
+    cloud.legacy('user-a', v1Trip.id, v1Trip);
+    cloud.legacy('user-a', other.id, other);
+  });
+
+  it('shows the trips saved there, writes nothing, and says what is not synced', async () => {
+    const device = createDevice(cloud, clock);
+    const first = await device.sync();
+    expect(device.titles().sort()).toEqual(['Paris', 'Roman Holiday']);
+    expect(first.failure).toMatchObject({
+      kind: 'setup',
+      message: expect.stringContaining('this browser') as unknown,
+    });
+
+    device.rename(v1Trip.id, 'Edited');
+    device.trips.getState().deleteTrip(other.id);
+    device.trips.getState().createTrip(florence());
+    device.profile.getState().addMemory({ text: 'Vegetarian', kind: 'constraint' });
+    await device.sync();
+    expect(device.titles().sort()).toEqual(['Edited', 'Two days in Florence']);
+    expect(device.pending()).toBe(4);
+    expect(cloud.writes()).toEqual([]);
+    // What was read once is not fetched again.
+    expect(cloud.calls.filter((c) => c.endsWith('getTrips'))).toHaveLength(1);
+  });
+
+  it('catches up once it has been, without a copy of anything', async () => {
+    const laptop = createDevice(cloud, clock);
+    const phone = createDevice(cloud, clock);
+    await laptop.sync();
+    await phone.sync();
+    laptop.rename(v1Trip.id, 'Edited on the laptop');
+    laptop.trips.getState().deleteTrip(other.id);
+    phone.trips.getState().setTripMeta(v1Trip.id, { archived: true });
+    await laptop.sync();
+    await phone.sync();
+
+    // Every row gets a new version.
+    cloud.outdated = false;
+    for (let i = 0; i < 2; i++) {
+      expect((await laptop.sync()).conflicts).toEqual([]);
+      expect((await phone.sync()).conflicts).toEqual([]);
+    }
+    for (const device of [laptop, phone]) {
+      expect(device.titles()).toEqual(['Edited on the laptop']);
+      expect(device.trips.getState().meta[v1Trip.id]?.archived).toBe(true);
+      expect(device.pending()).toBe(0);
+    }
+    expect(rowsOf()).toHaveLength(1);
+  });
+
+  it('keeps a different version saved in this browser beside it, once', async () => {
+    const storage = createMemoryStorage({
+      cicerone_saved_plans: JSON.stringify([{ ...v1Trip, title: 'Saved here' }]),
+    });
+    const device = createDevice(cloud, clock, { storage });
+    for (let i = 0; i < 3; i++) await device.sync();
+    expect(device.titles()).toHaveLength(3);
+    cloud.outdated = false;
+    await device.sync();
+    expect(device.titles()).toHaveLength(3);
+    expect(rowsOf()).toHaveLength(3);
+    expect(device.pending()).toBe(0);
+  });
+});
+
 describe('edits', () => {
   it('travel from one device to the other, once', async () => {
     const { laptop, phone, id } = await twoDevices();

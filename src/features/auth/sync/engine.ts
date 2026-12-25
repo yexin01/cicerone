@@ -76,6 +76,11 @@ const FETCH_CHUNK = 20;
 /** Unanswered writes remembered per trip: one arriving late must be recognised as well. */
 const MAX_SENT = 5;
 
+const READ_ONLY_MESSAGE =
+  'Trips from your account are shown here, but changes are only saved in this browser until this server is updated.';
+const NO_PROFILES_MESSAGE =
+  'Your trips are synced. Your travel profile is only saved in this browser until this server is updated.';
+
 interface Saved {
   trip: Itinerary;
   meta: TripMeta;
@@ -246,6 +251,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const linkOf = (id: string) => savedTrip(trips, id)?.meta.cloud?.shareToken;
   const linksBefore = new Map(trips.getState().order.map((id) => [id, linkOf(id)]));
   const rows = await remote.listTrips();
+  // Trips of the first version's table are shown; what changes here waits until it is updated.
+  const readOnly = remote.readOnly?.() ?? false;
   checkStopped();
   refresh();
 
@@ -352,7 +359,11 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     return null;
   };
 
-  async function upload(id: string, row: TripRow | undefined, saved: Saved): Promise<void> {
+  async function upload(id: string, row: TripRow | undefined, saved: Saved, cloud?: Cloud): Promise<void> {
+    if (readOnly) {
+      if (row && cloud) record(id, { ...liveLink(row, saved, cloud.print), localUpdatedAt: '' });
+      return;
+    }
     const data = uploadDocument(saved.trip, id, saved.meta.updatedAt, clock().toISOString());
     const payload: TripUpload = {
       destination: data.destination,
@@ -541,7 +552,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       case 'link':
         return linkUp(id, row!, cloud!, link);
       case 'upload':
-        return upload(id, row, saved!);
+        return upload(id, row, saved!, cloud ?? undefined);
       case 'download':
         return download(id, row!, cloud!);
       case 'apply':
@@ -562,6 +573,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         keepCopy(id, saved!.trip);
         return removeLocal(id, row!, saved!, false);
       case 'delete-remote': {
+        if (readOnly) return;
         const { rowId } = row!;
         const localUpdatedAt = link?.localUpdatedAt ?? '';
         noteSent(id, { rowId, localUpdatedAt, archived: false, deletedAt: pendingDelete! });
@@ -592,6 +604,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         });
         return;
       case 'mark': {
+        if (readOnly) return;
         record(id, {
           rowId: row?.rowId ?? link?.rowId ?? '',
           version: row?.version ?? link?.version ?? '',
@@ -627,7 +640,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
 
   /* Short links made or switched off on another device ------------------------------------ */
 
-  for (const [id, link] of Object.entries(state.account(userId).trips)) {
+  for (const [id, link] of readOnly ? [] : Object.entries(state.account(userId).trips)) {
     const row = rowFor.get(id);
     const cloud = savedTrip(trips, id)?.meta.cloud;
     if (link.state !== 'live' || !row || !cloud || cloud.id !== row.rowId) continue;
@@ -650,13 +663,17 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   });
   report.unreadable = unreadable.size;
 
+  if (readOnly) {
+    report.failure = new RemoteError('setup', READ_ONLY_MESSAGE);
+    return report;
+  }
   try {
     await syncProfile(deps, report, checkStopped);
   } catch (error) {
     if (!(error instanceof RemoteError) || error.kind === 'offline' || error.kind === 'auth') {
       throw error;
     }
-    report.failure = error;
+    report.failure = error.kind === 'setup' ? new RemoteError('setup', NO_PROFILES_MESSAGE) : error;
   }
 
   if (!report.failure) {

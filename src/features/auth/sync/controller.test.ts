@@ -163,6 +163,20 @@ describe('trouble', () => {
     expect(status.state).toBe('error');
   });
 
+  it('says what a table that was never updated means, and does not hammer it either', async () => {
+    cloud.outdated = true;
+    added();
+    await start();
+    expect(status).toMatchObject({ state: 'error', pending: 1 });
+    expect(status.error).toMatch(/only saved in this browser until this server is updated/);
+    await wait(TIMING.period - 1000);
+    expect(count('listTrips')).toBe(1);
+
+    cloud.outdated = false;
+    await wait(1000);
+    expect(status).toMatchObject({ state: 'synced', pending: 0, error: null });
+  });
+
   it('says offline, asks nothing, and catches up when the connection returns', async () => {
     online = false;
     added();

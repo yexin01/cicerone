@@ -15,7 +15,7 @@ import {
 import type { SyncDeps, SyncReport } from './engine.ts';
 import { hasSubstance } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
-import type { RemoteStore } from './remote.ts';
+import type { RemoteErrorKind, RemoteStore } from './remote.ts';
 import type { CloudStatus } from './status.ts';
 
 export interface ControllerOptions extends Pick<SyncDeps, 'userId' | 'trips' | 'profile' | 'state'> {
@@ -91,7 +91,9 @@ export function startSyncController(options: ControllerOptions): SyncController 
     timer = setTimeout(() => void run(), delay);
   };
 
-  const retry = () => {
+  const retry = (kind?: RemoteErrorKind | null) => {
+    // Missing tables or an expired sign-in do not fix themselves in seconds.
+    if (kind === 'setup' || kind === 'auth') return schedule(timing.retryMax);
     failures += 1;
     schedule(Math.min(timing.retryFirst * 2 ** (failures - 1), timing.retryMax));
   };
@@ -124,7 +126,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
       ...counts(),
     });
     // Still unsettled after several passes: back off, so that nothing can make this spin.
-    if (problem || report.again) retry();
+    if (problem || report.again) retry(problem?.kind);
     else failures = 0;
     return !problem;
   }
@@ -141,9 +143,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
           : 'Could not sync your trips.';
       onStatus({ state: 'error', error: message, ...counts() });
     }
-    // Missing tables or an expired sign-in do not fix themselves in seconds.
-    if (kind === 'setup' || kind === 'auth') schedule(timing.retryMax);
-    else retry();
+    retry(kind);
     return false;
   }
 
