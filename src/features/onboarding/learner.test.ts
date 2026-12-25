@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LearnResponse } from '../../../shared/api.ts';
 import type * as Endpoints from '../../lib/api/endpoints.ts';
 import { learnProfile } from '../../lib/api/endpoints.ts';
-import { useProfileStore } from '../../lib/stores/profile.ts';
+import { PROFILE_STORAGE_KEY, useProfileStore } from '../../lib/stores/profile.ts';
 import { resetDataLayer } from '../../test/msw/state.ts';
 import { LEARN_RULES, createLearner, haltLearning, type Learner } from './learner.ts';
 import { patchState, readState, reloadOnboardingState } from './state.ts';
@@ -114,6 +114,17 @@ describe('when to learn', () => {
     expect(send).toHaveBeenCalledTimes(1);
     await wait(LEARN_RULES.intervalMs);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves alone what another tab has already taken', async () => {
+    act(LEARN_RULES.batch);
+    const stored = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) ?? '{}') as { rev: number };
+    const taken = { ...stored, rev: stored.rev + 1, pendingSignals: [] };
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(taken));
+
+    await wait(AGES);
+    expect(send).not.toHaveBeenCalled();
+    expect(readState().learnAttemptAt).toBeUndefined();
   });
 
   it('keeps what turned up nothing, without sending it again on its own', async () => {

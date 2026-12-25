@@ -109,6 +109,8 @@ export function createLearner(options: { onTripPage: () => boolean }): Learner {
   const send = async (signal: AbortSignal, startedAt: number): Promise<void> => {
     useProfileStore.getState().syncFromStorage();
     const { pendingSignals: batch, contradicted, suggestions } = useProfileStore.getState();
+    // another tab got here first
+    if (batch.length === 0) return;
     patchState({ learnAttemptAt: startedAt });
     try {
       const found = await learnFromSignals({ signal });
