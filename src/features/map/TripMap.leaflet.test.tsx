@@ -4,7 +4,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw/http';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -19,6 +19,8 @@ import {
 import { TripMap } from './index.ts';
 
 const server = setupMswServer();
+// Loaded ahead, so that a busy machine does not turn the first download into a timeout.
+beforeAll(() => import('./LeafletCanvas.tsx'), 30_000);
 beforeEach(resetDataLayer);
 
 describe('TripMap with Leaflet', () => {

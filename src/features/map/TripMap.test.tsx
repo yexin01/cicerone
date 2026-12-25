@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw/http';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { resizeElement } from '../../components/ui/testing/environment.ts';
@@ -27,6 +27,11 @@ vi.mock('react-leaflet', () => import('./testing/fakeLeaflet.tsx'));
 vi.mock('@vis.gl/react-google-maps', () => import('./testing/fakeGoogle.tsx'));
 
 const server = setupMswServer();
+// Loaded ahead, so that a busy machine does not turn the first download into a timeout.
+beforeAll(async () => {
+  await import('./LeafletCanvas.tsx');
+  await import('./GoogleCanvas.tsx');
+}, 30_000);
 
 beforeEach(() => {
   resetDataLayer();
