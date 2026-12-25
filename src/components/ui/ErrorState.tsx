@@ -67,7 +67,9 @@ export function ErrorState({
       ) : null}
       {details ? (
         <details className="w-full max-w-md text-left text-xs text-muted-foreground">
-          <summary className="mx-auto w-max rounded-sm py-1 font-semibold">Technical details</summary>
+          <summary className="mx-auto w-max rounded-sm py-1 font-semibold pointer-coarse:py-3.5">
+            Technical details
+          </summary>
           <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono whitespace-pre-wrap break-words">
             {details}
           </pre>

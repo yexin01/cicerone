@@ -100,7 +100,7 @@ function Itinerary() {
               </div>
               <ol className="flex flex-col">
                 {d.stops.map((stop, index) => (
-                  <li key={stop.name} className="grid grid-cols-[2rem_1fr] gap-x-3">
+                  <li key={stop.name} className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
                     <div aria-hidden="true" className="flex flex-col items-center">
                       <span style={{ background: color.bg }} className="h-4 w-0.5 opacity-40" />
                       <span

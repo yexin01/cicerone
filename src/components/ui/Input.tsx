@@ -38,7 +38,13 @@ export function Input({
         className={cn(controlClass, heights[size], leading && 'pl-10', trailing && 'pr-11', className)}
       />
       {trailing ? (
-        <span className="absolute right-1.5 flex items-center gap-1 text-sm text-muted-foreground [&>svg]:mr-1.5 [&>svg]:size-4">
+        <span
+          className={cn(
+            'absolute flex items-center gap-1 text-sm text-muted-foreground [&>svg]:mr-1.5 [&>svg]:size-4',
+            // text lines up with the leading side; buttons sit closer to the edge
+            typeof trailing === 'string' ? 'right-3' : 'right-1.5',
+          )}
+        >
           {trailing}
         </span>
       ) : null}

@@ -442,9 +442,10 @@
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* 44px minimum hit area on touch screens */
-@utility touch-target {
-  @media (pointer: coarse) {
+/* 44px minimum hit area on touch screens. Unlayered so that it wins over size utilities
+   such as `min-h-10`, which a utility of equal specificity would lose to. */
+@media (pointer: coarse) {
+  .touch-target {
     min-height: 2.75rem;
     min-width: 2.75rem;
   }

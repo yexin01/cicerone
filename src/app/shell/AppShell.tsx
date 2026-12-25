@@ -44,7 +44,7 @@ export function AppShell({ children, status, account, banner }: AppShellProps) {
         <a
           href="#main"
           onClick={skipToContent}
-          className="sr-only rounded-md bg-primary px-4 py-2.5 font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-(--z-toast)"
+          className="sr-only rounded-md bg-primary font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-(--z-toast) focus:px-4 focus:py-2.5"
         >
           Skip to content
         </a>

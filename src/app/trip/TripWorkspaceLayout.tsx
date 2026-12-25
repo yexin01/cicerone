@@ -245,7 +245,10 @@ export function TripWorkspaceLayout({
                 planHidden && parked,
               )}
             >
-              {itinerary}
+              {/* without the map the column would stretch: keep lines and cards readable */}
+              <div className={cn('flex min-h-full flex-col', !phone && mapHidden && 'mx-auto max-w-3xl')}>
+                {itinerary}
+              </div>
             </section>
 
             {!phone && !mapHidden ? (

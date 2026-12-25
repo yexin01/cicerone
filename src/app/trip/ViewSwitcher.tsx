@@ -24,20 +24,36 @@ export interface ViewSwitcherProps {
   onToggleMap: () => void;
 }
 
-function Badge({ value }: { value: number | string | boolean | undefined }) {
-  if (value === undefined || value === false || value === 0 || value === '') return null;
+type BadgeValue = number | string | boolean | undefined;
+
+function hasBadge(value: BadgeValue): value is number | string | true {
+  return value !== undefined && value !== false && value !== 0 && value !== '';
+}
+
+/** The visual mark on the icon. Its meaning is spoken after the label, by `badgeText`. */
+function Badge({ value }: { value: BadgeValue }) {
+  if (!hasBadge(value)) return null;
   if (value === true) {
     return (
-      <span className="absolute -top-0.5 -right-1 size-2.5 rounded-full border-2 border-surface bg-accent">
-        <span className="sr-only">, new</span>
-      </span>
+      <span
+        aria-hidden="true"
+        className="absolute -top-0.5 -right-1 size-2.5 rounded-full border-2 border-surface bg-accent"
+      />
     );
   }
   return (
-    <span className="tabular absolute -top-2 left-3.5 min-w-4.5 rounded-full border-2 border-surface bg-accent px-1 text-center text-[0.625rem] leading-3.5 font-bold text-accent-foreground">
+    <span
+      aria-hidden="true"
+      className="tabular absolute -top-2 left-3.5 min-w-4.5 rounded-full border-2 border-surface bg-accent px-1 text-center text-[0.625rem] leading-3.5 font-bold text-accent-foreground"
+    >
       {value}
     </span>
   );
+}
+
+function badgeText(value: BadgeValue): string {
+  if (!hasBadge(value)) return '';
+  return value === true ? ', new' : `, ${value}`;
 }
 
 /**
@@ -63,7 +79,7 @@ export function ViewSwitcher({
     icon: ReactNode;
     pressed: boolean;
     controls: string;
-    badge?: number | string | boolean | undefined;
+    badge?: BadgeValue;
     onClick: () => void;
   }) => (
     <button
@@ -93,6 +109,7 @@ export function ViewSwitcher({
         </span>
       </span>
       <span className="max-w-full truncate px-0.5">{options.label}</span>
+      {hasBadge(options.badge) ? <span className="sr-only">{badgeText(options.badge)}</span> : null}
     </button>
   );
 

@@ -34,22 +34,23 @@ const components: Components = {
       </a>
     );
   },
-  ul: ({ children, className }) => (
-    <ul
-      className={cn(
-        'flex flex-col gap-1 pl-5',
-        className?.includes('contains-task-list') ? 'list-none pl-1' : 'list-disc',
-      )}
-    >
-      {children}
-    </ul>
-  ),
+  ul: ({ children }) => <ul className="flex list-disc flex-col gap-1 pl-5">{children}</ul>,
   ol: ({ children, start }) => (
     <ol start={start} className="flex list-decimal flex-col gap-1 pl-5">
       {children}
     </ol>
   ),
-  li: ({ children }) => <li className="pl-0.5 marker:text-muted-foreground">{children}</li>,
+  // a task item's checkbox takes the place of its bullet; ordinary items in the same list keep theirs
+  li: ({ children, className }) => (
+    <li
+      className={cn(
+        'pl-0.5 marker:text-muted-foreground',
+        className?.includes('task-list-item') && '-ml-4 list-none [&>input]:mr-2 [&>input]:align-[-0.1em]',
+      )}
+    >
+      {children}
+    </li>
+  ),
   blockquote: ({ children }) => (
     <blockquote className="flex flex-col gap-2 border-l-2 border-border-strong pl-3 text-muted-foreground">
       {children}

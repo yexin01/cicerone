@@ -55,7 +55,7 @@ function OpenSheet({
       className={cn(placements[side], className)}
     >
       <div className={cn('flex max-h-[inherit] flex-col', side !== 'bottom' && 'h-full')}>
-        <header className="flex shrink-0 items-start gap-3 border-b border-border px-5 py-3 pt-safe">
+        <header className="flex shrink-0 items-start gap-3 border-b border-border px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5">
             <h2 id={`${id}-title`} className={cn('text-heading', hideTitle && 'sr-only')}>
               {title}
@@ -74,7 +74,10 @@ function OpenSheet({
         </header>
         <div
           data-modal-body=""
-          className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-4', !footer && 'pb-safe')}
+          className={cn(
+            'min-h-0 flex-1 overflow-y-auto px-5 py-4',
+            !footer && 'pb-[calc(1rem+env(safe-area-inset-bottom))]',
+          )}
         >
           {children}
         </div>

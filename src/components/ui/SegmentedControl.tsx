@@ -57,7 +57,7 @@ export function SegmentedControl<T extends string = string>({
                 className={cn(
                   'relative flex min-w-0 items-center justify-center gap-1.5 rounded-md px-3 font-semibold transition-colors has-focus-visible:outline-2 has-focus-visible:outline-ring [&_svg]:size-4 [&_svg]:shrink-0',
                   size === 'sm'
-                    ? 'min-h-8 text-caption pointer-coarse:min-h-10'
+                    ? 'min-h-8 text-caption pointer-coarse:min-h-11'
                     : 'min-h-9 text-sm pointer-coarse:min-h-11',
                   iconOnly && 'min-w-10 px-2 pointer-coarse:min-w-11',
                   fullWidth && 'flex-1',
@@ -79,7 +79,8 @@ export function SegmentedControl<T extends string = string>({
                     aria-hidden="true"
                     layoutId={`${name}-thumb`}
                     transition={transitions.base}
-                    className="absolute inset-0 rounded-md border border-border bg-surface-raised shadow-xs"
+                    // in the dark theme raised surfaces are darker than the track, so the thumb lightens
+                    className="absolute inset-0 rounded-md border border-border bg-surface-raised shadow-xs dark:border-transparent dark:bg-border-strong"
                   />
                 ) : null}
                 <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5">

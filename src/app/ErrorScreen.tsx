@@ -67,7 +67,7 @@ export function ErrorScreen({ error, fullPage = false }: ErrorScreenProps) {
         {copied === 'yes' ? 'Error details copied' : ''}
       </p>
       <details open={copied === 'failed'} className="text-xs text-muted-foreground">
-        <summary className="w-max rounded-sm py-1 font-semibold">Error details</summary>
+        <summary className="w-max rounded-sm py-1 font-semibold pointer-coarse:py-3.5">Error details</summary>
         <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-muted p-3 font-mono whitespace-pre-wrap break-words select-all">
           {details}
         </pre>
