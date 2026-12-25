@@ -26,6 +26,9 @@ import type { AppDeps, AuthEnv } from './types.ts';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 const LLM_PATHS = ['/trips/*', '/chat', '/import/*', '/destination/*', '/inspire', '/profile/*'];
+// One plan is a dozen model calls and a lookup for every stop, and takes minutes to make.
+const PLAN_PATHS = ['/trips/generate', '/trips/refine'];
+const PLAN_WINDOW_MS = 10 * 60_000;
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
 // Lookups billed by Google Maps Platform. Photos are left out: an <img> cannot send a token.
 const PAID_DATA_PATHS = [
@@ -93,10 +96,16 @@ export function createApp(deps: AppDeps) {
   for (const path of [...LLM_PATHS, ...DATA_PATHS]) app.use(path, ownSiteOnly);
 
   const { rateLimitPerMinute } = deps.env;
-  const llmLimit = rateLimit({ perMinute: rateLimitPerMinute, keyPrefix: 'llm' });
-  const dataLimit = rateLimit({ perMinute: rateLimitPerMinute * 4, keyPrefix: 'data' });
+  const llmLimit = rateLimit({ limit: rateLimitPerMinute, keyPrefix: 'llm' });
+  const dataLimit = rateLimit({ limit: rateLimitPerMinute * 4, keyPrefix: 'data' });
+  const planLimit = rateLimit({
+    limit: Math.max(3, Math.ceil(rateLimitPerMinute / 2)),
+    windowMs: PLAN_WINDOW_MS,
+    keyPrefix: 'plan',
+  });
   for (const path of LLM_PATHS) app.use(path, llmLimit);
   for (const path of DATA_PATHS) app.use(path, dataLimit);
+  for (const path of PLAN_PATHS) app.use(path, planLimit);
 
   // AUTH_REQUIRED protects everything that costs money: model calls always, provider lookups when
   // they are Google's. Open-data lookups stay public and rate limited.

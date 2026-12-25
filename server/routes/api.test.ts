@@ -401,6 +401,20 @@ describe('around the routes', () => {
     }
   });
 
+  it('allows only a few whole plans in ten minutes, and everything else goes on', async () => {
+    const limited = createApp(createTestDeps({ env: { rateLimitPerMinute: 6 } }));
+    const headers = { 'x-forwarded-for': '203.0.113.8' };
+    // the body is not even looked at once the allowance is spent
+    const post = (path: string) => limited.request(path, postJson({}, headers));
+    expect((await post(API_PATHS.tripsGenerate)).status).toBe(400);
+    expect((await post(API_PATHS.tripsRefine)).status).toBe(400);
+    expect((await post(API_PATHS.tripsGenerate)).status).toBe(400);
+    const refused = await post(API_PATHS.tripsRefine);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(500);
+    expect((await post(API_PATHS.inspire)).status).toBe(200);
+  });
+
   it('asks for sign-in on model routes when required', async () => {
     const guarded = createApp(
       createTestDeps({

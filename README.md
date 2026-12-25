@@ -137,6 +137,11 @@ Google Maps grounding. Each of these adds one more thing:
 The rate limiter believes the `x-real-ip` header, which the included server and Vercel write
 themselves. Do not serve the API from anything that passes a client's own header through.
 
+**Whoever can open the site spends your Gemini key.** By default one visitor can start 15 plans in ten
+minutes and send 30 AI requests a minute (`RATE_LIMIT_PER_MINUTE`), and every server instance counts for
+itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
+in the Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
+
 ## Upgrading from the old version
 
 - **Rotate your Gemini key.** The previous version compiled it into the JavaScript sent to every
