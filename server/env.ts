@@ -55,7 +55,8 @@ export function loadEnv(source: Source = process.env): Env {
     .find((key) => key !== undefined && !isSecretSupabaseKey(key));
 
   const rate = Math.floor(Number(read('RATE_LIMIT_PER_MINUTE') ?? Number.NaN));
-  const nodeEnv = read('NODE_ENV');
+  // a Vercel deployment is a deployed app, whether or not anything says so
+  const nodeEnv = read('NODE_ENV') ?? (read('VERCEL') ? 'production' : undefined);
 
   return {
     mock: flag('CICERONE_MOCK', false),

@@ -111,5 +111,6 @@ describe('loadEnv', () => {
     expect(isGoogleMode(loadEnv(shared))).toBe(true);
     // deployed, the one key would be published to every visitor
     expect(isGoogleMode(loadEnv({ ...shared, NODE_ENV: 'production' }))).toBe(false);
+    expect(isGoogleMode(loadEnv({ ...shared, VERCEL: '1' }))).toBe(false);
   });
 });
