@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { createQueryClient, retryDelay, shouldRetry } from './queryClient.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { toast } from '../components/ui/toast.ts';
+import { ApiError } from '../lib/api/errors.ts';
+import { createQueryClient, reportMutationError, retryDelay, shouldRetry } from './queryClient.ts';
 
 describe('query defaults', () => {
   it('retries at most twice, and never what cannot be helped', () => {
@@ -23,5 +25,15 @@ describe('query defaults', () => {
     const defaults = createQueryClient().getDefaultOptions();
     expect(defaults.queries?.refetchOnWindowFocus).toBe(false);
     expect(defaults.mutations?.retry).toBe(false);
+  });
+});
+
+describe('failed actions', () => {
+  it('are reported once, unless the screen does so itself or the traveler cancelled', () => {
+    const shown = vi.spyOn(toast, 'error').mockReturnValue('id');
+    reportMutationError(new ApiError('upstream_error', 'The service is busy.'), undefined);
+    reportMutationError(new ApiError('upstream_error', 'Handled on screen.'), { handlesErrors: true });
+    reportMutationError(new ApiError('aborted', 'Cancelled.'), undefined);
+    expect(shown.mock.calls.map(([message]) => message)).toEqual(['The service is busy.']);
   });
 });
