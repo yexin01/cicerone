@@ -141,6 +141,19 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(JSON.stringify(itinerary.days)).not.toContain('evil.example');
   });
 
+  it('matches no more imported places against the plan than planning reads', async () => {
+    // matching takes time for every place and stop, and a request may list tens of thousands
+    const nowhere = Array.from({ length: 400 }, (_, i) => ({ name: `Nowhere ${i}` }));
+    const wishlist = [
+      { id: 'w1', type: 'text', content: 'x', places: [{ name: 'Pantheon' }] },
+      { id: 'w2', type: 'text', content: 'x', places: [...nowhere, { name: 'Colosseum' }] },
+    ];
+    const deps = rome([[stop('Pantheon'), stop('Colosseum')]]);
+    const { itinerary } = await plan({ wishlist }, { deps });
+    expect(itinerary.wishlist[0]?.addedToPlan).toBe(true);
+    expect(itinerary.wishlist[1]?.addedToPlan).toBeUndefined();
+  });
+
   it('survives nonsense: odd day numbers, no names, repeated numbers', async () => {
     const deps = testDeps({
       places: fakePlaces(romePlaces()),
