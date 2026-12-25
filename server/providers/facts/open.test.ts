@@ -99,6 +99,12 @@ describe('bundled country data', () => {
     for (const file of [data, otherNames]) {
       expect(file.notice).toContain('ODbL 1.0');
       expect(file.sources.join(' ')).toMatch(/mledoze\/countries \(ODbL 1\.0\).*\(MIT\).*public domain.*CC0/);
+      // the MIT sources ask for their copyright lines and the permission notice
+      expect(file.sources.filter((source) => source.includes('(MIT)'))).toEqual([
+        expect.stringContaining('Copyright (c) 2026 kare90216-ai'),
+        expect.stringContaining('Copyright (c) 2024 DudychMarian'),
+      ]);
+      expect(file.mitPermissionNotice).toContain('shall be included in all copies');
     }
     expect(Object.keys(otherNames.names)).toEqual(data.countries.map((c) => c.code));
   });
