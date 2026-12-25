@@ -3,14 +3,16 @@ import { zValidator } from '@hono/zod-validator';
 import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { AppError, errorResponse } from './errors.ts';
+import { AppError, describeIssues, errorResponse } from './errors.ts';
 
 const JSON_TYPE = /^application\/([\w.-]+\+)?json\s*(;|$)/i;
 
 /** `c.req.valid('json')` is the parsed output of `schema`. */
 export function jsonBody<T extends z.ZodType>(schema: T) {
   const validate = zValidator('json', schema, (result, c) =>
-    result.success ? undefined : errorResponse(c, new AppError('bad_request', z.prettifyError(result.error))),
+    result.success
+      ? undefined
+      : errorResponse(c, new AppError('bad_request', describeIssues(result.error as z.ZodError))),
   );
   const middleware: typeof validate = async (c, next) => {
     // without this, a wrong content type would be validated as an empty object
@@ -43,6 +45,8 @@ const dropEmpty = (value: unknown) =>
 /** `c.req.valid('query')` is the parsed output of `schema`. */
 export function queryParams<T extends z.ZodType>(schema: T) {
   return zValidator('query', z.preprocess(dropEmpty, schema), (result, c) =>
-    result.success ? undefined : errorResponse(c, new AppError('bad_request', z.prettifyError(result.error))),
+    result.success
+      ? undefined
+      : errorResponse(c, new AppError('bad_request', describeIssues(result.error as z.ZodError))),
   );
 }
