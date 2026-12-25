@@ -457,6 +457,24 @@ describe('places', () => {
     expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('Find dinner');
     expect(localStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('GOOGLE');
   });
+
+  it('does not keep a Google name when the page is left while the reply is arriving', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('googleGlobal'))));
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response()));
+    open();
+    await ask('Find dinner');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    stream.send(
+      { type: 'places', places: [placeSummary({ provider: 'google', id: 'ChIJ1', name: 'GOOGLE NAME' })] },
+      { type: 'text', delta: 'You could try GOOGLE NAME.' },
+    );
+    await said('You could try GOOGLE NAME.');
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('Find dinner');
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('GOOGLE');
+    stream.end();
+  });
 });
 
 describe('memory', () => {
