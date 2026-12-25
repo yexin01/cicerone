@@ -20,6 +20,7 @@ import { Input } from '../../components/ui/Input.tsx';
 import { LinkButton } from '../../components/ui/LinkButton.tsx';
 import { toast } from '../../components/ui/toast.ts';
 import { ShareDialog, ExportMenu } from '../../features/share/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
 import {
   useTrip,
@@ -149,6 +150,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
   const trip = useTrip(tripId);
   const history = useTripHistory(tripId);
   const workspace = useTripWorkspace();
+  const demo = useCapabilities().mode === 'demo';
   const now = useNow();
   const [, navigate] = useLocation();
   const [sharing, setSharing] = useState(false);
@@ -162,8 +164,13 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
 
   if (!trip) return null;
   const name = tripName(trip);
-  const facts = [formatTripDates(trip), countLabel(trip.travelers ?? 1, 'traveler')].filter(Boolean);
   const phone = workspace?.mode === 'phone';
+  // a phone shows this screen without the app header, which is where "Demo mode" is said otherwise
+  const facts = [
+    formatTripDates(trip),
+    countLabel(trip.travelers ?? 1, 'traveler'),
+    phone && demo ? 'Demo mode' : '',
+  ].filter(Boolean);
 
   const step = (direction: 'undo' | 'redo') => {
     const label = useTripsStore.getState()[direction](tripId);
