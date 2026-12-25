@@ -25,6 +25,7 @@ import { resetAuth, useAuthStore } from './authStore.ts';
 import { resetSupabase } from './client.ts';
 import { AccountMenu, CloudSync } from './index.ts';
 import { setSyncController, useCloudStore } from './runtime.ts';
+import { shortLinks } from './shortLinks.ts';
 import { RemoteError } from './sync/remote.ts';
 import { FakeCloud } from './testing/fakeCloud.ts';
 import { EMAIL_CODE, createFakeSupabase, session } from './testing/fakeSupabase.ts';
@@ -359,5 +360,18 @@ describe('when the server requires a sign-in', () => {
     await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-out'));
     await act(() => call(API_PATHS.health).catch(() => {}));
     expect(useAuthStore.getState().prompt).toBe(false);
+  });
+});
+
+describe('short links', () => {
+  it('open for a visitor, and only an account can make one', async () => {
+    const trip = sampleItinerary();
+    const rpc = vi.fn(() => Promise.resolve({ data: trip, error: null, status: 200 }));
+    Object.assign(supabase, { rpc });
+    const links = shortLinks({ url: 'https://project.example', anonKey: 'publishable' });
+    const token = '11111111-2222-4333-8444-555555555555';
+    await expect(links.get(token)).resolves.toMatchObject({ title: trip.title });
+    expect(rpc).toHaveBeenCalledWith('get_shared_travel', { p_token: token });
+    await expect(links.create(trip.id, trip)).rejects.toThrow('Sign in');
   });
 });
