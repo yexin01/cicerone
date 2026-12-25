@@ -114,7 +114,7 @@ function savedTrip(trips: TripsStore, id: string): Saved | null {
 const archivedOf = (saved: Saved) => saved.meta.archived ?? false;
 
 /** Saved trips that belong to this account or to nobody yet. */
-function ownTripIds({ trips, state, userId }: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): string[] {
+export function ownTripIds({ trips, state, userId }: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): string[] {
   const { owners } = state.read();
   return trips.getState().order.filter((id) => {
     const owner = own(owners, id);

@@ -82,3 +82,7 @@ The dashboard's Advisors (Security) should report nothing about these two tables
 
 "Delete cloud data" in the app removes the user's trips and profile rows. It does not remove the
 sign-in itself: delete that under Authentication, Users (which also removes any rows left).
+
+Signing out leaves the trips, conversations and drafts in the browser. "Sign out and clear this
+browser" in the account menu removes them there, for a computer that others use, and nothing from the
+account.
