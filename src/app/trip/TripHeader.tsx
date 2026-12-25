@@ -204,7 +204,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
         <p className="truncate text-caption text-muted-foreground">{facts.join(' · ')}</p>
       </div>
 
-      <div className="flex items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
+      <div className="flex flex-wrap items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
         <BudgetChip tripId={tripId} />
         <HealthChip tripId={tripId} />
       </div>
