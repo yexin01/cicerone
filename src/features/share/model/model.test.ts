@@ -162,7 +162,8 @@ describe('export files', () => {
   });
 
   it('keeps Google locations out of every file, and counts the stops map files lose', () => {
-    const trip = googleTrip();
+    // checked a moment ago, so the positions are still good to keep in this browser, not in a file
+    const trip = { ...googleTrip(), verifiedAt: new Date().toISOString() };
     const files = [
       calendarFile(trip),
       geoFile(trip, 'gpx'),
