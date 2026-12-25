@@ -80,7 +80,9 @@ describe('platformNote', () => {
     ['https://vm.tiktok.com/x', 'partial'],
     ['https://youtu.be/x', 'partial'],
     ['https://www.booking.com/hotel/it/x.html', 'partial'],
-    ['https://www.google.com/maps/placelists/list/abc', 'maps_list'],
+    ['https://www.google.com/maps/placelists/list/abc', 'maps_export'],
+    ['https://www.google.com/maps/@41.9,12.5,14z/data=!4m3!11m2!2sAbC!3e3', 'maps_export'],
+    ['https://www.google.com/maps/d/u/0/viewer?mid=1AbC&ll=41.9,12.5&z=12', 'maps_export'],
   ])('%s is %s', (address, kind) => {
     expect(platformNote(address)?.kind).toBe(kind);
   });
@@ -91,6 +93,12 @@ describe('platformNote', () => {
     expect(readLimit('https://youtu.be/x')).toBeUndefined();
     expect(readLimit('https://www.instagram.com/reel/1')).toBeUndefined();
     expect(readLimit('https://blog.example/rome')).toBeUndefined();
+  });
+
+  it('says nothing about one place that was opened from a saved list', () => {
+    const place =
+      'https://www.google.com/maps/place/Da+Enzo+al+29/@41.88,12.47,17z/data=!4m9!1m2!11m1!2sAbC!3m5!1s0x1:0x2!8m2!3d41.8879!4d12.4776';
+    expect(platformNote(place)).toBeNull();
   });
 
   it('says nothing about ordinary pages, and is not fooled by look-alike hosts', () => {

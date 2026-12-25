@@ -6,6 +6,7 @@ import {
   mapsSeedsIn,
   nestsDeeperThan,
   parseStructured,
+  seedsFromMapsUrl,
   seedsFromStructured,
 } from './formats.ts';
 import { importFromText } from './index.ts';
@@ -167,6 +168,14 @@ describe('parseStructured', () => {
     expect(mapsSeedsIn('https://maps.app.goo.gl/a and nothing else')).toEqual([]);
   });
 
+  it('takes an entry the file lists twice as one place', () => {
+    const point = (tag: string) => `<${tag} lat="38.6916" lon="-9.2160"><name>Belém Tower</name></${tag}>`;
+    const branch = '<wpt lat="38.7" lon="-9.1"><name>Belém Tower</name></wpt>';
+    const file = parseStructured(`<gpx>${point('wpt')}<rte>${point('rtept')}</rte>${branch}</gpx>`);
+    // the same name somewhere else is another place
+    expect(file?.seeds.map((s) => s.location?.lat)).toEqual([38.6916, 38.7]);
+  });
+
   it('limits how many entries it reads', () => {
     const many = `name,url\n${Array.from({ length: 400 }, (_, i) => `Place ${i},`).join('\n')}`;
     expect(parseStructured(many)).toMatchObject({ truncated: true });
@@ -246,6 +255,71 @@ describe('parseStructured', () => {
     const nested = `<kml><x b=">" c="<!--"/>${'<Placemark>'.repeat(18_000)}`;
     expect(parseStructured(nested)).toMatchObject({ seeds: [] });
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('seedsFromMapsUrl', () => {
+  // as the maps app makes them: name and address in one line, no position but Google's own id
+  const SHARED =
+    'https://maps.google.com?q=Da+Enzo+al+29,+Via+dei+Vascellari,+29,+00153+Roma+RM,+Italy' +
+    '&ftid=0x132f6031fa56ca9b:0x4d2b1e2bcd4c7a1f&entry=gps';
+
+  it('reads the name, the address and roughly the spot from a link the maps app shares', () => {
+    const [seed, ...rest] = seedsFromMapsUrl(SHARED);
+    expect(rest).toEqual([]);
+    expect(seed).toMatchObject({
+      name: 'Da Enzo al 29',
+      note: 'Via dei Vascellari, 29, 00153 Roma RM, Italy',
+      precision: 'area',
+    });
+    expect(seed?.location?.lat).toBeCloseTo(41.9, 0);
+    expect(seed?.location?.lng).toBeCloseTo(12.5, 0);
+    expect(seed).not.toHaveProperty('unnamed');
+  });
+
+  it('falls back to the town in the address when the link has no position at all', () => {
+    const link =
+      'https://www.google.com/maps/search/?api=1&query=Da+Enzo,+Via+dei+Vascellari+29,+00153+Roma+RM,+Italy';
+    expect(seedsFromMapsUrl(link)).toMatchObject([{ name: 'Da Enzo', city: 'Roma, Italy' }]);
+  });
+
+  it("keeps the link's own name, and what else was said about it as a note", () => {
+    const link = 'https://www.google.com/maps/place/Da+Enzo+al+29/data=!4m2!3m1!3d41.8879!4d12.4776';
+    const named = (name?: string, note?: string) => seedsFromMapsUrl(link, { name, note })[0];
+    expect(named('our first dinner')).toMatchObject({ name: 'Da Enzo al 29', note: 'our first dinner' });
+    expect(named('our first dinner', 'book ahead')?.note).toBe('our first dinner · book ahead');
+    expect(named('Trattoria Da Enzo al 29')).toMatchObject({
+      name: 'Trattoria Da Enzo al 29',
+      note: undefined,
+    });
+    expect(named()).toMatchObject({ name: 'Da Enzo al 29', precision: 'pin' });
+  });
+
+  it('gives the stops of a route their own positions, and a round trip its start once', () => {
+    const route =
+      'https://www.google.com/maps/dir/Hotel+Artemide,+Via+Nazionale,+22,+00184+Roma+RM/Pantheon,+Roma/Hotel+Artemide,+Via+Nazionale,+22,+00184+Roma+RM/' +
+      '@41.9,12.48,15z/data=!4m20!4m19!1m5!1m1!1s0x132f61a0:0x1!2m2!1d12.4918!2d41.9009' +
+      '!1m5!1m1!1s0x132f604f:0x2!2m2!1d12.4769!2d41.8986!1m5!1m1!1s0x132f61a0:0x1!2m2!1d12.4918!2d41.9009!3e2';
+    expect(seedsFromMapsUrl(route)).toEqual([
+      {
+        name: 'Hotel Artemide',
+        note: 'Via Nazionale, 22, 00184 Roma RM',
+        location: { lat: 41.9009, lng: 12.4918 },
+        precision: 'pin',
+      },
+      { name: 'Pantheon', note: 'Roma', location: { lat: 41.8986, lng: 12.4769 }, precision: 'pin' },
+    ]);
+  });
+
+  it('marks a spot nobody named, and takes nothing from a camera or a list', () => {
+    expect(seedsFromMapsUrl('https://www.google.com/maps?q=41.9,12.5')).toMatchObject([
+      { name: 'Pinned spot', unnamed: true, location: { lat: 41.9, lng: 12.5 }, precision: 'pin' },
+    ]);
+    expect(seedsFromMapsUrl('https://www.google.com/maps/@41.9,12.5,17z')).toEqual([]);
+    expect(seedsFromMapsUrl('https://www.google.com/maps/@41.9,12.5,17z/data=!4m3!11m2!2sAbC!3e3')).toEqual(
+      [],
+    );
+    expect(seedsFromMapsUrl('https://www.google.com/maps/d/viewer?mid=1AbC&ll=41.9,12.5&z=12')).toEqual([]);
   });
 });
 

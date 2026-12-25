@@ -5,8 +5,10 @@
 import { DOMParser } from 'linkedom';
 import { z } from 'zod';
 import type { ActivityType, LatLng } from '../../../shared/schemas.ts';
+import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
+import { townIn } from '../../providers/web/mapsLabel.ts';
 import { mapsPage, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
-import { plain } from './checks.ts';
+import { plain, squash } from './checks.ts';
 import type { Seed } from './match.ts';
 
 export const MAX_ENTRIES = 50;
@@ -46,30 +48,61 @@ function validLocation(lat: number, lng: number): LatLng | undefined {
   return usable && (lat !== 0 || lng !== 0) ? { lat, lng } : undefined;
 }
 
-/** The places a maps link stands for: one place, or every stop of a route. */
+/** The same entry again is one place: a route that ends where it began, a point listed twice. */
+function distinct(seeds: readonly Seed[]): Seed[] {
+  const kept = new Map<string, Seed>();
+  for (const seed of seeds) {
+    // about 100 m; nameless pins are told apart by nothing but where they are
+    const digits = seed.unnamed ? 5 : 3;
+    const at = seed.location && [seed.location.lat, seed.location.lng].map((n) => n.toFixed(digits)).join();
+    const key = `${squash(seed.name) || seed.name}|${at ?? ''}`;
+    if (!kept.has(key)) kept.set(key, seed);
+  }
+  return [...kept.values()];
+}
+
+/** What tells where a place is when its link has no position: the town in its address. */
+const townOf = (address: string | undefined) => plain(townIn(address), 80);
+
+/**
+ * The places a maps link stands for: one place, or every stop of a route. The link says which place it
+ * is, so its own name wins over words beside it that mean something else ("our first dinner"): those
+ * are kept as a note.
+ */
 export function seedsFromMapsUrl(url: string, given: { name?: string; note?: string } = {}): Seed[] {
   const ref = parseMapsUrl(url);
-  if (ref.kind === 'unknown' || ref.kind === 'short' || ref.kind === 'list') return [];
-  const page = mapsPage(url, ref);
   if (ref.kind === 'directions') {
-    return page.structured.flatMap((stop) => {
-      const name = plain(typeof stop.name === 'string' ? stop.name : undefined, 120);
-      return name ? [{ name }] : [];
+    const stops = (ref.stops ?? []).flatMap(({ name, address, location }): Seed[] => {
+      const known = plain(name, 120);
+      if (!known) return [];
+      const note = plain(address, 300);
+      return [
+        location
+          ? { name: known, note, location, precision: 'pin' }
+          : { name: known, note, city: townOf(address) },
+      ];
     });
+    return distinct(stops);
   }
-  const spot = page.mapsPlace;
+  const spot = mapsPage(url, ref).mapsPlace;
   if (!spot) return [];
-  const name = plain(given.name, 120) ?? plain(spot.name, 120) ?? (spot.location ? PINNED : undefined);
-  if (!name && !spot.placeId) return [];
-  return [
-    {
-      name: name ?? UNNAMED,
-      note: plain(given.note, 300),
-      location: spot.location,
-      precision: spot.location ? (ref.coordSource === 'viewport' ? 'area' : 'pin') : undefined,
-      placeId: spot.placeId,
-    },
-  ];
+  const { location, placeId } = spot;
+  const own = plain(spot.name, 120);
+  const said = plain(given.name, 120);
+  const remark = own && said && nameSimilarity(own, said) < SAME_PLACE ? said : undefined;
+  const name = remark ? own : (said ?? own);
+  const about = [remark, given.note ?? ref.address].filter(Boolean).join(' · ');
+  const seed: Seed = {
+    name: name ?? (location ? PINNED : UNNAMED),
+    note: plain(about, 300),
+    location,
+    // the map's camera and Google's id of the place only say which part of the world is meant
+    precision: location && (ref.coordSource === 'pin' || ref.coordSource === 'query' ? 'pin' : 'area'),
+    placeId,
+  };
+  if (!name) seed.unnamed = true;
+  if (!location) seed.city = townOf(ref.address);
+  return [seed];
 }
 
 /** Turns entries of any file into seeds, within the limit. */
@@ -96,13 +129,15 @@ function collect(format: string, title: string | undefined, entries: readonly (E
     }
     const linked = entry?.url ? seedsFromMapsUrl(entry.url, { name, note }) : [];
     if (entry?.location) {
-      const placeId = linked.length === 1 ? linked[0]?.placeId : undefined;
+      const [link] = linked.length === 1 ? linked : [];
+      const known = name ?? (link?.unnamed ? undefined : link?.name);
       file.seeds.push({
-        name: name ?? linked[0]?.name ?? PINNED,
+        name: known ?? PINNED,
+        ...(known ? {} : { unnamed: true }),
         note,
         location: entry.location,
         precision: 'pin',
-        placeId,
+        placeId: link?.placeId,
       });
     } else if (linked.length > 0) {
       file.seeds.push(...linked.slice(0, MAX_ENTRIES - file.seeds.length));
@@ -112,7 +147,7 @@ function collect(format: string, title: string | undefined, entries: readonly (E
       file.skipped++;
     }
   }
-  return file;
+  return { ...file, seeds: distinct(file.seeds) };
 }
 
 /* XML: KML and GPX ------------------------------------------------------------------------------ */
@@ -483,7 +518,7 @@ export function mapsSeedsIn(text: string): Seed[] {
     const link = linkOn(line);
     if (link) found.push(...seedsFromMapsUrl(link.url));
   }
-  return found.filter((seed) => seed.name !== PINNED && seed.name !== UNNAMED);
+  return found.filter((seed) => !seed.unnamed);
 }
 
 /** `null` when the text is not one of these formats and needs a reader. */

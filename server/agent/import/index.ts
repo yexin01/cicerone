@@ -16,7 +16,7 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { MAX_PAGE_TEXT } from '../../providers/web/extract.ts';
-import { mapsPage, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
+import { mapsPage, NAMELESS_EXPLANATION, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
 import { oneLine } from '../../providers/web/text.ts';
 import { publicHttpUrl } from '../../providers/web/urlGuard.ts';
 import { LlmError, WebFetchError, type AppDeps, type LlmProvider, type ScrapedPage } from '../../types.ts';
@@ -128,15 +128,13 @@ function pageNotices(page: ScrapedPage): string[] {
 
 /** A maps link names its place (or route) itself: no model needed. */
 function fromMaps(run: Run, req: ImportUrlRequest, page: ScrapedPage): Promise<ImportResponse> {
-  let seeds = seedsFromMapsUrl(page.url);
-  const spot = page.mapsPlace;
-  if (seeds.length === 0 && spot?.name) {
-    const location = spot.location;
-    seeds = [{ name: spot.name, location, precision: location ? 'pin' : undefined, placeId: spot.placeId }];
-  }
+  // a link with nothing but a Google place id means something to Google only
+  const seeds = seedsFromMapsUrl(page.url).filter(
+    (seed) => !seed.unnamed || seed.location || run.deps.places.id === 'google',
+  );
   const route = parseMapsUrl(page.url).kind === 'directions';
   // for maps links the description is our own explanation of why nothing could be read
-  const notices = seeds.length === 0 && page.description ? [page.description] : [];
+  const notices = seeds.length === 0 ? [page.description ?? NAMELESS_EXPLANATION] : [];
   if (route && seeds.length > 0) notices.push('These are the stops named in the route link.');
   return finish(run, req, {
     type: 'url',

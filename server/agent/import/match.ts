@@ -20,6 +20,8 @@ import type { Run } from './run.ts';
 
 export interface Seed {
   name: string;
+  /** The source gave no name: `name` is our own words for it, and nothing to search for. */
+  unnamed?: true;
   city?: string;
   category?: ActivityType;
   note?: string;
@@ -98,6 +100,7 @@ async function findPlace(run: Run, seed: Seed, areas: Areas, signal: AbortSignal
     const details = await places.getDetails(seed.placeId, { level: 'basic', nameHint: seed.name, signal });
     if (details) return PlaceSummarySchema.parse(details);
   }
+  if (seed.unnamed) return undefined;
   const named = places.content === 'full';
   const city = seed.location ? undefined : await areas.city(seed.city);
   // without names to compare, only a location can tell a right result from a wrong one

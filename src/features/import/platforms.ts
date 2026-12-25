@@ -6,7 +6,7 @@
 export interface PlatformNote {
   platform: string;
   /** `login_wall`: only a link preview is public, so the caption or a screenshot is what works. */
-  kind: 'login_wall' | 'partial' | 'maps_list';
+  kind: 'login_wall' | 'partial' | 'maps_export';
   message: string;
 }
 
@@ -54,18 +54,31 @@ function parse(url: string): URL | null {
 }
 
 const MAPS_LIST = /\/placelists\/|!11m\d!2s/;
+/** One place opened from a list: its link holds the list too, and reads like any other place. */
+const MAPS_PLACE = /\/maps\/place\/[^@/]/;
+const CUSTOM_MAP = /^\/maps\/d\//;
 
 export function platformNote(url: string): PlatformNote | null {
   const parsed = parse(url);
   if (!parsed) return null;
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (MAPS_LIST.test(url) && /(^|\.)google\./.test(host)) {
-    return {
-      platform: 'Google Maps',
-      kind: 'maps_list',
-      message:
-        'Saved lists cannot be read from a link. Export them with Google Takeout and add the file here, or paste the names.',
-    };
+  if (/(^|\.)google\./.test(host)) {
+    if (CUSTOM_MAP.test(parsed.pathname)) {
+      return {
+        platform: 'Google My Maps',
+        kind: 'maps_export',
+        message:
+          'Custom maps cannot be read from a link. Download the map from its menu (tick “Export as KML”) and add the file here, or paste the names.',
+      };
+    }
+    if (MAPS_LIST.test(url) && !MAPS_PLACE.test(parsed.pathname)) {
+      return {
+        platform: 'Google Maps',
+        kind: 'maps_export',
+        message:
+          'Saved lists cannot be read from a link. Export them with Google Takeout and add the file here, or paste the names.',
+      };
+    }
   }
   const wall = LOGIN_WALLS.find(([pattern]) => pattern.test(host));
   if (wall) {
