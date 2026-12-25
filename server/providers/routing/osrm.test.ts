@@ -1,0 +1,226 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodePolyline } from '../../../shared/engine/geo.ts';
+import { TransportOptionSchema } from '../../../shared/schemas.ts';
+import type { ChainQuery, RoutePoint } from '../../types.ts';
+import { status, stubFetch, testContext, type Call } from './__fixtures__/context.ts';
+import routeFixture from './__fixtures__/osrm-route.json' with { type: 'json' };
+import tableFixture from './__fixtures__/osrm-table.json' with { type: 'json' };
+import { RouterBusyError } from './common.ts';
+import { createOsrmRouting } from './osrm.ts';
+
+const A = { lat: 41.89021, lng: 12.49223 };
+const B = { lat: 41.89502, lng: 12.48228 };
+const C = { lat: 41.89862, lng: 12.47685 };
+const points: RoutePoint[] = [A, B, C].map((location) => ({ location }));
+const query = (extra: Partial<ChainQuery> = {}): ChainQuery => ({ points, modes: ['walk'], ...extra });
+
+/** A route answer with one leg per pair of the requested coordinates. */
+const route = (call: Call) => ({
+  code: 'Ok',
+  routes: [
+    {
+      legs: Array.from({ length: call.url.pathname.split(';').length - 1 }, () => ({
+        distance: 100,
+        duration: 61,
+        steps: [],
+      })),
+    },
+  ],
+});
+const spaced = (n: number): RoutePoint[] =>
+  Array.from({ length: n }, (_, i) => ({ location: { lat: 41 + i / 100, lng: 12 } }));
+
+describe('OSRM', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('routes a whole day in one request per profile, at most one request a second', async () => {
+    vi.useFakeTimers();
+    const sentAt: number[] = [];
+    const calls = stubFetch(() => {
+      sentAt.push(Date.now());
+      return routeFixture;
+    });
+    const pending = createOsrmRouting(testContext()).computeChain?.(
+      query({ modes: ['walk', 'bicycle', 'drive', 'transit'] }),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    const legs = await pending;
+
+    expect(calls.map((c) => `${c.url.origin}${c.url.pathname}`)).toEqual(
+      ['routed-foot', 'routed-bike', 'routed-car'].map(
+        (profile) =>
+          `https://routing.openstreetmap.de/${profile}/route/v1/driving/` +
+          '12.49223,41.89021;12.48228,41.89502;12.47685,41.89862',
+      ),
+    );
+    expect(Object.fromEntries(calls[0]?.url.searchParams ?? [])).toEqual({
+      overview: 'false',
+      geometries: 'polyline',
+      steps: 'true',
+      continue_straight: 'false',
+    });
+    expect(calls[0]?.headers.get('user-agent')).toBe('Cicerone/test');
+    expect(sentAt.map((t) => t - (sentAt[0] ?? 0))).toEqual([0, 1000, 2000]);
+
+    expect(legs?.map((options) => options.map((o) => o.id))).toEqual([
+      ['walk', 'bicycle', 'drive'],
+      ['walk', 'bicycle', 'drive'],
+    ]);
+    expect(legs?.[0]?.[0]).toMatchObject({
+      mode: 'walk',
+      label: 'Walk',
+      durationMinutes: 17,
+      distanceMeters: 1210,
+      cost: 0,
+      source: 'osrm',
+    });
+    expect(legs?.[1]?.[2]).not.toHaveProperty('cost');
+    for (const option of legs?.flat() ?? []) TransportOptionSchema.parse(option);
+    // the steps of one leg joined, without the repeated points
+    expect(decodePolyline(legs?.[0]?.[0]?.polyline ?? '')).toEqual([A, { lat: 41.8925, lng: 12.4885 }, B]);
+    expect(decodePolyline(legs?.[1]?.[0]?.polyline ?? '')).toHaveLength(3);
+  });
+
+  it('uses another server when configured', async () => {
+    const calls = stubFetch(route);
+    await createOsrmRouting(testContext({ osrmUrl: 'http://osrm.internal:5000/' })).computeChain?.(query());
+    expect(calls[0]?.url.href).toMatch(/^http:\/\/osrm\.internal:5000\/routed-foot\/route\/v1\/driving\//);
+  });
+
+  it('caches every pair and only asks for what is new', async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext());
+    await routing.computeChain?.(query({ points: points.slice(0, 2) }));
+    const second = routing.computeChain?.(query());
+    await vi.advanceTimersByTimeAsync(1_000);
+    const legs = await second;
+    const again = await routing.computeChain?.(query());
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.url.pathname).toMatch(/12\.48228,41\.89502;12\.47685,41\.89862$/);
+    expect(again).toEqual(legs);
+    expect(legs?.every((options) => options.length === 1)).toBe(true);
+  });
+
+  it('does not send the same question twice while it is on its way', async () => {
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext());
+    await Promise.all([routing.computeChain?.(query()), routing.computeChain?.(query())]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('isolates a stop that cannot be reached and remembers that there is no route', async () => {
+    vi.useFakeTimers();
+    const stops = [A, B, { lat: 41.7, lng: 12.1 }, C].map((location) => ({ location }));
+    const calls = stubFetch((call) =>
+      call.url.pathname.includes('12.1,41.7') ? status(400, { code: 'NoSegment' }) : route(call),
+    );
+    const routing = createOsrmRouting(testContext());
+    const pending = routing.computeChain?.(query({ points: stops }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const legs = await pending;
+    expect(legs?.map((options) => options.length)).toEqual([1, 0, 0]);
+    const sent = calls.length;
+    await routing.computeChain?.(query({ points: stops }));
+    expect(calls).toHaveLength(sent);
+  });
+
+  it('breaks very long days into requests the server accepts', async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch(route);
+    const pending = createOsrmRouting(testContext()).computeChain?.(query({ points: spaced(30) }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await pending)?.every((options) => options.length === 1)).toBe(true);
+    expect(calls.map((c) => c.url.pathname.split(';').length)).toEqual([25, 6]);
+  });
+
+  it('does not send what was queued behind a request that got no answer', async () => {
+    const calls = stubFetch(() => status(503));
+    await expect(
+      createOsrmRouting(testContext()).computeChain?.(query({ modes: ['walk', 'bicycle', 'drive'] })),
+    ).rejects.toMatchObject({ code: 'upstream_error' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('turns away callers once the queue is long, without sending anything for them', async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext());
+    const controller = new AbortController();
+    const requests = Array.from({ length: 21 }, async (_, i) =>
+      routing.computeChain?.(query({ points: spaced(i + 2).slice(i), signal: controller.signal })),
+    );
+    const results = Promise.allSettled(requests);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    const settled = await results;
+    const reasons = settled.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+    expect(reasons.filter((r) => r instanceof RouterBusyError)).toHaveLength(1);
+    // cancelled requests leave the queue: only the first one was ever sent
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reports a refused request and an unreadable answer', async () => {
+    stubFetch(() => status(400, { code: 'InvalidQuery' }));
+    await expect(createOsrmRouting(testContext()).computeChain?.(query())).rejects.toMatchObject({
+      details: { upstreamStatus: 400 },
+    });
+    stubFetch(() => ({ code: 'Ok', routes: [] }));
+    await expect(createOsrmRouting(testContext()).computeChain?.(query())).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+  });
+
+  it('never asks about public transport', async () => {
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext());
+    await expect(routing.computeChain?.(query({ modes: ['transit'] }))).resolves.toEqual([[], []]);
+    const matrix = await routing.computeMatrix({ points, mode: 'transit' });
+    expect(matrix.durationsMinutes[0]).toEqual([0, null, null]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('builds a matrix with the table service, with null for unreachable pairs', async () => {
+    const calls = stubFetch(() => tableFixture);
+    const routing = createOsrmRouting(testContext());
+    const matrix = await routing.computeMatrix({ points: [...points, { address: 'x' }], mode: 'drive' });
+
+    expect(calls[0]?.url.pathname).toBe(
+      '/routed-car/table/v1/driving/12.49223,41.89021;12.48228,41.89502;12.47685,41.89862',
+    );
+    expect(calls[0]?.url.searchParams.get('annotations')).toBe('duration,distance');
+    expect(matrix).toEqual({
+      durationsMinutes: [
+        [0, 4, null, null],
+        [4, 0, 5, null],
+        [null, 4, 0, null],
+        [null, null, null, 0],
+      ],
+      distancesMeters: [
+        [0, 1887, null, null],
+        [1824, 0, 2838, null],
+        [null, 2362, 0, null],
+        [null, null, null, 0],
+      ],
+    });
+    await routing.computeMatrix({ points, mode: 'drive' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('stops when the request is cancelled', async () => {
+    const calls = stubFetch(route);
+    await expect(
+      createOsrmRouting(testContext()).computeChain?.(query({ signal: AbortSignal.abort() })),
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('is credited together with OpenStreetMap', () => {
+    expect(createOsrmRouting(testContext()).attribution?.()).toBe(
+      '© OpenStreetMap contributors · Routing by OSRM',
+    );
+  });
+});

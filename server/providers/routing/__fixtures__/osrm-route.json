@@ -1,0 +1,30 @@
+{
+  "code": "Ok",
+  "routes": [
+    {
+      "distance": 1851.4,
+      "duration": 1469.7,
+      "legs": [
+        {
+          "distance": 1210.3,
+          "duration": 960.2,
+          "steps": [
+            { "geometry": "ytt~Fm{fkAiMhV" },
+            { "geometry": "ccu~FcdfkAwNze@" },
+            { "geometry": "{ru~Fg}dkA" }
+          ]
+        },
+        {
+          "distance": 641.1,
+          "duration": 509.5,
+          "steps": [
+            { "geometry": "{ru~Fg}dkAoNjP" },
+            { "geometry": "kbv~F{kdkA_FpO" },
+            { "geometry": "kiv~Fi{ckA" }
+          ]
+        }
+      ]
+    }
+  ],
+  "waypoints": []
+}
