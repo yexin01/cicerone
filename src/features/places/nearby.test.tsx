@@ -1,0 +1,260 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { API_PATHS } from '../../../shared/api.ts';
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { createDefaultProfile } from '../../../shared/profile.ts';
+import type { Itinerary, PlaceSummary } from '../../../shared/schemas.ts';
+import { Toaster } from '../../components/ui/index.ts';
+import { useTripsStore } from '../../lib/stores/trips.ts';
+import { useUiStore } from '../../lib/stores/ui.ts';
+import {
+  createQueryWrapper,
+  placeSummary,
+  publicConfig,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+  url,
+} from '../../test/msw/server.ts';
+import { NearbySearchPanel } from './index.ts';
+import { anchorsOf, rankNearby } from './nearby.ts';
+
+const server = setupMswServer(
+  http.post(url(API_PATHS.tripsVerify), () => new HttpResponse(null, { status: 503 })),
+);
+beforeEach(resetDataLayer);
+
+/** Searches the panel sent, answered with `places`. */
+function searches(places: PlaceSummary[] = [placeSummary()], provider = 'osm') {
+  const asked: Record<string, string>[] = [];
+  server.use(
+    http.get(url(API_PATHS.placesSearch), ({ request }) => {
+      asked.push(Object.fromEntries(new URL(request.url).searchParams));
+      return HttpResponse.json({ places, provider });
+    }),
+  );
+  return asked;
+}
+
+function open(itinerary: Itinerary = sampleItinerary()) {
+  useTripsStore.getState().createTrip(itinerary);
+  useUiStore.getState().select('duomo', { dayNumber: 1 });
+  useUiStore.getState().openPanel('places');
+  return render(
+    <>
+      <NearbySearchPanel tripId={itinerary.id} />
+      <Toaster />
+    </>,
+    { wrapper: createQueryWrapper() },
+  );
+}
+
+const chip = (name: string) =>
+  within(screen.getByRole('group', { name: 'Quick searches' })).getByRole('button', { name });
+const results = () => screen.findByRole('list', { name: 'Search results' });
+const activities = () =>
+  useTripsStore.getState().trips['trip-florence']?.days[0]?.activities.map((a) => a.title);
+
+const [duomo, lunch, uffizi] = sampleItinerary().days[0]!.activities;
+
+describe('nearby search', () => {
+  it('asks nothing while the traveler types, and searches around the selected stop on submit', async () => {
+    const asked = searches();
+    open();
+    const box = screen.getByRole('textbox', { name: 'Search nearby' });
+    await userEvent.type(box, 'ramen');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(asked).toEqual([]);
+    await userEvent.keyboard('{Enter}');
+    await results();
+    expect(asked).toEqual([
+      {
+        q: 'ramen',
+        lat: String(duomo!.coordinates!.lat),
+        lng: String(duomo!.coordinates!.lng),
+        radius: '1500',
+        limit: '8',
+      },
+    ]);
+    expect(screen.getByRole('status', { name: '' })).toBeInTheDocument();
+  });
+
+  it('turns a quick search into a typed one, and can ask for open places only', async () => {
+    const asked = searches();
+    open();
+    await userEvent.click(chip('Coffee'));
+    await results();
+    expect(asked.at(-1)).toMatchObject({ q: 'coffee', type: 'cafe', radius: '1500' });
+    expect(chip('Coffee')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('switch', { name: 'Open now only' }));
+    await waitFor(() => expect(asked.at(-1)).toMatchObject({ openNow: 'true' }));
+    expect(asked).toHaveLength(2);
+  });
+
+  it('searches between two stops, with a radius that fits the walk', async () => {
+    const asked = searches();
+    open();
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Search around' }),
+      'Between Trattoria Mario and Uffizi',
+    );
+    await userEvent.click(chip('Lunch'));
+    await results();
+    const params = asked.at(-1)!;
+    expect(Number(params.lat)).toBeCloseTo((lunch!.coordinates!.lat + uffizi!.coordinates!.lat) / 2, 4);
+    expect(Number(params.lng)).toBeCloseTo((lunch!.coordinates!.lng + uffizi!.coordinates!.lng) / 2, 4);
+    const half = haversineMeters(lunch!.coordinates!, uffizi!.coordinates!) / 2;
+    expect(Number(params.radius)).toBeCloseTo(half + 250, -1);
+  });
+
+  it('can look further when nothing is found', async () => {
+    const asked = searches([]);
+    open();
+    await userEvent.click(chip('Pharmacy'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Search a wider area' }));
+    await waitFor(() => expect(asked.at(-1)).toMatchObject({ radius: '4500' }));
+  });
+
+  it('says why a search failed and offers to try again', async () => {
+    server.use(
+      http.get(url(API_PATHS.placesSearch), () =>
+        HttpResponse.json({ error: { code: 'rate_limited', message: 'Slow down.' } }, { status: 429 }),
+      ),
+    );
+    open();
+    await userEvent.click(chip('Park'));
+    expect(await screen.findByText('Slow down.')).toBeVisible();
+    expect(screen.getByRole('button', { name: /try again|retry/i })).toBeVisible();
+  });
+
+  it('adds a result to the day where it fits, for as long as such a visit takes', async () => {
+    searches([placeSummary({ name: 'Caffè Gilli', location: { lat: 43.7715, lng: 11.2554 } })]);
+    open();
+    await userEvent.click(chip('Coffee'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
+    expect(activities()).toContain('Caffè Gilli');
+    const added = useTripsStore
+      .getState()
+      .trips['trip-florence']?.days[0]?.activities.find((a) => a.title === 'Caffè Gilli');
+    expect(added).toMatchObject({ durationMinutes: 30, place: { provider: 'osm', id: 'osm:node/1' } });
+    expect(screen.getByText('Added to day 1')).toBeInTheDocument();
+    expect(screen.getByText('In your plan')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(activities()).not.toContain('Caffè Gilli');
+  });
+
+  it('adds to another day when asked', async () => {
+    searches();
+    open();
+    await userEvent.click(chip('Museum'));
+    await results();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Add to' }), '2');
+    await userEvent.click(screen.getByRole('button', { name: /^Add to day 2:/ }));
+    const day2 = useTripsStore.getState().trips['trip-florence']?.days[1]?.activities;
+    expect(day2?.map((a) => a.title)).toContain('Mercato Centrale');
+  });
+
+  it('opens the details of a result', async () => {
+    searches();
+    open();
+    await userEvent.click(chip('Coffee'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Details for Mercato Centrale' }));
+    expect(useUiStore.getState().detailsTarget).toEqual({
+      place: { provider: 'osm', id: 'osm:node/1' },
+      name: 'Mercato Centrale',
+    });
+  });
+
+  it('pins the results while it is open and takes the pins away after', async () => {
+    searches();
+    const view = open();
+    await userEvent.click(chip('Coffee'));
+    await results();
+    expect(useUiStore.getState().previewPlaces).toMatchObject({
+      source: 'search',
+      places: [{ id: 'osm:node/1' }],
+    });
+    useUiStore.getState().closePanel();
+    await waitFor(() => expect(useUiStore.getState().previewPlaces).toBeNull());
+    useUiStore.getState().openPanel('places');
+    await waitFor(() => expect(useUiStore.getState().previewPlaces).not.toBeNull());
+    view.unmount();
+    expect(useUiStore.getState().previewPlaces).toBeNull();
+  });
+
+  it('leaves pins of others alone', async () => {
+    searches();
+    const view = open();
+    useUiStore.getState().setPreviewPlaces({ source: 'chat', places: [placeSummary()] });
+    view.unmount();
+    expect(useUiStore.getState().previewPlaces?.source).toBe('chat');
+  });
+
+  it('offers nothing to add on a shared trip', async () => {
+    searches();
+    const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
+    useUiStore.getState().openPanel('places');
+    render(<NearbySearchPanel tripId={id} />, { wrapper: createQueryWrapper() });
+    await userEvent.click(chip('Coffee'));
+    await results();
+    expect(screen.queryByRole('button', { name: /^Add to day/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Details for/ })).toBeVisible();
+  });
+
+  it('labels results in our own words when only Google may describe them', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('googleStrict'))));
+    searches(
+      [placeSummary({ provider: 'google', id: 'ChIJa', name: 'coffee', address: undefined })],
+      'google',
+    );
+    open();
+    await userEvent.click(chip('Coffee'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Coffee, result 1' }));
+    expect(activities()).toContain('Coffee');
+  });
+
+  it('says that there is nothing to search around', () => {
+    const bare = sampleItinerary({ center: undefined, logistics: { ...sampleItinerary().logistics } });
+    for (const day of bare.days) for (const a of day.activities) delete a.coordinates;
+    open(bare);
+    expect(screen.getByText('Nothing to search around')).toBeVisible();
+  });
+});
+
+describe('where to look and in which order', () => {
+  it('starts from the selected stop, and offers the gaps of its day', () => {
+    const labels = anchorsOf(sampleItinerary(), {
+      selectedId: 'lunch',
+      dayNumber: 1,
+      here: { lat: 43.77, lng: 11.25 },
+    }).map((a) => a.label);
+    expect(labels).toEqual([
+      'Near Trattoria Mario',
+      'Around day 1',
+      'Between Duomo and Trattoria Mario',
+      'Between Trattoria Mario and Uffizi',
+      'Center of Florence',
+      'Around you',
+    ]);
+  });
+
+  it('lets the traveler’s taste decide between places about as far', () => {
+    const from = { lat: 0, lng: 0 };
+    const at = (id: string, meters: number, types: string[]) =>
+      placeSummary({ id, types, primaryTypeLabel: undefined, location: { lat: meters / 111_195, lng: 0 } });
+    const profile = { ...createDefaultProfile(), interests: ['art' as const] };
+    const order = rankNearby(
+      [
+        at('far-gallery', 900, ['art_gallery']),
+        at('shop', 50, ['store']),
+        at('gallery', 120, ['art_gallery']),
+      ],
+      from,
+      'sights',
+      profile,
+    ).map((r) => r.place.id);
+    expect(order).toEqual(['gallery', 'shop', 'far-gallery']);
+  });
+});
