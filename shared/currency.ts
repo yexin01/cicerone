@@ -109,6 +109,10 @@ const AMBIGUOUS_CODES: ReadonlySet<string> = new Set([
   'PEN',
 ]);
 
+/** Budgets are a few words; longer text is cut so that untrusted input stays cheap to scan. */
+const MAX_TEXT_CHARS = 300;
+const tidy = (text: string) => text.slice(0, MAX_TEXT_CHARS).replace(/\s+/g, ' ');
+
 /** "€" -> "EUR", "usd" -> "USD". Returns `undefined` for anything that is not a currency. */
 export function currencyFromSymbol(sym: string): string | undefined {
   if (typeof sym !== 'string') return undefined;
@@ -122,8 +126,9 @@ export function currencyFromSymbol(sym: string): string | undefined {
 }
 
 /** Finds a currency mentioned anywhere inside a longer text. */
-export function detectCurrency(text: string): string | undefined {
-  if (typeof text !== 'string') return undefined;
+export function detectCurrency(input: string): string | undefined {
+  if (typeof input !== 'string') return undefined;
+  const text = tidy(input);
   // Most to least certain: an upper-case code, a symbol, then a code that sits next to a number.
   for (const match of text.matchAll(/(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])/g)) {
     if (KNOWN_CODES.has(match[0]) && !AMBIGUOUS_CODES.has(match[0])) return match[0];
@@ -176,7 +181,7 @@ const AMOUNT = /\d(?:[\d.,']|[ \u00a0\u202f](?=\d{3}(?!\d)))*(?:\s?k(?![a-z]))?/
 /** Every amount in a text, with a trailing "k" meaning thousands. */
 export function extractAmounts(text: string): number[] {
   const amounts: number[] = [];
-  for (const match of text.matchAll(AMOUNT)) {
+  for (const match of tidy(text).matchAll(AMOUNT)) {
     const thousands = /k$/i.test(match[0]);
     const value = parseLocalizedNumber(match[0].replace(/\s?k$/i, '').replace(/[.,']+$/, ''));
     if (value !== null) amounts.push(thousands ? value * 1000 : value);

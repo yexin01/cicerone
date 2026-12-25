@@ -35,10 +35,19 @@ const HOURS = new RegExp(String.raw`${RANGE}\s*(?:hours?|hrs?|h)(?![a-z])`, 'i')
 const MINUTES = new RegExp(String.raw`${RANGE}\s*(minutes?|mins?|min|m|')(?![a-z])`, 'i');
 const TRAILING_MINUTES = new RegExp(String.raw`^\s*(\d{1,2})(?![\d.,a-z])`, 'i');
 
+/*
+ * Real transport strings are tens of characters. The input can be model output, and the patterns
+ * here backtrack quadratically, so it is bounded and its blank runs collapsed first.
+ */
+const MAX_LEG_CHARS = 600;
+const MAX_DURATION_CHARS = 120;
+const tidy = (text: string, max: number) => text.slice(0, max).replace(/[^\S\n]+/g, ' ');
+
 const decimal = (text: string) => Number(text.replace(',', '.'));
 
 /** Minutes from "1h 10m", "15 min", "approx. 20-25 mins". Ranges keep the longer value. */
-export function parseDurationText(text: string): number | null {
+export function parseDurationText(input: string): number | null {
+  const text = tidy(input, MAX_DURATION_CHARS);
   let total: number | null = null;
   let rest = text;
   const hours = HOURS.exec(text);
@@ -109,7 +118,7 @@ export function parseLegacyTransport(raw: string | undefined): TransportOption[]
   if (typeof raw !== 'string') return [];
   const options: TransportOption[] = [];
   const seen = new Map<TransportKind, number>();
-  for (const part of raw.split(/[|\n;]/)) {
+  for (const part of tidy(raw, MAX_LEG_CHARS).split(/[|\n;]/)) {
     const segment = part.trim();
     if (!segment) continue;
     const { name, details } = splitModeName(segment);

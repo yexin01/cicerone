@@ -123,3 +123,14 @@ describe('legacy prices', () => {
     expect(parseLegacyTransport('Walk: 10m (car-free streets)')[0]?.cost).toBe(0);
   });
 });
+
+describe('untrusted transport text', () => {
+  it('stays cheap on pathological input', () => {
+    const started = performance.now();
+    for (const text of ['1'.repeat(50_000), `Walk:${' '.repeat(50_000)}x`, '1 '.repeat(25_000)]) {
+      parseLegacyTransport(text);
+      parseDurationText(text);
+    }
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
