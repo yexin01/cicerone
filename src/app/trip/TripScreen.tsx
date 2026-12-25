@@ -7,6 +7,7 @@ import { ImportInbox } from '../../features/import/index.ts';
 import { ItineraryWorkspace } from '../../features/itinerary/index.ts';
 import { TripMap } from '../../features/map/index.ts';
 import { NearbySearchPanel, PlaceDetailsPanel } from '../../features/places/index.ts';
+import { PlanSummary } from '../../features/planner/index.ts';
 import { BudgetPanel, TripHealthPanel } from '../../features/trip-tools/index.ts';
 import {
   useProposals,
@@ -108,6 +109,7 @@ function Workspace({ tripId }: { tripId: string }) {
         }
         itinerary={
           <RegionBoundary name="The plan">
+            <PlanSummary tripId={tripId} />
             <ItineraryWorkspace tripId={tripId} readOnly={readOnly} />
           </RegionBoundary>
         }

@@ -1,88 +1,245 @@
-import { CircleCheck, CircleDashed, CircleMinus } from 'lucide-react';
-import { Button, ErrorState, Progress, Spinner } from '../../components/ui/index.ts';
-import { useGenerationStore } from '../../lib/stores/generation.ts';
-import type { GenerateInput, PlanRun } from '../../lib/stores/generation.ts';
-import { formatDate } from '../../../shared/engine/time.ts';
-import type { PlanStage } from '../../../shared/api.ts';
+/**
+ * A plan being written. Every step, message and day shown here comes from the server's stream;
+ * the run lives in a store, so leaving the page does not stop it.
+ */
 
-const STAGES: Array<[PlanStage, string]> = [
-  ['research', 'Reading up on the destination'],
-  ['candidates', 'Finding places'],
-  ['draft', 'Drafting the days'],
-  ['verify', 'Checking places and opening hours'],
-  ['routes', 'Working out travel between stops'],
-  ['schedule', 'Fixing the timing'],
-  ['finalize', 'Putting it together'],
+import { CircleCheck, CircleDashed, CircleMinus, Lightbulb } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Card, ErrorState, Progress, Spinner, cn, dayColor } from '../../components/ui/index.ts';
+import type { ApiError } from '../../lib/api/errors.ts';
+import { useNow } from '../../lib/hooks/useNow.ts';
+import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { useGenerationStore, type GenerateInput, type PlanRun } from '../../lib/stores/generation.ts';
+import { countLabel } from '../../lib/trip/labels.ts';
+import type { PlanStage } from '../../../shared/api.ts';
+import { formatDate } from '../../../shared/engine/time.ts';
+import { AuthDialog } from '../auth/index.ts';
+
+const STAGES: Array<{ id: PlanStage; title: (destination: string) => string; detail: string }> = [
+  { id: 'research', title: (d) => `Looking into ${d}`, detail: 'Weather, holidays and travel notes' },
+  { id: 'candidates', title: () => 'Collecting places', detail: 'A shortlist that fits what you enjoy' },
+  { id: 'draft', title: () => 'Drafting your days', detail: 'Choosing stops and their order' },
+  { id: 'verify', title: () => 'Checking every stop', detail: 'Matching places and opening hours' },
+  { id: 'routes', title: () => 'Working out how to get around', detail: 'Travel between stops' },
+  { id: 'schedule', title: () => 'Fitting the clock', detail: 'Each day around opening hours' },
+  { id: 'finalize', title: () => 'Putting it together', detail: 'Totals and last checks' },
 ];
 
-export function GenerationView({ run }: { run: PlanRun<GenerateInput> }) {
-  const { cancel, retry, dismiss } = useGenerationStore.getState();
-  if (run.status === 'failed') {
-    return (
-      <ErrorState
-        title="The plan could not be made"
-        message={run.error?.message ?? 'Something went wrong.'}
-        onRetry={() => void retry()?.catch(() => {})}
-        action={
-          <Button variant="outline" onClick={() => dismiss()}>
-            Change the details
-          </Button>
-        }
-      />
-    );
-  }
+const TIPS = [
+  'You can leave this page. Planning carries on and you will be told when the trip is ready.',
+  'Keep this tab open: closing or reloading it stops the planning.',
+  'The plan is a starting point. Change any stop afterwards, and undo if you prefer it as it was.',
+  'Diet, pace and mobility saved in your profile apply to every new trip.',
+];
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+function Steps({ run }: { run: PlanRun<GenerateInput> }) {
+  const destination = run.request.input.destination;
   return (
-    <div className="flex flex-col gap-5">
-      <Progress label="Planning progress" value={Math.round(run.progress * 100)} showValue />
-      <p role="status" className="min-h-5 text-sm text-muted-foreground">
-        {run.messages.at(-1) ?? 'Starting'}
-      </p>
-      <ol aria-label="Planning steps" className="flex flex-col gap-2 text-sm">
-        {STAGES.map(([stage, label]) => {
-          const state = run.stages[stage];
-          return (
-            <li key={stage} className="flex items-center gap-2.5">
-              {state === 'start' ? (
+    <ol aria-label="Planning steps" className="flex flex-col">
+      {STAGES.map(({ id, title, detail }, index) => {
+        const state = run.stages[id];
+        const active = state === 'start';
+        return (
+          <li
+            key={id}
+            aria-current={active ? 'step' : undefined}
+            className="relative flex gap-3 pb-3 last:pb-0"
+          >
+            {index < STAGES.length - 1 ? (
+              <span aria-hidden="true" className="absolute top-6 bottom-0 left-2.5 w-px bg-border" />
+            ) : null}
+            <span className="flex size-5 shrink-0 items-center justify-center">
+              {active ? (
                 <Spinner size="sm" />
               ) : state === 'done' ? (
-                <CircleCheck aria-hidden="true" className="size-4 text-success" />
+                <CircleCheck aria-hidden="true" className="size-5 text-success" />
               ) : state === 'skipped' ? (
-                <CircleMinus aria-hidden="true" className="size-4 text-muted-foreground" />
+                <CircleMinus aria-hidden="true" className="size-5 text-muted-foreground" />
               ) : (
-                <CircleDashed aria-hidden="true" className="size-4 text-muted-foreground" />
+                <CircleDashed aria-hidden="true" className="size-5 text-muted-foreground" />
               )}
-              <span className={state ? 'font-medium' : 'text-muted-foreground'}>{label}</span>
-              <span className="sr-only">
-                {state === 'start'
-                  ? 'in progress'
-                  : state === 'done'
-                    ? 'done'
-                    : state === 'skipped'
-                      ? 'skipped'
-                      : 'waiting'}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      {run.outline ? (
-        <section aria-label="Outline" className="flex flex-col gap-2 rounded-xl border border-border p-4">
-          <h2 className="text-subheading">{run.outline.title ?? 'Your days'}</h2>
-          <ol className="flex flex-col gap-1 text-sm">
-            {run.outline.days.map((day) => (
-              <li key={day.dayNumber}>
-                <span className="font-semibold">
-                  Day {day.dayNumber}, {formatDate(day.date)}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className={cn('text-sm', state ? 'font-semibold' : 'text-muted-foreground')}>
+                {title(destination)}
+                <span className="sr-only">
+                  {active ? ', in progress' : state === 'done' ? ', done' : state ? ', skipped' : ', waiting'}
                 </span>
-                {day.title ? <span className="text-muted-foreground">: {day.title}</span> : null}
+              </span>
+              {active ? (
+                <span className="text-caption break-words text-muted-foreground">
+                  {run.messages.at(-1) ?? detail}
+                </span>
+              ) : null}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Running({ run }: { run: PlanRun<GenerateInput> }) {
+  const now = useNow(1000);
+  const seconds = Math.max(0, Math.floor((now.getTime() - Date.parse(run.startedAt)) / 1000));
+  const current = STAGES.find((stage) => stage.id === run.stage);
+  const doing = current ? current.title(run.request.input.destination) : 'Starting';
+  const { outline } = run;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="flex flex-col gap-4 p-4 sm:p-6">
+        <div className="flex flex-col gap-1.5">
+          <Progress label="Planning progress" value={Math.round(run.progress * 100)} showValue />
+          <p className="tabular text-caption text-muted-foreground">{clock(seconds)} so far</p>
+        </div>
+        <p role="status" className="sr-only">
+          {doing}
+        </p>
+        <Steps run={run} />
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => useGenerationStore.getState().cancel()}
+        >
+          Cancel
+        </Button>
+      </Card>
+
+      {outline ? (
+        <Card as="section" aria-labelledby="outline-title" className="flex flex-col gap-3 p-4 sm:p-6">
+          <h2 id="outline-title" className="text-subheading break-words">
+            {outline.title || 'Your days so far'}
+          </h2>
+          <ol className="flex flex-col gap-2 text-sm">
+            {outline.days.map((day) => (
+              <li key={day.dayNumber} className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  style={{
+                    backgroundColor: dayColor(day.dayNumber).bg,
+                    color: dayColor(day.dayNumber).fg,
+                  }}
+                  className="tabular flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                >
+                  {day.dayNumber}
+                </span>
+                <span className="min-w-0 break-words">
+                  <span className="font-semibold">
+                    <span className="sr-only">Day {day.dayNumber}, </span>
+                    {formatDate(day.date, undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+                  </span>
+                  {day.title ? <span className="text-muted-foreground"> · {day.title}</span> : null}
+                </span>
               </li>
             ))}
           </ol>
-        </section>
+        </Card>
       ) : null}
-      <Button variant="outline" className="self-start" onClick={() => cancel()}>
-        Cancel
-      </Button>
+
+      <div className="flex flex-col gap-2 px-1 text-sm text-muted-foreground">
+        <h2 className="eyebrow flex items-center gap-1.5">
+          <Lightbulb aria-hidden="true" className="size-3.5" />
+          While you wait
+        </h2>
+        <ul className="flex list-disc flex-col gap-1 pl-5">
+          {TIPS.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
+}
+
+/** What happened in the traveler's terms, and whether asking again can help. */
+function explain(error: ApiError | null, online: boolean) {
+  if (error?.code === 'llm_not_configured') {
+    return {
+      title: 'This server cannot write plans yet',
+      message:
+        'It has no language model set up. If you run it, add a Gemini API key (GEMINI_API_KEY) and restart it.',
+      retry: false,
+    };
+  }
+  if (!online) {
+    return {
+      title: 'You are offline',
+      message: 'Your details are kept. Try again once you are back online.',
+      retry: true,
+    };
+  }
+  const title =
+    error?.code === 'rate_limited'
+      ? 'Too many plans just now'
+      : error?.code === 'network'
+        ? 'The connection failed'
+        : error?.code === 'unauthorized'
+          ? 'Sign in to plan this trip'
+          : error?.code === 'timeout'
+            ? 'That took too long'
+            : 'The plan could not be made';
+  return { title, message: error?.message ?? 'Something went wrong.', retry: true };
+}
+
+function Failed({ run }: { run: PlanRun<GenerateInput> }) {
+  const online = useOnlineStatus();
+  const now = useNow(1000);
+  const [signingIn, setSigningIn] = useState(false);
+  const { title, message, retry } = explain(run.error, online);
+  // A rate limit refuses at once, so the wait counts from when the run started.
+  const wait = run.error?.retryAfterSeconds
+    ? Math.max(0, Math.ceil(run.error.retryAfterSeconds - (now.getTime() - Date.parse(run.startedAt)) / 1000))
+    : 0;
+
+  // The button that had the focus is gone: bring it to the explanation.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+
+  return (
+    <div ref={box} tabIndex={-1} className="rounded-xl outline-hidden">
+      <ErrorState
+        title={title}
+        message={
+          <>
+            {message}
+            {wait > 0 ? ` You can try again in ${countLabel(wait, 'second')}.` : ''}
+            <span className="mt-2 block">Everything you entered is still there.</span>
+          </>
+        }
+        action={
+          <>
+            {retry ? (
+              <Button
+                disabled={!online || wait > 0}
+                onClick={() =>
+                  void useGenerationStore
+                    .getState()
+                    .retry()
+                    ?.catch(() => {})
+                }
+              >
+                Try again
+              </Button>
+            ) : null}
+            {run.error?.code === 'unauthorized' ? (
+              <Button variant="outline" onClick={() => setSigningIn(true)}>
+                Sign in
+              </Button>
+            ) : null}
+            <Button variant="outline" onClick={() => useGenerationStore.getState().dismiss()}>
+              Change the details
+            </Button>
+          </>
+        }
+      />
+      <AuthDialog open={signingIn} onOpenChange={setSigningIn} />
+    </div>
+  );
+}
+
+export function GenerationView({ run }: { run: PlanRun<GenerateInput> }) {
+  return run.status === 'failed' ? <Failed run={run} /> : <Running run={run} />;
 }

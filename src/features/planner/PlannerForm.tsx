@@ -1,0 +1,270 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Button, Callout, Card, Collapsible } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
+import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { todayInTimeZone } from '../../../shared/engine/time.ts';
+import { AuthDialog, useSession } from '../auth/index.ts';
+import { BookingPasteDialog } from './form/BookingPasteDialog.tsx';
+import { DailyNeeds } from './form/DailyNeeds.tsx';
+import { Enjoy } from './form/Enjoy.tsx';
+import type { FormApi } from './form/formApi.ts';
+import { IntakeNote } from './form/IntakeNote.tsx';
+import { MustSees, Notes, Stay } from './form/StayAndPlaces.tsx';
+import { Travel } from './form/Travel.tsx';
+import { WhereWhen } from './form/WhereWhen.tsx';
+import { WhoBudget } from './form/WhoBudget.tsx';
+import {
+  DraftSchema,
+  effective,
+  validate,
+  withOverride,
+  type IntakeField,
+  type PlannerDraft,
+} from './model.ts';
+import { startPlanning } from './planning.ts';
+import { chosenWishlist, useSavedPlaces } from './savedPlaces.ts';
+import { needsSummary, placesSummary, requestSentence, staySummary, travelSummary } from './summary.ts';
+import { useDraft } from './useDraft.ts';
+
+type SectionId = 'needs' | 'travel' | 'stay' | 'places' | 'notes';
+
+/** Sections that already hold something start open. */
+function filledSections(draft: PlannerDraft): Set<SectionId> {
+  const { overrides } = draft;
+  const open = new Set<SectionId>();
+  const needs = ['dietary', 'mobility', 'avoid', 'transportModes', 'dayStart', 'dayEnd'] as const;
+  if (needs.some((field) => overrides[field] !== undefined)) open.add('needs');
+  if (travelSummary(draft)) open.add('travel');
+  if (draft.stay.name.trim()) open.add('stay');
+  if (draft.mustSee.trim() || draft.savedPlaces.length > 0) open.add('places');
+  if (draft.notes.trim()) open.add('notes');
+  return open;
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <Card as="section" aria-labelledby={id} className="flex flex-col gap-4 p-4 sm:p-6">
+      <h2 id={id} className="text-heading">
+        {title}
+      </h2>
+      {children}
+    </Card>
+  );
+}
+
+function SectionTitle({ title, summary }: { title: string; summary: string }) {
+  return (
+    <span className="flex min-w-0 flex-col py-1">
+      <span>{title}</span>
+      <span className="truncate text-caption font-normal text-muted-foreground">{summary || 'Optional'}</span>
+    </span>
+  );
+}
+
+export function PlannerForm({ notice }: { notice?: ReactNode }) {
+  const profile = useProfileStore((s) => s.profile);
+  const today = todayInTimeZone();
+  const { draft, latest, change, replace } = useDraft();
+  const saved = useSavedPlaces();
+  const value = effective(draft, profile, today);
+
+  const [attempted, setAttempted] = useState(false);
+  const errors = attempted ? validate(draft, value, today) : {};
+  const [open, setOpen] = useState(() => filledSections(draft));
+  const [importing, setImporting] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  // A plan sent from here that has no outcome was cut off, by a reload for instance.
+  const [interrupted, setInterrupted] = useState(() => draft.submitted !== undefined && !notice);
+
+  const { status, canPlan, authRequired } = useCapabilities();
+  const signedOut = useSession().status === 'signed-out';
+  const online = useOnlineStatus();
+  const unavailable = status === 'ready' && !canPlan;
+
+  const element = useRef<HTMLFormElement>(null);
+  const summaryId = useId();
+  const moreId = useId();
+
+  // Focus the first field that needs attention once its message is on screen.
+  const [rejected, setRejected] = useState(0);
+  useEffect(() => {
+    if (rejected) element.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [rejected]);
+
+  const form: FormApi = {
+    draft,
+    value,
+    profile,
+    today,
+    errors,
+    change,
+    override: (field, next) => change({ overrides: withOverride(latest.current, profile, field, next) }),
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const current = latest.current;
+    const found = validate(current, effective(current, profile, today), today);
+    setAttempted(true);
+    if (Object.keys(found).length > 0) {
+      setRejected((n) => n + 1);
+      return;
+    }
+    startPlanning(current, today, chosenWishlist(saved, current.savedPlaces));
+  };
+
+  const answer = (field: IntakeField) => {
+    const target = element.current?.querySelector<HTMLElement>(`[data-field="${field}"]`);
+    target?.querySelector<HTMLElement>('input, select')?.focus();
+  };
+
+  const replaced = draft.intake?.replaced;
+  const restore = () => {
+    const earlier = DraftSchema.safeParse(replaced);
+    if (!earlier.success) return;
+    replace({ ...earlier.data, intake: undefined, submitted: undefined });
+    setOpen(filledSections(earlier.data));
+  };
+
+  const chosenPlaces = saved.filter((place) => draft.savedPlaces.includes(place.key)).length;
+  const sections: Array<{ id: SectionId; title: string; summary: string; content: ReactNode }> = [
+    {
+      id: 'needs',
+      title: 'Daily rhythm and needs',
+      summary: needsSummary(value),
+      content: <DailyNeeds form={form} />,
+    },
+    {
+      id: 'travel',
+      title: 'Getting there and away',
+      summary: travelSummary(draft),
+      content: <Travel form={form} onImport={() => setImporting(true)} />,
+    },
+    {
+      id: 'stay',
+      title: 'Where you are staying',
+      summary: staySummary(draft),
+      content: <Stay form={form} />,
+    },
+    {
+      id: 'places',
+      title: 'Must-sees and saved places',
+      summary: placesSummary(draft, chosenPlaces),
+      content: <MustSees form={form} saved={saved} />,
+    },
+    { id: 'notes', title: 'Anything else', summary: draft.notes.trim(), content: <Notes form={form} /> },
+  ];
+
+  return (
+    <>
+      <form
+        ref={element}
+        onSubmit={submit}
+        noValidate
+        aria-label="Trip details"
+        // Keeps a focused field clear of the button pinned to the bottom of a phone screen.
+        className="flex flex-col gap-4 max-md:[&_:is(a,button,input,select,textarea)]:scroll-mb-40"
+      >
+        {notice}
+        {interrupted ? (
+          <Callout tone="info" title="Your last plan did not finish" onDismiss={() => setInterrupted(false)}>
+            Your details are still here.
+          </Callout>
+        ) : null}
+        <IntakeNote
+          form={form}
+          onAnswer={answer}
+          onRestore={replaced === undefined ? undefined : restore}
+          onDismiss={() => change({ intake: undefined })}
+        />
+        <Group title="Where and when">
+          <WhereWhen form={form} />
+        </Group>
+        <Group title="Who and how much">
+          <WhoBudget form={form} />
+        </Group>
+        <Group title="What you enjoy">
+          <Enjoy form={form} />
+        </Group>
+
+        <section aria-labelledby={moreId} className="flex flex-col gap-2">
+          <h2 id={moreId} className="mt-2 text-heading">
+            Add more detail
+          </h2>
+          <Card className="divide-y divide-border">
+            {sections.map((section) => (
+              <Collapsible
+                key={section.id}
+                headingLevel={3}
+                title={<SectionTitle title={section.title} summary={section.summary} />}
+                open={open.has(section.id) || (section.id === 'needs' && !!errors.dayEnd)}
+                onOpenChange={(next) =>
+                  setOpen((current) => {
+                    const sets = new Set(current);
+                    if (next) sets.add(section.id);
+                    else sets.delete(section.id);
+                    return sets;
+                  })
+                }
+                className="px-4 sm:px-6"
+                triggerClassName="min-h-14"
+              >
+                {section.content}
+              </Collapsible>
+            ))}
+          </Card>
+        </section>
+
+        <div className="rounded-xl bg-muted p-4 text-sm">
+          <p className="eyebrow mb-1 text-muted-foreground">Your request</p>
+          <p id={summaryId} className="break-words">
+            {requestSentence(draft, value)}
+          </p>
+        </div>
+
+        {unavailable ? (
+          <Callout tone="info" title="Planning is not available on this server">
+            It has no language model set up, so it cannot write plans. Whoever runs it can add a Gemini API
+            key (GEMINI_API_KEY). What you fill in here is kept.
+          </Callout>
+        ) : null}
+        {authRequired && signedOut ? (
+          <Callout
+            tone="info"
+            action={
+              <Button size="sm" variant="outline" onClick={() => setSigningIn(true)}>
+                Sign in
+              </Button>
+            }
+          >
+            This server asks you to sign in before it plans a trip.
+          </Callout>
+        ) : null}
+        {!online ? (
+          <Callout tone="warning" live>
+            You are offline. Your details are kept; planning needs a connection.
+          </Callout>
+        ) : null}
+        {attempted && Object.keys(errors).length > 0 ? (
+          <p className="text-sm font-medium text-danger">Check the highlighted fields above.</p>
+        ) : null}
+
+        <div className="max-md:sticky max-md:bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] max-md:z-10 max-md:-mx-4 max-md:border-t max-md:border-border max-md:bg-background/95 max-md:px-4 max-md:py-3 max-md:backdrop-blur-md">
+          <Button
+            type="submit"
+            size="lg"
+            fullWidth
+            aria-describedby={summaryId}
+            disabled={unavailable || !online}
+          >
+            Plan my trip
+          </Button>
+        </div>
+      </form>
+      <BookingPasteDialog open={importing} onOpenChange={setImporting} form={form} />
+      <AuthDialog open={signingIn} onOpenChange={setSigningIn} />
+    </>
+  );
+}
