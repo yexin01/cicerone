@@ -1,6 +1,6 @@
 /**
  * The part of accounts that only a server with accounts needs, fetched when there is one: syncing
- * while signed in (with news of what it changed) and short share links. Renders nothing.
+ * while signed in, with news of what it changed. Renders nothing.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,10 +11,8 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { hydrateTrip, useHydrationStore } from '../../lib/trip/hydrate.ts';
-import { registerShareBackend } from '../share/index.ts';
 import { startAuth, useAuthStore } from './authStore.ts';
 import { getSyncController, setSyncController, syncState, useCloudStore } from './runtime.ts';
-import { createShareBackend } from './shareBackend.ts';
 import { startSyncController } from './sync/controller.ts';
 import type { SyncReport } from './sync/engine.ts';
 import { createSupabaseRemote } from './sync/supabaseRemote.ts';
@@ -25,19 +23,6 @@ export function CloudRuntime() {
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
   const userId = useAuthStore((s) => s.user?.id ?? null);
-
-  useEffect(() => {
-    if (!config) return undefined;
-    return registerShareBackend(
-      createShareBackend({
-        client: () => startAuth(config),
-        userId: () => useAuthStore.getState().user?.id ?? null,
-        sync: () => getSyncController()?.sync() ?? Promise.resolve(false),
-        trips: useTripsStore,
-        state: syncState,
-      }),
-    );
-  }, [config]);
 
   const announce = useEffectEvent((report: SyncReport) => {
     for (const conflict of report.conflicts) {

@@ -12,6 +12,8 @@ export interface TripRow {
   deletedAt: string | null;
   archived: boolean;
   schemaVersion: number;
+  /** Set while a short link to the trip is open. */
+  shareToken: string | null;
 }
 
 export interface TripDoc extends TripRow {

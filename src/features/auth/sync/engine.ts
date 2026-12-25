@@ -219,6 +219,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   refresh();
   claimTrips(deps);
 
+  const linkOf = (id: string) => savedTrip(trips, id)?.meta.cloud?.shareToken;
+  const linksBefore = new Map(trips.getState().order.map((id) => [id, linkOf(id)]));
   const rows = await remote.listTrips();
   checkStopped();
   refresh();
@@ -571,6 +573,24 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       report.failure =
         error instanceof RemoteError ? error : new RemoteError('rejected', 'One trip could not be synced.');
     }
+  }
+
+  /* Short links made or switched off on another device ------------------------------------ */
+
+  for (const [id, link] of Object.entries(state.account(userId).trips)) {
+    const row = rowFor.get(id);
+    const cloud = savedTrip(trips, id)?.meta.cloud;
+    if (link.state !== 'live' || !row || !cloud || cloud.id !== row.rowId) continue;
+    const token = row.shareToken ?? undefined;
+    // Not if this browser made or removed the link while the rows were being read.
+    if (cloud.shareToken === token || cloud.shareToken !== linksBefore.get(id)) continue;
+    trips.getState().setTripMeta(id, {
+      cloud: {
+        id: cloud.id,
+        syncedAt: cloud.syncedAt,
+        ...(token ? { shareToken: token } : {}),
+      },
+    });
   }
 
   state.updateAccount(userId, (account) => {

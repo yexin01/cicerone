@@ -395,6 +395,38 @@ describe('deleting', () => {
   });
 });
 
+describe('short links', () => {
+  it('learns of a link made or switched off on another device', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    const row = [...cloud.rows.values()][0]!;
+    const writes = cloud.writes().length;
+    row.shareToken = 'made-on-the-laptop';
+    await phone.sync();
+    expect(phone.trips.getState().meta[id]?.cloud?.shareToken).toBe('made-on-the-laptop');
+    row.shareToken = null;
+    await phone.sync();
+    await laptop.sync();
+    expect(phone.trips.getState().meta[id]?.cloud?.shareToken).toBeUndefined();
+    expect(cloud.writes()).toHaveLength(writes);
+  });
+
+  it('keeps a link made here while the rows were being read', async () => {
+    const { phone, id } = await twoDevices();
+    const real = cloud.forUser('user-a');
+    vi.spyOn(cloud, 'forUser').mockReturnValue({
+      ...real,
+      listTrips: async () => {
+        const rows = await real.listTrips();
+        const meta = phone.trips.getState().meta[id]!.cloud!;
+        phone.trips.getState().setTripMeta(id, { cloud: { ...meta, shareToken: 'brand-new' } });
+        return rows;
+      },
+    });
+    await phone.sync();
+    expect(phone.trips.getState().meta[id]?.cloud?.shareToken).toBe('brand-new');
+  });
+});
+
 describe('what leaves the browser', () => {
   it('contains nothing from Google Maps', async () => {
     const trip = florence();

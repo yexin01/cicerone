@@ -1,7 +1,7 @@
 /**
  * Runs beside every screen. Without accounts it only notes deletions. With them it sends the session
- * with API calls, asks for a sign-in when the server does, says how signing in went, and fetches the
- * rest (`CloudRuntime`).
+ * with API calls, asks for a sign-in when the server does, says how signing in went, offers short
+ * share links and fetches the rest (`CloudRuntime`).
  */
 
 import { useEffect, useRef } from 'react';
@@ -9,9 +9,11 @@ import { API_PATHS } from '../../../shared/api.ts';
 import { toast } from '../../components/ui/index.ts';
 import { setAuthTokenProvider, setUnauthorizedListener } from '../../lib/api/client.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
+import { registerShareBackend } from '../share/index.ts';
 import { AuthDialog } from './AuthDialog.tsx';
 import { accessToken, dismissReturnError, setSignInPrompt, startAuth, useAuthStore } from './authStore.ts';
 import { syncState } from './runtime.ts';
+import { shortLinks } from './shortLinks.ts';
 import { watchDeletions } from './sync/deletions.ts';
 import { useChunk } from './useChunk.ts';
 import { useSupabaseConfig } from './useSession.ts';
@@ -59,6 +61,8 @@ export function CloudSync() {
       setUnauthorizedListener(null);
     };
   }, [config]);
+
+  useEffect(() => (config ? registerShareBackend(shortLinks(config)) : undefined), [config]);
 
   useSignInNews();
 

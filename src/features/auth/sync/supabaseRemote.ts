@@ -9,7 +9,7 @@ import { RemoteError } from './remote.ts';
 import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 
 const PAGE = 1000;
-const INDEX_COLUMNS = 'id, client_id, updated_at, deleted_at, archived, schema_version';
+const INDEX_COLUMNS = 'id, client_id, updated_at, deleted_at, archived, schema_version, share_token';
 const DOC_COLUMNS = `${INDEX_COLUMNS}, destination, trip_data, created_at`;
 
 const RowSchema = z.object({
@@ -19,6 +19,7 @@ const RowSchema = z.object({
   deleted_at: z.string().nullable().catch(null),
   archived: z.boolean().catch(false),
   schema_version: z.number().catch(1),
+  share_token: z.string().nullable().catch(null),
 });
 const DocSchema = RowSchema.extend({
   destination: z.string().catch(''),
@@ -34,6 +35,7 @@ const rowOf = (row: z.infer<typeof RowSchema>): TripRow => ({
   deletedAt: row.deleted_at,
   archived: row.archived,
   schemaVersion: row.schema_version,
+  shareToken: row.share_token,
 });
 
 interface Answer {

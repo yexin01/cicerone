@@ -38,6 +38,7 @@ export class FakeCloud {
       deletedAt: null,
       archived: false,
       schemaVersion: 1,
+      shareToken: null,
       destination,
       data,
       createdAt,
@@ -80,13 +81,14 @@ export class FakeCloud {
         run('listTrips', () =>
           [...this.rows.values()]
             .filter((r) => r.userId === userId)
-            .map(({ rowId, clientId, version, deletedAt, archived, schemaVersion }) => ({
+            .map(({ rowId, clientId, version, deletedAt, archived, schemaVersion, shareToken }) => ({
               rowId,
               clientId,
               version,
               deletedAt,
               archived,
               schemaVersion,
+              shareToken,
             })),
         ),
       getTrips: (rowIds) => run('getTrips', () => rowIds.flatMap((id) => structuredClone(mine(id) ?? []))),
@@ -104,6 +106,7 @@ export class FakeCloud {
             deletedAt: null,
             archived: upload.archived,
             schemaVersion: 2,
+            shareToken: null,
             destination: upload.destination,
             data,
             createdAt: version,
@@ -129,7 +132,13 @@ export class FakeCloud {
         run('deleteTrip', () => {
           const row = mine(rowId);
           if (!row || row.version !== version) return null;
-          Object.assign(row, { data: {}, destination: '', deletedAt, version: this.stamp() });
+          Object.assign(row, {
+            data: {},
+            destination: '',
+            deletedAt,
+            shareToken: null,
+            version: this.stamp(),
+          });
           return row.version;
         }),
       getProfile: () => run('getProfile', () => structuredClone(this.profiles.get(userId) ?? null)),
