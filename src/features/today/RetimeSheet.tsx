@@ -65,6 +65,7 @@ function rowNote(row: ReplanRow) {
       </Badge>
     );
   }
+  if (row.fate === 'undecided') return <Badge tone="warning">Your choice, below</Badge>;
   if (row.fate === 'tomorrow') return <Badge tone="info">Next day</Badge>;
   if (row.fate === 'skipped') return <Badge tone="warning">Taken off</Badge>;
   if (row.shortened) return <Badge tone="info">Shortened to {row.minutes} min</Badge>;
@@ -87,7 +88,7 @@ function Preview({ rows }: { rows: ReplanRow[] }) {
           <li key={row.activityId} className="flex items-start gap-3 px-3 py-2.5 text-sm">
             <span className="tabular w-24 shrink-0">
               {row.after === null || row.after === row.before ? (
-                <span className={row.after === null ? 'line-through' : undefined}>{row.before}</span>
+                <span className={row.fate === 'skipped' ? 'line-through' : undefined}>{row.before}</span>
               ) : (
                 <>
                   <span className="text-muted-foreground line-through">{row.before}</span>
@@ -147,6 +148,7 @@ export function RetimeSheet({
 
   const open = stops.filter((s) => s.status !== 'done');
   const startId = open.some((s) => s.activity.id === picked) ? picked! : defaultStart(stops, kind);
+  const startStop = open.find((s) => s.activity.id === startId);
   const { hours, loading, unknown } = useOpeningHours(open, date);
   const lastDay = !trip.days.some((d) => d.dayNumber > dayNumber);
 
@@ -191,10 +193,20 @@ export function RetimeSheet({
       description={`Times are worked out from ${clockText(nowMin)}. Locked and booked stops stay where they are.`}
       footer={
         <>
+          <p
+            role="status"
+            className="self-center text-sm font-semibold text-danger empty:sr-only max-sm:order-1 sm:mr-auto"
+          >
+            {plan?.blocker}
+          </p>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={apply} aria-disabled={!plan?.changed || plan.blocker !== null || undefined}>
+          <Button
+            onClick={apply}
+            aria-disabled={!plan?.changed || plan.blocker !== null || undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
             Apply new times
           </Button>
         </>
@@ -249,6 +261,13 @@ export function RetimeSheet({
           </Field>
         )}
 
+        {startStop?.fixed ? (
+          <Callout tone="warning">
+            “{startStop.activity.title}” is at {startStop.activity.time} and stays there. If you cannot make
+            it, contact them.
+          </Callout>
+        ) : null}
+
         {plan ? <Preview rows={plan.rows} /> : null}
 
         {plan?.issues.map((issue) => (
@@ -271,7 +290,6 @@ export function RetimeSheet({
           {plan && !plan.changed ? (
             <p>Nothing needs to move: the gaps in your plan already absorb this.</p>
           ) : null}
-          {plan?.blocker ? <p className="font-semibold text-danger">{plan.blocker}</p> : null}
           {loading ? (
             <p className="flex items-center gap-2 text-muted-foreground">
               <Spinner size="sm" /> Checking opening hours

@@ -33,6 +33,8 @@ const TIME_BOUND: ReadonlySet<ActivityType> = new Set(['food', 'nightlife', 'tra
 const SHORTEST_VISIT = 15;
 const DEFAULT_TRAVEL = 15;
 const ROUND = 5;
+/** A meal pushed further than this is another meal: the traveler decides instead. */
+const LATEST_MEAL_SHIFT = 180;
 
 export type ReplanMode = { kind: 'late'; delayMinutes: number } | { kind: 'now' };
 
@@ -68,7 +70,8 @@ export interface ReplanRow {
   after: string | null;
   minutes: number;
   shortened: boolean;
-  fate: 'moved' | 'same' | 'held' | 'tomorrow' | 'skipped';
+  /** `undecided`: it no longer fits and the traveler has not said what to do with it. */
+  fate: 'moved' | 'same' | 'held' | 'tomorrow' | 'skipped' | 'undecided';
   held?: FixedReason;
 }
 
@@ -247,6 +250,22 @@ function reorderedAfter(order: string[], anchors: ReadonlyMap<string, string>): 
   return result;
 }
 
+/** The latest free stretch ending by `by`, no longer than `wanted`. */
+function latestGap(
+  taken: ReadonlyArray<{ from: number; to: number }>,
+  by: number,
+  wanted: number,
+): { at: number; minutes: number } | null {
+  const free = (at: number) => !taken.some((t) => at + ROUND > t.from && at < t.to);
+  for (let end = by; end >= ROUND; end -= ROUND) {
+    if (!free(end - ROUND)) continue;
+    let at = end - ROUND;
+    while (at >= ROUND && end - at < wanted && free(at - ROUND)) at -= ROUND;
+    return { at, minutes: end - at };
+  }
+  return null;
+}
+
 /** Starting from now means leaving the stop that is still under way. */
 function cutShort({ request, stops, startIndex }: Context): DayStop | undefined {
   const previous = stops[startIndex - 1];
@@ -271,7 +290,7 @@ function startFloor(context: Context): number {
   const now = roundUpMinutes(request.nowMin, ROUND);
   return request.mode.kind === 'late'
     ? Math.max(start.start + request.mode.delayMinutes, now)
-    : now + travelToStart(context);
+    : roundUpMinutes(now + travelToStart(context), ROUND);
 }
 
 function simulate(
@@ -299,26 +318,50 @@ function simulate(
       patch: { durationMinutes: minutes },
     });
   }
-  // A stop ticked off early is over by now, and so is the one being left to start from now.
-  const doneAhead = stops.slice(startIndex).filter((s) => s.status === 'done');
+  // A stop ticked off early is over by now, and so is the one being left to start from now. One
+  // whose time was still to come is set down before now, in a gap where it is in nobody's way.
   const now = roundUpMinutes(request.nowMin, ROUND);
+  const taken = stops
+    .filter((s) => s.status !== 'done' && (s.fixed || s.start < now))
+    .map((s) => ({ from: s.start - DEFAULT_TRAVEL, to: s.end + DEFAULT_TRAVEL }));
+  const setBack = new Map<string, number>();
   for (const stop of stops) {
     const over = stop.status === 'done' || stop === cutShort(context);
     if (!over || stop.end <= now || stop.activity.isLocked || stop.activity.type === 'blocked') continue;
+    const { id, durationMinutes } = stop.activity;
+    if (stop.start < now) {
+      first.push({
+        op: 'update_activity',
+        activityId: id,
+        patch: { durationMinutes: Math.max(ROUND, now - stop.start) },
+      });
+      continue;
+    }
+    const gap = latestGap(taken, now, durationMinutes);
+    if (!gap) continue;
+    taken.push({ from: gap.at - DEFAULT_TRAVEL, to: gap.at + gap.minutes + DEFAULT_TRAVEL });
+    setBack.set(id, gap.at);
     first.push({
       op: 'update_activity',
-      activityId: stop.activity.id,
-      patch:
-        stop.start < now
-          ? { durationMinutes: Math.max(ROUND, now - stop.start) }
-          : { time: clock(Math.max(0, now - stop.activity.durationMinutes)) },
+      activityId: id,
+      patch: { time: clock(gap.at), durationMinutes: gap.minutes },
     });
   }
   for (const stop of moved) {
     first.push({ op: 'move_activity', activityId: stop.activity.id, toDayNumber: next!.dayNumber });
   }
 
-  const kept = [...stops.slice(0, startIndex), ...doneAhead, ...candidates]
+  // Nothing can be re-timed to before the floor, so a booking that begins before it comes first,
+  // in time order with everything else that is over by then. A stop ticked off that could not be
+  // set back keeps its place among the rest of the day.
+  const floor = startFloor(context);
+  const startsAt = (stop: DayStop) => setBack.get(stop.activity.id) ?? stop.start;
+  const behind = (stop: DayStop) =>
+    (stop.fixed !== undefined && stop.start < floor) || (stop.status === 'done' && startsAt(stop) < floor);
+  const past = [...stops.slice(0, startIndex), ...stops.slice(startIndex).filter(behind)].sort(
+    (a, b) => startsAt(a) - startsAt(b),
+  );
+  const kept = [...past, ...stops.slice(startIndex).filter((s) => !behind(s))]
     .map((s) => s.activity.id)
     .filter((id) => !leaving.has(id));
   const order = reorderedAfter(kept, anchors);
@@ -338,7 +381,6 @@ function simulate(
   const fixedIds = arranged.activities
     .filter((a) => !remaining.has(a.id) || fixedReason(a, bookedIds))
     .map((a) => a.id);
-  const floor = startFloor(context);
   const notBefore: Record<string, string> = {};
   for (const stop of candidates) {
     const id = stop.activity.id;
@@ -347,7 +389,25 @@ function simulate(
       notBefore[id] = stop.activity.time;
     }
   }
-  const planned = retimeDay(arranged, { dayStart: clock(floor), notBefore, fixedIds }).day;
+  const retimed = () => retimeDay(arranged, { dayStart: clock(floor), notBefore, fixedIds }).day;
+  let planned = retimed();
+  // Pulled earlier than a place opens: wait for the doors instead.
+  for (let round = 0; request.mode.kind === 'now' && round < candidates.length; round++) {
+    const at = spans(planned);
+    let waits = false;
+    for (const stop of candidates) {
+      const id = stop.activity.id;
+      const start = at.get(id)?.start;
+      if (start === undefined || start >= stop.start) continue;
+      const check = checkOpen(request.hours?.[id], context.day.date, start, stop.activity.durationMinutes);
+      const opens = check.status === 'closed' ? check.opensAtMin : undefined;
+      if (opens === undefined || opens <= start || opens > stop.start) continue;
+      notBefore[id] = clock(opens);
+      waits = true;
+    }
+    if (!waits) break;
+    planned = retimed();
+  }
   const times = new Map(planned.activities.map((a) => [a.id, a.time]));
 
   let ops = [...first, ...timeOps(arranged, times)];
@@ -410,20 +470,26 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
       const departure =
         fixed.type === 'transport' || (fixed.type === 'logistics' && !later && k === list.length - 1);
       const shortenTo = shortened(stop, fixedStart - travel - span.start);
+      const fixedEnd = fixedStart + fixed.durationMinutes;
+      // Going after the booking is only a way out while it leaves the visit before midnight.
+      const canFollow =
+        !departure &&
+        fixedEnd < MINUTES_PER_DAY &&
+        (activity.type === 'nightlife' || fixedEnd + activity.durationMinutes <= MINUTES_PER_DAY);
+      const anotherMeal = activity.type === 'food' && fixedEnd - stop.start > LATEST_MEAL_SHIFT;
       report(stop, {
         kind: 'collision',
         message: `${quoted(stop.activity.title)} would run into ${quoted(fixed.title)} at ${fixed.time}, which stays put.`,
         options: choicesFor(
-          !departure && 'after',
+          canFollow && 'after',
           later && 'tomorrow',
           'skip',
           shortenTo !== undefined && 'shorten',
         ),
-        fallback: !departure ? 'after' : later ? 'tomorrow' : null,
+        fallback: !canFollow ? (later ? 'tomorrow' : null) : anotherMeal ? null : 'after',
         anchorId: fixed.id,
         ...(shortenTo === undefined ? {} : { shortenTo }),
       });
-      break;
     }
     blockStart = k + 1;
   });
@@ -553,22 +619,43 @@ export function planReplan(request: ReplanRequest): Replan | null {
   const choices = new Map<string, Choice>();
   const anchors = new Map<string, string>();
   const lengths = new Map<string, number>();
+  /** Stops waiting for a decision. They are left out of the preview, so that they push nothing. */
+  const waiting = new Set<string>();
 
   // First as the new times would have it with nothing decided, so that every issue stays on the
   // list even once a choice has taken its stop out of the day.
   let simulation = simulate(context, choices, anchors, lengths);
-  for (let round = 0; round < 2 * candidates.length + 2; round++) {
+  for (let round = 0; round < 4 * candidates.length + 4; round++) {
     let changed = false;
+    // One stop at a time makes way for each booking: that may be enough for those behind it.
+    const cleared = new Set<string>();
     for (const issue of simulation.found) {
       const id = issue.activityId;
+      const anchor = issue.kind === 'collision' ? issue.anchorId : undefined;
+      if (anchor !== undefined && cleared.has(anchor)) continue;
+      const before = `${choices.get(id)} ${anchors.get(id)}`;
       const known = issues.get(id);
       if (!known || issue.kind === 'collision') {
         issues.set(id, { ...known, ...issue });
       }
-      if (issue.shortenTo !== undefined && !lengths.has(id)) lengths.set(id, issue.shortenTo);
+      // Once a stop in between has made way, the way to the booking counts too: cut further then.
+      if (issue.shortenTo !== undefined && issue.shortenTo < (lengths.get(id) ?? Infinity)) {
+        lengths.set(id, issue.shortenTo);
+        if (choices.get(id) === 'shorten') changed = true;
+      }
       const wanted = Object.hasOwn(user, id) && issue.options.includes(user[id]!) ? user[id]! : null;
       const choice = wanted ?? issue.fallback;
-      if (choice === null) continue;
+      if (choice === null) {
+        if (!waiting.has(id)) {
+          waiting.add(id);
+          choices.set(id, 'skip');
+          anchors.delete(id);
+          changed = true;
+          if (anchor !== undefined) cleared.add(anchor);
+        }
+        continue;
+      }
+      if (waiting.has(id)) continue;
       if (choices.get(id) !== choice) {
         // A settled decision is only replaced by the traveler's, never by another fallback.
         if (choices.has(id) && wanted === null && issue.kind !== 'collision') continue;
@@ -580,6 +667,7 @@ export function planReplan(request: ReplanRequest): Replan | null {
         changed = true;
       }
       if (choice !== 'after' && anchors.delete(id)) changed = true;
+      if (anchor !== undefined && before !== `${choices.get(id)} ${anchors.get(id)}`) cleared.add(anchor);
     }
     if (!changed) break;
     simulation = simulate(context, choices, anchors, lengths);
@@ -593,6 +681,17 @@ export function planReplan(request: ReplanRequest): Replan | null {
   const left = cutShort(context);
   const rows: ReplanRow[] = [...(left ? [left] : []), ...candidates].map((stop) => {
     const { activity } = stop;
+    if (waiting.has(activity.id)) {
+      return {
+        activityId: activity.id,
+        title: activity.title,
+        before: activity.time,
+        after: null,
+        minutes: activity.durationMinutes,
+        shortened: false,
+        fate: 'undecided',
+      };
+    }
     const here = afterDay.get(activity.id)?.activity;
     const there = here ? undefined : nextAfter?.activities.find((a) => a.id === activity.id);
     const is = here ?? there;
@@ -622,7 +721,7 @@ export function planReplan(request: ReplanRequest): Replan | null {
     kind: issue.kind,
     message: issue.message,
     options: issue.options,
-    choice: choices.get(issue.activityId) ?? null,
+    choice: waiting.has(issue.activityId) ? null : (choices.get(issue.activityId) ?? null),
     ...(issue.shortenTo === undefined ? {} : { shortenTo: issue.shortenTo }),
   }));
 
@@ -633,7 +732,8 @@ export function planReplan(request: ReplanRequest): Replan | null {
     : disturbed(request, result, context.next ? [day, context.next] : [day], removed);
 
   return {
-    ops: simulation.ops,
+    // A plan that may not be applied carries nothing to apply.
+    ops: blocker === null ? simulation.ops : [],
     itinerary: result,
     rows,
     issues: list,

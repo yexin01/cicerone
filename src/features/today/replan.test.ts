@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyOps } from '../../../shared/engine/ops.ts';
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
+import { formatTime } from '../../../shared/engine/time.ts';
 import type { Activity, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
 import { sampleActivity, sampleItinerary } from '../../test/msw/fixtures.ts';
-import { planReplan, planWrapUp, skipOps, type ReplanRequest } from './replan.ts';
+import { planReplan, planWrapUp, skipOps, type Choice, type ReplanRequest } from './replan.ts';
 
 const at = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -121,6 +123,38 @@ describe('booked and locked stops', () => {
     const skipped = planReplan({ ...base, choices: { lunch: 'skip' } })!;
     expect(timesOf(skipped.itinerary)).toEqual(['duomo 09:00', 'uffizi 14:30']);
     expect(skipped.rows[0]).toMatchObject({ fate: 'skipped', after: null });
+  });
+
+  it('does not turn lunch into dinner by itself', () => {
+    const itinerary = patched(1, 'uffizi', { bookingRequired: true, durationMinutes: 150 });
+    const base = request({ itinerary, mode: { kind: 'late', delayMinutes: 90 } });
+    const plan = planReplan(base)!;
+    expect(plan.issues[0]).toMatchObject({ activityId: 'lunch', kind: 'collision', choice: null });
+    expect(plan.blocker).toBe('Choose what to do with “Trattoria Mario”.');
+    // The preview still shows the booking where it is, and there is nothing to apply.
+    expect(plan.rows.map((r) => [r.activityId, r.after, r.fate])).toEqual([
+      ['lunch', null, 'undecided'],
+      ['uffizi', '14:30', 'held'],
+    ]);
+    expect(plan.ops).toEqual([]);
+    // It can still be asked for.
+    const after = planReplan({ ...base, choices: { lunch: 'after' } })!;
+    expect(timesOf(after.itinerary)).toEqual(['duomo 09:00', 'uffizi 14:30', 'lunch 17:15']);
+    expect(after.blocker).toBeNull();
+  });
+
+  it('never previews a booked stop at another time, whatever is left undecided', () => {
+    const itinerary = withStops(1, (list) => [
+      list[0]!,
+      list[1]!,
+      sampleActivity({ id: 'cafe', time: '13:45', title: 'Cafe', type: 'food', durationMinutes: 30 }),
+      { ...list[2]!, bookingRequired: true, durationMinutes: 150 },
+      sampleActivity({ id: 'tower', time: '17:15', title: 'Tower', type: 'culture', bookingRequired: true }),
+    ]);
+    for (const delayMinutes of [30, 60, 90, 180, 300]) {
+      const plan = planReplan(request({ itinerary, mode: { kind: 'late', delayMinutes } }))!;
+      for (const row of plan.rows.filter((r) => r.held)) expect(row.after).toBe(row.before);
+    }
   });
 
   it('can shorten a visit to fit in front of the booking', () => {
@@ -260,6 +294,33 @@ describe('start from now', () => {
     expect(timesOf(plan.itinerary)).toEqual(['duomo 12:00', 'lunch 13:15', 'uffizi 14:30']);
   });
 
+  it('waits for the doors rather than arriving before a place opens', () => {
+    const opensAtNoon: OpeningHours = {
+      periods: Array.from({ length: 7 }, (_, i) => ({
+        open: { day: i, hour: 12, minute: 0 },
+        close: { day: i, hour: 18, minute: 0 },
+      })),
+    };
+    const plan = planReplan(
+      request({
+        startId: 'uffizi',
+        doneIds: new Set(['duomo', 'lunch']),
+        nowMin: at(10, 2),
+        mode: { kind: 'now' },
+        hours: { uffizi: opensAtNoon },
+      }),
+    )!;
+    expect(plan.rows.find((r) => r.activityId === 'uffizi')!.after).toBe('12:00');
+    expect(plan.issues).toEqual([]);
+  });
+
+  it('gives round times when the way there is an odd number of minutes', () => {
+    const plan = planReplan(
+      request({ startId: 'uffizi', nowMin: at(13, 2), mode: { kind: 'now' }, travelToStart: 18 }),
+    )!;
+    expect(plan.rows.at(-1)!.after).toBe('13:25');
+  });
+
   it('leaves a stop that was ticked off early out of the way', () => {
     const plan = planReplan(
       request({
@@ -271,6 +332,153 @@ describe('start from now', () => {
     )!;
     expect(plan.rows.map((r) => r.activityId)).toEqual(['lunch']);
     expect(timesOf(plan.itinerary)).toEqual(['duomo 09:00', 'uffizi 11:15', 'lunch 13:00']);
+  });
+});
+
+/** "s0 09:15 105 culture | s1 12:30 75 nightlife B": B is booked, L is locked. */
+function dayOf(lines: string): Itinerary {
+  return withStops(1, () =>
+    lines.split(' | ').map((line) => {
+      const [id, time, minutes, type, flag] = line.split(' ');
+      return sampleActivity({
+        id: id!,
+        time: time!,
+        title: id!,
+        type: type as Activity['type'],
+        durationMinutes: Number(minutes),
+        bookingRequired: flag === 'B',
+        isLocked: flag === 'L',
+      });
+    }),
+  );
+}
+
+const fateOf = (plan: ReturnType<typeof planReplan>) =>
+  plan!.rows.map((r) => `${r.activityId} ${r.after} ${r.fate}`);
+
+describe('awkward days', () => {
+  it('keeps a stop ticked off early from pushing a booking', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf(
+          's0 09:15 105 culture | s1 12:30 75 nightlife B | s2 14:00 45 culture | s3 16:00 105 nature',
+        ),
+        nowMin: at(13, 44),
+        mode: { kind: 'late', delayMinutes: 110 },
+        startId: 's2',
+        doneIds: new Set(['s3']),
+      }),
+    )!;
+    expect(plan.blocker).toBeNull();
+    expect(plan.itinerary.days[0]!.activities.find((a) => a.id === 's1')!.time).toBe('12:30');
+  });
+
+  it('can start from a stop left over from the morning without disturbing a booking', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf(
+          's0 08:30 60 nature | s1 11:00 75 shopping B | s2 13:15 45 nature | s4 17:45 45 shopping L',
+        ),
+        nowMin: at(10, 14),
+        mode: { kind: 'late', delayMinutes: 90 },
+        startId: 's0',
+        doneIds: new Set(['s4']),
+      }),
+    )!;
+    expect(plan.blocker).toBeNull();
+    expect(fateOf(plan)).toEqual(['s0 12:30 moved', 's1 11:00 held', 's2 13:45 moved']);
+    expect(plan.itinerary.days[0]!.activities.find((a) => a.id === 's4')!.time).toBe('17:45');
+  });
+
+  it('allows for the way to a booking once a stop in between has made way', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf(
+          's1 11:15 75 nightlife | s2 13:00 135 nature | s3 16:00 30 food | s4 17:30 75 culture B',
+        ),
+        nowMin: at(15, 43),
+        mode: { kind: 'now' },
+        startId: 's2',
+        doneIds: new Set(),
+        choices: { s2: 'shorten' },
+      }),
+    )!;
+    expect(plan.blocker).toBeNull();
+    expect(plan.rows.find((r) => r.activityId === 's4')!.after).toBe('17:30');
+    const shortened = plan.rows.find((r) => r.activityId === 's2')!;
+    expect(shortened).toMatchObject({ after: '16:00', shortened: true, minutes: 75 });
+  });
+
+  it('keeps its promises on any day: bookings stay, nothing clashes with them or goes unsaid', () => {
+    // A fixed seed, so that a failure can be repeated.
+    let seed = 7;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const types: Activity['type'][] = ['food', 'culture', 'nature', 'nightlife', 'shopping'];
+    const broken: string[] = [];
+
+    for (let run = 0; run < 400; run++) {
+      let clockMin = at(8) + rnd(8) * 15;
+      const lines: string[] = [];
+      for (let i = 0, n = 2 + rnd(6); i < n && clockMin < at(23); i++) {
+        const minutes = 30 + rnd(8) * 15;
+        const time = formatTime(clockMin);
+        const flag = rnd(4) === 0 ? ' B' : rnd(10) === 0 ? ' L' : '';
+        lines.push(`s${i} ${time} ${minutes} ${types[rnd(types.length)]!}${flag}`);
+        clockMin += minutes + 15 + rnd(6) * 15;
+      }
+      const itinerary = dayOf(lines.join(' | '));
+      const stops = itinerary.days[0]!.activities;
+      const doneIds = new Set(rnd(3) === 0 ? [stops[rnd(stops.length)]!.id] : []);
+      const startId = stops[rnd(stops.length)]!.id;
+      if (doneIds.has(startId)) continue;
+      const ask = request({
+        itinerary,
+        nowMin: at(8) + rnd(14 * 60),
+        mode: rnd(2) ? { kind: 'late', delayMinutes: 5 + rnd(30) * 5 } : { kind: 'now' },
+        startId,
+        doneIds,
+      });
+
+      const choices: Record<string, Choice> = {};
+      for (let step = 0; step < 4; step++) {
+        const plan = planReplan({ ...ask, choices: { ...choices } });
+        if (!plan) break;
+        const say = (what: string) => broken.push(`run ${run}, ${what}: ${lines.join(' | ')}`);
+        if (plan.rows.some((r) => r.fate === 'held' && r.after !== r.before)) say('a booking moved');
+        if (plan.blocker?.startsWith('This would move')) say('blocked by its own plan');
+        if (plan.blocker === null) {
+          const applied = applyOps(itinerary, plan.ops).itinerary;
+          const spansOf = (day: Itinerary['days'][number]) => {
+            const starts = timelineStarts(day.activities);
+            return day.activities.map((a, i) => ({ a, s: starts[i]!, e: starts[i]! + a.durationMinutes }));
+          };
+          const now = spansOf(applied.days[0]!);
+          for (const fixed of now.filter((x) => x.a.bookingRequired || x.a.isLocked)) {
+            const clash = now.find(
+              (o) =>
+                !o.a.bookingRequired &&
+                !o.a.isLocked &&
+                !doneIds.has(o.a.id) &&
+                stops.findIndex((x) => x.id === o.a.id) >= stops.findIndex((x) => x.id === startId) &&
+                choices[o.a.id] !== 'keep' &&
+                o.s < fixed.e &&
+                fixed.s < o.e,
+            );
+            if (clash) say(`${clash.a.id} runs into ${fixed.a.id}`);
+          }
+          const kept = new Set(applied.days.flatMap((d) => d.activities.map((a) => a.id)));
+          const lost = stops.find((a) => !kept.has(a.id) && choices[a.id] !== 'skip');
+          if (lost) say(`${lost.id} vanished`);
+        }
+        const issue = plan.issues[rnd(Math.max(1, plan.issues.length))];
+        if (!issue) break;
+        choices[issue.activityId] = issue.options[rnd(issue.options.length)]!;
+      }
+    }
+    expect(broken.slice(0, 3)).toEqual([]);
   });
 });
 
