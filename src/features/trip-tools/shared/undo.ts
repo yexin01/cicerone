@@ -3,11 +3,10 @@
 import { toast } from '../../../components/ui/index.ts';
 import { useTripsStore } from '../../../lib/stores/trips.ts';
 import { editTrip } from '../../../lib/trip/signals.ts';
+import { revisionOf } from '../../../lib/trip/undo.ts';
 import type { ItineraryOp } from '../../../../shared/ops.ts';
 
-/** Changes with every edit, undo and redo of a trip, but not with background travel data. */
-export const revisionOf = (tripId: string): number | undefined =>
-  useTripsStore.getState().versions[tripId]?.rev;
+export { revisionOf };
 
 /** Takes back the change that was made at `revision`, and nothing newer. */
 export function undoIfLatest(tripId: string, revision: number | undefined): boolean {

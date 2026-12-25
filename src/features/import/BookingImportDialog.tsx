@@ -20,8 +20,9 @@ import {
 import { useImportBooking } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
-import { useTripList, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
+import { useTripList, useTripMeta } from '../../lib/stores/trips.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
+import { undoOfLastChange } from '../../lib/trip/undo.ts';
 import { tripName } from '../../lib/trip/labels.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
 import type { ImportBookingResponse } from '../../../shared/api.ts';
@@ -173,13 +174,13 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
         return;
       }
       const failed = result.errors.length;
+      const undo = undoOfLastChange(target);
       toast.success('Booking details added', {
         ...(failed > 0 ? { description: result.errors[0]?.message ?? '' } : {}),
         action: {
           label: 'Undo',
           onClick: () => {
-            const store = useTripsStore.getState();
-            if (store.lastUndoLabel(target) === label) store.undo(target);
+            if (!undo()) toast.info('The plan has changed since. Use Undo in the trip.');
           },
         },
       });
