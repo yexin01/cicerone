@@ -7,8 +7,7 @@
 
 import type { ActivityCheck } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
-import { SMALL_HOURS_END, timelineStarts } from '../../../shared/engine/internal.ts';
-import { retimeDay } from '../../../shared/engine/schedule.ts';
+import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
