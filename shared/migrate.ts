@@ -16,12 +16,14 @@ import {
   ActivityLinkSchema,
   ActivitySchema,
   ActivityWarningSchema,
+  ExtractedPlaceSchema,
   ItinerarySchema,
   PlaceRefSchema,
   SCHEMA_VERSION,
   SourceRefSchema,
   TravelLegSchema,
   TravelPreferencesSchema,
+  WishlistItemSchema,
 } from './schemas.ts';
 import type {
   Activity,
@@ -82,7 +84,8 @@ function amount(value: unknown): number | undefined {
 
 function positiveInt(value: unknown): number | undefined {
   const n = amount(value);
-  return n !== undefined && Number.isInteger(n) && n > 0 ? n : undefined;
+  // An unsafe integer fails the schema, which would cost the whole trip.
+  return n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
 const flag = (value: unknown) =>
@@ -91,6 +94,12 @@ const flag = (value: unknown) =>
 const httpUrl = (value: unknown) => {
   const url = nonEmpty(value);
   return url && /^https?:\/\//i.test(url) ? url : undefined;
+};
+
+/** Photos may also come through our own proxy, as a path on this site. */
+const imageUrl = (value: unknown) => {
+  const url = nonEmpty(value);
+  return url?.startsWith('/api/') ? url : httpUrl(url);
 };
 
 function stringList(value: unknown): string[] | undefined {
@@ -120,7 +129,8 @@ function coordinates(value: unknown): LatLng | undefined {
 function time(value: unknown): string | undefined {
   const raw = text(value)?.trim();
   if (!raw) return undefined;
-  const whole = normalizeTime(raw) ?? /\dT([01]\d|2[0-3]):([0-5]\d)/.exec(raw)?.slice(1, 3).join(':');
+  const stamp = /(?:\dT|\d{4}-\d\d-\d\d )([01]\d|2[0-3]):([0-5]\d)/.exec(raw);
+  const whole = normalizeTime(raw) ?? stamp?.slice(1, 3).join(':');
   if (whole) return whole;
   const first = /\d{1,2}(?:[:.h]\d{2})?\s*(?:[ap]\.?m\.?)?/i.exec(raw)?.[0];
   return (first && normalizeTime(first)) || undefined;
@@ -212,9 +222,9 @@ function activity(raw: Json, id: string, fallbackTime: string): Activity {
   const place = PlaceRefSchema.safeParse(raw.place);
   const verification = ActivitySchema.shape.verification.safeParse(raw.verification);
   const feedback = ActivitySchema.shape.feedback.safeParse(raw.feedback);
-  const durationText =
-    typeof raw.durationMinutes === 'string' ? parseDurationText(raw.durationMinutes) : null;
-  const duration = durationText ?? amount(raw.durationMinutes ?? raw.duration) ?? 60;
+  const written = raw.durationMinutes ?? raw.duration;
+  const durationText = typeof written === 'string' ? parseDurationText(written) : null;
+  const duration = durationText ?? amount(written) ?? 60;
   const location = isRecord(raw.location) ? (raw.location.address ?? raw.location.name) : raw.location;
 
   const storedLeg = TravelLegSchema.safeParse(raw.leg);
@@ -245,7 +255,7 @@ function activity(raw: Json, id: string, fallbackTime: string): Activity {
     leg,
     userNotes: nonEmpty(raw.userNotes),
     googleMapsUrl: httpUrl(raw.googleMapsUrl),
-    imageUrl: httpUrl(raw.imageUrl),
+    imageUrl: imageUrl(raw.imageUrl),
     tags: stringList(raw.tags),
     why: nonEmpty(raw.why),
     tips: stringList(raw.tips),
@@ -357,6 +367,10 @@ function wishlist(value: unknown): WishlistItem[] {
           summary: text(analysis.summary) ?? '',
           tags: stringList(analysis.tags) ?? [],
         },
+        places: Array.isArray(item.places)
+          ? records(item.places).flatMap((p) => ExtractedPlaceSchema.safeParse(p).data ?? [])
+          : undefined,
+        source: WishlistItemSchema.shape.source.safeParse(item.source).data,
         addedToPlan: flag(item.addedToPlan),
         createdAt: nonEmpty(item.createdAt),
       }),
@@ -372,6 +386,21 @@ function preferences(value: unknown): TravelPreferences | undefined {
     return result.success && result.data !== undefined ? [[key, result.data] as const] : [];
   });
   return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/** A schema-valid trip may still repeat an id, which the engine would take for one stop. */
+function uniqueIds(trip: Itinerary): Itinerary {
+  const used = new Set<string>();
+  const days = trip.days.map((day) => ({
+    ...day,
+    activities: day.activities.map((item) => {
+      let id = item.id;
+      for (let n = 2; used.has(id); n++) id = `${item.id}-${n}`;
+      used.add(id);
+      return id === item.id ? item : { ...item, id };
+    }),
+  }));
+  return { ...trip, days };
 }
 
 /** v1 ids were `Date.now()` strings, which tell when an undated trip was made. */
@@ -394,7 +423,7 @@ function upgrade(input: unknown, opts: MigrateOptions): Itinerary | null {
 
   if (raw.schemaVersion === SCHEMA_VERSION) {
     const current = ItinerarySchema.safeParse(raw);
-    if (current.success) return current.data;
+    if (current.success) return uniqueIds(current.data);
   }
 
   const rawDays = records(isRecord(raw.days) ? Object.values(raw.days) : raw.days);
@@ -446,7 +475,7 @@ function upgrade(input: unknown, opts: MigrateOptions): Itinerary | null {
       center,
       countryCode: countryCode?.length === 2 ? countryCode.toUpperCase() : undefined,
       timeZone: nonEmpty(raw.timeZone),
-      coverImageUrl: httpUrl(raw.coverImageUrl),
+      coverImageUrl: imageUrl(raw.coverImageUrl),
       sources: Array.isArray(raw.sources)
         ? records(raw.sources).flatMap((s) => SourceRefSchema.safeParse(s).data ?? [])
         : undefined,

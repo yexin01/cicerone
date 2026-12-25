@@ -58,6 +58,14 @@ describe('computeBudget', () => {
     });
   });
 
+  it('shows a budget met to the cent as zero left, not minus zero', () => {
+    const exact = trip(
+      [[0.1, 0.2, 0.3].map((estimatedCost, i) => act(`s${i}`, '09:00', { estimatedCost }))],
+      { totalBudget: 0.6 },
+    );
+    expect(Object.is(computeBudget(exact).remaining, 0)).toBe(true);
+  });
+
   it('handles empty trips and missing traveler counts', () => {
     const empty = computeBudget(trip([]));
     expect(empty).toMatchObject({ total: 0, perDayAverage: 0, perPerson: 0, byDay: [] });

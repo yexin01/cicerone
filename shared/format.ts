@@ -16,7 +16,8 @@ function numberFormat(locale: string | undefined, options: Intl.NumberFormatOpti
  * Whole amounts are shown without decimals.
  */
 export function formatMoney(amount: number, currency: string, locale?: string): string {
-  const value = Number.isFinite(amount) ? amount : 0;
+  // Less than half a cent either way is nothing, and never "-€0".
+  const value = Number.isFinite(amount) && Math.abs(amount) >= 0.005 ? amount : 0;
   const whole = Math.abs(value - Math.round(value)) < 0.005;
   const digits: Intl.NumberFormatOptions = whole
     ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }

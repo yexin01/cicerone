@@ -22,10 +22,11 @@ import { mergePreferences, paceSettings } from '../personalization.ts';
 import { computeBudget } from './budget.ts';
 import { estimateTravel, haversineMeters } from './geo.ts';
 import { checkOpen, openIntervalsForDate } from './hours.ts';
-import { quoted } from './internal.ts';
-import { dayEndMinutes, findFreeSlots } from './schedule.ts';
+import { quoted, timelineStarts } from './internal.ts';
+import { DEFAULT_DAY_START, dayEndMinutes, findFreeSlots } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
+  addDays,
   formatDate,
   formatTime,
   isValidDate,
@@ -118,10 +119,14 @@ interface Timed {
   end: number;
 }
 
-const timed = (activity: Activity): Timed | null => {
-  const start = tryParseTime(activity.time);
-  return start === null ? null : { activity, start, end: start + activity.durationMinutes };
-};
+/** Aligned with the day's list; `start` and `end` run past 1440 for past-midnight stops. */
+function timedDay(activities: Activity[]): Array<Timed | null> {
+  const starts = timelineStarts(activities);
+  return activities.map((activity, i) => {
+    const start = starts[i] ?? null;
+    return start === null ? null : { activity, start, end: start + activity.durationMinutes };
+  });
+}
 
 const isFixed = (a: Activity) => a.isLocked || a.type === 'blocked';
 
@@ -143,13 +148,18 @@ function checkOverlaps(items: Timed[], warn: Warn): void {
 }
 
 /** Checks between neighbours in the list, which is what a leg connects. */
-function checkConnections(activities: Activity[], prefs: TravelPreferences, warn: Warn): void {
+function checkConnections(
+  activities: Activity[],
+  times: Array<Timed | null>,
+  prefs: TravelPreferences,
+  warn: Warn,
+): void {
   const walkLimit = walkLimitMinutes(prefs, WARN_WALK_MINUTES);
   for (let i = 1; i < activities.length; i++) {
     const previous = activities[i - 1]!;
     const current = activities[i]!;
-    const before = timed(previous);
-    const after = timed(current);
+    const before = times[i - 1];
+    const after = times[i];
     const option = getSelectedOption(previous.leg);
 
     if (option && before && after) {
@@ -230,7 +240,8 @@ function checkTravelDays(itinerary: Itinerary, day: DayPlan, items: Timed[], war
 
 function checkDayWindow(items: Timed[], prefs: TravelPreferences, warn: Warn): void {
   const opens = tryParseTime(prefs.dayStart);
-  const closes = dayEndMinutes(prefs.dayEnd, opens ?? 0);
+  // A day end of 01:00 means the next morning, whether or not a day start says so.
+  const closes = dayEndMinutes(prefs.dayEnd, opens ?? parseTime(DEFAULT_DAY_START));
   for (const { activity, start, end } of items) {
     if (STRUCTURAL_TYPES.has(activity.type)) continue;
     // Late finishes are expected of a night out.
@@ -254,8 +265,12 @@ function checkHours(
   warn: Warn,
 ): void {
   if (!isValidDate(date)) return;
-  const weekday = formatDate(date, 'en-US', { weekday: 'long' });
-  for (const { activity, start, end } of items) {
+  for (const { activity, start: timelineStart, end } of items) {
+    // Past midnight the visit belongs to the next calendar day.
+    const nextDay = timelineStart >= MINUTES_PER_DAY;
+    const visitDate = nextDay ? addDays(date, 1) : date;
+    const start = nextDay ? timelineStart - MINUTES_PER_DAY : timelineStart;
+    const weekday = formatDate(visitDate, 'en-US', { weekday: 'long' });
     const id = activity.place?.id;
     const hours =
       id !== undefined && hoursByPlaceId && Object.hasOwn(hoursByPlaceId, id)
@@ -277,10 +292,10 @@ function checkHours(
       }
       continue;
     }
-    const check = checkOpen(hours, date, start, activity.durationMinutes);
+    const check = checkOpen(hours, visitDate, start, activity.durationMinutes);
     if (check.status === 'closed') {
       let detail = ` at ${clock(start)} on ${weekday}`;
-      if (openIntervalsForDate(hours, date).length === 0) detail = ` on ${weekday}`;
+      if (openIntervalsForDate(hours, visitDate).length === 0) detail = ` on ${weekday}`;
       else if (check.opensAtMin !== undefined) detail += `; it opens at ${clock(check.opensAtMin)}`;
       else if (check.closesAtMin !== undefined) detail += `; it closes at ${clock(check.closesAtMin)}`;
       warn(activity.id, { code: 'closed', severity: 'error', message: `${name} is closed${detail}.` });
@@ -367,9 +382,10 @@ export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext =
 
   for (const day of itinerary.days) {
     if (ctx.now && day.date < ctx.now.date) continue;
-    const items = day.activities.map(timed).filter((t): t is Timed => t !== null);
+    const times = timedDay(day.activities);
+    const items = times.filter((t): t is Timed => t !== null);
     checkOverlaps(items, warn);
-    checkConnections(day.activities, prefs, warn);
+    checkConnections(day.activities, times, prefs, warn);
     checkTravelDays(itinerary, day, items, warn);
     checkDayWindow(items, prefs, warn);
     checkHours(day.date, items, ctx.hoursByPlaceId, warn);
@@ -378,11 +394,13 @@ export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext =
   }
 
   const budget = computeBudget(itinerary);
+  // These sentences are English and compared across server and browser, so no host locale.
+  const money = (amount: number) => formatMoney(amount, budget.currency, 'en-US');
   if (budget.overBudget) {
     trip.unshift({
       code: 'over_budget',
       severity: 'warn',
-      message: `The plan costs about ${formatMoney(budget.total, budget.currency)}, ${formatMoney(-budget.remaining, budget.currency)} over your ${formatMoney(itinerary.totalBudget, budget.currency)} budget.`,
+      message: `The plan costs about ${money(budget.total)}, ${money(-budget.remaining)} over your ${money(itinerary.totalBudget)} budget.`,
     });
   }
 

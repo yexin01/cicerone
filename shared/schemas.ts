@@ -172,6 +172,11 @@ export type TransportOption = z.infer<typeof TransportOptionSchema>;
 export const TravelLegSchema = z.object({
   options: z.array(TransportOptionSchema),
   selectedOptionId: z.string().optional(),
+  /**
+   * The mode the traveler picked for this leg. It is their own choice, so it is kept when the
+   * options themselves may not be stored, and restored when the options are fetched again.
+   */
+  preferredMode: TransportOptionSchema.shape.mode.optional(),
   /** ISO timestamp of when the options were computed. */
   computedAt: z.string().optional(),
 });
