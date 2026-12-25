@@ -1,0 +1,14 @@
+{
+  "sources_to_targets": {
+    "durations": [
+      [0, 193, null],
+      [199, 0, 284],
+      [null, 222, 0]
+    ],
+    "distances": [
+      [0, 1.887, null],
+      [1.824, 0, 2.838],
+      [null, 2.362, 0]
+    ]
+  }
+}

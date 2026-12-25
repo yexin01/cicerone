@@ -1,0 +1,732 @@
+/**
+ * One pass of local-first sync: the browser's trips and profile against the cloud. `decide.ts` says
+ * what to do; this carries it out, one trip at a time, so one bad row cannot hold up the others.
+ *
+ * The traveler keeps working while it runs, so every change to their data is preceded, in the same
+ * tick, by a check that it is still what the decision was made from.
+ */
+
+import { newId } from '../../../../shared/id.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
+import { TravelPreferencesSchema, SCHEMA_VERSION } from '../../../../shared/schemas.ts';
+import type { Itinerary, TravelPreferences } from '../../../../shared/schemas.ts';
+import type { TravelerProfile } from '../../../../shared/profile.ts';
+import type { createProfileStore } from '../../../lib/stores/profile.ts';
+import type { createTripsStore, TripMeta } from '../../../lib/stores/trips.ts';
+import { isRecord } from '../../../lib/stores/persistence.ts';
+import { isSafeId } from '../../../lib/stores/tripsStorage.ts';
+import { carryViewData } from '../../../lib/trip/viewData.ts';
+import { compareTrips, conflictTitle, isAfter, readRemoteTrip, uploadDocument } from './content.ts';
+import { decide, isDirty } from './decide.ts';
+import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
+import { RemoteError } from './remote.ts';
+import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
+import { emptyAccount } from './state.ts';
+import type { SyncStateStore, TripLink } from './state.ts';
+
+export type TripsStore = ReturnType<typeof createTripsStore>;
+export type ProfileStore = ReturnType<typeof createProfileStore>;
+
+export interface SyncDeps {
+  userId: string;
+  remote: RemoteStore;
+  trips: TripsStore;
+  profile: ProfileStore;
+  state: SyncStateStore;
+  now?: () => Date;
+  /** How long a deletion stays local, so that Undo does not have to travel. */
+  undoWindowMs?: number;
+  signal?: AbortSignal | undefined;
+}
+
+export interface SyncReport {
+  /** Copies made because both sides had changed. */
+  conflicts: Array<{ tripId: string; copyId: string; title: string }>;
+  /** Trips removed because they were deleted elsewhere, with the way back. */
+  removed: Array<{ title: string; restore: () => void }>;
+  /** Ids that came from the cloud, and ids whose content was replaced by it. */
+  added: string[];
+  updated: string[];
+  uploaded: number;
+  /** Cloud rows this app cannot read. */
+  unreadable: number;
+  /** Trips the server refuses as they are. */
+  rejected: number;
+  /** Something changed while syncing: run another pass. */
+  again: boolean;
+  /** A deletion is waiting out its undo window. */
+  wakeInMs: number | null;
+  /** Part of the pass failed in a way worth retrying; the rest was synced. */
+  failure: RemoteError | null;
+}
+
+/** This browser cannot store what would be downloaded, so nothing is overwritten. */
+export class LocalStorageError extends Error {}
+
+const DEFAULT_UNDO_WINDOW_MS = 10_000;
+const FETCH_CHUNK = 20;
+
+interface Saved {
+  trip: Itinerary;
+  meta: TripMeta;
+}
+
+/** No connection, sign-in, tables or room to store: no other trip would fare better. */
+const stopsSync = (error: unknown) =>
+  error instanceof LocalStorageError ||
+  (error instanceof DOMException && error.name === 'AbortError') ||
+  (error instanceof RemoteError && !['rejected', 'server'].includes(error.kind));
+
+const own = <T>(map: Record<string, T>, id: string): T | undefined =>
+  Object.hasOwn(map, id) ? map[id] : undefined;
+
+function savedTrip(trips: TripsStore, id: string): Saved | null {
+  const s = trips.getState();
+  const trip = own(s.trips, id);
+  const meta = own(s.meta, id);
+  return trip && meta && !meta.ephemeral ? { trip, meta } : null;
+}
+
+const archivedOf = (saved: Saved) => saved.meta.archived ?? false;
+
+/** Saved trips that belong to this account or to nobody yet. */
+function ownTripIds({ trips, state, userId }: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): string[] {
+  const { owners } = state.read();
+  return trips.getState().order.filter((id) => {
+    const owner = own(owners, id);
+    return savedTrip(trips, id) !== null && (owner === undefined || owner === userId);
+  });
+}
+
+/** Records that the trips in this browser are now this account's. */
+export function claimTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): void {
+  const ids = ownTripIds(deps);
+  deps.state.update((s) => {
+    s.active = deps.userId;
+    for (const id of ids) s.owners[id] = deps.userId;
+  });
+}
+
+/** Local changes the cloud does not have yet. */
+export function pendingChanges(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | 'userId'>): number {
+  const account = deps.state.account(deps.userId);
+  let pending = Object.keys(account.deletes).length;
+  for (const id of ownTripIds(deps)) {
+    const saved = savedTrip(deps.trips, id)!;
+    const link = own(account.trips, id);
+    const local = { updatedAt: saved.meta.updatedAt, archived: archivedOf(saved) };
+    if (!link || link.state === 'deleted') pending += 1;
+    else if (link.state !== 'detached' && isDirty(local, link)) pending += 1;
+  }
+  const owner = deps.state.read().profileOwner;
+  if (owner === undefined || owner === deps.userId) {
+    const local = deps.profile.getState().profile;
+    const base = account.profile;
+    // While the account holds no profile, only something to say or a "delete everything" counts.
+    const changed = base?.version
+      ? profileHash(local) !== base.hash
+      : hasSubstance(local) || (base !== undefined && local.wipedAt !== base.wipedAt);
+    if (changed && !base?.detached) pending += 1;
+  }
+  return pending;
+}
+
+/** Saved trips that sync leaves in this browser: another account's, or kept after deleting data. */
+export function localOnlyTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): string[] {
+  const mine = new Set(ownTripIds(deps));
+  const account = deps.state.account(deps.userId);
+  return deps.trips
+    .getState()
+    .order.filter(
+      (id) =>
+        savedTrip(deps.trips, id) !== null && (!mine.has(id) || own(account.trips, id)?.state === 'detached'),
+    );
+}
+
+/** Whether the profile stays in this browser since the cloud data was deleted. */
+export function profileStaysLocal(deps: Pick<SyncDeps, 'profile' | 'state' | 'userId'>): boolean {
+  const base = deps.state.account(deps.userId).profile;
+  return base?.detached === true && hasSubstance(deps.profile.getState().profile);
+}
+
+/** The traveler asked: upload what is only here to this account after all. */
+export function adoptLocalTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): void {
+  const ids = localOnlyTrips(deps);
+  deps.state.updateAccount(deps.userId, (account, s) => {
+    for (const id of ids) {
+      s.owners[id] = deps.userId;
+      delete account.trips[id];
+    }
+    if (account.profile?.detached) delete account.profile;
+  });
+}
+
+/**
+ * Forgets what was synced after the account's cloud data was deleted: the trips stay here and are
+ * not uploaded again unless the traveler adds them.
+ */
+export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | 'userId'>): void {
+  const ids = ownTripIds(deps);
+  deps.state.updateAccount(deps.userId, (account, s) => {
+    account.trips = {};
+    account.deletes = {};
+    account.unreadable = {};
+    delete account.lastSyncedAt;
+    for (const id of ids) {
+      const saved = savedTrip(deps.trips, id)!;
+      s.owners[id] = deps.userId;
+      account.trips[id] = {
+        rowId: '',
+        version: '',
+        localUpdatedAt: saved.meta.updatedAt,
+        archived: archivedOf(saved),
+        state: 'detached',
+      };
+    }
+    account.profile = { ...profileBase(deps.profile.getState().profile, ''), detached: true };
+  });
+  for (const id of ids) deps.trips.getState().setTripMeta(id, { cloud: undefined });
+}
+
+export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
+  const { userId, remote, trips, state, signal } = deps;
+  const clock = deps.now ?? (() => new Date());
+  const undoWindowMs = deps.undoWindowMs ?? DEFAULT_UNDO_WINDOW_MS;
+  const report: SyncReport = {
+    conflicts: [],
+    removed: [],
+    added: [],
+    updated: [],
+    uploaded: 0,
+    unreadable: 0,
+    rejected: 0,
+    again: false,
+    wakeInMs: null,
+    failure: null,
+  };
+
+  const checkStopped = () => {
+    if (signal?.aborted) throw new DOMException('Sync was stopped.', 'AbortError');
+  };
+  /** After writing to this browser: what is not saved must not be remembered as synced. */
+  const ensureWritable = () => {
+    const error = trips.getState().persistError;
+    if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+  };
+  const refresh = () => {
+    trips.getState().syncFromStorage();
+    const error = trips.getState().persistError;
+    // A newer app version owns the stored data. (A full storage is found out by writing.)
+    if (error?.kind === 'newer_version') throw new LocalStorageError(error.message);
+  };
+
+  refresh();
+  claimTrips(deps);
+
+  const linkOf = (id: string) => savedTrip(trips, id)?.meta.cloud?.shareToken;
+  const linksBefore = new Map(trips.getState().order.map((id) => [id, linkOf(id)]));
+  const rows = await remote.listTrips();
+  checkStopped();
+  refresh();
+
+  /* Which row belongs to which local trip ------------------------------------------------ */
+
+  const before = state.account(userId);
+  const linkedRows = new Map(Object.entries(before.trips).map(([id, link]) => [link.rowId, id]));
+  const rowFor = new Map<string, TripRow>();
+  const preferred = (a: TripRow, b: TripRow, rowId: string | undefined) => {
+    if (a.rowId === rowId || b.rowId === rowId) return a.rowId === rowId;
+    if ((a.deletedAt === null) !== (b.deletedAt === null)) return a.deletedAt === null;
+    return isAfter(a.version, b.version);
+  };
+  for (const row of rows) {
+    const id = linkedRows.get(row.rowId) ?? row.clientId ?? row.rowId;
+    if (!isSafeId(id)) continue;
+    const other = rowFor.get(id);
+    if (!other || preferred(row, other, own(before.trips, id)?.rowId)) rowFor.set(id, row);
+  }
+
+  const mine = new Set(ownTripIds(deps));
+  const ids = new Set([
+    ...mine,
+    ...Object.keys(before.trips),
+    ...Object.keys(before.deletes),
+    ...rowFor.keys(),
+  ]);
+
+  /* Fetch what changed ------------------------------------------------------------------- */
+
+  const unreadable = new Map<string, string>();
+  const wanted: string[] = [];
+  for (const [id, row] of rowFor) {
+    if (row.deletedAt !== null) continue;
+    if (row.schemaVersion > SCHEMA_VERSION || own(before.unreadable, row.rowId) === row.version) {
+      unreadable.set(row.rowId, row.version);
+      continue;
+    }
+    const link = own(before.trips, id);
+    const unchanged =
+      link && link.rowId === row.rowId && link.version === row.version && link.state !== 'detached';
+    // A trip that is missing here although nobody deleted it is fetched again.
+    if (unchanged && (mine.has(id) || Object.hasOwn(before.deletes, id))) continue;
+    wanted.push(row.rowId);
+  }
+
+  const docs = new Map<string, TripDoc>();
+  for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
+    for (const doc of await remote.getTrips(wanted.slice(i, i + FETCH_CHUNK))) {
+      docs.set(doc.rowId, doc);
+    }
+    checkStopped();
+  }
+  refresh();
+
+  /* Carrying out ------------------------------------------------------------------------- */
+
+  const record = (id: string, link: TripLink) => {
+    ensureWritable();
+    state.updateAccount(userId, (account, s) => {
+      account.trips[id] = link;
+      // A deletion made while this trip was being synced must still be sent.
+      if (savedTrip(trips, id)) delete account.deletes[id];
+      if (link.state === 'live') s.owners[id] = userId;
+    });
+  };
+
+  const cloudMeta = (id: string, rowId: string) => {
+    const cloud = savedTrip(trips, id)?.meta.cloud;
+    const shareToken = cloud?.id === rowId ? cloud.shareToken : undefined;
+    trips.getState().setTripMeta(id, {
+      cloud: { id: rowId, syncedAt: clock().toISOString(), ...(shareToken ? { shareToken } : {}) },
+    });
+  };
+
+  const liveLink = (row: Pick<TripRow, 'rowId' | 'version'>, saved: Saved): TripLink => ({
+    rowId: row.rowId,
+    version: row.version,
+    localUpdatedAt: saved.meta.updatedAt,
+    archived: archivedOf(saved),
+    state: 'live',
+  });
+
+  /** The saved trip, if it is still the one the decision was made from. */
+  const unchangedSince = (id: string, saved: Saved): Saved | null => {
+    const current = savedTrip(trips, id);
+    if (current && current.meta.updatedAt === saved.meta.updatedAt) return current;
+    report.again = true;
+    return null;
+  };
+
+  async function upload(id: string, row: TripRow | undefined, saved: Saved): Promise<void> {
+    const data = uploadDocument(saved.trip, id, saved.meta.updatedAt, clock().toISOString());
+    const payload: TripUpload = {
+      destination: data.destination,
+      data,
+      archived: archivedOf(saved),
+    };
+    const rowId = row?.rowId ?? newId('trip');
+    let version: string | null;
+    try {
+      version = row
+        ? await remote.updateTrip(row.rowId, row.version, payload)
+        : await remote.insertTrip(rowId, id, payload);
+    } catch (error) {
+      if (!(error instanceof RemoteError) || error.kind !== 'rejected') throw error;
+      record(id, {
+        rowId,
+        version: row?.version ?? '',
+        localUpdatedAt: saved.meta.updatedAt,
+        archived: archivedOf(saved),
+        state: 'rejected',
+      });
+      return;
+    }
+    if (version === null) {
+      report.again = true;
+      return;
+    }
+    if (savedTrip(trips, id)) cloudMeta(id, rowId);
+    record(id, liveLink({ rowId, version }, saved));
+    report.uploaded += 1;
+  }
+
+  function download(id: string, row: TripRow, cloud: Itinerary): void {
+    let incoming = cloud;
+    if (savedTrip(trips, id)) {
+      const owner = own(state.read().owners, id);
+      // It appeared here since the decision was made: decide again with it.
+      if (owner === undefined || owner === userId) {
+        report.again = true;
+        return;
+      }
+      // Another account's trip in this browser has the same id: this one gets its own.
+      incoming = { ...cloud, id: newId('trip') };
+    }
+    const [added] = trips.getState().importTrips([incoming], { origin: 'cloud' }).imported;
+    if (!added) return;
+    ensureWritable();
+    if (row.archived) trips.getState().setTripMeta(added, { archived: true });
+    cloudMeta(added, row.rowId);
+    state.updateAccount(userId, (account, s) => {
+      delete account.trips[id];
+      delete account.deletes[id];
+      account.trips[added] = liveLink(row, savedTrip(trips, added)!);
+      s.owners[added] = userId;
+    });
+    report.added.push(added);
+  }
+
+  function applyCloud(id: string, row: TripRow, saved: Saved, cloud: Itinerary): void {
+    const current = unchangedSince(id, saved);
+    if (!current) return;
+    if (compareTrips(current.trip, cloud) !== 'same') {
+      // Positions and journeys already looked up for unchanged stops are kept.
+      trips.getState().replaceTrip(id, carryViewData(cloud, current.trip), { history: false });
+      report.updated.push(id);
+    }
+    if (archivedOf(current) !== row.archived) {
+      trips.getState().setTripMeta(id, { archived: row.archived });
+    }
+    cloudMeta(id, row.rowId);
+    record(id, liveLink(row, savedTrip(trips, id)!));
+  }
+
+  function linkUp(id: string, row: TripRow, saved: Saved, link: TripLink | undefined): void {
+    let archived = archivedOf(saved);
+    const changedHere = link !== undefined && archived !== link.archived;
+    if (archived !== row.archived && !changedHere) {
+      trips.getState().setTripMeta(id, { archived: row.archived });
+      archived = row.archived;
+    }
+    cloudMeta(id, row.rowId);
+    record(id, { ...liveLink(row, saved), archived: row.archived });
+    if (archived !== row.archived) report.again = true;
+  }
+
+  function keepCopy(originalId: string, trip: Itinerary): void {
+    const title = conflictTitle(trip);
+    const copyId = trips.getState().createTrip({ ...trip, id: newId('trip'), title });
+    ensureWritable();
+    state.update((s) => {
+      s.owners[copyId] = userId;
+    });
+    report.conflicts.push({ tripId: originalId, copyId, title });
+    report.again = true;
+  }
+
+  function removeLocal(id: string, row: TripRow, saved: Saved, announce: boolean): void {
+    const current = unchangedSince(id, saved);
+    if (!current) return;
+    const { restore } = trips.getState().deleteTrip(id);
+    ensureWritable();
+    state.updateAccount(userId, (account) => {
+      account.trips[id] = { ...liveLink(row, current), state: 'deleted' };
+      delete account.deletes[id];
+    });
+    if (announce) {
+      report.removed.push({ title: current.trip.title || current.trip.destination, restore });
+    }
+  }
+
+  async function syncTrip(id: string): Promise<void> {
+    const account = state.account(userId);
+    const link = own(account.trips, id);
+    const saved = mine.has(id) ? savedTrip(trips, id) : null;
+    const row = rowFor.get(id);
+    if (row && unreadable.has(row.rowId)) return;
+
+    let cloud: ReturnType<typeof readRemoteTrip> = null;
+    if (row && row.deletedAt === null && wanted.includes(row.rowId)) {
+      const doc = docs.get(row.rowId);
+      if (!doc) {
+        report.again = true;
+        return;
+      }
+      cloud = readRemoteTrip(doc, id);
+      if (!cloud) {
+        unreadable.set(row.rowId, row.version);
+        return;
+      }
+    }
+
+    const pendingDelete = own(account.deletes, id) ?? null;
+    const action = decide({
+      local: saved ? { updatedAt: saved.meta.updatedAt, archived: archivedOf(saved) } : null,
+      link: link ?? null,
+      remote: row
+        ? {
+            version: row.version,
+            deletedAt: row.deletedAt,
+            archived: row.archived,
+            ...(cloud ? { editedAt: cloud.editedAt } : {}),
+            ...(cloud && saved
+              ? {
+                  likeness: compareTrips(
+                    uploadDocument(saved.trip, id, saved.meta.updatedAt, clock().toISOString()),
+                    cloud.trip,
+                  ),
+                }
+              : {}),
+          }
+        : null,
+      pendingDelete,
+      now: clock().getTime(),
+      undoWindowMs,
+    });
+
+    const needsCloud = ['download', 'apply', 'conflict'].includes(action.kind);
+    if (needsCloud && !cloud) {
+      report.again = true;
+      return;
+    }
+
+    switch (action.kind) {
+      case 'none':
+        return;
+      case 'wait': {
+        const left = Date.parse(pendingDelete!) + undoWindowMs - clock().getTime();
+        report.wakeInMs = Math.min(report.wakeInMs ?? left, left);
+        return;
+      }
+      case 'link':
+        return linkUp(id, row!, saved!, link);
+      case 'upload':
+        return upload(id, row, saved!);
+      case 'download':
+        return download(id, row!, cloud!.trip);
+      case 'apply':
+        return applyCloud(id, row!, saved!, cloud!.trip);
+      case 'conflict': {
+        if (action.winner === 'remote') {
+          keepCopy(id, saved!.trip);
+          return applyCloud(id, row!, saved!, cloud!.trip);
+        }
+        keepCopy(id, cloud!.trip);
+        // Noted before uploading, so a failed upload does not make a second copy next time.
+        record(id, { ...liveLink(row!, saved!), localUpdatedAt: '' });
+        return upload(id, row, saved!);
+      }
+      case 'delete-local':
+        return removeLocal(id, row!, saved!, true);
+      case 'conflict-delete':
+        keepCopy(id, saved!.trip);
+        return removeLocal(id, row!, saved!, false);
+      case 'delete-remote': {
+        const version = await remote.deleteTrip(row!.rowId, row!.version, pendingDelete!);
+        if (version === null) {
+          report.again = true;
+          return;
+        }
+        state.updateAccount(userId, (next) => {
+          // Restored while the request was on its way: the next pass brings it back.
+          if (savedTrip(trips, id)) report.again = true;
+          else delete next.deletes[id];
+          next.trips[id] = {
+            rowId: row!.rowId,
+            version,
+            localUpdatedAt: link?.localUpdatedAt ?? '',
+            archived: false,
+            state: 'deleted',
+          };
+        });
+        return;
+      }
+      case 'forget':
+        state.updateAccount(userId, (next) => {
+          delete next.deletes[id];
+          if (row && row.deletedAt !== null) {
+            next.trips[id] = {
+              rowId: row.rowId,
+              version: row.version,
+              localUpdatedAt: link?.localUpdatedAt ?? '',
+              archived: link?.archived ?? false,
+              state: 'deleted',
+            };
+          } else delete next.trips[id];
+        });
+        return;
+      case 'mark': {
+        record(id, {
+          rowId: row?.rowId ?? link?.rowId ?? '',
+          version: row?.version ?? link?.version ?? '',
+          localUpdatedAt: saved?.meta.updatedAt ?? link?.localUpdatedAt ?? '',
+          archived: saved ? archivedOf(saved) : (link?.archived ?? false),
+          state: action.state,
+        });
+        if (action.state === 'detached' && saved) {
+          trips.getState().setTripMeta(id, { cloud: undefined });
+        }
+        return;
+      }
+    }
+  }
+
+  // Oldest first: each download goes to the front of the list, so the newest ends up there.
+  const editedAt = (id: string) => {
+    const doc = docs.get(rowFor.get(id)?.rowId ?? '');
+    const stamp = isRecord(doc?.data) ? doc.data.updatedAt : undefined;
+    return typeof stamp === 'string' ? stamp : (doc?.createdAt ?? '');
+  };
+  for (const id of [...ids].sort((a, b) => editedAt(a).localeCompare(editedAt(b)))) {
+    checkStopped();
+    try {
+      await syncTrip(id);
+    } catch (error) {
+      // A problem with one trip must not stop the others.
+      if (stopsSync(error)) throw error;
+      report.failure =
+        error instanceof RemoteError ? error : new RemoteError('rejected', 'One trip could not be synced.');
+    }
+  }
+
+  /* Short links made or switched off on another device ------------------------------------ */
+
+  for (const [id, link] of Object.entries(state.account(userId).trips)) {
+    const row = rowFor.get(id);
+    const cloud = savedTrip(trips, id)?.meta.cloud;
+    if (link.state !== 'live' || !row || !cloud || cloud.id !== row.rowId) continue;
+    const token = row.shareToken ?? undefined;
+    // Not if this browser made or removed the link while the rows were being read.
+    if (cloud.shareToken === token || cloud.shareToken !== linksBefore.get(id)) continue;
+    trips.getState().setTripMeta(id, {
+      cloud: {
+        id: cloud.id,
+        syncedAt: cloud.syncedAt,
+        ...(token ? { shareToken: token } : {}),
+      },
+    });
+  }
+
+  state.updateAccount(userId, (account) => {
+    account.unreadable = Object.fromEntries(unreadable);
+    report.rejected = Object.values(account.trips).filter((l) => l.state === 'rejected').length;
+  });
+  report.unreadable = unreadable.size;
+
+  try {
+    await syncProfile(deps, report, checkStopped);
+  } catch (error) {
+    if (!(error instanceof RemoteError) || error.kind === 'offline' || error.kind === 'auth') {
+      throw error;
+    }
+    report.failure = error;
+  }
+
+  if (!report.failure) {
+    state.updateAccount(userId, (account) => {
+      account.lastSyncedAt = clock().toISOString();
+    });
+  }
+  return report;
+}
+
+/* ------------------------------------------------------------------ */
+/* Traveler profile                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Replaces the profile: every optional field is named, so that absent ones are cleared. */
+function applyProfile(store: ProfileStore, next: TravelerProfile): void {
+  const preferences = Object.fromEntries(
+    Object.keys(TravelPreferencesSchema.shape).map((key) => [
+      key,
+      next.preferences[key as keyof TravelPreferences],
+    ]),
+  ) as TravelPreferences;
+  store.getState().updateProfile({
+    displayName: next.displayName,
+    homeCity: next.homeCity,
+    homeAirport: next.homeAirport,
+    homeCurrency: next.homeCurrency,
+    units: next.units,
+    interests: next.interests,
+    preferences,
+    memories: next.memories,
+    affinities: next.affinities,
+    onboardingCompleted: next.onboardingCompleted,
+    wipedAt: next.wipedAt,
+  });
+}
+
+async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () => void) {
+  const { userId, remote, profile, state } = deps;
+  const row = await remote.getProfile();
+  checkStopped();
+  profile.getState().syncFromStorage();
+  if (profile.getState().persistError?.kind === 'newer_version') return;
+
+  const owner = state.read().profileOwner;
+  const foreign = owner !== undefined && owner !== userId;
+  const stored = foreign ? undefined : (state.read().accounts[userId] ?? emptyAccount()).profile;
+  const local = profile.getState().profile;
+
+  const remember = (version: string, agreed: TravelerProfile) =>
+    state.updateAccount(userId, (account, s) => {
+      account.profile = profileBase(agreed, version);
+      s.profileOwner = userId;
+    });
+  const send = async (next: TravelerProfile, version: string | null) => {
+    const written =
+      version === null ? await remote.insertProfile(next) : await remote.updateProfile(version, next);
+    if (written === null) report.again = true;
+    else remember(written, next);
+  };
+  const replace = (next: TravelerProfile, fresh: boolean) => {
+    // Also forgets what was waiting to be learned or decided on: it is from before.
+    if (fresh) profile.getState().resetProfile();
+    applyProfile(profile, next);
+    // What is not saved here must not be remembered as agreed: the old data would return.
+    const error = profile.getState().persistError;
+    if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+    return profile.getState().profile;
+  };
+
+  if (!row) {
+    // It was here and is gone: the cloud data was deleted. It is not sent again unasked.
+    if (stored?.version) {
+      state.updateAccount(userId, (account) => {
+        account.profile = { ...stored, version: '', detached: true };
+      });
+    }
+    // A profile another account filled in is neither copied into this one nor left in front of it:
+    // this account starts with an empty one of its own, which is sent once it says something.
+    if (foreign) {
+      const fresh = replace(createDefaultProfile(), true);
+      state.updateAccount(userId, (account, s) => {
+        account.profile ??= profileBase(fresh, '');
+        s.profileOwner = userId;
+      });
+    } else if (!stored?.version && !stored?.detached) {
+      // "Delete everything" since this device met the account is passed on, with nothing else to say.
+      const wiped = stored !== undefined && local.wipedAt !== stored.wipedAt;
+      if (hasSubstance(local) || wiped) await send(local, null);
+      // Nothing on either side is an agreement too: a later "delete everything" here then also
+      // reaches what another device has put in the account meanwhile.
+      else {
+        state.updateAccount(userId, (account) => {
+          account.profile = profileBase(local, '');
+        });
+      }
+    }
+    return;
+  }
+  const cloud = readRemoteProfile(row.data);
+  if (!cloud) {
+    report.unreadable += 1;
+    return;
+  }
+  if (foreign) return remember(row.version, replace(cloud, true));
+  // A detached copy starts over, as two that never met.
+  const base = stored?.detached ? undefined : stored;
+  if (base && row.version === base.version && profileHash(local) === base.hash) return;
+
+  // A browser with nothing to say takes the account's profile as it is.
+  const merged = !base && !hasSubstance(local) ? cloud : mergeProfiles(base, local, cloud);
+  const heardOfWipe =
+    merged.wipedAt !== undefined && merged.wipedAt !== local.wipedAt && merged.wipedAt !== base?.wipedAt;
+  const agreed = profileHash(merged) === profileHash(local) ? local : replace(merged, heardOfWipe);
+  if (profileHash(agreed) === profileHash(cloud)) return remember(row.version, agreed);
+  // This copy now holds what the account held. Should the write lose a race, or never go out, the
+  // next merge has to know that: what another device removes meanwhile would otherwise return.
+  remember(row.version, cloud);
+  return send(agreed, row.version);
+}

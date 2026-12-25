@@ -1,0 +1,42 @@
+{
+  "routes": [
+    {
+      "distanceMeters": 2900,
+      "duration": "841s",
+      "polyline": { "encodedPolyline": "ytt~Fm{fkAiMhVwNze@" },
+      "travelAdvisory": { "transitFare": { "currencyCode": "EUR", "units": "1", "nanos": 500000000 } },
+      "legs": [
+        {
+          "steps": [
+            { "travelMode": "WALK" },
+            {
+              "travelMode": "TRANSIT",
+              "transitDetails": {
+                "stopCount": 3,
+                "transitLine": {
+                  "name": "Metro B",
+                  "nameShort": "B",
+                  "vehicle": { "type": "SUBWAY" },
+                  "agencies": [{ "name": "ATAC" }]
+                }
+              }
+            },
+            { "travelMode": "WALK" },
+            {
+              "travelMode": "TRANSIT",
+              "transitDetails": {
+                "stopCount": 1,
+                "transitLine": {
+                  "name": "64 Termini - San Pietro",
+                  "nameShort": "64",
+                  "vehicle": { "type": "BUS" },
+                  "agencies": [{ "name": "ATAC" }]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+/*
+ * The print page is a sheet of paper: black on white on screen as well, whatever the theme, so
+ * that what is seen is what comes out. Nothing relies on colour: it must survive a black and white
+ * printer.
+ */
+.print-sheet {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #14161c;
+  --surface: #ffffff;
+  --muted: #f1f1f1;
+  --muted-foreground: #40434d;
+  --border: #cfcfd4;
+  --border-strong: #6b6e76;
+  --primary: #1a36aa;
+  --ring: #2f55e8;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+@media print {
+  @page {
+    margin: 14mm 14mm 16mm;
+  }
+
+  /* The screen's shell is at least a window high, which on paper adds an empty last page. */
+  body:has(.print-page) [data-print-flow] {
+    min-height: 0 !important;
+  }
+
+  .print-page {
+    display: block !important;
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .print-sheet {
+    --foreground: #000000;
+    --muted-foreground: #222222;
+    --border: #999999;
+    --border-strong: #000000;
+    --primary: #000000;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    font-size: 10pt;
+    line-height: 1.4;
+  }
+
+  /* one day starts one page; the first follows the summary */
+  .print-day + .print-day {
+    break-before: page;
+    margin-top: 0 !important;
+  }
+
+  .print-stop,
+  .print-facts {
+    break-inside: avoid;
+  }
+
+  .print-sheet h1,
+  .print-sheet h2,
+  .print-sheet h3,
+  .print-day-head {
+    break-after: avoid;
+  }
+}

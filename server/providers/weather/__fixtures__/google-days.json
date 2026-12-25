@@ -1,0 +1,121 @@
+{
+  "timeZone": {
+    "id": "Europe/Rome"
+  },
+  "forecastDays": [
+    {
+      "displayDate": {
+        "year": 2027,
+        "month": 3,
+        "day": 1
+      },
+      "daytimeForecast": {
+        "weatherCondition": {
+          "type": "MOSTLY_CLEAR",
+          "description": {
+            "text": "x",
+            "languageCode": "en"
+          }
+        },
+        "precipitation": {
+          "probability": {
+            "percent": 10,
+            "type": "RAIN"
+          },
+          "qpf": {
+            "quantity": 0.5,
+            "unit": "MILLIMETERS"
+          }
+        },
+        "wind": {
+          "direction": {
+            "degrees": 200
+          },
+          "speed": {
+            "value": 14,
+            "unit": "KILOMETERS_PER_HOUR"
+          }
+        },
+        "uvIndex": 4,
+        "relativeHumidity": 60
+      },
+      "nighttimeForecast": {
+        "weatherCondition": {
+          "type": "LIGHT_RAIN",
+          "description": {
+            "text": "x",
+            "languageCode": "en"
+          }
+        },
+        "precipitation": {
+          "probability": {
+            "percent": 40,
+            "type": "RAIN"
+          },
+          "qpf": {
+            "quantity": 1.3,
+            "unit": "MILLIMETERS"
+          }
+        },
+        "wind": {
+          "direction": {
+            "degrees": 200
+          },
+          "speed": {
+            "value": 21,
+            "unit": "KILOMETERS_PER_HOUR"
+          }
+        },
+        "uvIndex": 0,
+        "relativeHumidity": 60
+      },
+      "maxTemperature": {
+        "degrees": 16.3,
+        "unit": "CELSIUS"
+      },
+      "minTemperature": {
+        "degrees": 7.8,
+        "unit": "CELSIUS"
+      },
+      "sunEvents": {
+        "sunriseTime": "2027-03-01T05:44:31.250Z",
+        "sunsetTime": "2027-03-01T17:02:05Z"
+      }
+    },
+    {
+      "displayDate": {
+        "year": 2027,
+        "month": 3,
+        "day": 2
+      },
+      "daytimeForecast": {
+        "weatherCondition": {
+          "type": "CLOUDY"
+        },
+        "precipitation": {
+          "probability": {
+            "type": "RAIN"
+          },
+          "qpf": {
+            "unit": "MILLIMETERS"
+          }
+        },
+        "wind": {
+          "speed": {
+            "value": 8,
+            "unit": "KILOMETERS_PER_HOUR"
+          }
+        }
+      },
+      "maxTemperature": {
+        "unit": "CELSIUS"
+      },
+      "minTemperature": {
+        "degrees": -3,
+        "unit": "CELSIUS"
+      },
+      "sunEvents": {}
+    },
+    {}
+  ]
+}

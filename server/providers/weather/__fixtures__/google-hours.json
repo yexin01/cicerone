@@ -1,0 +1,83 @@
+[
+  {
+    "forecastHours": [
+      {
+        "displayDateTime": {
+          "year": 2027,
+          "month": 3,
+          "day": 1,
+          "hours": 10,
+          "utcOffset": "3600s"
+        },
+        "temperature": {
+          "degrees": 14,
+          "unit": "CELSIUS"
+        },
+        "weatherCondition": {
+          "type": "CLEAR"
+        },
+        "precipitation": {
+          "probability": {
+            "percent": 5,
+            "type": "RAIN"
+          }
+        }
+      },
+      {
+        "displayDateTime": {
+          "year": 2027,
+          "month": 3,
+          "day": 1,
+          "hours": 11,
+          "utcOffset": "3600s"
+        },
+        "temperature": {
+          "degrees": 15,
+          "unit": "CELSIUS"
+        },
+        "weatherCondition": {
+          "type": "PARTLY_CLOUDY"
+        },
+        "precipitation": {
+          "probability": {
+            "percent": 10,
+            "type": "RAIN"
+          }
+        }
+      }
+    ],
+    "timeZone": {
+      "id": "Europe/Rome"
+    },
+    "nextPageToken": "page-2"
+  },
+  {
+    "forecastHours": [
+      {
+        "displayDateTime": {
+          "year": 2027,
+          "month": 3,
+          "day": 2,
+          "utcOffset": "3600s"
+        },
+        "temperature": {
+          "degrees": 9,
+          "unit": "CELSIUS"
+        },
+        "weatherCondition": {
+          "type": "RAIN"
+        },
+        "precipitation": {
+          "probability": {
+            "percent": 70,
+            "type": "RAIN"
+          }
+        }
+      },
+      {}
+    ],
+    "timeZone": {
+      "id": "Europe/Rome"
+    }
+  }
+]

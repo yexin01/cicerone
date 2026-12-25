@@ -1,0 +1,91 @@
+/**
+ * Helpers shared by the engine modules. Only `timelineStarts` and `SMALL_HOURS_END` are public (they are
+ * re-exported by `schedule.ts`); everything else is private to the engine.
+ */
+
+import type { Activity, ActivityType } from '../schemas.ts';
+import { MINUTES_PER_DAY, tryParseTime } from './time.ts';
+
+/** Starts before this may be the tail of the previous evening rather than the morning. */
+export const SMALL_HOURS_END = 5 * 60;
+const EVENING = 18 * 60;
+
+/** Whether a stop of this type in the small hours is a late one, not an early one. */
+const isNightOwl = (type: ActivityType) => type === 'nightlife' || type === 'food';
+
+/**
+ * Where each activity starts on the day's timeline, in minutes. `HH:MM` cannot say "tomorrow", so the
+ * run of small-hours stops that closes a list with a daytime part counts from 24:00 up, provided
+ * that part reaches the evening or the run holds a night out or a meal.
+ */
+export function timelineStarts(activities: ReadonlyArray<Activity>): Array<number | null> {
+  const clock = activities.map((activity) => tryParseTime(activity.time));
+  // A small-hours stop with daytime stops after it is early or misplaced, not past midnight.
+  let tail = clock.length;
+  while (tail > 0 && (clock[tail - 1] ?? 0) < SMALL_HOURS_END) tail--;
+
+  const pastMidnight =
+    tail > 0 &&
+    (activities.slice(tail).some((activity) => isNightOwl(activity.type)) ||
+      activities.slice(0, tail).some((a, i) => (clock[i] ?? 0) + a.durationMinutes >= EVENING));
+  return clock.map((start, i) =>
+    pastMidnight && i >= tail && start !== null ? start + MINUTES_PER_DAY : start,
+  );
+}
+
+/** Index at which an activity asked to start at `time` keeps the list in timeline order. */
+export function indexByTime(activities: ReadonlyArray<Activity>, time: string, type: ActivityType): number {
+  let minutes = tryParseTime(time) ?? 0;
+  if (minutes < SMALL_HOURS_END && isNightOwl(type)) minutes += MINUTES_PER_DAY;
+  const later = timelineStarts(activities).findIndex((start) => (start ?? 0) > minutes);
+  return later === -1 ? activities.length : later;
+}
+
+/** A title safe to quote inside a one-line message. */
+export function quoted(title: string): string {
+  const clean = title.replace(/\s+/g, ' ').trim() || 'Untitled stop';
+  return `"${clean.length > 80 ? `${clean.slice(0, 79).replace(/[\uD800-\uDBFF]$/, '')}…` : clean}"`;
+}
+
+/** Drops the leg (and its v1 predecessors) of an activity; returns the same object if it had none. */
+export function stripLeg(activity: Activity): Activity {
+  if (!activity.leg && activity.transportToNext === undefined && activity.selectedTransport === undefined) {
+    return activity;
+  }
+  const next = { ...activity };
+  delete next.leg;
+  delete next.transportToNext;
+  delete next.selectedTransport;
+  return next;
+}
+
+/** For every activity, the id of the one that follows it on the same day. */
+export function nextActivityIds(
+  days: ReadonlyArray<ReadonlyArray<Activity>>,
+): Map<string, string | undefined> {
+  const next = new Map<string, string | undefined>();
+  for (const activities of days) {
+    activities.forEach((activity, i) => next.set(activity.id, activities[i + 1]?.id));
+  }
+  return next;
+}
+
+/**
+ * A leg describes the hop to the following stop, so it is stale as soon as that stop changes, or
+ * either end of the hop moved to another place (`relocated`). The last stop never keeps a leg.
+ */
+export function clearStaleLegs(
+  previousNext: ReadonlyMap<string, string | undefined>,
+  activities: Activity[],
+  relocated: ReadonlySet<string> = new Set(),
+): Activity[] {
+  return activities.map((activity, i) => {
+    const next = activities[i + 1]?.id;
+    const stale =
+      next === undefined ||
+      previousNext.get(activity.id) !== next ||
+      relocated.has(activity.id) ||
+      relocated.has(next);
+    return stale ? stripLeg(activity) : activity;
+  });
+}

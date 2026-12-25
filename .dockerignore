@@ -1,0 +1,11 @@
+.git
+.claude
+node_modules
+dist
+coverage
+.vercel
+.vitest
+playwright-report
+test-results
+.env*
+*.log

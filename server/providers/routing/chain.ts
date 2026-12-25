@@ -1,0 +1,170 @@
+/**
+ * Routing with fallbacks. Each travel mode of each leg comes from the first provider that can serve it;
+ * what is still missing is asked from the next one. A provider that fails for a mode is left alone for
+ * a minute, so a blocked host does not add its timeout to every request.
+ */
+import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
+import type {
+  ChainQuery,
+  LegQuery,
+  Logger,
+  MatrixQuery,
+  MatrixResult,
+  RoutePoint,
+  RoutingProvider,
+} from '../../types.ts';
+import { isOutage, type ChainedProvider } from './common.ts';
+
+const COOL_DOWN_MS = 60_000;
+
+const hasRoute = (matrix: MatrixResult) =>
+  matrix.durationsMinutes.some((row, i) => row.some((value, j) => i !== j && value !== null));
+
+/** One options array per pair. A provider without a batch form is asked pair by pair. */
+async function ask(provider: ChainedProvider, q: ChainQuery): Promise<TransportOption[][]> {
+  if (provider.computeChain) return provider.computeChain(q);
+  const { points, departureTimes, ...rest } = q;
+  let answered = false;
+  let failure: unknown;
+  const legs = await mapLimit(
+    points.slice(1),
+    3,
+    async (destination, i) => {
+      try {
+        const options = await provider.computeLeg({
+          ...rest,
+          origin: points[i] as RoutePoint,
+          destination,
+          departureTime: departureTimes?.[i] ?? rest.departureTime,
+        });
+        answered = true;
+        return options;
+      } catch (err) {
+        throwIfAborted(q.signal);
+        failure = err;
+        return [];
+      }
+    },
+    q.signal,
+  );
+  if (!answered && failure !== undefined) throw failure as Error;
+  return legs;
+}
+
+export function createFallbackRouting(
+  providers: ChainedProvider[],
+  opts: { logger?: Logger } = {},
+): RoutingProvider {
+  const [first] = providers;
+  if (!first) throw new Error('createFallbackRouting needs at least one provider');
+  const downUntil = new Map<string, number>();
+
+  const supports = (provider: ChainedProvider, mode: TravelMode) => provider.modes?.includes(mode) ?? true;
+  const key = (index: number, mode: TravelMode) => `${index}:${mode}`;
+  // the last provider is always tried: skipping it would leave nobody to answer
+  const resting = (index: number, mode: TravelMode) =>
+    index < providers.length - 1 && (downUntil.get(key(index, mode)) ?? 0) > Date.now();
+
+  function failed(index: number, modes: TravelMode[], err: unknown, signal: AbortSignal | undefined) {
+    throwIfAborted(signal);
+    if (!isOutage(err)) return;
+    for (const mode of modes) downUntil.set(key(index, mode), Date.now() + COOL_DOWN_MS);
+    opts.logger?.warn('routing provider failed', { provider: providers[index]?.id, modes, error: err });
+  }
+
+  async function solve(q: ChainQuery) {
+    const modes = [...new Set(q.modes)];
+    const legs = Array.from(
+      { length: Math.max(0, q.points.length - 1) },
+      () => new Map<TravelMode, TransportOption[]>(),
+    );
+    let answered = false;
+    let failure: unknown;
+
+    for (const [index, provider] of providers.entries()) {
+      throwIfAborted(q.signal);
+      const wanted = modes.filter(
+        (mode) => supports(provider, mode) && !resting(index, mode) && legs.some((leg) => !leg.has(mode)),
+      );
+      if (wanted.length === 0) continue;
+      const groups = provider.jointModes ? [wanted] : wanted.map((mode) => [mode]);
+
+      await Promise.all(
+        groups.map(async (group) => {
+          const missing = legs.flatMap((leg, i) => (group.some((mode) => !leg.has(mode)) ? [i] : []));
+          // one batched request from the first gap to the last one
+          const from = missing[0] ?? 0;
+          const to = (missing.at(-1) ?? 0) + 1;
+          try {
+            const found = await ask(provider, {
+              ...q,
+              modes: group,
+              points: q.points.slice(from, to + 1),
+              departureTime: q.departureTimes?.[from] ?? q.departureTime,
+              departureTimes: q.departureTimes?.slice(from, to),
+            });
+            answered = true;
+            for (const mode of group) downUntil.delete(key(index, mode));
+            for (const i of missing) {
+              const leg = legs[i];
+              const options = found[i - from] ?? [];
+              for (const mode of group) {
+                const own = options.filter((o) => o.mode === mode);
+                if (!leg || leg.has(mode) || own.length === 0) continue;
+                // the taxi figure is derived from the drive result, so it stays with it
+                leg.set(mode, mode === 'drive' ? [...own, ...options.filter((o) => o.mode === 'taxi')] : own);
+              }
+            }
+          } catch (err) {
+            failed(index, group, err, q.signal);
+            failure = err;
+          }
+        }),
+      );
+    }
+
+    return { legs: legs.map((leg) => modes.flatMap((mode) => leg.get(mode) ?? [])), answered, failure };
+  }
+
+  async function computeLeg(q: LegQuery): Promise<TransportOption[]> {
+    const { origin, destination, ...rest } = q;
+    const { legs, answered, failure } = await solve({ ...rest, points: [origin, destination] });
+    if (!answered && failure !== undefined) throw failure as Error;
+    return legs[0] ?? [];
+  }
+
+  async function computeMatrix(q: MatrixQuery): Promise<MatrixResult> {
+    let failure: unknown;
+    let empty: MatrixResult | undefined;
+    for (const [index, provider] of providers.entries()) {
+      if (!supports(provider, q.mode) || resting(index, q.mode)) continue;
+      try {
+        const matrix = { ...(await provider.computeMatrix(q)), provider: provider.id };
+        downUntil.delete(key(index, q.mode));
+        if (hasRoute(matrix)) return matrix;
+        empty = matrix;
+      } catch (err) {
+        failed(index, [q.mode], err, q.signal);
+        failure = err;
+      }
+    }
+    if (empty) return empty;
+    throw (failure ??
+      new AppError('provider_unavailable', 'No route service can answer this right now.')) as Error;
+  }
+
+  return {
+    id: first.id,
+    computeLeg,
+    computeMatrix,
+    ...(providers.some((p) => p.computeChain !== undefined)
+      ? { computeChain: async (q: ChainQuery) => (await solve(q)).legs }
+      : {}),
+    attribution: () => {
+      const parts = new Set(providers.flatMap((p) => p.attribution?.()?.split(' · ') ?? []));
+      return parts.size > 0 ? [...parts].join(' · ') : undefined;
+    },
+  };
+}
