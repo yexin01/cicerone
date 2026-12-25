@@ -142,13 +142,11 @@ export function ItineraryWorkspace({ tripId, readOnly = false }: ItineraryWorksp
     },
     alternatives: (activity) => setAlternativesFor(activity.id),
     ask: (activity) =>
-      useUiStore
-        .getState()
-        .askAssistant({
-          activityId: activity.id,
-          dayNumber: day.dayNumber,
-          text: `About ${activity.title}: `,
-        }),
+      useUiStore.getState().askAssistant({
+        activityId: activity.id,
+        dayNumber: day.dayNumber,
+        text: `About ${activity.title}: `,
+      }),
   });
 
   const stepHistory = (direction: 'undo' | 'redo') => {

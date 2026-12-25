@@ -1,5 +1,6 @@
 // Walking-skeleton version: the places workstream (U2b) replaces this file and keeps the props.
 import { MapPin, MessageCircle } from 'lucide-react';
+import { useLocation } from 'wouter';
 import {
   Button,
   Callout,
@@ -12,7 +13,7 @@ import {
 } from '../../components/ui/index.ts';
 import { usePlaceDetails } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
-import { useTrip } from '../../lib/stores/trips.ts';
+import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import type { DetailsTarget } from '../../lib/stores/ui.ts';
 import { findStop } from '../../lib/trip/selectors.ts';
@@ -43,6 +44,9 @@ export function PlaceDetailsPanel({ tripId }: { tripId?: string }) {
 
 function Details({ target, tripId }: { target: DetailsTarget; tripId: string | undefined }) {
   const trip = useTrip(tripId);
+  // A shared trip has no assistant: it is read, not planned.
+  const canAsk = useTripMeta(tripId)?.ephemeral !== true;
+  const [path, navigate] = useLocation();
   const stop = trip && target.activityId ? findStop(trip, target.activityId) : undefined;
   const ref = target.place ?? stop?.activity.place;
   const forDate = target.forDate ?? stop?.date;
@@ -124,7 +128,7 @@ function Details({ target, tripId }: { target: DetailsTarget; tripId: string | u
           <MapPin aria-hidden="true" className="size-4" />
           Open in Google Maps
         </ExternalLink>
-        {stop ? (
+        {stop && canAsk ? (
           <Button
             variant="outline"
             size="sm"
@@ -133,6 +137,8 @@ function Details({ target, tripId }: { target: DetailsTarget; tripId: string | u
               const ui = useUiStore.getState();
               ui.closeDetails();
               ui.askAssistant({ activityId: stop.activity.id, text: `Tell me about ${name}.` });
+              // The assistant lives in the trip workspace; from "Today" that means going there.
+              if (path !== `/trip/${tripId}`) navigate(`/trip/${tripId}`);
             }}
           >
             Ask Cicerone

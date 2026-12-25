@@ -12,7 +12,7 @@ export function ExportMenu({ tripId }: { tripId: string }) {
       align="end"
       trigger={
         <Button variant="outline" size="sm" leadingIcon={<FileDown aria-hidden="true" className="size-4" />}>
-          Export
+          <span className="max-sm:sr-only">Export</span>
         </Button>
       }
     >
