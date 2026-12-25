@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createTestDeps } from '../../testing.ts';
-import { stubLlm, stubWeb } from './__fixtures__/stubs.ts';
-import { MAX_ENTRIES, mapsSeedsIn, parseStructured, seedsFromStructured } from './formats.ts';
+import { stubLlm, stubPlaces, stubWeb } from './__fixtures__/stubs.ts';
+import {
+  MAX_ENTRIES,
+  mapsSeedsIn,
+  nestsDeeperThan,
+  parseStructured,
+  seedsFromStructured,
+} from './formats.ts';
 import { importFromText } from './index.ts';
 
 const signal = new AbortController().signal;
@@ -192,6 +198,29 @@ describe('parseStructured', () => {
     }
     expect(performance.now() - started).toBeLessThan(5000);
   });
+
+  it('does not parse markup that nests deeper than any map file', () => {
+    expect(nestsDeeperThan(KML, 64)).toBe(false);
+    expect(nestsDeeperThan(KML, 4)).toBe(true);
+    expect(nestsDeeperThan(GPX, 64)).toBe(false);
+    // closed and self-closing elements, comments, CDATA and declarations add no depth
+    const flat = `<?xml version="1.0"?><!DOCTYPE kml><kml>${'<a><b/></a><!-- <x><x><x> --><![CDATA[<y><y><y>]]>'.repeat(500)}</kml>`;
+    expect(nestsDeeperThan(flat, 3)).toBe(false);
+    expect(nestsDeeperThan(`<kml>${'<a>'.repeat(65)}`, 64)).toBe(true);
+    expect(nestsDeeperThan('no markup at all', 0)).toBe(false);
+    expect(nestsDeeperThan('<kml><!-- never closed', 64)).toBe(false);
+
+    // the largest text the API accepts, built to make a parser crawl
+    const started = performance.now();
+    for (const text of [
+      `<kml>${'<a>'.repeat(66_000)}`,
+      `<kml>${'<a>'.repeat(33_000)}${'</a>'.repeat(33_000)}</kml>`,
+      `<gpx>${'<wpt>'.repeat(40_000)}`,
+    ]) {
+      expect(parseStructured(text.slice(0, 200_000))).toMatchObject({ seeds: [], shortLinks: [] });
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
 });
 
 describe('seedsFromStructured', () => {
@@ -218,10 +247,39 @@ describe('importing files', () => {
     const result = await importFromText(createTestDeps({ llm: null }), { text: GPX }, signal);
     expect(result.item).toMatchObject({
       type: 'text',
-      content: GPX,
+      // the item is saved with the trip: a file is described, its markup is not kept
+      content: 'GPX file: Lisbon walk',
       analysis: { possibleName: 'Lisbon walk', summary: '2 places from your GPX file.' },
     });
     expect(result.item.places?.map((p) => p.name)).toEqual(['Belém Tower', 'Alfama']);
+  });
+
+  it('keeps the pin of a place that no provider matched, as coordinates and not as text', async () => {
+    const places = stubPlaces(() => []);
+    const deps = createTestDeps({ llm: null, places: places.places });
+    const result = await importFromText(deps, { text: KML }, signal);
+    const [enzo, pantheon] = result.item.places ?? [];
+    expect(enzo).toMatchObject({ name: 'Da Enzo al 29', location: { lat: 41.8879, lng: 12.4776 } });
+    expect(enzo).not.toHaveProperty('place');
+    expect(enzo?.note).not.toMatch(/41\.88|12\.47/);
+    // a placemark without a point has nothing to keep
+    expect(pantheon).toMatchObject({ name: 'Pantheon' });
+    expect(pantheon).not.toHaveProperty('location');
+    expect(result.item.content).toBe('KML file: Rome favourites');
+  });
+
+  it('cuts long pasted text in what it stores, but reads lists of links in full', async () => {
+    const places = stubPlaces(() => []);
+    const deps = createTestDeps({ llm: null, places: places.places });
+    const lines = Array.from(
+      { length: 40 },
+      (_, i) => `Stop ${i} https://www.google.com/maps/place/Stop+${i}/@41.9,12.5,17z`,
+    );
+    const text = `${lines.join('\n')}\n${'filler '.repeat(2000)}`;
+    const result = await importFromText(deps, { text }, signal);
+    expect(result.item.content.length).toBeLessThanOrEqual(2000);
+    expect(result.item.content.startsWith('Stop 0 https://www.google.com/maps/place/Stop+0/')).toBe(true);
+    expect(result.item.places).toHaveLength(40);
   });
 
   it('never shows a file to the model, however it is worded', async () => {

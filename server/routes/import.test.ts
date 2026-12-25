@@ -25,6 +25,12 @@ describe('import routes', () => {
     [API_PATHS.importText, { text: 'Colosseum, then Da Enzo al 29' }, ImportResponseSchema],
     [API_PATHS.importImage, { imageBase64: 'aGVsbG8=', mimeType: 'image/png' }, ImportResponseSchema],
     [API_PATHS.importBooking, { text: 'Flight AZ 611 JFK -> FCO 2027-04-05' }, ImportBookingResponseSchema],
+    // a screenshot or PDF of the confirmation is enough: no text has to come with it
+    [
+      API_PATHS.importBooking,
+      { imageBase64: 'aGVsbG8=', mimeType: 'image/png' },
+      ImportBookingResponseSchema,
+    ],
   ])('answers %s in demo mode', async (path, body, schema) => {
     const res = await app.request(path, postJson(body));
     expect(res.status).toBe(200);
@@ -76,10 +82,13 @@ describe('import routes', () => {
     [API_PATHS.importUrl, { url: `https://example.com/${'a'.repeat(2100)}` }],
     [API_PATHS.importUrl, { url: 'file:///etc/passwd' }],
     [API_PATHS.importText, { text: '' }],
-    [API_PATHS.importText, { text: 'x'.repeat(20_001) }],
+    [API_PATHS.importText, { text: 'x'.repeat(200_001) }],
     [API_PATHS.importImage, { imageBase64: 'aGVsbG8=', mimeType: 'image/svg+xml' }],
     [API_PATHS.importImage, { imageBase64: '<<<', mimeType: 'image/png' }],
     [API_PATHS.importBooking, { text: 'x'.repeat(30_001) }],
+    [API_PATHS.importBooking, {}],
+    [API_PATHS.importBooking, { text: '  \n ' }],
+    [API_PATHS.importBooking, { mimeType: 'image/png' }],
   ])('rejects bad input to %s', async (path, body) => {
     expect(await failure(path, body)).toMatchObject({ status: 400, code: 'bad_request' });
   });

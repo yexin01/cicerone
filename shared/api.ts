@@ -574,13 +574,20 @@ const ImportContextSchema = z.object({
 export const ImportUrlRequestSchema = ImportContextSchema.extend({ url: z.string().url().max(2000) });
 export type ImportUrlRequest = z.infer<typeof ImportUrlRequestSchema>;
 
-/** POST /api/import/text : pasted notes, captions, a list of places. */
-export const ImportTextRequestSchema = ImportContextSchema.extend({ text: z.string().min(1).max(20000) });
+/**
+ * POST /api/import/text : pasted notes, captions, a list of places, or the text of a map file (KML,
+ * GPX, GeoJSON, a Google Takeout export, a CSV of saved places). Map files are read by code and only
+ * their first entries are imported; of free text, the model reads about the first 28,000 characters.
+ */
+export const ImportTextRequestSchema = ImportContextSchema.extend({ text: z.string().min(1).max(200_000) });
 export type ImportTextRequest = z.infer<typeof ImportTextRequestSchema>;
 
-/** POST /api/import/image : a screenshot or photo. Max ~4 MB after base64 decoding. */
+/**
+ * POST /api/import/image : a screenshot or photo. At most 3 MB after base64 decoding: a request body
+ * may not exceed 4 MB. The app scales larger pictures down before sending them.
+ */
 export const ImportImageRequestSchema = ImportContextSchema.extend({
-  imageBase64: z.string().min(1).max(6_000_000),
+  imageBase64: z.string().min(1).max(4_200_000),
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif']),
   fileName: z.string().max(200).optional(),
 });
@@ -593,13 +600,21 @@ export const ImportResponseSchema = z.object({
 });
 export type ImportResponse = z.infer<typeof ImportResponseSchema>;
 
-/** POST /api/import/booking : pasted confirmation email / ticket text -> trip logistics. */
-export const ImportBookingRequestSchema = z.object({
-  text: z.string().min(1).max(30000),
-  /** Optional screenshot/PDF page of the confirmation instead of (or with) text. */
-  imageBase64: z.string().max(6_000_000).optional(),
-  mimeType: z.string().max(40).optional(),
-});
+/**
+ * POST /api/import/booking : a confirmation email or ticket -> trip logistics. Send the pasted text,
+ * a screenshot or PDF page of it (at most 3 MB decoded), or both.
+ */
+export const ImportBookingRequestSchema = z
+  .object({
+    text: z.string().max(30000).default(''),
+    imageBase64: z.string().max(4_200_000).optional(),
+    /** Required with `imageBase64`: PNG, JPEG, WebP, HEIC/HEIF or `application/pdf`. */
+    mimeType: z.string().max(40).optional(),
+  })
+  .refine((request) => request.text.trim() !== '' || Boolean(request.imageBase64), {
+    message: 'Paste the confirmation text, or attach a picture or PDF of it.',
+    path: ['text'],
+  });
 export type ImportBookingRequest = z.infer<typeof ImportBookingRequestSchema>;
 
 export const ImportBookingResponseSchema = z.object({
