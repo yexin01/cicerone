@@ -1,0 +1,27 @@
+import { formatTime, MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
+import { formatDuration } from '../../../shared/format.ts';
+import type { TransportOption } from '../../../shared/schemas.ts';
+
+/** `HH:MM` for a minute of a day's timeline, including the small hours after it. */
+export function clockText(minute: number): string {
+  return formatTime(((minute % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY);
+}
+
+/** "in 25 min", "now", "10 min ago". */
+export function relativeText(minutes: number): string {
+  if (minutes === 0) return 'now';
+  if (minutes > 0) {
+    if (minutes >= 2 * MINUTES_PER_DAY) return `in ${Math.floor(minutes / MINUTES_PER_DAY)} days`;
+    return `in ${formatDuration(minutes)}`;
+  }
+  return `${formatDuration(-minutes)} ago`;
+}
+
+export const MODE_TEXT: Record<TransportOption['mode'], string> = {
+  walk: 'walk',
+  transit: 'by public transport',
+  drive: 'by car',
+  taxi: 'by taxi',
+  bicycle: 'by bike',
+  other: 'journey',
+};

@@ -1,135 +1,115 @@
-// Walking-skeleton version: the today workstream (U6) replaces this file and keeps the props.
-import { ArrowLeft, Navigation } from 'lucide-react';
-import { Page, PageHeader, Section } from '../../app/layout/Page.tsx';
-import {
-  Button,
-  Card,
-  EmptyState,
-  ExternalLink,
-  LinkButton,
-  buttonClass,
-} from '../../components/ui/index.ts';
+/**
+ * The trip as it happens. Everything here is worked out from the trip stored on the device, so it
+ * opens without a connection; live extras (weather, nearby places, hours) are added when there is one.
+ */
+
+import { ArrowLeft, CalendarDays } from 'lucide-react';
+import { useMemo } from 'react';
+import { PageHeader, Page } from '../../app/layout/Page.tsx';
+import { Callout, EmptyState, LinkButton } from '../../components/ui/index.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
-import { useTrip } from '../../lib/stores/trips.ts';
-import { useUiStore } from '../../lib/stores/ui.ts';
+import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
+import { useTripHydration } from '../../lib/trip/hydrate.ts';
+import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { tripName } from '../../lib/trip/labels.ts';
-import {
-  currentAndNextStop,
-  dayForDate,
-  destinationNow,
-  isTripHappeningToday,
-  tripDateRange,
-  type Stop,
-} from '../../lib/trip/selectors.ts';
-import { diffDays, formatDate } from '../../../shared/engine/time.ts';
-import { formatDuration } from '../../../shared/format.ts';
-import { activityMapsUrl } from '../../../shared/links.ts';
+import { useLegSync } from '../../lib/trip/legSync.ts';
+import { formatDate } from '../../../shared/engine/time.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
+import { AfterTrip } from './AfterTrip.tsx';
+import { BeforeTrip } from './BeforeTrip.tsx';
+import { tripClock, wallTime, zoneDifference } from './clock.ts';
+import { todayView } from './dayModel.ts';
+import { DuringTrip } from './DuringTrip.tsx';
+import { useBookedIds, useDoneIds, useTodayStore } from './store.ts';
 
-function openDetails(stop: Stop) {
-  useUiStore.getState().openDetails({
-    activityId: stop.activity.id,
-    name: stop.activity.title,
-    forDate: stop.date,
-    ...(stop.activity.place ? { place: stop.activity.place } : {}),
-  });
-}
-
-function Moment({ label, stop, trip }: { label: string; stop: Stop | undefined; trip: Itinerary }) {
-  const url = stop ? activityMapsUrl(stop.activity, trip) : null;
-  return (
-    <Card as="section" aria-label={label} className="flex flex-col gap-2 p-4">
-      <h2 className="eyebrow">{label}</h2>
-      {stop ? (
-        <>
-          <p className="text-heading text-balance">{stop.activity.title}</p>
-          <p className="text-sm text-muted-foreground">
-            <span className="tabular">{stop.activity.time}</span> for{' '}
-            {formatDuration(stop.activity.durationMinutes)}
-            {stop.activity.location ? `, ${stop.activity.location}` : ''}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {url ? (
-              <ExternalLink href={url} plain className={buttonClass({ size: 'md' })}>
-                <Navigation aria-hidden="true" className="size-4" />
-                Directions
-              </ExternalLink>
-            ) : null}
-            <Button
-              variant="outline"
-              aria-label={`Details for ${stop.activity.title}`}
-              onClick={() => openDetails(stop)}
-            >
-              Details
-            </Button>
-          </div>
-        </>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {label === 'Now' ? 'Nothing planned at this moment.' : 'Nothing more is planned.'}
-        </p>
-      )}
-    </Card>
-  );
-}
+/** How often the clock is read again. */
+const TICK_MS = 20_000;
 
 export function TodayPage({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
-  const now = useNow();
-  if (!trip) return null;
-  const moment = destinationNow(trip, now);
-  const range = tripDateRange(trip);
-  const happening = isTripHappeningToday(trip, now);
-  const { current, next } = currentAndNextStop(trip, moment);
-  const today = dayForDate(trip, moment.date);
-  const wait = range && moment.date < range.start ? diffDays(moment.date, range.start) : 0;
+  return trip ? <Today tripId={tripId} trip={trip} /> : null;
+}
+
+function Today({ tripId, trip }: { tripId: string; trip: Itinerary }) {
+  const readOnly = useTripMeta(tripId)?.ephemeral === true;
+  // Travel times and opening hours for leave-by and re-timing, as in the planner.
+  useLegSync(tripId);
+  useTripHydration(tripId);
+  const now = useNow(TICK_MS);
+  const online = useOnlineStatus();
+  const done = useDoneIds(tripId);
+  const booked = useBookedIds(tripId);
+  const unsaved = useTodayStore((s) => s.unsaved);
+  const profilePreferences = useProfileStore((s) => s.profile.preferences);
+  const preferences = useMemo(
+    () => effectivePreferences(trip, profilePreferences),
+    [trip, profilePreferences],
+  );
+
+  const clock = tripClock(trip.timeZone, now);
+  const view = todayView(trip, clock, done);
+  const elsewhere = clock.zoneKnown && zoneDifference(clock.zone, clock.deviceZone, now) !== 0;
 
   return (
-    <Page width="narrow">
+    <Page width={view.phase === 'during' ? 'default' : 'narrow'} className="gap-5 sm:gap-6">
       <PageHeader
-        eyebrow={tripName(trip)}
         title="Today"
-        description={`${formatDate(moment.date, undefined, { weekday: 'long', month: 'long', day: 'numeric' })}, ${moment.time} local time`}
+        eyebrow={tripName(trip)}
+        description={`${formatDate(clock.date, undefined, { weekday: 'long', month: 'long', day: 'numeric' })}, ${clock.time} local time`}
         actions={
-          <LinkButton
-            to={`/trip/${tripId}`}
-            variant="outline"
-            leadingIcon={<ArrowLeft aria-hidden="true" className="size-4" />}
-          >
+          <LinkButton to={`/trip/${tripId}`} variant="outline" leadingIcon={<ArrowLeft aria-hidden="true" />}>
             Back to the plan
           </LinkButton>
         }
       />
-      {!happening ? (
+
+      {!online ? (
+        <Callout tone="warning" title="You are offline" live>
+          Your plan, times, addresses and notes are all here. Weather, nearby places, opening hours and new
+          travel times need a connection.
+        </Callout>
+      ) : null}
+      {elsewhere ? (
+        <p className="text-sm text-muted-foreground">
+          Times are local to {trip.destination} ({clock.zone.replace(/_/g, ' ')}). On your device it is{' '}
+          {wallTime(now, clock.deviceZone)}.
+        </p>
+      ) : null}
+      {!clock.zoneKnown ? (
+        <p className="text-sm text-muted-foreground">
+          This trip has no time zone, so the clock of this device is used.
+        </p>
+      ) : null}
+      {unsaved ? (
+        <Callout tone="warning" title="Ticks are not being saved">
+          This browser is not allowing data to be saved, so what you tick off here is lost on reload.
+        </Callout>
+      ) : null}
+
+      {view.phase === 'empty' ? (
         <EmptyState
-          title={
-            wait > 0
-              ? `Your trip starts in ${wait === 1 ? '1 day' : `${wait} days`}`
-              : 'This trip is not on today'
-          }
-          description={
-            range
-              ? `It runs from ${formatDate(range.start)} to ${formatDate(range.end)}.`
-              : 'It has no dates.'
-          }
+          icon={<CalendarDays />}
+          title="This trip has no days yet"
+          description="Add days to the plan and they show up here."
+          action={<LinkButton to={`/trip/${tripId}`}>Open the plan</LinkButton>}
         />
+      ) : view.phase === 'before' ? (
+        <BeforeTrip tripId={tripId} trip={trip} daysUntil={view.daysUntil} booked={booked} />
+      ) : view.phase === 'after' ? (
+        <AfterTrip trip={trip} done={done} />
       ) : (
-        <>
-          <Moment label="Now" stop={current} trip={trip} />
-          <Moment label="Next" stop={next} trip={trip} />
-          {today ? (
-            <Section title="The rest of the day">
-              <ol className="flex flex-col divide-y divide-border">
-                {today.activities.map((activity) => (
-                  <li key={activity.id} className="flex gap-3 py-2 text-sm">
-                    <span className="tabular w-12 shrink-0 font-mono font-bold">{activity.time}</span>
-                    <span>{activity.title}</span>
-                  </li>
-                ))}
-              </ol>
-            </Section>
-          ) : null}
-        </>
+        <DuringTrip
+          tripId={tripId}
+          trip={trip}
+          view={view}
+          clock={clock}
+          done={done}
+          booked={booked}
+          preferences={preferences}
+          readOnly={readOnly}
+        />
       )}
     </Page>
   );
