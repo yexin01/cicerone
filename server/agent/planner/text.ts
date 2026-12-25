@@ -49,13 +49,20 @@ const isFactClaim = (sentence: string) =>
 /** `search` ignores the global flag's position, unlike `test`. */
 const hasLink = (sentence: string) => sentence.search(URL_LIKE) >= 0 || sentence.search(DOMAIN_LIKE) >= 0;
 
+/*
+ * Some of what is cleaned comes straight from a request (imported names and notes, the picked
+ * destination), and several patterns above take quadratic time on a long run: 200,000 characters held
+ * the server for most of a minute. Only about as much as could be kept is looked at.
+ */
+const readable = (text: string, max: number) => text.slice(0, max * 4 + 400);
+
 /**
  * Prose from a model: sentences that state links, coordinates, hours, prices or ratings are dropped
  * whole, since only code and providers may state those.
  */
 export function cleanProse(text: string | null | undefined, max: number): string {
   if (!text) return '';
-  const sentences = scrub(text).split(/(?<=[.!?。！？])\s+|\n+/);
+  const sentences = scrub(readable(text, max)).split(/(?<=[.!?。！？])\s+|\n+/);
   const kept = sentences.filter((s) => !hasLink(s) && !isFactClaim(s));
   return clip(collapse(kept.join(' ')), max);
 }
@@ -64,7 +71,7 @@ export function cleanProse(text: string | null | undefined, max: number): string
 export function cleanName(text: string | null | undefined, max = 120): string {
   if (!text) return '';
   const name = collapse(
-    scrub(text)
+    scrub(readable(text, max))
       // "(€18, open 9:00-19:00)" after a name is a claim, not part of the name
       .replace(BRACKETED, (aside) => (isFactClaim(aside) ? ' ' : aside))
       .replace(URL_LIKE, ' ')
