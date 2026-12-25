@@ -299,6 +299,54 @@ describe('toShareable redaction judgement', () => {
   it('does not invent an address for a trip without a stay', () => {
     expect(toShareable(trip([])).logistics.accommodation).toEqual({ name: '', address: '' });
   });
+
+  it('finds the street behind a building name in an address', () => {
+    const stop = shareStop(
+      { description: 'Turn into Via Roma 1 by the fountain.' },
+      stay({ address: 'Palazzo Blu, Via Roma 1, 00100 Rome' }),
+    );
+    expect(stop.description).toBe('Turn into the accommodation by the fountain.');
+  });
+
+  const withReference = (reference: string, description: string) => {
+    const logistics = stay({});
+    logistics.arrival = { ...logistics.arrival, reference } as typeof logistics.arrival;
+    return shareStop({ description }, logistics).description;
+  };
+
+  it.each([
+    ['az 610', 'Land with AZ610.', 'Land with.'],
+    ['Flight AZ 610 on May 12 at 10', 'Free from May 12, dinner at 10.', 'Free from May 12, dinner at 10.'],
+    ['Flight AZ 610 on May 12 at 10', 'Meet AZ610 arrivals.', 'Meet arrivals.'],
+    ['XKQPLM', 'Show xkqplm and XKQPLM.', 'Show and.'],
+    ['DEPART MONDAY', 'We depart after lunch.', 'We depart after lunch.'],
+    ['booked', 'Tickets are booked.', 'Tickets are booked.'],
+    ['none', 'There is none left.', 'There is none left.'],
+  ])('with the reference %j cleans %j', (reference, text, expected) => {
+    expect(withReference(reference, text)).toBe(expected);
+  });
+
+  it('copes with a whole pasted e-mail in any logistics field', () => {
+    const paste = `Hotel ${'very '.repeat(20_000)}long, PNR QZ81KD`;
+    const logistics = stay({ name: paste, address: paste });
+    logistics.arrival = { ...logistics.arrival, reference: paste } as typeof logistics.arrival;
+    expect(shareStop({ description: 'Code QZ81KD' }, logistics).description).toBe('Code');
+  });
+
+  // These patterns once backtracked cubically or quadratically: seconds to hours, not milliseconds.
+  it.each([
+    ['blanks after a label', `booking ref${' '.repeat(100_000)}x`],
+    ['blanks after a locator label', `PNR${' '.repeat(100_000)}x`],
+    ['blank lines inside edited text', `x AZ610 x${'\n'.repeat(100_000)}x`],
+    ['dashes inside edited text', `x AZ610 x${'- '.repeat(100_000)}x`],
+    ['the stay named over and over', 'Hotel Artemide '.repeat(10_000)],
+  ])('stays fast on %s', (_label, description) => {
+    const logistics = stay({ name: 'Hotel Artemide' });
+    logistics.arrival = { ...logistics.arrival, reference: 'AZ610' } as typeof logistics.arrival;
+    const started = performance.now();
+    shareStop({ description }, logistics);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
 });
 
 function roundTrip(itinerary: Itinerary): Itinerary | null {

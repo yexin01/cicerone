@@ -48,13 +48,16 @@ const STREET_WORDS =
 /** Letters and digits, or six digits: shorter runs of digits are prices and times ("10-15"). */
 const CODE = String.raw`(?:(?=[A-Z0-9-]*\d)(?=[0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{4,}|\d{6,})`;
 const BOOKING_WORD = String.raw`\b(?:booking|confirmation|reservation|ticket|order|voucher|pnr|record locator)\b`;
-/** "Booking ref ABC123", "Confirmation #: 4455667", "PNR: XK9Q2L". */
+/**
+ * "Booking ref ABC123", "Confirmation #: 4455667", "PNR: XK9Q2L". Each run of separators is one
+ * character class: adjacent optional `\s*` groups backtrack catastrophically on long blank text.
+ */
 const LABELLED_CODE = new RegExp(
-  String.raw`${BOOKING_WORD}(?:\s+(?:ref(?:erence)?|number|no|code|id)\b\.?\s*[:#]?|\s*[:#])\s*#?\s*${CODE}`,
+  String.raw`${BOOKING_WORD}(?:\s+(?:ref(?:erence)?|number|no|code|id)\b\.?|\s*[:#])[\s:#]*${CODE}`,
   'gi',
 );
 /** Record locators can be all letters. */
-const PNR = /\bPNR\b\s*[:#]?\s*[A-Z0-9]{6}\b/g;
+const PNR = /\bPNR\b[\s:#]*[A-Z0-9]{6}\b/g;
 /** "flight AZ610", "Train FR 9612". Public transit line numbers are left alone. */
 const NUMBERED_TRAVEL =
   /\b([Ff]light|FLIGHT|[Tt]rain|TRAIN)\s+(?:(?:[Nn]o\.?|[Nn]umber|#)\s*)?(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])[\s-]?\d{1,5}\b/g;
@@ -64,34 +67,52 @@ const BARE_TRAVEL_NUMBER = /\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])[\s-]?\d{2,4}\b/g;
 const PRIVATE_PARAM =
   /^(pin(code)?|pnr|bn|confirmation(_?number)?|booking_?(ref|number|id)?|reservation_?(id|number)|token|auth|sig)$/i;
 
-function needle(text: string): RegExp {
+/** Longer strings are pasted paragraphs, not names, and a huge pattern makes `RegExp` throw. */
+const MAX_NEEDLE_LENGTH = 200;
+const MAX_REFERENCE_NEEDLES = 50;
+
+/** Whole-word search for user-written text, whatever its spacing. */
+function needle(text: string, flags = 'giu'): RegExp {
   const pattern = text.replace(/[$()*+.?[\\\]^{|}/]/g, '\\$&').replace(/\s+/g, '\\s+');
-  return new RegExp(String.raw`(?<![\p{L}\p{N}])${pattern}(?![\p{L}\p{N}])`, 'giu');
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])${pattern}(?![\p{L}\p{N}])`, flags);
 }
 
 /** Booking references and flight numbers, also as they tend to be re-typed ("AZ 610"). */
 function referenceNeedles(reference: string): RegExp[] {
-  const found = reference.length >= 4 ? [needle(reference)] : [];
+  const found: RegExp[] = [];
+  // Without a digit or capitals it is a remark ("booked", "none"), not something to erase everywhere.
+  const isCode = /\d/.test(reference) || /^\p{Lu}{5,}$/u.test(reference);
+  if (isCode && reference.length >= 4 && reference.length <= MAX_NEEDLE_LENGTH) found.push(needle(reference));
   for (const token of reference.split(/[^\p{L}\p{N}]+/u)) {
-    if ((token.length >= 5 && /\d/.test(token)) || /^(?!FLIGHT|TICKET|NUMBER)[A-Z]{6}$/.test(token)) {
-      found.push(needle(token));
-    }
+    if (token.length > MAX_NEEDLE_LENGTH) continue;
+    if (token.length >= 5 && /\d/.test(token)) found.push(needle(token));
+    // An all-letter record locator, matched in capitals only so it cannot eat ordinary words.
+    else if (/^(?!FLIGHT|TICKET|NUMBER)[A-Z]{6}$/.test(token)) found.push(needle(token, 'gu'));
   }
-  for (const [, carrier, number] of reference.matchAll(
-    /(?<![A-Z0-9])([A-Z]{2,3}|[A-Z]\d|\d[A-Z])[\s-]?(\d{1,5})(?![A-Z0-9])/gi,
+  // Flight numbers. In longer text only capitals count: "May 12" and "at 10" are not flights.
+  const codes = reference.length <= 10 ? reference.toUpperCase() : reference;
+  for (const [, carrier, number] of codes.matchAll(
+    /(?<![\p{L}\p{N}])([A-Z]{2,3}|[A-Z]\d|\d[A-Z])[\s-]?(\d{1,5})(?![\p{L}\p{N}])/gu,
   )) {
     found.push(new RegExp(String.raw`(?<![\p{L}\p{N}])${carrier}[\s-]?${number}(?!\p{N})`, 'giu'));
   }
-  return found;
+  return found.slice(0, MAX_REFERENCE_NEEDLES);
 }
+
+const DANGLING = /[\s,;:·–—-]/;
 
 /** Removes the leftovers of a removed code: empty brackets, doubled spaces, dangling separators. */
 function tidy(text: string): string {
-  return text
+  const joined = text
     .replace(/\(\s*\)|\[\s*\]/g, '')
     .replace(/[^\S\n]{2,}/g, ' ')
-    .replace(/[^\S\n]+([,.;:!?])/g, '$1')
-    .replace(/^[\s,.;:·–—-]+|[\s,;:·–—-]+$/g, '');
+    .replace(/[^\S\n]+([,.;:!?])/g, '$1');
+  // Trimmed by hand: an anchored `[...]+$` pattern is quadratic on long inner runs.
+  let start = 0;
+  let end = joined.length;
+  while (start < end && (joined[start] === '.' || DANGLING.test(joined.charAt(start)))) start++;
+  while (end > start && DANGLING.test(joined.charAt(end - 1))) end--;
+  return joined.slice(start, end);
 }
 
 interface Redactor {
@@ -110,17 +131,26 @@ function createRedactor(itinerary: Itinerary): Redactor {
   );
 
   const distinctive = (value: string) =>
-    value.length >= 4 && !GENERIC_STAY.test(value) && !cities.has(value.toLowerCase());
+    value.length >= 4 &&
+    value.length <= MAX_NEEDLE_LENGTH &&
+    !GENERIC_STAY.test(value) &&
+    !cities.has(value.toLowerCase());
   const name = accommodation.name.trim();
   const address = accommodation.address.trim();
-  const street = address.split(',')[0]?.trim() ?? '';
   // An address that is only a neighbourhood is not searched for: it would blank the whole plan.
   const exact = /\d/.test(address) || STREET_WORDS.test(address);
-  const stay = [
-    ...(exact && distinctive(address) ? [needle(address)] : []),
-    ...(distinctive(street) && (/\d/.test(street) || STREET_WORDS.test(street)) ? [needle(street)] : []),
-    ...(distinctive(name) ? [needle(name)] : []),
-  ];
+  // The first part if it names a street or a number, and any later part that does both ("Hotel X,
+  // Via Roma 1").
+  const streets = address
+    .split(/[,;\n]/)
+    .map((part) => part.trim())
+    .filter((part, i) =>
+      i === 0 ? /\d/.test(part) || STREET_WORDS.test(part) : /\d/.test(part) && STREET_WORDS.test(part),
+    )
+    .slice(0, 3);
+  const stay = [...(exact ? [address] : []), ...streets, name]
+    .filter(distinctive)
+    .map((value) => needle(value));
   const references = [arrival.reference, departure.reference].flatMap((r) =>
     r?.trim() ? referenceNeedles(r.trim()) : [],
   );
@@ -130,7 +160,8 @@ function createRedactor(itinerary: Itinerary): Redactor {
     let result = value;
     for (const pattern of stay) {
       result = result.replace(pattern, (_match, offset: number, whole: string) => {
-        const before = whole.slice(0, offset);
+        // Only the few characters before matter; scanning the whole prefix each time is quadratic.
+        const before = whole.slice(Math.max(0, offset - 32), offset);
         if (/\bthe\s+$/i.test(before)) return 'accommodation';
         return /(^|[.!?]\s+)$/.test(before) ? 'The accommodation' : 'the accommodation';
       });
