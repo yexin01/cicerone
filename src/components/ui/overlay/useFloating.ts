@@ -50,6 +50,10 @@ export function useFloating({
     const update = () => {
       const rect = anchor.getBoundingClientRect();
       const style = floating.style;
+      // measuring lifts the height limit, which would throw away how far the list was scrolled
+      const scrolled = [floating, ...floating.querySelectorAll<HTMLElement>('*')]
+        .filter((element) => element.scrollTop > 0)
+        .map((element) => [element, element.scrollTop] as const);
       style.position = 'fixed';
       style.maxHeight = '';
       style.minWidth = matchWidth ? `${rect.width}px` : '';
@@ -64,19 +68,24 @@ export function useFloating({
       style.maxWidth = `${Math.floor(position.availableWidth)}px`;
       style.maxHeight = `${Math.floor(Math.min(position.availableHeight, maxHeight ?? Infinity))}px`;
       floating.dataset.side = position.side;
+      for (const [element, top] of scrolled) element.scrollTop = top;
     };
 
     update();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(floating);
     observer?.observe(anchor);
-    window.addEventListener('scroll', update, { capture: true, passive: true });
+    // scrolling the list itself moves nothing
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !floating.contains(event.target)) update();
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('resize', update);
     window.visualViewport?.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('scroll', onScroll, { capture: true });
       window.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('scroll', update);

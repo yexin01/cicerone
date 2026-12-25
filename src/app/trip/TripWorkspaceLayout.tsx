@@ -93,8 +93,9 @@ export function TripWorkspaceLayout({
   const [stored] = useState(readLayout);
   const [width, setWidth] = useState(stored.itineraryWidth);
   const [mapHidden, setMapHidden] = useState(stored.mapHidden);
+  // only a desktop has room to reopen last time's panel without covering the trip
   const [ownPanel, setOwnPanel] = useState(
-    defaultActivePanel !== undefined ? defaultActivePanel : phone ? null : stored.activePanel,
+    defaultActivePanel !== undefined ? defaultActivePanel : mode === 'desktop' ? stored.activePanel : null,
   );
   const [ownView, setOwnView] = useState(defaultMobileView);
   const baseView = mobileView ?? ownView;

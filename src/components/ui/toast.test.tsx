@@ -82,6 +82,29 @@ describe('toasts', () => {
     expect(screen.queryByText('Read me')).not.toBeInTheDocument();
   });
 
+  it('hands focus back after a keyboard dismissal, and lets the others run out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    render(
+      <>
+        <button>Before</button>
+        <Toaster />
+      </>,
+    );
+    run(() => {
+      toast.info('First', { action: { label: 'Undo', onClick: () => undefined } });
+      toast.info('Second');
+    });
+    act(() => screen.getByRole('button', { name: 'Before' }).focus());
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Before' })).toHaveFocus();
+    await tick(6_000);
+    await tick(100);
+    expect(screen.queryByText('Second')).not.toBeInTheDocument();
+  });
+
   it('runs an action such as Undo and closes', async () => {
     const undo = vi.fn();
     render(<Toaster />);

@@ -13,7 +13,12 @@ const FOCUSABLE = [
 /** Elements reachable with Tab inside `container`, in DOM order. */
 export function getTabbable(container: Element): HTMLElement[] {
   const all = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (element) => element.tabIndex >= 0 && !element.closest('[inert], [hidden]'),
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.closest('[inert], [hidden]') &&
+      // hidden by a stylesheet, e.g. a phone-only button (jsdom cannot tell)
+      (typeof element.checkVisibility !== 'function' ||
+        element.checkVisibility({ visibilityProperty: true })),
   );
   // A radio group is a single tab stop: the checked one, else the first.
   return all.filter((element) => {

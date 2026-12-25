@@ -228,6 +228,12 @@ describe('TripWorkspaceLayout on a tablet', () => {
     expect(view(/^Chat/)).toHaveFocus();
   });
 
+  it('does not reopen a stored panel over the trip', () => {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ activePanel: 'chat' }));
+    render(<Workspace />);
+    expect(shown(sidePanel())).toBe(false);
+  });
+
   it('uncovers the map when asked for it', async () => {
     render(<Workspace />);
     await userEvent.click(view(/^Chat/));

@@ -176,7 +176,15 @@ export function Combobox<T>({
           onBlur?.(event);
           if (!popupRef.current?.contains(event.relatedTarget)) setWanted(false);
         }}
-        trailing={loading ? <Spinner size="sm" /> : props.trailing}
+        trailing={
+          loading ? (
+            <span className="mr-1.5 flex">
+              <Spinner size="sm" />
+            </span>
+          ) : (
+            props.trailing
+          )
+        }
       />
       <div role="status" className="sr-only">
         {status}

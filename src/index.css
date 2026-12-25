@@ -492,7 +492,26 @@
     --muted: #f2f2f2;
     --muted-foreground: #333333;
     --border: #cccccc;
+    --border-strong: #999999;
+    /* paper is white: the dark theme's tints must not come along */
     --primary: #1a36aa;
+    --primary-foreground: #ffffff;
+    --primary-subtle: #e5e9fc;
+    --accent: #ad3f0e;
+    --accent-foreground: #ffffff;
+    --accent-subtle: #fae9df;
+    --success: #146c46;
+    --success-foreground: #ffffff;
+    --success-subtle: #dff1e6;
+    --warning: #805500;
+    --warning-foreground: #ffffff;
+    --warning-subtle: #faeecb;
+    --danger: #b4263a;
+    --danger-foreground: #ffffff;
+    --danger-subtle: #fbe5e8;
+    --info: #0a6184;
+    --info-foreground: #ffffff;
+    --info-subtle: #dff0f7;
     --elevation-xs: none;
     --elevation-sm: none;
     --elevation-md: none;

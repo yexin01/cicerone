@@ -40,7 +40,14 @@ function ToastIcon({ tone }: { tone: ToastRecord['tone'] }) {
   return <Info aria-hidden="true" className="size-5 text-info" />;
 }
 
-function ToastItem({ record, paused }: { record: ToastRecord; paused: boolean }) {
+interface ToastItemProps {
+  record: ToastRecord;
+  paused: boolean;
+  /** Called before a button inside the toast removes it. */
+  onLeave: (button: HTMLElement) => void;
+}
+
+function ToastItem({ record, paused, onLeave }: ToastItemProps) {
   const close = () => toast.dismiss(record.id);
   useCountdown(record.duration, record.version, paused, close);
   return (
@@ -74,7 +81,8 @@ function ToastItem({ record, paused }: { record: ToastRecord; paused: boolean })
       {record.action ? (
         <button
           type="button"
-          onClick={() => {
+          onClick={(event) => {
+            onLeave(event.currentTarget);
             record.action?.onClick();
             close();
           }}
@@ -86,7 +94,10 @@ function ToastItem({ record, paused }: { record: ToastRecord; paused: boolean })
       <button
         type="button"
         aria-label="Dismiss notification"
-        onClick={close}
+        onClick={(event) => {
+          onLeave(event.currentTarget);
+          close();
+        }}
         className="flex size-8 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11"
       >
         <X aria-hidden="true" className="size-4" />
@@ -99,17 +110,19 @@ function ToastList({
   records,
   live,
   paused,
+  onLeave,
 }: {
   records: readonly ToastRecord[];
   live: 'polite' | 'assertive';
   paused: boolean;
+  onLeave: (button: HTMLElement) => void;
 }) {
   return (
     // present even while empty: screen readers only announce changes to regions they already know
     <ol aria-live={live} aria-relevant="additions text" className="flex flex-col gap-2 not-empty:mb-2">
       <AnimatePresence initial={false}>
         {records.map((record) => (
-          <ToastItem key={record.id} record={record} paused={paused} />
+          <ToastItem key={record.id} record={record} paused={paused} onLeave={onLeave} />
         ))}
       </AnimatePresence>
     </ol>
@@ -123,6 +136,7 @@ export function Toaster() {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const cameFrom = useRef<HTMLElement | null>(null);
   const [host] = useState(() => {
     const element = document.createElement('div');
     element.dataset.toastHost = '';
@@ -149,6 +163,13 @@ export function Toaster() {
   }
   const paused = hovered || focused || hidden;
 
+  // Removing a focused button fires no blur, which would leave every other toast paused.
+  const leave = (button: HTMLElement) => {
+    if (document.activeElement !== button) return;
+    if (cameFrom.current?.isConnected) cameFrom.current.focus();
+    else button.blur();
+  };
+
   return createPortal(
     <LazyMotion features={loadMotionFeatures}>
       <MotionConfig reducedMotion="user">
@@ -157,14 +178,29 @@ export function Toaster() {
           data-print="hide"
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
-          onFocus={() => setFocused(true)}
+          onFocus={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              cameFrom.current = event.relatedTarget as HTMLElement | null;
+            }
+            setFocused(true);
+          }}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
           }}
           className="pointer-events-none fixed inset-x-3 bottom-[calc(var(--toast-offset,0px)+env(safe-area-inset-bottom,0px)+0.25rem)] z-(--z-toast) flex flex-col sm:right-4 sm:left-auto sm:w-96"
         >
-          <ToastList records={records.filter((r) => r.tone === 'error')} live="assertive" paused={paused} />
-          <ToastList records={records.filter((r) => r.tone !== 'error')} live="polite" paused={paused} />
+          <ToastList
+            records={records.filter((r) => r.tone === 'error')}
+            live="assertive"
+            paused={paused}
+            onLeave={leave}
+          />
+          <ToastList
+            records={records.filter((r) => r.tone !== 'error')}
+            live="polite"
+            paused={paused}
+            onLeave={leave}
+          />
         </section>
       </MotionConfig>
     </LazyMotion>,
