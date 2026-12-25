@@ -350,6 +350,13 @@ describe('failures', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('recognises the array-wrapped error of the matrix method', async () => {
+    stubFetch(() => status(400, [badKey]));
+    await expect(
+      createGoogleRouting(testContext()).computeMatrix({ points, mode: 'walk' }),
+    ).rejects.toMatchObject({ details: { upstreamStatus: 403 } });
+  });
+
   it('fails after one retry when the service is down', async () => {
     const calls = stubFetch(() => status(503));
     await expect(createGoogleRouting(testContext()).computeChain?.(query())).rejects.toMatchObject({
