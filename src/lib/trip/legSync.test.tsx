@@ -7,11 +7,11 @@ import { act as stop, trip } from '../../../shared/__fixtures__/builders.ts';
 import { API_PATHS, LegsRequestSchema } from '../../../shared/api.ts';
 import type { LegsRequest } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
-import { legsResponse, resetDataLayer, sampleItinerary, url, useMswServer } from '../../test/msw/server.ts';
+import { legsResponse, resetDataLayer, sampleItinerary, url, setupMswServer } from '../../test/msw/server.ts';
 import { useTripsStore } from '../stores/trips.ts';
 import { cancelLegSync, scheduleLegSync, syncLegs, useLegSync, useLegSyncStore } from './legSync.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 

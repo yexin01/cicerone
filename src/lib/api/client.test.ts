@@ -1,11 +1,11 @@
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { useMswServer } from '../../test/msw/server.ts';
+import { setupMswServer } from '../../test/msw/server.ts';
 import { apiFetch, buildUrl, setAuthTokenProvider } from './client.ts';
 import { ApiError, isAbortError, parseRetryAfter, toApiError } from './errors.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 const Schema = z.object({ ok: z.boolean() });
 const PATH = '/api/thing';
 

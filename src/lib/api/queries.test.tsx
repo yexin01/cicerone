@@ -10,7 +10,7 @@ import {
   resetDataLayer,
   sampleItinerary,
   url,
-  useMswServer,
+  setupMswServer,
 } from '../../test/msw/server.ts';
 import { useProfileStore } from '../stores/profile.ts';
 import { useTripsStore } from '../stores/trips.ts';
@@ -27,7 +27,7 @@ import {
   useWeather,
 } from './queries.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 
@@ -107,7 +107,7 @@ describe('useAutocomplete', () => {
       ...wrapper(),
     });
     await waitFor(() => expect(result.current.isFetching).toBe(true));
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     rerender({ text: 'fast' });
     await waitFor(() => expect(result.current.isFetching).toBe(false));
     await waitFor(() => expect(aborted).toEqual(['slow']));
@@ -234,7 +234,7 @@ describe('mutations', () => {
     });
     act(() => result.current.mutate({ text: 'x' }));
     await waitFor(() => expect(result.current.isPending).toBe(true));
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     act(() => result.current.cancel());
     await waitFor(() => expect(aborted).toBe(true));
     expect(result.current.isError).toBe(false);

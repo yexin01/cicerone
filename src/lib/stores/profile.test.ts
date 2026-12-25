@@ -48,7 +48,7 @@ describe('profile', () => {
   it('clears a preference given as undefined and refuses an invalid patch', () => {
     const store = open();
     store.getState().updateProfile({ preferences: { pace: 'relaxed' } });
-    store.getState().updateProfile({ preferences: { pace: undefined } as never });
+    store.getState().updateProfile({ preferences: { pace: undefined } });
     expect(store.getState().profile.preferences.pace).toBeUndefined();
     expect(store.getState().updateProfile({ units: 'leagues' as never })).toBe(false);
     expect(store.getState().profile.units).toBe('metric');

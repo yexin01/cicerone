@@ -2,6 +2,7 @@ import { renderHook, act as reactAct } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act as stop, day, leg, option, trip } from '../../../shared/__fixtures__/builders.ts';
 import { describeOps } from '../../../shared/engine/ops.ts';
+import type * as StorageModule from '../../../shared/storage.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { sampleItinerary } from '../../test/msw/fixtures.ts';
 import { createMemoryStorage } from './persistence.ts';
@@ -22,7 +23,7 @@ import {
 } from './trips.ts';
 
 vi.mock('../../../shared/storage.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../shared/storage.ts')>();
+  const original = await importOriginal<typeof StorageModule>();
   return {
     ...original,
     /** A stand-in for the real rules: strips names, coordinates of Google places and Google legs. */

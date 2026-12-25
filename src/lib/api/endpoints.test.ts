@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
-import { sampleItinerary, useMswServer } from '../../test/msw/server.ts';
+import { sampleItinerary, setupMswServer } from '../../test/msw/server.ts';
 import * as api from './endpoints.ts';
 
-useMswServer();
+setupMswServer();
 
 const profile = createDefaultProfile();
 const itinerary = sampleItinerary();
@@ -106,8 +106,8 @@ const gets: Case[] = [
   ['getFx', () => api.getFx({ base: 'EUR', quote: 'USD' }), `${API_PATHS.fx}?base=EUR&quote=USD`],
 ];
 
-const sent = (fetch: ReturnType<typeof vi.spyOn<typeof globalThis, 'fetch'>>) => {
-  const [url, init] = fetch.mock.calls[0]!;
+const sent = ({ mock }: { mock: { calls: Parameters<typeof fetch>[] } }) => {
+  const [url, init] = mock.calls[0]!;
   return {
     url: url as string,
     method: init?.method,

@@ -3,14 +3,14 @@ import { http, HttpResponse } from 'msw/http';
 import { StrictMode, useEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatStreamEventSchema } from '../../../shared/api.ts';
-import { chatStream, sseResponse, useMswServer } from '../../test/msw/server.ts';
+import { chatStream, sseResponse, setupMswServer } from '../../test/msw/server.ts';
 import type { SseOptions } from '../../test/msw/server.ts';
 import { streamChat } from './endpoints.ts';
 import type { ChatEvent } from './endpoints.ts';
 import { isAbortError } from './errors.ts';
 import { postSSE } from './sse.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 const serve = (events: ReadonlyArray<object | string>, options?: SseOptions) =>
   server.use(http.post('*/api/chat', () => sseResponse(events, options)));
@@ -175,12 +175,15 @@ describe('postSSE', () => {
         useEffect(() => {
           const controller = new AbortController();
           signals.push(controller.signal);
-          streamChat({ messages: [{ role: 'user', content: 'hi' }] } as Parameters<typeof streamChat>[0], {
-            signal: controller.signal,
-            onEvent: (e) => {
-              if (e.type === 'text') setText((t) => t + e.delta);
+          streamChat(
+            { messages: [{ role: 'user', text: 'hi' }] },
+            {
+              signal: controller.signal,
+              onEvent: (e) => {
+                if (e.type === 'text') setText((t) => t + e.delta);
+              },
             },
-          }).catch((cause: unknown) => {
+          ).catch((cause: unknown) => {
             if (!isAbortError(cause)) errors.push(cause);
           });
           return () => controller.abort();

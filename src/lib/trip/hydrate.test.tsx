@@ -6,12 +6,18 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { API_PATHS, VerifyRequestSchema } from '../../../shared/api.ts';
 import type { VerifyResponse } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
-import { resetDataLayer, sampleItinerary, url, useMswServer, verifyResponse } from '../../test/msw/server.ts';
+import {
+  resetDataLayer,
+  sampleItinerary,
+  url,
+  setupMswServer,
+  verifyResponse,
+} from '../../test/msw/server.ts';
 import { useTripsStore } from '../stores/trips.ts';
 import { hydrateTrip, useActivityCheck, useHydrationStore, useTripHydration } from './hydrate.ts';
 import { syncLegs } from './legSync.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 

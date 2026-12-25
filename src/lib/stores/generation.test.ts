@@ -8,14 +8,14 @@ import {
   sampleItinerary,
   sseResponse,
   url,
-  useMswServer,
+  setupMswServer,
 } from '../../test/msw/server.ts';
 import { useGenerationStore } from './generation.ts';
 import type { GenerateInput } from './generation.ts';
 import { useProfileStore } from './profile.ts';
 import { useTripsStore } from './trips.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 

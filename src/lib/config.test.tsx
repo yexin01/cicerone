@@ -1,11 +1,11 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createQueryWrapper, publicConfig, resetDataLayer, url, useMswServer } from '../test/msw/server.ts';
+import { createQueryWrapper, publicConfig, resetDataLayer, url, setupMswServer } from '../test/msw/server.ts';
 import { API_PATHS } from '../../shared/api.ts';
 import { deriveCapabilities, getCapabilitiesSnapshot, getConfigSnapshot, useCapabilities } from './config.ts';
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 
@@ -73,7 +73,8 @@ describe('deriveCapabilities', () => {
   });
 
   it('shows no Google map without a browser key', () => {
-    const { googleMaps: _unused, ...config } = publicConfig('googleStrict');
+    const config = publicConfig('googleStrict');
+    delete config.googleMaps;
     expect(deriveCapabilities(config, 'ready')).toMatchObject({
       mapKind: 'leaflet',
       mode: 'open',

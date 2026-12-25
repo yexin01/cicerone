@@ -2,13 +2,14 @@ import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, LearnRequestSchema } from '../../../shared/api.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
-import { resetDataLayer, sampleItinerary, url, useMswServer } from '../../test/msw/server.ts';
+import type * as StorageModule from '../../../shared/storage.ts';
+import { resetDataLayer, sampleItinerary, url, setupMswServer } from '../../test/msw/server.ts';
 import { PROFILE_STORAGE_KEY, useProfileStore } from '../stores/profile.ts';
 import { useTripsStore } from '../stores/trips.ts';
 import { acceptProposalWithSignals, editTrip, learnFromSignals, recordWishlistSave } from './signals.ts';
 
 vi.mock('../../../shared/storage.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../shared/storage.ts')>();
+  const original = await importOriginal<typeof StorageModule>();
   return {
     ...original,
     /** Stands in for the real rules: a Google place gives away nothing but its id. */
@@ -22,7 +23,7 @@ vi.mock('../../../shared/storage.ts', async (importOriginal) => {
   };
 });
 
-const server = useMswServer();
+const server = setupMswServer();
 
 beforeEach(resetDataLayer);
 
