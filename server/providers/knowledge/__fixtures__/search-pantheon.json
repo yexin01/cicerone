@@ -1,0 +1,66 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "pageid": 3,
+        "ns": 0,
+        "title": "Panthéon",
+        "index": 3,
+        "extract": "The Panthéon is a monument in the 5th arrondissement of Paris.",
+        "coordinates": [{ "lat": 48.84611111, "lon": 2.34611111, "primary": true, "globe": "earth" }],
+        "canonicalurl": "https://en.wikipedia.org/wiki/Panth%C3%A9on"
+      },
+      {
+        "pageid": 2,
+        "ns": 0,
+        "title": "Pantheon (religion)",
+        "index": 2,
+        "extract": "A pantheon is the particular set of all gods of any <i>polytheistic</i> religion &amp; mythology.",
+        "canonicalurl": "https://en.wikipedia.org/wiki/Pantheon_(religion)"
+      },
+      {
+        "pageid": 4,
+        "ns": 0,
+        "title": "Pantheon",
+        "index": 4,
+        "extract": "Pantheon may refer to:",
+        "pageprops": { "disambiguation": "" },
+        "canonicalurl": "https://en.wikipedia.org/wiki/Pantheon"
+      },
+      {
+        "pageid": 1,
+        "ns": 0,
+        "title": "Pantheon, Rome",
+        "index": 1,
+        "extract": "The Pantheon is a former Roman temple and, since AD 609, a Catholic church in Rome.",
+        "thumbnail": {
+          "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Pantheon_Rom_1_cropped.jpg/500px-Pantheon_Rom_1_cropped.jpg",
+          "width": 500,
+          "height": 333
+        },
+        "original": {
+          "source": "https://upload.wikimedia.org/wikipedia/commons/f/fd/Pantheon_Rom_1_cropped.jpg",
+          "width": 3000,
+          "height": 2000
+        },
+        "coordinates": [{ "lat": 41.8986, "lon": 12.4768, "primary": true, "globe": "earth" }],
+        "contentmodel": "wikitext",
+        "fullurl": "https://en.wikipedia.org/wiki/Pantheon,_Rome",
+        "canonicalurl": "https://en.wikipedia.org/wiki/Pantheon,_Rome"
+      },
+      {
+        "pageid": 5,
+        "ns": 0,
+        "title": "Fair use logo",
+        "index": 5,
+        "extract": "A page whose only picture is not free.",
+        "thumbnail": {
+          "source": "https://upload.wikimedia.org/wikipedia/en/thumb/a/a1/Logo.png/500px-Logo.png"
+        },
+        "original": { "source": "javascript:alert(1)" },
+        "canonicalurl": "http://evil.example.com/wiki/Fair_use_logo"
+      }
+    ]
+  }
+}
