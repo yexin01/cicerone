@@ -47,6 +47,17 @@ export function checkRun(run: Run): void {
   if (run.budget.aborted) throw tooSlow();
 }
 
+function upstreamMessage(retryable: boolean, material: Material): string {
+  if (material === 'picture') {
+    return 'The AI could not read this picture. Try another screenshot, or type the names in.';
+  }
+  if (retryable) return 'The AI service returned an error. Try the import again in a moment.';
+  // includes a rejected key or billing setup, which trying again will not mend
+  return material === 'booking'
+    ? 'The AI service refused this. Enter the times and addresses by hand.'
+    : 'The AI service refused this. Add the places by hand, or import a map link or file.';
+}
+
 function modelError(err: LlmError, material: Material): AppError {
   const cause = err;
   switch (err.code) {
@@ -90,13 +101,10 @@ function modelError(err: LlmError, material: Material): AppError {
     case 'timeout':
       return new AppError('timeout', 'The AI took too long. Try again with a shorter piece.', { cause });
     case 'upstream':
-      return new AppError(
-        'upstream_error',
-        material === 'picture'
-          ? 'The AI could not read this picture. Try a fresh PNG or JPEG screenshot.'
-          : 'The AI service returned an error. Try the import again in a moment.',
-        { cause, retryable: err.retryable },
-      );
+      return new AppError('upstream_error', upstreamMessage(err.retryable, material), {
+        cause,
+        retryable: err.retryable,
+      });
     case 'aborted':
       return abortedError(cause);
   }
