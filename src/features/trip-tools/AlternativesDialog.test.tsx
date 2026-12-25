@@ -139,6 +139,38 @@ describe('AlternativesDialog', () => {
     expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
   });
 
+  it('leaves the rest of the day at its times when the new stop is shorter', async () => {
+    server.use(
+      http.post(url(API_PATHS.tripsAlternatives), () =>
+        HttpResponse.json({
+          alternatives: [
+            {
+              id: 'alt-1',
+              summary: 'Swap Duomo for a quick look',
+              ops: [
+                {
+                  op: 'replace_activity',
+                  activityId: 'duomo',
+                  activity: { title: 'Baptistery', type: 'culture', durationMinutes: 15 },
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    render(<AlternativesDialog tripId="trip-florence" activityId="duomo" open onOpenChange={() => {}} />, {
+      wrapper: createQueryWrapper(),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Swap in Baptistery' }));
+    const day = useTripsStore.getState().trips['trip-florence']!.days[0]!;
+    expect(day.activities.map((a) => [a.title, a.time])).toEqual([
+      ['Baptistery', '09:00'],
+      ['Trattoria Mario', '12:30'],
+      ['Uffizi', '14:30'],
+    ]);
+  });
+
   it('sends the steer the traveler picked or typed', async () => {
     answering();
     open(() => {}, 'indoors');

@@ -21,8 +21,10 @@ import { isApiError } from '../../../lib/api/errors.ts';
 import { useAlternatives, usePlaceDetails } from '../../../lib/api/queries.ts';
 import { useCapabilities } from '../../../lib/config.ts';
 import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
+import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
 import { useUiStore } from '../../../lib/stores/ui.ts';
+import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
 import { findStop, type Stop } from '../../../lib/trip/selectors.ts';
 import { haversineMeters } from '../../../../shared/engine/geo.ts';
 import { checkOpen, describeHoursForDate } from '../../../../shared/engine/hours.ts';
@@ -32,6 +34,7 @@ import { formatMoney } from '../../../../shared/format.ts';
 import type { NewActivity, ProposedChange } from '../../../../shared/ops.ts';
 import type { PlaceSummary } from '../../../../shared/schemas.ts';
 import { PlaceCard } from '../../places/index.ts';
+import { keepTimes } from '../shared/keepTimes.ts';
 import { editWithUndo } from '../shared/undo.ts';
 
 const STEERS = [
@@ -109,7 +112,7 @@ function Price({ activity, stop, currency }: { activity: NewActivity; stop: Stop
   const difference = before === undefined ? 0 : price - before;
   return (
     <span className="tabular">
-      About {formatMoney(price, currency)}
+      {price === 0 ? 'Free' : `About ${formatMoney(price, currency)}`}
       {Math.abs(difference) >= 0.5
         ? `, ${formatMoney(Math.abs(difference), currency)} ${difference < 0 ? 'less' : 'more'} than now`
         : ''}
@@ -245,7 +248,8 @@ export default function Alternatives({
   }
 
   const swap = ({ change, activity }: Option) => {
-    const applied = editWithUndo(tripId, change.ops, {
+    const preferences = effectivePreferences(trip, useProfileStore.getState().profile.preferences);
+    const applied = editWithUndo(tripId, keepTimes(trip, change.ops, preferences), {
       label: change.summary,
       title: `Swapped in ${activity.title}`,
       description: stop.activity.isLocked ? 'The stop stays locked.' : undefined,

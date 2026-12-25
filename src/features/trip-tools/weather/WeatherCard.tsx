@@ -76,10 +76,7 @@ export function WeatherCard({ tripId, day, weather, attribution, units, onAsk }:
           </div>
         ))}
       </dl>
-      <p className="text-caption text-muted-foreground">
-        {KINDS[weather.kind].explain}
-        {weather.summary ? ` ${weather.summary}` : ''}
-      </p>
+      <p className="text-caption text-muted-foreground">{KINDS[weather.kind].explain}</p>
       {concern ? (
         <div className="flex flex-col gap-2 rounded-lg bg-warning-subtle p-3">
           <p className="font-semibold">{concernText(concern, weather.kind)}.</p>

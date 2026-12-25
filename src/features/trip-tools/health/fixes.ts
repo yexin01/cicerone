@@ -38,6 +38,7 @@ import type {
   OpeningHours,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
+import { keepTimes } from '../shared/keepTimes.ts';
 
 export type Fix =
   /** A change code can make. `alsoMoves` names the other stops whose time it changes. */
@@ -164,36 +165,6 @@ interface Candidate {
   ops: ItineraryOp[];
   /** Further proof that this particular change works. */
   accept?: (trial: Trial) => boolean;
-}
-
-/**
- * An edit lets the stops after it slide earlier to close gaps. A fix should only change what it
- * says, so this asks for those stops to keep their time; the ones that have to give way still do.
- */
-function keepTimes(trip: Itinerary, ops: ItineraryOp[], preferences: TravelPreferences): ItineraryOp[] {
-  const result = applyOps(trip, ops, { preferences });
-  const named = new Set(
-    ops.flatMap((op) => (op.op === 'update_activity' && op.patch.time ? [op.activityId] : [])),
-  );
-  const pins: ItineraryOp[] = [];
-  for (const day of trip.days) {
-    const next = result.itinerary.days.find((d) => d.dayNumber === day.dayNumber);
-    if (!next) continue;
-    // Stops that trade places are meant to take new times.
-    const sameOrder = (id: string) =>
-      day.activities.findIndex((a) => a.id === id) - next.activities.findIndex((a) => a.id === id);
-    const before = timelineStarts(day.activities);
-    const after = timelineStarts(next.activities);
-    day.activities.forEach((activity, i) => {
-      const at = next.activities.findIndex((a) => a.id === activity.id);
-      const pulled = (after[at] ?? Infinity) < (before[i] ?? 0);
-      const swapped = ops.some((op) => op.op === 'reorder_day') && sameOrder(activity.id) !== 0;
-      if (pulled && !swapped && !named.has(activity.id)) {
-        pins.push({ op: 'update_activity', activityId: activity.id, patch: { time: activity.time } });
-      }
-    });
-  }
-  return pins.length ? [...ops, ...pins] : ops;
 }
 
 /** Applies a candidate to a copy and keeps it only if it helps and harms nothing. */

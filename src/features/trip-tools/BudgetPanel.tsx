@@ -51,7 +51,7 @@ function Totals({ trip, breakdown }: { trip: Itinerary; breakdown: Breakdown }) 
         <p className="text-muted-foreground">
           For {countLabel(travelers, 'traveler')}
           {travelers > 1 ? `, ${money(summary.perPerson)} each` : ''}
-          {trip.days.length > 1 ? ` · about ${money(summary.perDayAverage)} a day` : ''}
+          {trip.days.length > 1 ? ` · about ${money(Math.round(summary.perDayAverage))} a day` : ''}
         </p>
       </div>
       {summary.hasBudget ? (
@@ -100,7 +100,8 @@ function Totals({ trip, breakdown }: { trip: Itinerary; breakdown: Breakdown }) 
 function ByDay({ id, breakdown }: { id: string; breakdown: Breakdown }) {
   const { days, dailyShare, summary } = breakdown;
   const money = (value: number) => formatMoney(value, summary.currency);
-  const max = Math.max(dailyShare ?? 0, ...days.flatMap((d) => [d.planned, d.paid, d.expected]));
+  // Room to the right of the share line, so that it does not read as the edge of the chart.
+  const max = Math.max((dailyShare ?? 0) * 1.08, ...days.flatMap((d) => [d.planned, d.paid, d.expected]));
   const anyPaid = days.some((d) => d.recorded > 0);
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">

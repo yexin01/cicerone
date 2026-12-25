@@ -3,8 +3,6 @@
  * hidden from screen readers and never the only way to read a value.
  */
 
-import { cn } from '../../../components/ui/index.ts';
-
 const width = (value: number, max: number) => `${max > 0 ? Math.min(100, (value / max) * 100) : 0}%`;
 
 export function AmountBars({
@@ -41,7 +39,9 @@ export function AmountBars({
   );
 }
 
+/** A key, where there is more than one thing to tell apart. */
 export function Legend({ paid, marker }: { paid: boolean; marker?: string | undefined }) {
+  if (!paid && !marker) return null;
   const item = 'flex items-center gap-1.5';
   return (
     <p className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-muted-foreground">
@@ -51,7 +51,7 @@ export function Legend({ paid, marker }: { paid: boolean; marker?: string | unde
       </span>
       {paid ? (
         <span className={item}>
-          <span aria-hidden="true" className={cn('h-1.5 w-4 rounded-r-sm bg-primary')} />
+          <span aria-hidden="true" className="h-1.5 w-4 rounded-r-sm bg-primary" />
           Paid
         </span>
       ) : null}

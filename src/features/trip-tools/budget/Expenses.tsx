@@ -108,7 +108,11 @@ function Row({
       <span className="min-w-0 flex-1">
         <span className="block break-words">{activity.title}</span>
         <span className="tabular block text-caption text-muted-foreground">
-          {activity.estimatedCost === undefined ? 'No estimate' : `Estimate ${money(activity.estimatedCost)}`}
+          {activity.estimatedCost === undefined
+            ? 'No estimate'
+            : activity.estimatedCost === 0
+              ? 'Estimated as free'
+              : `Estimate ${money(activity.estimatedCost)}`}
           {paid === undefined ? '' : ' · '}
           {paid === undefined ? null : (
             <span className="font-semibold text-foreground">Paid {money(paid)}</span>

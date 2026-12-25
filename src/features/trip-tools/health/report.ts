@@ -502,7 +502,7 @@ export function verdictOf(items: readonly Item[], checks: readonly CheckLine[]):
   return {
     tone: 'success',
     headline: 'Your plan holds up',
-    detail: ['No problems in anything checked below.', noted].filter(Boolean).join(' '),
+    detail: ['Places, opening hours and travel times check out.', noted].filter(Boolean).join(' '),
     complete,
   };
 }
