@@ -184,6 +184,8 @@ interface Draft {
 const NOT_A_VENUE: ReadonlySet<ActivityType> = new Set(['blocked', 'logistics', 'transport', 'custom']);
 /** A search hit further from the trip than this is a namesake somewhere else. */
 const MAX_PLACE_METERS = 60_000;
+/** Verification searches per proposal; stops beyond that stay unverified. */
+const MAX_SEARCHES = 12;
 
 const clean = (text: string | undefined) => (text === undefined ? undefined : withoutUrls(text));
 const line = (text: string | undefined) => (text === undefined ? undefined : oneLine(withoutUrls(text), 400));
@@ -498,6 +500,7 @@ async function attachPlaces(
   signal: AbortSignal,
 ): Promise<string[]> {
   const ignore = cityWords(itinerary);
+  let searches = 0;
   const matched = await mapLimit(
     draft.placements,
     3,
@@ -507,7 +510,8 @@ async function attachPlaces(
           known.location && { place: placeRef({ ...known, name: known.label }), coordinates: known.location }
         );
       }
-      if (NOT_A_VENUE.has(activity.type)) return undefined;
+      if (NOT_A_VENUE.has(activity.type) || searches >= MAX_SEARCHES) return undefined;
+      searches += 1;
       const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
       const area = activity.location || day?.city || itinerary.destination;
       const near = dayCenter(day) ?? tripCenter(itinerary);

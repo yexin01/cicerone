@@ -8,11 +8,64 @@ export function oneLine(text: string, max: number): string {
   return clip(text.replace(BREAKING, ' ').replace(/\s+/g, ' ').trim(), max);
 }
 
+/** How a link can begin. */
+const SCHEMES = ['http:', 'https:', 'ftp:', 'javascript:', 'data:', 'file:', 'mailto:', 'www.'];
+/** What a URL may continue with; CJK text written straight after one is not part of it. */
+const URL_CHAR = String.raw`[^\s<>)\]"'\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]`;
+const BARE_LINK = new RegExp(
+  String.raw`<?\b(?:(?:https?|ftp|javascript|data|file|mailto):|www\.)${URL_CHAR}+>?`,
+  'gi',
+);
+const URL_SO_FAR = new RegExp(`^${URL_CHAR}*$`);
+/** An open `[label](target`, or a `]` whose target may still follow. */
+const OPEN_LINK = /(?:\[[^\]\n]{0,200}(?:\](?:\([^)\n]{0,500})?)?|\](?:\([^)\n]{0,500})?)$/;
+
+const withoutTargets = (text: string) =>
+  text.replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1').replace(/\]\([^)\n]*\)/g, ']');
+
+/** Where the end of a stream starts to look as if it could still grow into a link. */
+function unfinishedFrom(text: string): number {
+  const open = OPEN_LINK.exec(text);
+  if (open) return open.index;
+  const last = /\S*$/.exec(text);
+  const word = last?.[0] ?? '';
+  for (const { index } of word.matchAll(/<|\b[a-z]/gi)) {
+    const rest = word.slice(index).replace(/^</, '').toLowerCase();
+    const growing = SCHEMES.some(
+      (scheme) => scheme.startsWith(rest) || (rest.startsWith(scheme) && URL_SO_FAR.test(rest)),
+    );
+    if (growing) return text.length - word.length + index;
+  }
+  return text.length;
+}
+
+/**
+ * Removes links from text as it streams; a link can arrive split across deltas, so a piece that
+ * may still become one is held back. Sources are listed by code, so an answer never needs a URL,
+ * and one planted by a web page must not become clickable.
+ */
+export function createLinkFilter() {
+  let held = '';
+  return {
+    push(delta: string): string {
+      held = withoutTargets(held + delta);
+      const cut = unfinishedFrom(held);
+      const ready = held.slice(0, cut);
+      held = held.slice(cut);
+      return ready.replace(BARE_LINK, '');
+    },
+    flush(): string {
+      const rest = held.replace(BARE_LINK, '');
+      held = '';
+      return rest;
+    },
+  };
+}
+
 /** Text written by a model must not smuggle in links: URLs are removed, link labels are kept. */
 export function withoutUrls(text: string): string {
-  return text
-    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-    .replace(/<?\b(?:(?:https?|ftp|javascript|data|file):|www\.)[^\s<>)\]"']+>?/gi, '')
+  return withoutTargets(text)
+    .replace(BARE_LINK, '')
     .replace(/\(\s*\)/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();

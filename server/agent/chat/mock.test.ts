@@ -64,6 +64,12 @@ describe('the demo agent', () => {
     expect((await ask(`Remove ${first?.title}`)).ops).toEqual(['remove_activity']);
   });
 
+  it('asks which one rather than inventing a stop from "one of these"', async () => {
+    const turn = await ask('Add one of these to day 1');
+    expect(turn.tools).toEqual([]);
+    expect(turn.said).toContain('Which one');
+  });
+
   it('does not edit another stop when the named one is not in the plan', async () => {
     const turn = await ask('Remove the Eiffel Tower');
     expect(turn.tools).toEqual([]);

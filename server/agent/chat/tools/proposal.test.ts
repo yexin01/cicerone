@@ -75,6 +75,32 @@ describe('propose_changes', () => {
     expect(h.of('proposal')).toEqual([]);
   });
 
+  it('cannot unlock a stop and then remove it, or re-date it by moving the trip', async () => {
+    for (const ops of [
+      [
+        { op: 'update_activity', activityId: 'colosseum', patch: { isLocked: false } },
+        { op: 'remove_activity', activityId: 'colosseum' },
+      ],
+      [{ op: 'update_trip', patch: { startDate: '2026-06-01' } }],
+    ]) {
+      const h = setup();
+      const result = await h.call('propose_changes', { summary: 'x', ops });
+      expect(JSON.stringify(result.problems)).toMatch(/locked/i);
+      expect(h.of('proposal')).toEqual([]);
+    }
+  });
+
+  it('looks up at most twelve places for one proposal', async () => {
+    const places = stubPlaces();
+    const h = setup(places.provider);
+    const result = await h.call('propose_changes', {
+      summary: 'x',
+      ops: Array.from({ length: 30 }, (_, i) => add(`Atelier Number${i}`)),
+    });
+    expect(places.searches).toHaveLength(12);
+    expect(result.unverified).toHaveLength(30);
+  });
+
   it('refuses the whole proposal when one operation of it fails', async () => {
     const h = setup();
     const result = await h.call('propose_changes', {

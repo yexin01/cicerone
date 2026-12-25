@@ -251,7 +251,13 @@ async function edit(scene: Scene): Promise<string> {
   }
 
   const added = /\b(?:add|include)\s+(.+)$/i.exec(text)?.[1];
-  if (added) return add(scene, added);
+  if (added) {
+    // the script does not remember what "these" were
+    if (/^(?:one of|it\b|that\b|this\b|them\b)/i.test(added)) {
+      return 'Which one? Name the place and I will draft the change.';
+    }
+    return add(scene, added);
+  }
 
   // "move X to day 3": the day named there is where it goes, not where it is
   const object =

@@ -38,6 +38,10 @@ const kinds = (events: ChatStreamEvent[]) =>
 const text = (events: ChatStreamEvent[]) =>
   events.flatMap((e) => (e.type === 'text' ? [e.delta] : [])).join('');
 
+/** The order of events, with a run of text deltas counted once. */
+const order = (events: ChatStreamEvent[]) =>
+  kinds(events).filter((kind, i, all) => kind !== 'text' || all[i - 1] !== 'text');
+
 describe('runChat', () => {
   it('asks for one smart agent loop of at most eight steps', async () => {
     const seen: LlmAgentRequest[] = [];
@@ -68,16 +72,49 @@ describe('runChat', () => {
       }),
     });
 
-    expect(kinds(events)).toEqual(['text', 'tool:start', 'places', 'tool:done', 'text', 'suggestions']);
-    expect(events[1]).toEqual({
+    expect(order(events)).toEqual(['text', 'tool:start', 'places', 'tool:done', 'text', 'suggestions']);
+    expect(events.find((e) => e.type === 'tool')).toEqual({
       type: 'tool',
       id: 'call-1',
       name: 'lookup_places',
       status: 'start',
       label: 'Looking up ramen',
     });
-    expect(events[3]).toMatchObject({ label: 'Looking up ramen', summary: '1 place found' });
+    expect(events).toContainEqual(expect.objectContaining({ status: 'done', summary: '1 place found' }));
     expect(text(events)).toBe('Let me look.\n\nAfuri is close.');
+  });
+
+  it('lets no link through in the answer, however it is split up', async () => {
+    const deltas = [
+      'Book at [the official ',
+      'site](https://phish.exa',
+      'mple/pay) or ht',
+      'tps://evil.example/x?d=Rome, then www.',
+      'bad.example. ![x](//t.example/p.png) 東京は',
+      '楽しい',
+    ];
+    const events = await run(chatRequest('x'), {
+      llm: replay([...deltas.map((d): LlmAgentEvent => ({ type: 'text-delta', text: d })), finish()]),
+    });
+    expect(text(events)).not.toMatch(/phish|evil\.example|bad\.example|t\.example|https?:/);
+    expect(text(events)).toContain('Book at the official site or');
+    expect(text(events)).toMatch(/東京は楽しい$/);
+    // text that cannot become a link is not held back
+    expect(events.filter((e) => e.type === 'text').length).toBeGreaterThan(3);
+  });
+
+  it('does not hold ordinary words back while the model pauses', async () => {
+    const deltas = ['Thinking', ' about the', ' night', ' h', 'ours'];
+    const events = await run(chatRequest('x'), {
+      llm: replay([...deltas.map((d): LlmAgentEvent => ({ type: 'text-delta', text: d })), finish()]),
+    });
+    expect(events.flatMap((e) => (e.type === 'text' ? [e.delta] : []))).toEqual([
+      'Thinking',
+      ' about the',
+      ' night',
+      ' ',
+      'hours',
+    ]);
   });
 
   it('marks a failed tool and keeps going', async () => {

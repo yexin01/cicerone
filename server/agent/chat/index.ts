@@ -9,7 +9,7 @@ import type { AppDeps, LlmAgentEvent } from '../../types.ts';
 import { buildHistory } from './history.ts';
 import { systemPrompt } from './prompt.ts';
 import { defaultSuggestions } from './suggestions.ts';
-import { oneLine } from './text.ts';
+import { createLinkFilter, oneLine, withoutUrls } from './text.ts';
 import { createChatTools } from './tools/index.ts';
 import {
   createTurn,
@@ -31,15 +31,24 @@ const isResult = (value: unknown): value is ToolResult => typeof value === 'obje
 /** Turns agent events into stream events, keeping track of what the traveler has read. */
 function narrator(tools: ChatTool[], emit: ChatEmit) {
   const labels = new Map<string, string>();
-  const state = { text: '', afterTool: false };
+  const links = createLinkFilter();
+  /** What the model wrote, and what of it reached the traveler. */
+  const state = { written: '', shown: '', afterTool: false };
+
+  const send = async (delta: string) => {
+    if (!delta) return;
+    state.shown += delta;
+    await emit({ type: 'text', delta });
+  };
+  const flush = () => send(links.flush());
 
   const say = async (delta: string) => {
     if (!delta) return;
     // text on both sides of a tool call would otherwise run together
-    const glue = state.afterTool && /\S$/.test(state.text) && /^\S/.test(delta) ? '\n\n' : '';
+    const glue = state.afterTool && /\S$/.test(state.written) && /^\S/.test(delta) ? '\n\n' : '';
     state.afterTool = false;
-    state.text += glue + delta;
-    await emit({ type: 'text', delta: glue + delta });
+    state.written += glue + delta;
+    await send(links.push(glue + delta));
   };
 
   const handle = async (event: LlmAgentEvent) => {
@@ -47,14 +56,15 @@ function narrator(tools: ChatTool[], emit: ChatEmit) {
     if (event.type === 'finish') {
       if (event.stopReason === 'aborted') throw abortedError();
       // a provider that does not stream still has to be heard
-      if (!state.text) await say(event.text);
-      return;
+      if (!state.written) await say(event.text);
+      return flush();
     }
     const tool = tools.find((t) => t.name === event.name);
     const name = oneLine(event.name, 64);
     if (event.type === 'tool-call') {
-      const label = tool?.label(event.args) ?? FALLBACK_LABEL;
+      const label = oneLine(withoutUrls(tool?.label(event.args) ?? FALLBACK_LABEL), 160);
       labels.set(event.id, label);
+      await flush();
       state.afterTool = true;
       await emit({ type: 'tool', id: event.id, name, status: 'start', label });
       return;
@@ -74,7 +84,7 @@ function narrator(tools: ChatTool[], emit: ChatEmit) {
     });
   };
 
-  return { handle, say, state };
+  return { handle, say, flush, state };
 }
 
 /** Said when a turn would otherwise end without a word and without anything to show. */
@@ -98,7 +108,7 @@ export async function runChat(
   const turn = createTurn(deps, llm, req, signal);
   const tools = createChatTools(turn);
   const history = buildHistory(req.messages);
-  const { handle, say, state } = narrator(tools, emit);
+  const { handle, say, flush, state } = narrator(tools, emit);
 
   const events = llm.runAgent({
     tier: 'smart',
@@ -111,15 +121,21 @@ export async function runChat(
   });
 
   let stopReason = 'complete';
-  for await (const event of events) {
-    throwIfAborted(signal);
-    if (event.type === 'finish') stopReason = event.stopReason;
-    await handle(event);
+  try {
+    for await (const event of events) {
+      throwIfAborted(signal);
+      if (event.type === 'finish') stopReason = event.stopReason;
+      await handle(event);
+    }
+  } finally {
+    // whatever was said before a failure is still the traveler's to read
+    if (!signal.aborted) await flush();
   }
   throwIfAborted(signal);
 
-  if (!state.text.trim() || (stopReason === 'max-steps' && state.afterTool)) {
+  if (!state.shown.trim() || (stopReason === 'max-steps' && state.afterTool)) {
     await say(closingLine(turn, stopReason));
+    await flush();
   }
   if (!turn.flags.suggested) {
     await emit({ type: 'suggestions', prompts: defaultSuggestions(req, turn.flags) });
