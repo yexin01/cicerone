@@ -69,7 +69,7 @@ interface BriefState {
   trips: Record<string, BriefEntry>;
   /** The last change could not be written to the device. */
   unsaved: boolean;
-  keep: (tripId: string, signature: string, response: BriefResponse) => void;
+  keep: (tripId: string, signature: string, response: BriefResponse, at: string) => void;
   offer: (tripId: string, suggestions: readonly string[]) => void;
   addItem: (tripId: string, text: string) => void;
   setPacked: (tripId: string, id: string, packed: boolean) => void;
@@ -109,16 +109,24 @@ export const useBriefStore = create<BriefState>()((set, get) => {
     trips: read(),
     unsaved: false,
 
-    keep: (tripId, signature, response) => {
+    keep: (tripId, signature, response, at) => {
       // An answer written from web search results may only be shown, not kept.
       if (response.grounding) return;
       const saved: SavedBrief = {
-        savedAt: new Date().toISOString(),
+        savedAt: at,
         signature,
         ...(response.advice ? { advice: response.advice } : {}),
         brief: response.brief,
       };
-      change(tripId, (entry) => ({ ...entry, saved }));
+      change(tripId, (entry) => {
+        const before = entry.saved;
+        if (before?.signature === signature) {
+          if (before.savedAt === at) return entry;
+          // A copy with the written advice is worth more offline than a newer one without it.
+          if (saved.advice === 'unavailable' && before.advice !== 'unavailable') return entry;
+        }
+        return { ...entry, saved };
+      });
     },
 
     offer: (tripId, suggestions) =>
