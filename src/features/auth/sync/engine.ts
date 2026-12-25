@@ -687,8 +687,9 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     // A profile another account filled in is neither copied into this one nor left in front of it:
     // this account starts with an empty one of its own, which is sent once it says something.
     if (foreign) {
-      replace(createDefaultProfile(), true);
-      state.update((s) => {
+      const fresh = replace(createDefaultProfile(), true);
+      state.updateAccount(userId, (account, s) => {
+        account.profile ??= profileBase(fresh, '');
         s.profileOwner = userId;
       });
     } else if (!stored?.version && !stored?.detached) {
