@@ -63,6 +63,24 @@ const added = () => device.trips.getState().createTrip(sampleItinerary());
 const titleInCloud = () => (cloud.live('user-a')[0]!.data as Itinerary).title;
 const count = (method: string) => cloud.calls.filter((c) => c === `user-a ${method}`).length;
 
+describe('a profile written while signed in', () => {
+  it('stays this account’s even if it never gets out, and is not handed to the next one', async () => {
+    await start();
+    online = false;
+    cloud.offline = true;
+    device.profile.getState().addMemory({ text: 'Allergic to nuts', kind: 'constraint' });
+    controller!.stop();
+    device.signOut();
+    cloud.offline = false;
+
+    device.signIn('user-b');
+    await device.sync();
+
+    expect(cloud.profiles.get('user-b')?.data).toBeUndefined();
+    expect(device.profile.getState().profile.memories).toEqual([]);
+  });
+});
+
 describe('after a change', () => {
   it('sends what is already here at once and says it is saved', async () => {
     added();

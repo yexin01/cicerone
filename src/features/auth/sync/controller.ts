@@ -13,6 +13,7 @@ import {
   syncOnce,
 } from './engine.ts';
 import type { SyncDeps, SyncReport } from './engine.ts';
+import { hasSubstance } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { RemoteStore } from './remote.ts';
 import type { CloudStatus } from './status.ts';
@@ -205,7 +206,15 @@ export function startSyncController(options: ControllerOptions): SyncController 
       if (next.trips !== before.trips || next.meta !== before.meta) changed();
     }),
     profile.subscribe((next, before) => {
-      if (next.profile !== before.profile) changed();
+      if (next.profile === before.profile) return;
+      // What is written while signed in is this account's, also if it never gets out: it must
+      // not pass to whoever signs in here next.
+      if (hasSubstance(next.profile)) {
+        state.update((s) => {
+          if (s.active === userId) s.profileOwner ??= userId;
+        });
+      }
+      changed();
     }),
   ];
   const interval = setInterval(() => {
