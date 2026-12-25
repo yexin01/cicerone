@@ -16,6 +16,7 @@ import {
   routableRuns,
   RouterBusyError,
   routeRun,
+  taxiFrom,
   type ChainedProvider,
 } from './common.ts';
 
@@ -138,7 +139,10 @@ export function createOpenRouter(ctx: ProviderContext, backend: OpenBackend): Ch
     return Array.from({ length: Math.max(0, q.points.length - 1) }, (_, i) =>
       modes.flatMap((mode) => {
         const leg = routed.get(mode)?.[i];
-        return leg ? [option(mode, leg)] : [];
+        if (!leg) return [];
+        const routedOption = option(mode, leg);
+        const taxi = mode === 'drive' ? taxiFrom(routedOption) : null;
+        return taxi ? [routedOption, taxi] : [routedOption];
       }),
     );
   }

@@ -19,6 +19,7 @@ import {
   minutesUp,
   routableRuns,
   routeRun,
+  taxiFrom,
   upstreamStatus,
   type ChainedProvider,
 } from './common.ts';
@@ -286,19 +287,14 @@ function taxiOption(
   drive: TransportOption,
   { currency, travelers = 1 }: { currency?: string; travelers?: number },
 ): TransportOption | null {
-  if (!drive.distanceMeters) return null;
+  const taxi = taxiFrom(drive);
+  if (!taxi?.distanceMeters) return null;
   const perCar =
-    TAXI.base + (TAXI.perKm * drive.distanceMeters) / 1000 + TAXI.perMinute * drive.durationMinutes;
+    TAXI.base + (TAXI.perKm * taxi.distanceMeters) / 1000 + TAXI.perMinute * taxi.durationMinutes;
   // the formula is in euros; converting it would be a guess on top of a guess
   const cost =
     currency?.toUpperCase() === 'EUR' ? Math.round(perCar * Math.ceil(travelers / TAXI.seats)) : undefined;
-  return {
-    ...drive,
-    id: 'taxi',
-    mode: 'taxi',
-    label: 'Taxi',
-    ...(cost === undefined ? {} : { cost, summary: 'Fare is a rough estimate' }),
-  };
+  return cost === undefined ? taxi : { ...taxi, cost, summary: 'Fare is a rough estimate' };
 }
 
 export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {

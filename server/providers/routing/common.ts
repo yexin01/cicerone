@@ -1,5 +1,5 @@
 /** What the routing providers share: units, splitting a day into requests and kinds of failure. */
-import type { TravelMode } from '../../../shared/schemas.ts';
+import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { RoutePoint, RoutingProvider } from '../../types.ts';
 
@@ -17,6 +17,11 @@ export const MODE_LABELS: Readonly<Record<TravelMode, string>> = {
   drive: 'Drive',
   bicycle: 'Bicycle',
 };
+
+/** A taxi takes about as long as driving. There is none for a drive of no length. */
+export function taxiFrom(drive: TransportOption): TransportOption | null {
+  return drive.distanceMeters ? { ...drive, id: 'taxi', mode: 'taxi', label: 'Taxi' } : null;
+}
 
 /** Whole minutes, rounded up (the epsilon absorbs floating point noise such as 960.0000001 s). */
 export const minutesUp = (seconds: number) => Math.max(0, Math.ceil(seconds / 60 - 1e-6));

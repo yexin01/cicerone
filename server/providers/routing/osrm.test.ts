@@ -65,9 +65,11 @@ describe('OSRM', () => {
     expect(sentAt.map((t) => t - (sentAt[0] ?? 0))).toEqual([0, 1000, 2000]);
 
     expect(legs?.map((options) => options.map((o) => o.id))).toEqual([
-      ['walk', 'bicycle', 'drive'],
-      ['walk', 'bicycle', 'drive'],
+      ['walk', 'bicycle', 'drive', 'taxi'],
+      ['walk', 'bicycle', 'drive', 'taxi'],
     ]);
+    // the taxi borrows the drive's figures, and no fare is made up for it
+    expect(legs?.[0]?.[3]).toEqual({ ...legs?.[0]?.[2], id: 'taxi', mode: 'taxi', label: 'Taxi' });
     expect(legs?.[0]?.[0]).toMatchObject({
       mode: 'walk',
       label: 'Walk',

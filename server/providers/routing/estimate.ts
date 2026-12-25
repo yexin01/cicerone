@@ -6,7 +6,7 @@ import { estimateLegOptions, estimateTravel, haversineMeters } from '../../../sh
 import type { LatLng, TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import type { LegQuery, MatrixQuery, RoutingProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { MODE_LABELS } from './common.ts';
+import { MODE_LABELS, taxiFrom } from './common.ts';
 
 export { haversineMeters };
 
@@ -22,10 +22,9 @@ export function estimateOptions(
     if (option.mode === 'transit') return { ...option, summary: 'Approximate, without timetables' };
     if (option.mode !== 'drive') return option;
     const drive = { ...option, label: MODE_LABELS.drive };
-    // a taxi takes about as long as driving; its fare is not something we can estimate
-    return drive.distanceMeters
-      ? [drive, { ...drive, id: 'taxi', mode: 'taxi' as const, label: 'Taxi' }]
-      : drive;
+    // its fare is not something we can estimate
+    const taxi = taxiFrom(drive);
+    return taxi ? [drive, taxi] : drive;
   });
 }
 
