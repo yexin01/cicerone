@@ -1,16 +1,21 @@
-// Walking-skeleton version: the accounts workstream (U7b) replaces this file and keeps the props.
-import { Button, Dialog } from '../../components/ui/index.ts';
+/** The sign-in dialog. Its content is fetched when first opened. */
+
+import { Callout, Dialog } from '../../components/ui/index.ts';
+import { useChunk } from './useChunk.ts';
+
+const loadDialog = () => import('./SignInDialog.tsx');
 
 export function AuthDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Accounts are not available yet"
-      size="sm"
-      footer={<Button onClick={() => onOpenChange(false)}>Close</Button>}
-    >
-      <p className="text-sm">Your trips are saved in this browser. Export a trip to keep a copy elsewhere.</p>
-    </Dialog>
-  );
+  const chunk = useChunk(loadDialog, open);
+  if (!open) return null;
+  if (chunk.failed) {
+    return (
+      <Dialog open onOpenChange={onOpenChange} title="Sign in" size="sm">
+        <Callout tone="warning" title="Sign-in could not be loaded">
+          Check your connection, close this and try again. Your trips stay in this browser.
+        </Callout>
+      </Dialog>
+    );
+  }
+  return chunk.value ? <chunk.value.SignInDialog open onOpenChange={onOpenChange} /> : null;
 }

@@ -1,0 +1,170 @@
+/** The remote against the real client library, with the HTTP answers PostgREST gives. */
+
+import { loadSupabase } from '../client.ts';
+import { HttpResponse, http } from 'msw';
+import { describe, expect, it } from 'vitest';
+import { sampleItinerary, setupMswServer } from '../../../test/msw/server.ts';
+import { RemoteError } from './remote.ts';
+import { createSupabaseRemote } from './supabaseRemote.ts';
+
+const server = setupMswServer();
+const TRAVELS = 'https://project.example/rest/v1/travels';
+const PROFILES = 'https://project.example/rest/v1/profiles';
+const VERSION = '2026-01-01T00:00:01.000123+00:00';
+
+// Built the way the app builds it.
+const client = await loadSupabase({ url: 'https://project.example', anonKey: 'anon-key' });
+const remote = () => createSupabaseRemote(client, 'user-a');
+
+const row = (id: string) => ({
+  id,
+  client_id: `trip-${id}`,
+  updated_at: VERSION,
+  deleted_at: null,
+  archived: false,
+  schema_version: 2,
+});
+
+const upload = { destination: 'Florence', data: sampleItinerary(), archived: false };
+
+const refusal = (status: number, code: string, message = 'no') =>
+  HttpResponse.json({ code, message, details: null, hint: null }, { status });
+
+const failureKind = async (promise: Promise<unknown>) => {
+  const error = await promise.then(
+    () => null,
+    (cause: unknown) => cause,
+  );
+  expect(error).toBeInstanceOf(RemoteError);
+  return (error as RemoteError).kind;
+};
+
+describe('reading', () => {
+  it('lists every row of this account, page by page', async () => {
+    const asked: URL[] = [];
+    server.use(
+      http.get(TRAVELS, ({ request }) => {
+        const url = new URL(request.url);
+        asked.push(url);
+        const from = Number(url.searchParams.get('offset') ?? 0);
+        // A server that returns one row at a time, whatever was asked for.
+        return HttpResponse.json([row(String(from + 1))], {
+          headers: { 'content-range': `${from}-${from}/2` },
+        });
+      }),
+    );
+    const rows = await remote().listTrips();
+    expect(rows.map((r) => r.rowId)).toEqual(['1', '2']);
+    expect(rows[0]).toMatchObject({ clientId: 'trip-1', version: VERSION, schemaVersion: 2 });
+    expect(asked).toHaveLength(2);
+    expect(asked[0]!.searchParams.get('user_id')).toBe('eq.user-a');
+  });
+
+  it('accepts rows the first version of the app wrote', async () => {
+    server.use(
+      http.get(TRAVELS, () =>
+        HttpResponse.json([{ id: 17, updated_at: VERSION, trip_data: { days: [] }, destination: null }]),
+      ),
+    );
+    const [doc] = await remote().getTrips(['17']);
+    expect(doc).toMatchObject({ rowId: '17', clientId: null, destination: '', schemaVersion: 1 });
+  });
+});
+
+describe('writing', () => {
+  it('inserts for this account and returns the version', async () => {
+    let sent: Record<string, unknown> = {};
+    server.use(
+      http.post(TRAVELS, async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json([{ updated_at: VERSION }], { status: 201 });
+      }),
+    );
+    await expect(remote().insertTrip('row-1', 'trip-1', upload)).resolves.toBe(VERSION);
+    expect(sent).toMatchObject({
+      id: 'row-1',
+      user_id: 'user-a',
+      client_id: 'trip-1',
+      destination: 'Florence',
+      schema_version: 2,
+      deleted_at: null,
+    });
+  });
+
+  it('says so when another browser created the row first', async () => {
+    server.use(http.post(TRAVELS, () => refusal(409, '23505', 'duplicate key')));
+    await expect(remote().insertTrip('row-1', 'trip-1', upload)).resolves.toBeNull();
+  });
+
+  it('writes only over the version it has seen', async () => {
+    let asked = new URL(TRAVELS);
+    server.use(
+      http.patch(TRAVELS, ({ request }) => {
+        asked = new URL(request.url);
+        return HttpResponse.json([]);
+      }),
+    );
+    await expect(remote().updateTrip('row-1', VERSION, upload)).resolves.toBeNull();
+    expect(asked.searchParams.get('updated_at')).toBe(`eq.${VERSION}`);
+    expect(asked.searchParams.get('user_id')).toBe('eq.user-a');
+    expect(asked.searchParams.get('id')).toBe('eq.row-1');
+  });
+
+  it('leaves nothing of a deleted trip but the marker', async () => {
+    let sent: unknown;
+    server.use(
+      http.patch(TRAVELS, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json([{ updated_at: VERSION }]);
+      }),
+    );
+    await remote().deleteTrip('row-1', VERSION, '2026-02-02T00:00:00.000Z');
+    expect(sent).toEqual({
+      deleted_at: '2026-02-02T00:00:00.000Z',
+      trip_data: {},
+      destination: '',
+      archived: false,
+      share_token: null,
+      share_data: null,
+    });
+  });
+
+  it('removes all of the account, also where there is no profiles table', async () => {
+    const deleted: string[] = [];
+    server.use(
+      http.delete(TRAVELS, ({ request }) => {
+        deleted.push(new URL(request.url).search);
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete(PROFILES, () => refusal(404, 'PGRST205', 'no such table')),
+    );
+    await remote().purge();
+    expect(deleted).toEqual(['?user_id=eq.user-a']);
+  });
+});
+
+describe('failures', () => {
+  it.each([
+    [401, 'PGRST301', 'JWT expired', 'auth'],
+    [404, '42P01', 'relation "travels" does not exist', 'setup'],
+    [400, '42703', 'column travels.client_id does not exist', 'setup'],
+    [403, '42501', 'permission denied for table travels', 'setup'],
+    [403, '42501', 'new row violates row-level security policy', 'rejected'],
+    [429, '', 'slow down', 'server'],
+    [503, '', 'unavailable', 'server'],
+    [400, '22P02', 'invalid input', 'rejected'],
+  ] as const)('%i %s is reported as %s', async (status, code, message, kind) => {
+    server.use(http.get(TRAVELS, () => refusal(status, code, message)));
+    await expect(failureKind(remote().listTrips())).resolves.toBe(kind);
+  });
+
+  it('treats no answer as being offline', async () => {
+    server.use(http.get(TRAVELS, () => HttpResponse.error()));
+    await expect(failureKind(remote().listTrips())).resolves.toBe('offline');
+  });
+
+  it('does not take a failed profile read for an empty one', async () => {
+    server.use(http.get(PROFILES, () => refusal(500, '', 'boom')));
+    await expect(failureKind(remote().getProfile())).resolves.toBe('server');
+  });
+});

@@ -1,0 +1,83 @@
+/** One browser for sync tests: its own storage and stores, sharing a fake cloud. */
+
+import { createMemoryStorage } from '../../../lib/stores/persistence.ts';
+import type { StorageLike } from '../../../lib/stores/persistence.ts';
+import { createProfileStore } from '../../../lib/stores/profile.ts';
+import { createTripsStore, listTrips } from '../../../lib/stores/trips.ts';
+import { watchDeletions } from '../sync/deletions.ts';
+import { pendingChanges, syncOnce } from '../sync/engine.ts';
+import type { SyncReport } from '../sync/engine.ts';
+import { createSyncStateStore } from '../sync/state.ts';
+import type { FakeCloud } from './fakeCloud.ts';
+
+/** A clock all devices share, moving a second with every reading. */
+export function createClock(start = '2026-03-01T09:00:00.000Z') {
+  let time = Date.parse(start);
+  const now = () => new Date((time += 1000));
+  return Object.assign(now, { advance: (ms: number) => void (time += ms) });
+}
+export type Clock = ReturnType<typeof createClock>;
+
+export function createDevice(
+  cloud: FakeCloud,
+  clock: Clock,
+  options: { userId?: string; storage?: StorageLike } = {},
+) {
+  const storage = options.storage ?? createMemoryStorage();
+  const trips = createTripsStore({ storage, listen: false, now: clock });
+  const profile = createProfileStore({ storage, listen: false, now: clock });
+  const state = createSyncStateStore(storage);
+  const stopWatching = watchDeletions(trips, state, clock);
+  let userId = options.userId ?? 'user-a';
+
+  const pass = (undoWindowMs = 0) =>
+    syncOnce({
+      userId,
+      remote: cloud.forUser(userId),
+      trips,
+      profile,
+      state,
+      now: clock,
+      undoWindowMs,
+    });
+
+  return {
+    storage,
+    trips,
+    profile,
+    state,
+    stopWatching,
+    pass,
+    /** Passes until nothing more is asked for, like the controller does. */
+    async sync(): Promise<SyncReport> {
+      const total = await pass();
+      for (let i = 0; i < 3 && total.again; i++) {
+        const next = await pass();
+        total.again = next.again;
+        total.failure = next.failure;
+        total.uploaded += next.uploaded;
+        total.added.push(...next.added);
+        total.updated.push(...next.updated);
+        total.removed.push(...next.removed);
+        total.conflicts.push(...next.conflicts);
+      }
+      return total;
+    },
+    signIn(next: string) {
+      userId = next;
+    },
+    signOut() {
+      state.update((s) => {
+        s.active = null;
+      });
+    },
+    pending: () => pendingChanges({ trips, profile, state, userId }),
+    titles: () => listTrips(trips.getState()).map((e) => e.trip.title),
+    saved: () => listTrips(trips.getState()),
+    trip: (id: string) => trips.getState().trips[id]!,
+    rename(id: string, title: string) {
+      trips.getState().replaceTrip(id, { ...trips.getState().trips[id]!, title });
+    },
+  };
+}
+export type Device = ReturnType<typeof createDevice>;

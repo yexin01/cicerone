@@ -11,6 +11,17 @@ export function setAuthTokenProvider(provider: AuthTokenProvider | null): void {
   tokenProvider = provider;
 }
 
+let unauthorizedListener: ((path: string) => void) | null = null;
+
+/** Lets the auth feature offer sign-in when the server refuses a request with 401. `null` removes it. */
+export function setUnauthorizedListener(listener: ((path: string) => void) | null): void {
+  unauthorizedListener = listener;
+}
+
+export function reportUnauthorized(path: string): void {
+  unauthorizedListener?.(path);
+}
+
 /**
  * Only paths on this origin are allowed, so the auth token can never be sent elsewhere. The URL
  * parser is asked, because it also normalises `//host`, `/\host` and stray tabs or newlines.

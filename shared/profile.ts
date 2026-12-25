@@ -60,6 +60,8 @@ export const TravelerProfileSchema = z.object({
   affinities: z.record(z.string(), z.number().min(-1).max(1)).default({}),
   onboardingCompleted: z.boolean().default(false),
   updatedAt: z.string().optional(),
+  /** When the traveler last deleted everything: sync lets nothing older than this come back. */
+  wipedAt: z.string().optional(),
 });
 export type TravelerProfile = z.infer<typeof TravelerProfileSchema>;
 

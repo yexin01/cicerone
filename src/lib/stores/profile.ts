@@ -401,7 +401,7 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       resetProfile: () =>
         void commit(({ learningEnabled }, now) => ({
           ...emptyData(),
-          profile: { ...createDefaultProfile(), updatedAt: now },
+          profile: { ...createDefaultProfile(), updatedAt: now, wipedAt: now },
           learningEnabled,
         })),
 
