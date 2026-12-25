@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createTestDeps } from '../../testing.ts';
-import { stubLlm, stubPlaces, stubWeb } from './__fixtures__/stubs.ts';
+import { failingLlm, stubLlm, stubPlaces, stubWeb } from './__fixtures__/stubs.ts';
 import {
   MAX_ENTRIES,
-  mapsSeedsIn,
+  mapsLinksIn,
   nestsDeeperThan,
   parseStructured,
   seedsFromMapsUrl,
@@ -93,6 +93,23 @@ describe('parseStructured', () => {
       { name: 'Pantheon', location: { lat: 41.8986, lng: 12.4769 }, note: 'Piazza della Rotonda, Roma' },
       { name: 'Old format place', note: 'from 2019', location: { lat: 41.9, lng: 12.5 } },
     ]);
+  });
+
+  it('looks for a saved place without a position in the town of its address', () => {
+    const saved = {
+      geometry: { type: 'Point', coordinates: [0, 0] },
+      properties: { location: { name: 'Da Enzo', address: 'Via dei Vascellari, 29, 00153 Roma RM, Italy' } },
+    };
+    const file = parseStructured(JSON.stringify({ type: 'FeatureCollection', features: [saved] }));
+    expect(file?.seeds).toMatchObject([{ name: 'Da Enzo', city: 'Roma, Italy' }]);
+    expect(file?.seeds[0]?.location).toBeUndefined();
+  });
+
+  it('takes a recorded track for a drawing, not for a place', () => {
+    const track =
+      '<Placemark><name>Walk</name><gx:Track><gx:coord>12.4 41.8 0</gx:coord></gx:Track></Placemark>';
+    const text = `<kml xmlns:gx="http://www.google.com/kml/ext/2.2"><Document>${track}</Document></kml>`;
+    expect(parseStructured(text)).toMatchObject({ seeds: [], skipped: 1 });
   });
 
   it('reads plain GeoJSON points', () => {
@@ -197,7 +214,12 @@ describe('parseStructured', () => {
   it('reads what the maps app shares: name, address, link', () => {
     const file = parseStructured('Da Enzo al 29\nVia dei Vascellari, 29\nhttps://maps.app.goo.gl/x1');
     expect(file?.shortLinks).toEqual([
-      { url: 'https://maps.app.goo.gl/x1', name: 'Da Enzo al 29', note: 'Via dei Vascellari, 29' },
+      {
+        url: 'https://maps.app.goo.gl/x1',
+        name: 'Da Enzo al 29',
+        note: 'Via dei Vascellari, 29',
+        address: 'Via dei Vascellari, 29',
+      },
     ]);
   });
 
@@ -211,15 +233,68 @@ describe('parseStructured', () => {
     '<html><body>hello</body></html>',
     'title,other\na,b',
     'I pasted the name, url, and hours.\nDa Enzo opens at seven.\nRoscioli at noon.\nBoth are great.',
+    // one line, but not one place: the Colosseum would be lost
+    'We had dinner at https://maps.app.goo.gl/a and then walked to the Colosseum',
+    'A walk past https://maps.app.goo.gl/a to https://maps.app.goo.gl/b',
+    'https://maps.app.goo.gl/a and nothing else',
+    'Dinner at https://maps.app.goo.gl/a',
+    'Start at the Colosseum, then the Forum and Trevi, and have dinner right here: https://maps.app.goo.gl/a',
+    'Day one is for the Colosseum, the Forum, the Pantheon and a long lunch in Trastevere\nhttps://maps.app.goo.gl/a',
   ])('leaves %j to the reader', (text) => {
     expect(parseStructured(text)).toBeNull();
   });
 
-  it('finds maps links inside prose', () => {
-    expect(
-      mapsSeedsIn('Lunch was great (https://www.google.com/maps/place/Roscioli/@41.89,12.47,17z).\nBye'),
-    ).toMatchObject([{ name: 'Roscioli' }]);
-    expect(mapsSeedsIn('https://maps.app.goo.gl/a and nothing else')).toEqual([]);
+  it.each([
+    ['Roscioli https://maps.app.goo.gl/a, Da Enzo: https://maps.app.goo.gl/b.', ['Roscioli', 'Da Enzo']],
+    ['https://maps.app.goo.gl/a Roscioli | https://maps.app.goo.gl/b Da Enzo', ['Roscioli', 'Da Enzo']],
+    [
+      '[Roscioli](https://maps.app.goo.gl/a), [Da Enzo (closed Mondays)](https://maps.app.goo.gl/b)',
+      ['Roscioli', 'Da Enzo (closed Mondays)'],
+    ],
+    [
+      '📍Roscioli👉 https://maps.app.goo.gl/a 📍 Da Enzo 👉 https://maps.app.goo.gl/b',
+      ['Roscioli', 'Da Enzo'],
+    ],
+    ['罗西奥利（https://maps.app.goo.gl/a），达恩佐：https://maps.app.goo.gl/b。', ['罗西奥利', '达恩佐']],
+  ])('reads every link of the line %j', (text, names) => {
+    expect(parseStructured(text)?.shortLinks).toMatchObject([
+      { url: 'https://maps.app.goo.gl/a', name: names[0] },
+      { url: 'https://maps.app.goo.gl/b', name: names[1] },
+    ]);
+  });
+
+  it('keeps what stands behind a link as a note on the name before it', () => {
+    const file = parseStructured('1. Pantheon: https://maps.app.goo.gl/a (go early)');
+    expect(file?.shortLinks).toMatchObject([{ name: 'Pantheon', note: 'go early' }]);
+  });
+
+  it('does not take a phone number for a second place', () => {
+    const shared = 'Da Enzo al 29\nVia dei Vascellari, 29, 00153 Roma RM\n+39 06 581 2260\n\n';
+    expect(parseStructured(`${shared}https://maps.app.goo.gl/x1`)?.shortLinks).toEqual([
+      {
+        url: 'https://maps.app.goo.gl/x1',
+        name: 'Da Enzo al 29',
+        note: 'Via dei Vascellari, 29, 00153 Roma RM',
+        address: 'Via dei Vascellari, 29, 00153 Roma RM',
+      },
+    ]);
+  });
+
+  it('finds every maps link inside prose, without the sentence around it', () => {
+    const katz = "https://www.google.com/maps/place/Katz's+Delicatessen/@40.7,-73.9,17z";
+    const text =
+      `Lunch was great (${katz}).\n*https://maps.app.goo.gl/a* and 'https://maps.app.goo.gl/b', ` +
+      'https://maps.app.goo.gl/c?g_st=ic! Also https://maps.app.goo.gl/a again and https://example.com/x.\n' +
+      '去这里https://maps.app.goo.gl/d。';
+    expect(mapsLinksIn(text).map((link) => link.url)).toEqual([
+      katz,
+      'https://maps.app.goo.gl/a',
+      'https://maps.app.goo.gl/b',
+      'https://maps.app.goo.gl/c',
+      'https://maps.app.goo.gl/d',
+    ]);
+    const bracketed = 'https://www.google.com/maps/place/Da+Enzo+(Trastevere)';
+    expect(mapsLinksIn(`(${bracketed})`)).toMatchObject([{ url: bracketed }]);
   });
 
   it('takes an entry the file lists twice as one place', () => {
@@ -461,22 +536,43 @@ describe('importing files', () => {
     expect(result.notices[0]).toBe('1 entry had no name or spot that could be read and was left out.');
   });
 
-  it('follows at most ten short links', async () => {
+  it('does not make a place of a list, whatever stands beside its link', async () => {
+    const list = 'https://www.google.com/maps/@41.9,12.5,14z/data=!4m3!11m2!2sAbC-123!3e3';
+    const web = stubWeb({
+      'https://maps.app.goo.gl/a': { url: list, via: 'maps_url', description: 'Lists cannot be read.' },
+    });
+    const deps = createTestDeps({ web: web.web, llm: null });
+    const text = 'Our food list: https://maps.app.goo.gl/a\nPantheon https://maps.app.goo.gl/b';
+    const result = await importFromText(deps, { text }, signal);
+    expect(result.item.places?.map((p) => p.name)).toEqual(['Pantheon']);
+    expect(result.notices[0]).toBe('Lists cannot be read.');
+  });
+
+  it('looks in the town of the address when the link cannot be followed', async () => {
+    const places = stubPlaces(() => []);
+    const deps = createTestDeps({ web: stubWeb({}).web, llm: null, places: places.places });
+    const text = 'Da Enzo al 29\nVia dei Vascellari, 29, 00153 Roma RM, Italy\nhttps://maps.app.goo.gl/a';
+    const result = await importFromText(deps, { text }, signal);
+    expect(places.queries).toEqual(['Da Enzo al 29, Roma, Italy']);
+    expect(result.item.places).toMatchObject([{ name: 'Da Enzo al 29', city: 'Roma, Italy' }]);
+  });
+
+  it('follows at most 25 short links', async () => {
     const web = stubWeb({});
     const deps = createTestDeps({ web: web.web, llm: null });
     const text = Array.from({ length: 30 }, (_, i) => `https://maps.app.goo.gl/x${i}`).join('\n');
     const result = await importFromText(deps, { text }, signal);
-    expect(web.requested).toHaveLength(10);
+    expect(web.requested).toHaveLength(25);
     expect(result.notices[0]).toMatch(/^30 entries .* were left out/);
   });
 
   it('keeps the names the file gave to the links it does not request', async () => {
     const web = stubWeb({});
     const deps = createTestDeps({ web: web.web, llm: null });
-    const text = Array.from({ length: 12 }, (_, i) => `Stop ${i} https://maps.app.goo.gl/x${i}`).join('\n');
+    const text = Array.from({ length: 28 }, (_, i) => `Stop ${i} https://maps.app.goo.gl/x${i}`).join('\n');
     const result = await importFromText(deps, { text }, signal);
-    expect(web.requested).toHaveLength(10);
-    expect(result.item.places).toHaveLength(12);
+    expect(web.requested).toHaveLength(25);
+    expect(result.item.places).toHaveLength(28);
   });
 
   it('returns what the file names when time runs out while following links', async () => {
@@ -502,6 +598,64 @@ describe('importing files', () => {
       signal,
     );
     expect(result.item.places?.map((p) => p.name)).toEqual(['Pantheon', 'Roscioli']);
+  });
+
+  describe('prose with links', () => {
+    const page = (url: string, name: string) => ({ url, via: 'maps_url' as const, mapsPlace: { name } });
+    const enzo = page(
+      'https://www.google.com/maps/place/Da+Enzo+al+29/data=!4m2!3m1!1s0x132f6031a1a5c2a9:0x1!8m2!3d41.888!4d12.4776',
+      'Da Enzo al 29',
+    );
+
+    it('follows the short links and gives the places their spots', async () => {
+      const church = page('https://www.google.com/maps/place/Santa+Maria/data=!3d41.9!4d12.5', 'Santa Maria');
+      const web = stubWeb({ 'https://maps.app.goo.gl/a': enzo, 'https://maps.app.goo.gl/b': church });
+      const model = stubLlm(() => ({
+        places: [
+          { name: 'Da Enzo', quote: 'Dinner at Da Enzo', note: 'Book ahead' },
+          { name: 'pink church', quote: 'pink church' },
+          { name: 'Colosseum', quote: 'Colosseum' },
+        ],
+      }));
+      const deps = createTestDeps({ web: web.web, llm: model.llm, places: stubPlaces(() => []).places });
+      const text =
+        'Dinner at Da Enzo https://maps.app.goo.gl/a and an early night.\n' +
+        'The pink church: https://maps.app.goo.gl/b\nThen the Colosseum.\nHome.\nBye.';
+      const result = await importFromText(deps, { text }, signal);
+      expect(result.item.places).toMatchObject([
+        { name: 'Da Enzo', note: 'Book ahead', location: { lat: 41.888, lng: 12.4776 } },
+        { name: 'Santa Maria', note: 'pink church', location: { lat: 41.9, lng: 12.5 } },
+        { name: 'Colosseum' },
+      ]);
+    });
+
+    it('keeps two branches of one name that are both linked', async () => {
+      const at = (lat: number) =>
+        page(`https://www.google.com/maps/place/Da+Enzo/data=!3d${lat}!4d12.5`, 'Da Enzo');
+      const web = stubWeb({ 'https://maps.app.goo.gl/a': at(41.88), 'https://maps.app.goo.gl/b': at(41.99) });
+      const model = stubLlm(() => ({ places: [{ name: 'Da Enzo', quote: 'Da Enzo' }] }));
+      const deps = createTestDeps({ web: web.web, llm: model.llm, places: stubPlaces(() => []).places });
+      const text = 'Da Enzo has two houses, https://maps.app.goo.gl/a and https://maps.app.goo.gl/b I think.';
+      const result = await importFromText(deps, { text }, signal);
+      expect(result.item.places?.map((p) => p.location?.lat)).toEqual([41.88, 41.99]);
+    });
+
+    it('says which links could not be read, and keeps the links when the model fails', async () => {
+      const web = stubWeb({ 'https://maps.app.goo.gl/a': enzo });
+      const text = 'We ate at https://maps.app.goo.gl/a and at https://maps.app.goo.gl/b last year.';
+      const model = stubLlm(() => ({ places: [] }));
+      const read = await importFromText(createTestDeps({ web: web.web, llm: model.llm }), { text }, signal);
+      expect(read.item.places?.map((p) => p.name)).toEqual(['Da Enzo al 29']);
+      expect(read.notices).toContain('1 map link could not be read.');
+      const { llm } = failingLlm('overloaded');
+      const down = createTestDeps({ web: web.web, llm });
+      const result = await importFromText(down, { text }, signal);
+      expect(result.item.places?.map((p) => p.name)).toEqual(['Da Enzo al 29']);
+      expect(result.notices).toContain('The AI model could not be reached, so only the map links were read.');
+      await expect(
+        importFromText(createTestDeps({ web: stubWeb({}).web, llm }), { text }, signal),
+      ).rejects.toMatchObject({ code: 'provider_unavailable' });
+    });
   });
 
   it('treats a bare link pasted as text like a link', async () => {

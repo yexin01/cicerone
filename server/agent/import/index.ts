@@ -16,29 +16,32 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { MAX_PAGE_TEXT } from '../../providers/web/extract.ts';
-import { mapsPage, NAMELESS_EXPLANATION, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
+import { mapsPage, NAMELESS_EXPLANATION, parseMapsUrl, shortLink } from '../../providers/web/mapsUrl.ts';
 import { oneLine } from '../../providers/web/text.ts';
 import { publicHttpUrl } from '../../providers/web/urlGuard.ts';
 import { LlmError, WebFetchError, type AppDeps, type LlmProvider, type ScrapedPage } from '../../types.ts';
 import { readAttachment } from './attachment.ts';
-import { squash } from './checks.ts';
+import { haystack, namedIn } from './checks.ts';
 import { askForPlaces, type CheckedExtraction, checkExtraction, MAX_SOURCE_CHARS } from './extraction.ts';
 import {
+  distinct,
   MAX_ENTRIES,
-  mapsSeedsIn,
+  mapsLinksIn,
   parseStructured,
   seedsFromMapsUrl,
   seedsFromStructured,
+  townOf,
+  type MapsLink,
   type ParsedFile,
-  type ShortLink,
 } from './formats.ts';
-import { nameSimilarity } from '../../providers/places/nameMatch.ts';
+import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
 import { matchSeeds, type MatchContext, type Seed } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 export { importBooking } from './booking.ts';
 
-const MAX_SHORT_LINKS = 10;
+/** Each one is a request to Google. */
+const MAX_SHORT_LINKS = 25;
 /** A page with less text than this was probably not readable by us. */
 const THIN_PAGE = 200;
 
@@ -126,12 +129,15 @@ function pageNotices(page: ScrapedPage): string[] {
   return notices;
 }
 
-/** A maps link names its place (or route) itself: no model needed. */
-function fromMaps(run: Run, req: ImportUrlRequest, page: ScrapedPage): Promise<ImportResponse> {
-  // a link with nothing but a Google place id means something to Google only
-  const seeds = seedsFromMapsUrl(page.url).filter(
+/** The places of a maps link that can be shown: a bare Google place id means something to Google only. */
+const placesOf = (run: Run, url: string, given?: Omit<MapsLink, 'url'>) =>
+  seedsFromMapsUrl(url, given).filter(
     (seed) => !seed.unnamed || seed.location || run.deps.places.id === 'google',
   );
+
+/** A maps link names its place (or route) itself: no model needed. */
+function fromMaps(run: Run, req: ImportUrlRequest, page: ScrapedPage): Promise<ImportResponse> {
+  const seeds = placesOf(run, page.url);
   const route = parseMapsUrl(page.url).kind === 'directions';
   // for maps links the description is our own explanation of why nothing could be read
   const notices = seeds.length === 0 ? [page.description ?? NAMELESS_EXPLANATION] : [];
@@ -332,35 +338,86 @@ async function fromUrl(run: Run, req: ImportUrlRequest): Promise<ImportResponse>
 
 /* Text and files -------------------------------------------------------------------------------- */
 
+interface Followed {
+  /** For each link, the places it stands for. */
+  seeds: Seed[][];
+  /** Links that leave nothing to keep. */
+  lost: number;
+  /** Why some links stand for no place at all. */
+  notices: string[];
+}
+
 /**
- * Follows short maps links so each one names its place. Only the first few are requested; the name
- * the traveler's own file gave the others (or a link that fails) is kept. `lost` counts the entries
- * that leave nothing to keep.
+ * Reads maps links, following the short ones so each names its place. Only the first few are requested;
+ * the name the traveler's own file gave the others (or a link that fails) is kept.
  */
-async function followLinks(run: Run, links: readonly ShortLink[]): Promise<{ seeds: Seed[]; lost: number }> {
-  const found = await mapLimit(
+async function followLinks(run: Run, links: readonly MapsLink[]): Promise<Followed> {
+  const notices = new Set<string>();
+  let requested = 0;
+  let lost = 0;
+  const seeds = await mapLimit(
     links,
-    2,
-    async ({ url, name, note }, index): Promise<Seed[]> => {
+    4,
+    async ({ url, name, note, address }): Promise<Seed[]> => {
       throwIfAborted(run.caller);
+      const short = shortLink(url) !== undefined;
       // out of time: the rest of the list is still returned
-      if (index < MAX_SHORT_LINKS && !run.signal.aborted) {
+      if (!short || (requested < MAX_SHORT_LINKS && !run.signal.aborted)) {
+        if (short) requested++;
         try {
-          const page = await run.deps.web.fetchPage(url, run.signal);
+          const page = short
+            ? await run.deps.web.fetchPage(url, run.signal)
+            : mapsPage(url, parseMapsUrl(url));
           if (page.via === 'maps_url') {
-            const seeds = seedsFromMapsUrl(page.url, { name, note });
-            if (seeds.length > 0) return seeds;
+            const found = placesOf(run, page.url, { name, note });
+            if (found.length > 0) return found;
+            const { kind } = parseMapsUrl(page.url);
+            // a list or a custom map is no place, whatever stands beside its link
+            if (kind === 'list' || kind === 'custom_map') {
+              notices.add(page.description ?? NAMELESS_EXPLANATION);
+              return [];
+            }
           }
         } catch (err) {
           if (run.caller.aborted) throw err;
           run.deps.logger.debug('import: a maps link could not be followed');
         }
       }
-      return name ? [{ name, note }] : [];
+      if (name) return [{ name, note, city: townOf(address) }];
+      lost++;
+      return [];
     },
     run.caller,
   );
-  return { seeds: found.flat(), lost: found.filter((seeds) => seeds.length === 0).length };
+  return { seeds, lost, notices: [...notices] };
+}
+
+/** A link says exactly which place the words mean: a place that both name gets the spot of the link. */
+function withLinks(read: readonly Seed[], links: readonly MapsLink[], followed: readonly Seed[][]): Seed[] {
+  const seeds = read.map((seed) => ({ ...seed }));
+  const extra: Seed[] = [];
+  const located = new Set<Seed>();
+  for (const [i, places] of followed.entries()) {
+    const words = haystack(links[i]?.name ?? '');
+    for (const place of places) {
+      const free = seeds.filter((seed) => !located.has(seed));
+      const alike = free.find((seed) => nameSimilarity(seed.name, place.name) >= SAME_PLACE);
+      // "the pink church: <link>": what stands beside the link is the place, by another name
+      const beside = places.length === 1 ? free.filter((seed) => namedIn(words, seed.name)) : [];
+      const twin = alike ?? (beside.length === 1 ? beside[0] : undefined);
+      if (!twin) {
+        extra.push(place);
+        continue;
+      }
+      located.add(twin);
+      const { location, precision, placeId } = place;
+      Object.assign(twin, { location, precision, placeId, city: twin.city ?? place.city });
+      if (alike) continue;
+      twin.note = clip([twin.name, twin.note].filter(Boolean).join(' · '), 300);
+      twin.name = place.name;
+    }
+  }
+  return distinct([...seeds, ...extra]);
 }
 
 const STORED_TEXT_CHARS = 2000;
@@ -377,10 +434,10 @@ function storedText(text: string, file?: ParsedFile): string {
 
 async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Promise<ImportResponse> {
   const followed = await followLinks(run, file.shortLinks);
-  const all = [...file.seeds, ...followed.seeds];
+  const all = [...file.seeds, ...followed.seeds.flat()];
   const seeds = all.slice(0, MAX_ENTRIES);
 
-  const notices: string[] = [];
+  const notices = [...followed.notices];
   const lost = file.skipped + followed.lost;
   if (lost > 0) {
     notices.push(
@@ -409,42 +466,47 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
   const file = parseStructured(text);
   if (file) return fromFile(run, req, file);
 
-  const linked = mapsSeedsIn(text);
+  const links = mapsLinksIn(text);
   const firstLine = oneLine(text.split('\n', 1)[0], 80) ?? 'Saved notes';
+  const draft = { type: 'text' as const, content: storedText(req.text), possibleName: firstLine };
+  const fromLinks = ({ seeds, notices }: Followed, why: string) =>
+    finish(run, req, { ...draft, seeds: withLinks([], links, seeds), notices: [...notices, why] });
+
   const llm = run.deps.llm;
   if (!llm) {
-    if (linked.length === 0) requireModel(run);
-    return finish(run, req, {
-      type: 'text',
-      content: storedText(req.text),
-      seeds: linked,
-      possibleName: firstLine,
-      notices: ['Only the map links were read: the rest of the text needs the AI model.'],
-    });
+    if (links.length === 0) requireModel(run);
+    const why = 'Only the map links were read: the rest of the text needs the AI model.';
+    return fromLinks(await followLinks(run, links), why);
   }
 
   checkRun(run);
-  const answer = await askForPlaces(llm, {
-    purpose: 'import.extract',
-    label: 'notes',
-    text,
-    signal: run.signal,
-  });
+  const [answer, followed] = await Promise.all([
+    askForPlaces(llm, { purpose: 'import.extract', label: 'notes', text, signal: run.signal }).catch(
+      (err: unknown) => {
+        if (links.length === 0 || !(err instanceof LlmError) || err.code === 'aborted') throw err;
+        return err;
+      },
+    ),
+    followLinks(run, links),
+  ]);
+  if (answer instanceof LlmError) {
+    // the links are a useful partial result when the model fails
+    if (followed.seeds.flat().length === 0) throw answer;
+    return fromLinks(followed, 'The AI model could not be reached, so only the map links were read.');
+  }
   const found = checkExtraction(answer.object, text);
-  // the model is not shown to keep links, so places they name are added here
-  const extra = linked.filter((l) => !found.seeds.some((s) => nameSimilarity(s.name, l.name) >= 0.8));
-  const added = [...new Map(extra.map((seed) => [squash(seed.name), seed])).values()];
+  const notices = [...followed.notices];
+  if (followed.lost > 0) notices.push(`${count(followed.lost, 'map link')} could not be read.`);
+  if (text.length > MAX_SOURCE_CHARS) {
+    notices.push('This text is long, so only its first part was read. Paste the rest separately.');
+  }
   return finish(run, req, {
-    type: 'text',
-    content: storedText(req.text),
-    seeds: [...found.seeds, ...added],
+    ...draft,
+    seeds: withLinks(found.seeds, links, followed.seeds),
     possibleName: found.possibleName ?? firstLine,
     summary: found.summary,
     tags: found.tags,
-    notices:
-      text.length > MAX_SOURCE_CHARS
-        ? ['This text is long, so only its first part was read. Paste the rest separately.']
-        : undefined,
+    notices,
   });
 }
 

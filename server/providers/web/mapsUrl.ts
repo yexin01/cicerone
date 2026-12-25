@@ -73,6 +73,13 @@ function searchedPlace(url: URL): string | undefined {
   return known ? (url.searchParams.get('q') ?? undefined) : undefined;
 }
 
+/** A short link without what a sentence glued to it; `undefined` for any other address. */
+export function shortLink(raw: string): string | undefined {
+  const url = parseUrl(raw);
+  const [known] = (url && SHORT_LINK.exec(`${url.hostname}${url.pathname}`)) ?? [];
+  return known && `https://${known}`;
+}
+
 export function isGoogleMapsUrl(raw: string): boolean {
   const url = parseUrl(raw);
   if (!url) return false;
