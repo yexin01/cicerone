@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { openView, planTrip, stopList } from './support/app.ts';
+import { openView, planTrip, settled, stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 const GUIDE = 'https://example.com/rome-guide';
@@ -90,6 +90,7 @@ test('a booking is checked and then fills in the trip', async ({ page }) => {
 
 /** Serious and critical WCAG violations on the page, one line each. */
 async function violations(page: Page, where: string): Promise<string[]> {
+  await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();

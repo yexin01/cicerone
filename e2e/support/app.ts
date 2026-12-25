@@ -21,6 +21,17 @@ export async function planTrip(
   return page.url();
 }
 
+/** Waits out entrance animations: contrast measured half-way through a fade is not the real one. */
+export async function settled(page: Page): Promise<void> {
+  // as text, so that these files need no browser types
+  await page.evaluate(`Promise.all(
+    document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map((animation) => animation.finished.catch(() => undefined)),
+  )`);
+}
+
 export const stopList = (page: Page, day: number): Locator =>
   page.getByRole('list', { name: `Day ${day} stops` });
 

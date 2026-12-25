@@ -5,6 +5,7 @@ import {
   movedDown,
   openView,
   planTrip,
+  settled,
   shareLink,
   stopTitles,
   stopWith,
@@ -14,6 +15,7 @@ import { expect, test } from './support/fixtures.ts';
 
 /** Serious and critical violations of WCAG 2.2 A and AA, one line each. */
 async function violations(page: Page, where: string): Promise<string[]> {
+  await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
