@@ -53,12 +53,15 @@ export function findingsOf(trip: Itinerary, warnings: TripWarnings): Item[] {
     };
   });
   const stops = allStops(trip).flatMap((stop) =>
-    (warnings.byActivity[stop.activity.id] ?? []).map((warning): Item => ({
-      key: `${stop.activity.id}|${warning.code}|${warning.message}`,
-      warning,
-      stop,
-      dayNumber: stop.dayNumber,
-    })),
+    (warnings.byActivity[stop.activity.id] ?? [])
+      // A clash with a locked stop is reported twice in the same words; it is one finding.
+      .filter((warning, i, all) => all.findIndex((w) => w.message === warning.message) === i)
+      .map((warning): Item => ({
+        key: `${stop.activity.id}|${warning.code}|${warning.message}`,
+        warning,
+        stop,
+        dayNumber: stop.dayNumber,
+      })),
   );
   return [...whole, ...stops];
 }

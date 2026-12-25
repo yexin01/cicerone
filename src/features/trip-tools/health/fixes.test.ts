@@ -92,10 +92,25 @@ describe('overlapping stops', () => {
     const warning = warningsOf(before, 'lunch').find((w) => w.code === 'overlap')!;
     const offered = (dayStart?: string) =>
       fixes(before, 'lunch', warning, { preferences: dayStart ? { dayStart } : {} }).map((f) => f.text);
-    // Making room by starting the first visit earlier would mean 07:25.
-    expect(offered('07:00')).toContain('Start Duomo at 07:25');
-    expect(offered()).not.toContain('Start Duomo at 07:25');
-    expect(offered('09:00')).not.toContain('Start Duomo at 07:25');
+    // Making room by starting the first visit earlier would mean 07:10.
+    expect(offered('07:00')).toContain('Start Duomo at 07:10');
+    expect(offered()).not.toContain('Start Duomo at 07:10');
+    expect(offered('09:00')).not.toContain('Start Duomo at 07:10');
+  });
+
+  it('offers nothing that lands elsewhere than it says, or throws the day far back', () => {
+    // A long first visit runs into a locked lunch: moving the visit behind it would drag the day.
+    const before = trip({ duomo: { durationMinutes: 240 }, lunch: { time: '11:00', isLocked: true } });
+    const warning = warningsOf(before, 'lunch').find((w) => w.code === 'overlap')!;
+    const offered = changes(fixes(before, 'lunch', warning));
+    expect(offered.length).toBeGreaterThan(0);
+    for (const fix of offered) {
+      const next = times(after(before, fix));
+      for (const op of fix.ops) {
+        if (op.op === 'update_activity' && op.patch.time) expect(next[op.activityId]).toBe(op.patch.time);
+      }
+      expect(next.uffizi! <= '15:30').toBe(true);
+    }
   });
 
   it('does not move a stop to a time when the place is closed', () => {

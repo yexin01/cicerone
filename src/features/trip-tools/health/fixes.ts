@@ -2,8 +2,8 @@
  * The one-tap ways out of a warning.
  *
  * A change to the plan is only offered when a dry run of it shows that the warning goes away,
- * that no other problem appears, that locked stops and booked travel stay where they are, and that
- * nothing is sent out before the day starts.
+ * that no other problem appears, that locked stops and booked travel stay where they are, that
+ * nothing is sent out before the day starts, and that the rest of the day is not thrown far back.
  * Journeys the dry run does not know yet (a swap creates new neighbours) are filled with
  * straight-line estimates first, so that a warning cannot vanish just because travel is unknown.
  */
@@ -21,7 +21,7 @@ import {
   roundUpMinutes,
   tryParseTime,
 } from '../../../../shared/engine/time.ts';
-import { getSelectedOption, pickDefaultOption } from '../../../../shared/engine/transport.ts';
+import { getSelectedOption, legMinutes, pickDefaultOption } from '../../../../shared/engine/transport.ts';
 import {
   ARRIVAL_BUFFER_MINUTES,
   DEPARTURE_BUFFER_MINUTES,
@@ -83,6 +83,9 @@ const MAX_CHANGES = 2;
 /** No fix makes a stop earlier than this when the traveler has not said when their day starts. */
 const EARLIEST_SENSIBLE = 8 * 60;
 
+/** How much later a fix may make a stop it does not name. */
+const MAX_KNOCK_ON = 60;
+
 /** Times a fix proposes are on the five minutes. */
 const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
 
@@ -132,8 +135,8 @@ export function withEstimatedLegs(trip: Itinerary, preferences: TravelPreference
   };
 }
 
-const travelAfter = (activity: Activity | undefined) =>
-  Math.ceil(getSelectedOption(activity?.leg)?.durationMinutes ?? 0);
+/** The journey to the next stop, as the reducer counts it (a quarter hour while it is unknown). */
+const travelAfter = (activity: Activity | undefined) => (activity ? Math.ceil(legMinutes(activity)) : 0);
 
 /** The first minute the traveler can be at the stop, coming from the one before. */
 function earliestStart(day: DayPlan, index: number): number {
@@ -184,6 +187,22 @@ function dryRun(context: FixContext, target: Located, code: ActivityWarningCode,
   const next = withEstimatedLegs(result.itinerary, preferences);
   const after = validateItinerary(next, options);
 
+  // The times the change asks for by name: it promises them, so they have to come out that way.
+  const promised = new Map(
+    asked.flatMap((op) =>
+      op.op === 'update_activity' && op.patch.time ? [[op.activityId, op.patch.time] as const] : [],
+    ),
+  );
+  // Stops that are sent somewhere else altogether: to another day, or into another's place.
+  const relocated = new Set(
+    asked.flatMap((op) => {
+      if (op.op === 'move_activity') return [op.activityId];
+      if (op.op !== 'reorder_day') return [];
+      const day = trip.days.find((d) => d.dayNumber === op.dayNumber);
+      return op.activityIds.filter((other, i) => day?.activities[i]?.id !== other);
+    }),
+  );
+
   const id = target.activity.id;
   const family = CLASHES.has(code) ? CLASHES : new Set([code]);
   if (after.byActivity[id]?.some((w) => family.has(w.code) && w.severity !== 'info')) return null;
@@ -201,7 +220,13 @@ function dryRun(context: FixContext, target: Located, code: ActivityWarningCode,
       if (!changed) continue;
       if (staysPut(activity)) return null;
       if (now.start < was.start && now.start < dayFloor(trip, now.day, preferences)) return null;
-      if (moved && activity.id !== id) alsoMoves.push(`${activity.title} to ${now.activity.time}`);
+      const time = promised.get(activity.id);
+      if (time !== undefined && now.activity.time !== time) return null;
+      const named = time !== undefined || relocated.has(activity.id);
+      if (!named && now.start - was.start > MAX_KNOCK_ON) return null;
+      if (moved && activity.id !== id && time === undefined) {
+        alsoMoves.push(`${activity.title} to ${now.activity.time}`);
+      }
     }
   }
   const at = locate(next, id);
