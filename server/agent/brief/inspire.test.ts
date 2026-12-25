@@ -282,6 +282,6 @@ describe('the size of a request', () => {
     const started = performance.now();
     await run(deps, { exclude: ['('.repeat(1_000_000)], interests: ['x'.repeat(1_000_000)] });
     expect(performance.now() - started).toBeLessThan(2000);
-    expect(objects[0]?.prompt.length).toBeLessThan(5_000);
+    expect(objects[0]?.prompt?.length).toBeLessThan(5_000);
   });
 });

@@ -12,7 +12,7 @@ export function jsonBody<T extends z.ZodType>(schema: T) {
   const validate = zValidator('json', schema, (result, c) =>
     result.success
       ? undefined
-      : errorResponse(c, new AppError('bad_request', describeIssues(result.error as z.ZodError))),
+      : errorResponse(c, new AppError('bad_request', describeIssues(result.error as unknown as z.ZodError))),
   );
   const middleware: typeof validate = async (c, next) => {
     // without this, a wrong content type would be validated as an empty object

@@ -105,12 +105,10 @@ export function createApp(deps: AppDeps) {
   // refuse the paid calls, rather than leaving them open to everyone.
   const broken = deps.env.authRequired && !authRequired && !deps.env.mock;
   if (broken) deps.logger.error('AUTH_REQUIRED is set but Supabase is not: paid endpoints are off');
-  const signInMissing = createMiddleware<AuthEnv>(async (c) =>
-    errorResponse(
-      c,
-      new AppError('provider_unavailable', 'Sign-in is required here but has not been set up.'),
-    ),
-  );
+  const signInMissing = createMiddleware<AuthEnv>((c) => {
+    const refusal = new AppError('provider_unavailable', 'Sign-in is required here but has not been set up.');
+    return Promise.resolve(errorResponse(c, refusal));
+  });
   if (authRequired || broken) {
     const gate = broken ? signInMissing : auth.requireUser;
     for (const path of [...LLM_PATHS, ...(isGoogleMode(deps.env) ? PAID_DATA_PATHS : [])]) {
