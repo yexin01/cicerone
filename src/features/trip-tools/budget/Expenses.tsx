@@ -24,19 +24,23 @@ function PaidForm({
   const start = activity.actualCost ?? activity.estimatedCost;
   const [text, setText] = useState(start === undefined ? '' : String(start));
   const value = parseLocalizedNumber(text);
+  const removing = text.trim() === '' && activity.actualCost !== undefined;
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.select(), []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (value === null) return;
-    if (value !== activity.actualCost) {
+    if (value === null && !removing) return;
+    if (value !== (activity.actualCost ?? null)) {
       editWithUndo(
         tripId,
         [{ op: 'update_activity', activityId: activity.id, patch: { actualCost: value } }],
         {
           label: `Paid for ${activity.title}`,
-          title: `Recorded ${formatMoney(value, currency)} for ${activity.title}`,
+          title:
+            value === null
+              ? `Removed what you paid for ${activity.title}`
+              : `Recorded ${formatMoney(value, currency)} for ${activity.title}`,
         },
       );
     }
@@ -66,7 +70,7 @@ function PaidForm({
           onChange={(event) => setText(event.target.value)}
           onKeyDown={escape}
         />
-        <Button type="submit" size="sm" disabled={value === null}>
+        <Button type="submit" size="sm" disabled={value === null && !removing}>
           Save
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>
@@ -74,9 +78,7 @@ function PaidForm({
         </Button>
       </div>
       {activity.actualCost === undefined ? null : (
-        <p className="text-caption text-muted-foreground">
-          A recorded amount can be changed or undone, but not removed.
-        </p>
+        <p className="text-caption text-muted-foreground">Empty the field to remove the recorded amount.</p>
       )}
     </form>
   );

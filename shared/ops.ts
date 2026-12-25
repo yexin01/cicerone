@@ -55,7 +55,8 @@ export type NewActivity = z.infer<typeof NewActivitySchema>;
 
 /** Fields of an existing activity that an operation may change. */
 export const ActivityPatchSchema = NewActivitySchema.partial().extend({
-  actualCost: z.number().nonnegative().optional(),
+  /** `null` takes a recorded amount away again. */
+  actualCost: z.number().nonnegative().nullable().optional(),
   feedback: z.enum(['neutral', 'like', 'dislike']).optional(),
   /** Selects one of the existing transport options of the activity's leg. */
   selectedTransportOptionId: z.string().optional(),

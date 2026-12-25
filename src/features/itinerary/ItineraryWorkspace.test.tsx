@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { act } from 'react';
@@ -259,16 +259,24 @@ describe('editing', () => {
 
     await user.clear(form.getByLabelText('Estimate (EUR)'));
     await user.type(form.getByLabelText('Estimate (EUR)'), 'ten');
-    await user.clear(form.getByLabelText('Paid (EUR)'));
+    await user.type(form.getByLabelText('Paid (EUR)'), 'x');
     await user.clear(form.getByLabelText('Name'));
     await user.click(form.getByRole('button', { name: 'Save' }));
 
-    expect(form.getByText('Enter a number such as 12 or 12.50.')).toBeVisible();
-    expect(form.getByText(/Enter 0 if you paid nothing/)).toBeVisible();
+    expect(form.getAllByText('Enter a number such as 12 or 12.50.')).toHaveLength(2);
     expect(form.getByText('Give the stop a name.')).toBeVisible();
     expect(depth()).toBe(0);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+
+  it('takes a recorded amount away when its field is emptied', async () => {
+    const { user } = await open(variant({ duomo: { actualCost: 8 } }));
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Edit Duomo' }));
+    const form = within(screen.getByRole('form', { name: 'Edit Duomo' }));
+    await user.clear(form.getByLabelText('Paid (EUR)'));
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    expect(activity('duomo')).not.toHaveProperty('actualCost');
   });
 
   it('says so when a stop cannot start at the time asked for', async () => {
@@ -363,6 +371,14 @@ describe('editing', () => {
     expect(note).toBeVisible();
     await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
     expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+  });
+
+  it('removes one stop for a double click, although the next button slides under the pointer', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    // The second click of a double click: same spot, now the next stop's button.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Uffizi' }), { detail: 2 });
+    expect(ids()).toEqual(['duomo', 'uffizi']);
   });
 
   it('does not take back something else when the toast is out of date', async () => {

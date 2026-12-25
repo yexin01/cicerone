@@ -293,6 +293,7 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   const changes = Object.fromEntries(
     Object.entries(op.patch).filter(([key, value]) => {
       if (value === undefined) return false;
+      if (key === 'actualCost' && value === null) return activity.actualCost !== undefined;
       if (key === 'selectedTransportOptionId') return value !== activity.leg?.selectedOptionId;
       return !sameValue(value, current[key as keyof ActivityPatch]);
     }),
@@ -320,8 +321,10 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     throw new OpError(`${quoted(activity.title)} is marked as a must-do; only the traveler can change that.`);
   }
 
-  const { selectedTransportOptionId, time, ...fields } = changes;
+  const { selectedTransportOptionId, time, actualCost, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
+  if (actualCost === null) delete updated.actualCost;
+  else if (actualCost !== undefined) updated.actualCost = actualCost;
   if (selectedTransportOptionId !== undefined) {
     if (!activity.leg?.options.some((o) => o.id === selectedTransportOptionId)) {
       throw new OpError(`${quoted(activity.title)} has no "${selectedTransportOptionId}" travel option.`);
@@ -700,7 +703,8 @@ function describeUpdate(patch: ActivityPatch, name: string, day: number, currenc
   }
   if (patch.estimatedCost !== undefined)
     changes.push(`estimated cost ${formatMoney(patch.estimatedCost, currency, PREVIEW_LOCALE)}`);
-  if (patch.actualCost !== undefined)
+  if (patch.actualCost === null) changes.push('remove what was paid');
+  else if (patch.actualCost !== undefined)
     changes.push(`actual cost ${formatMoney(patch.actualCost, currency, PREVIEW_LOCALE)}`);
   if (patch.userNotes !== undefined) changes.push('update the note');
   if (patch.feedback !== undefined)

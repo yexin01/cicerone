@@ -129,6 +129,18 @@ describe('BudgetPanel', () => {
     expect(trip().days[0]?.activities[0]?.actualCost).toBeUndefined();
   });
 
+  it('removes a recorded amount when the field is emptied', async () => {
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Add paid amount for Duomo' }));
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Paid for Duomo (EUR)' }));
+    await userEvent.keyboard('18{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Change what you paid for Duomo' }));
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Paid for Duomo (EUR)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(trip().days[0]?.activities[0]).not.toHaveProperty('actualCost');
+    expect(screen.getByRole('button', { name: 'Add paid amount for Duomo' })).toBeVisible();
+  });
+
   it('closes a payment field with Escape and changes nothing', async () => {
     panel();
     await userEvent.click(screen.getByRole('button', { name: 'Add paid amount for Duomo' }));

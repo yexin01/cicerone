@@ -92,12 +92,12 @@ export function DuringTrip({
     );
     if (made) setChange(made);
   };
-  const noteCost = (stop: DayStop, amount: number) => {
+  const noteCost = (stop: DayStop, amount: number | null) => {
     const made = applyChange(
       tripId,
       [{ op: 'update_activity', activityId: stop.activity.id, patch: { actualCost: amount } }],
-      'Note a cost',
-      `Noted what you spent at ${stop.activity.title}.`,
+      amount === null ? 'Remove a cost' : 'Note a cost',
+      `${amount === null ? 'Removed' : 'Noted'} what you spent at ${stop.activity.title}.`,
     );
     if (made) setChange(made);
   };

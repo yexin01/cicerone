@@ -89,6 +89,28 @@ describe('syncLegs', () => {
     expect(seen).toHaveLength(3);
   });
 
+  it('asks about the journeys of the small hours on the next date', async () => {
+    const { seen } = watch();
+    const at = (lat: number) => ({ coordinates: { lat, lng: 11 }, durationMinutes: 45 });
+    const evening = [
+      stop('dinner', '20:00', at(43.77)),
+      stop('show', '23:30', at(43.78)),
+      stop('bar', '00:30', at(43.79)),
+      stop('gelato', '01:30', at(43.8)),
+    ];
+    await syncLegs(create(trip([evening])));
+    expect(seen.map((r) => [r.date, r.legs.map((l) => [l.id, l.departureTime])])).toEqual([
+      ['2026-05-04', [['dinner', '20:45']]],
+      [
+        '2026-05-05',
+        [
+          ['show', '00:15'],
+          ['bar', '01:15'],
+        ],
+      ],
+    ]);
+  });
+
   it('splits a long day into batches the API accepts', async () => {
     const { seen } = watch();
     const many = Array.from({ length: 45 }, (_, i) =>

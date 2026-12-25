@@ -477,7 +477,10 @@ function StopToolbar({ activity, index, count }: { activity: Activity; index: nu
         label={`Remove ${title}`}
         size="sm"
         className="text-muted-foreground hover:bg-danger-subtle hover:text-danger"
-        onClick={() => actions.remove(id)}
+        onClick={(event) => {
+          // The next stop's button slides into this spot, so a double click would remove two.
+          if (event.detail <= 1) actions.remove(id);
+        }}
       >
         <Trash2 aria-hidden="true" />
       </IconButton>

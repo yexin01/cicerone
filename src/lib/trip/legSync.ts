@@ -5,7 +5,8 @@
 
 import { useCallback, useEffect } from 'react';
 import { create } from 'zustand';
-import { tryParseTime, formatTime } from '../../../shared/engine/time.ts';
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
+import { addDays, formatTime, isValidDate, MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
 import type { TravelMode, TravelPreferences, Itinerary } from '../../../shared/schemas.ts';
 import { getLegs } from '../api/endpoints.ts';
 import { toApiError } from '../api/errors.ts';
@@ -89,16 +90,22 @@ function modesFor(preferences: TravelPreferences): TravelMode[] {
   return [...new Set<TravelMode>([...wanted, 'walk'])].slice(0, 4);
 }
 
-function departureOf(hop: Hop): string | undefined {
-  const start = tryParseTime(hop.from.time);
-  return start === null ? undefined : formatTime(start + hop.from.durationMinutes);
+/** When a journey starts. The small hours that close an evening belong to the next date. */
+function departureOf(itinerary: Itinerary, hop: Hop): { date: string; departureTime?: string } {
+  const activities = itinerary.days.find((day) => day.dayNumber === hop.dayNumber)?.activities ?? [];
+  const start = timelineStarts(activities)[activities.indexOf(hop.from)];
+  if (start === null || start === undefined) return { date: hop.date };
+  const leaves = start + hop.from.durationMinutes;
+  return leaves < MINUTES_PER_DAY || !isValidDate(hop.date)
+    ? { date: hop.date, departureTime: formatTime(leaves) }
+    : { date: addDays(hop.date, 1), departureTime: formatTime(leaves - MINUTES_PER_DAY) };
 }
 
 function requestFor(itinerary: Itinerary, hops: Hop[]) {
   const preferences = preferencesFor(itinerary);
   return {
     legs: hops.map((hop) => {
-      const departureTime = departureOf(hop);
+      const { departureTime } = departureOf(itinerary, hop);
       return {
         id: hop.from.id,
         origin: waypointOf(hop.from)!,
@@ -107,7 +114,7 @@ function requestFor(itinerary: Itinerary, hops: Hop[]) {
       };
     }),
     modes: modesFor(preferences),
-    date: hops[0]!.date,
+    date: departureOf(itinerary, hops[0]!).date,
     currency: itinerary.currency,
     travelers: itinerary.travelers ?? 1,
     ...(itinerary.timeZone ? { timeZone: itinerary.timeZone } : {}),
@@ -115,10 +122,13 @@ function requestFor(itinerary: Itinerary, hops: Hop[]) {
   };
 }
 
-/** One request per day, split when a day exceeds what the API accepts. */
-function batches(hops: Hop[]): Hop[][] {
-  const byDay = new Map<number, Hop[]>();
-  for (const hop of hops) byDay.set(hop.dayNumber, [...(byDay.get(hop.dayNumber) ?? []), hop]);
+/** One request per day and date, split when a day exceeds what the API accepts. */
+function batches(itinerary: Itinerary, hops: Hop[]): Hop[][] {
+  const byDay = new Map<string, Hop[]>();
+  for (const hop of hops) {
+    const key = `${hop.dayNumber} ${departureOf(itinerary, hop).date}`;
+    byDay.set(key, [...(byDay.get(key) ?? []), hop]);
+  }
   return [...byDay.values()].flatMap((day) =>
     Array.from({ length: Math.ceil(day.length / BATCH_LIMIT) }, (_, i) =>
       day.slice(i * BATCH_LIMIT, (i + 1) * BATCH_LIMIT),
@@ -155,7 +165,7 @@ async function run(
 ): Promise<void> {
   let provider: string | null = null;
   let attribution: string | null = null;
-  const queue = batches(hops);
+  const queue = batches(itinerary, hops);
   const revision = revisionOf(tripId);
 
   for (const [index, batch] of queue.entries()) {

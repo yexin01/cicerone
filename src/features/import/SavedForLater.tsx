@@ -45,7 +45,7 @@ export function SavedForLater({ tripId, headingLevel }: { tripId?: string; headi
     <section aria-label="Saved for later" className="flex flex-col gap-2">
       <Heading className="text-subheading">Saved for later</Heading>
       <p className="text-caption text-muted-foreground">
-        {problem ? problem.message : 'Kept on this device until you add it to a trip.'}
+        {problem ? problem.message : 'Kept on this device until you move it to a trip or delete it.'}
       </p>
       <ul className="flex flex-col gap-2">
         {items.map((item) => (

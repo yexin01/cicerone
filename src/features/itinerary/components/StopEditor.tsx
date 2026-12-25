@@ -43,12 +43,7 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
     title: title.trim() === '' ? 'Give the stop a name.' : undefined,
     time: /^\d{2}:\d{2}$/.test(time) ? undefined : 'Enter a start time.',
     estimate: cost === undefined ? bad : undefined,
-    actual:
-      paid === undefined
-        ? bad
-        : paid === null && opened.actualCost !== undefined
-          ? 'A recorded amount cannot be emptied. Enter 0 if you paid nothing.'
-          : undefined,
+    actual: paid === undefined ? bad : undefined,
   };
   // Complaints appear on submit, except for amounts: those are wrong as soon as they are typed.
   const shown = {
@@ -76,7 +71,8 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
       if (location.trim() !== opened.location) patch.location = location.trim();
     }
     if ((cost ?? 0) !== opened.estimatedCost) patch.estimatedCost = cost ?? 0;
-    if (typeof paid === 'number' && paid !== opened.actualCost) patch.actualCost = paid;
+    // An emptied field takes a recorded amount away.
+    if (paid !== undefined && paid !== (opened.actualCost ?? null)) patch.actualCost = paid;
     if (notes.trim() !== (opened.userNotes ?? '')) patch.userNotes = notes.trim();
     onSave(patch);
   };
