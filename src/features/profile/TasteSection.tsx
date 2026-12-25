@@ -24,7 +24,8 @@ const signed = (score: number) => {
 
 /** Name, bar, score, reset. */
 const COLUMNS =
-  'grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_2.25rem_2.25rem] gap-x-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.75rem_2.5rem] sm:gap-x-3';
+  // on narrow screens the bar keeps room for both of its end labels, and long names are cut
+  'grid grid-cols-[minmax(0,1fr)_minmax(7rem,1.4fr)_2.25rem_2.25rem] gap-x-1.5 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.75rem_2.5rem] sm:gap-x-3';
 
 /** Forgets the given scores, with the way back. */
 function reset(keys: string[], message: string) {
@@ -94,7 +95,7 @@ export function TasteSection() {
               aria-hidden="true"
               className={cn(COLUMNS, 'text-caption whitespace-nowrap text-muted-foreground')}
             >
-              <span className="col-start-2 flex justify-between">
+              <span className="col-start-2 flex justify-between gap-2">
                 <span>Rather not</span>
                 <span>Love it</span>
               </span>

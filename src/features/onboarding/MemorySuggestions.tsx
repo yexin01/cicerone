@@ -6,7 +6,7 @@
  */
 
 import { CircleCheck, Sparkles, X } from 'lucide-react';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MemoryItem } from '../../../shared/profile.ts';
 import { Button, IconButton, Input, cn, toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -64,6 +64,12 @@ interface ItemsProps {
 
 function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  /** The suggestion whose "Edit" gets the keyboard back after cancelling. */
+  const returnToRef = useRef<string | undefined>(undefined);
+  const cancel = () => {
+    returnToRef.current = editing?.id;
+    setEditing(null);
+  };
 
   const remember = (suggestion: MemoryItem, text = suggestion.text) => {
     const store = useProfileStore.getState();
@@ -90,7 +96,13 @@ function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
         return (
           <li key={suggestion.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
             {editing?.id === suggestion.id ? (
-              <form className="flex flex-col gap-2" onSubmit={(event) => submit(event, suggestion)}>
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(event) => submit(event, suggestion)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') cancel();
+                }}
+              >
                 <Input
                   autoFocus
                   aria-label="What to remember"
@@ -102,7 +114,7 @@ function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
                   <Button size="sm" type="submit" disabled={!editing.text.trim()}>
                     Save
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
+                  <Button size="sm" variant="ghost" onClick={cancel}>
                     Cancel
                   </Button>
                 </div>
@@ -130,6 +142,11 @@ function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
                     {replaces ? 'Update' : 'Remember'}
                   </Button>
                   <Button
+                    ref={(button) => {
+                      if (!button || returnToRef.current !== suggestion.id) return;
+                      returnToRef.current = undefined;
+                      button.focus();
+                    }}
                     size="sm"
                     variant="outline"
                     aria-label={`Edit before saving: ${suggestion.text}`}
@@ -195,13 +212,19 @@ function Panel({
   items,
   action,
   className,
+  takeFocus = false,
 }: {
   items: Omit<ItemsProps, 'onAnswered'>;
   action?: ReactNode;
   className?: string;
+  /** Opened by the traveler: the button that did it is gone, so the panel gets the keyboard. */
+  takeFocus?: boolean;
 }) {
   const heading = useId();
   const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (takeFocus) box.current?.focus();
+  }, [takeFocus]);
   const waiting = items.suggestions.length + items.outdated.length;
   return (
     <section
@@ -272,6 +295,7 @@ function TripNudge() {
       </p>
       {open ? (
         <Panel
+          takeFocus
           className={PLACE}
           items={{ suggestions: learned, outdated, memories }}
           action={

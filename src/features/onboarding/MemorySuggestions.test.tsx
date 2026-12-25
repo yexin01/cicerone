@@ -64,6 +64,16 @@ describe('suggestions on the profile page', () => {
     expect(screen.getByRole('heading', { name: 'All caught up' })).toBeInTheDocument();
   });
 
+  it('keeps the keyboard when an edit is given up', async () => {
+    state().setSuggestions([suggestion('c', 'Loves markets')]);
+    open();
+    await press('Edit before saving: Loves markets');
+    await userEvent.type(screen.getByRole('textbox', { name: 'What to remember' }), ' a lot{Escape}');
+    expect(screen.getByRole('button', { name: 'Edit before saving: Loves markets' })).toHaveFocus();
+    expect(state().suggestions.map((s) => s.text)).toEqual(['Loves markets']);
+    expect(texts()).toEqual([]);
+  });
+
   it('can take back a dismissal, after which it may be suggested again', async () => {
     state().setSuggestions([suggestion('b', 'Early riser')]);
     open();
@@ -118,6 +128,7 @@ describe('the note on a trip page', () => {
 
     await press('Review');
     const panel = screen.getByRole('region', { name: 'Waiting for your OK' });
+    expect(panel).toHaveFocus();
     expect(within(panel).getAllByRole('button', { name: /^Remember:/ })).toHaveLength(2);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

@@ -146,7 +146,7 @@ function EditMemory({ memory, onDone }: { memory: MemoryItem; onDone: () => void
       <div className="flex flex-wrap items-center gap-2">
         <Select
           aria-label="Kind of memory"
-          wrapperClassName="w-52"
+          wrapperClassName="w-full sm:w-52"
           options={KIND_OPTIONS}
           value={kind}
           onValueChange={(value) => setKind(value as MemoryKind)}
@@ -196,7 +196,7 @@ function AddMemory() {
       <div className="flex flex-wrap gap-2">
         <Select
           aria-label="What kind is it"
-          wrapperClassName="w-52"
+          wrapperClassName="w-full sm:w-52"
           options={KIND_OPTIONS}
           value={kind}
           onValueChange={(value) => setKind(value as MemoryKind)}

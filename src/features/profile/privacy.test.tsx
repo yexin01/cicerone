@@ -232,6 +232,9 @@ describe('delete everything', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Undo delete' }));
 
     expect(snapshot()).toEqual(before);
+    // and it is what a reload would read back
+    act(() => state().rehydrate());
+    expect(snapshot()).toEqual(before);
     expect(OTHER_KEYS.map((key) => localStorage.getItem(key))).toEqual(stored);
     expect(await screen.findByText('Everything is back.')).toBeInTheDocument();
     expect(button(DELETE)).toBeEnabled();
