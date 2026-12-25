@@ -72,6 +72,21 @@ describe('the demo agent', () => {
     expect((await ask(`Remove ${first?.title}`)).ops).toEqual(['remove_activity']);
   });
 
+  it('counts to a stop: "the first stop on day 1"', async () => {
+    const [first] = itinerary.days[0]?.activities ?? [];
+    const turn = await ask('Swap the first stop on day 1 for a good coffee place nearby');
+    expect(turn.ops).toEqual(['replace_activity']);
+    const op = turn.events.flatMap((e) => (e.type === 'proposal' ? e.change.ops : []))[0];
+    expect(op).toMatchObject({ activityId: first?.id });
+    // the stop is named after the place found, not after the request
+    expect(JSON.stringify(op)).not.toMatch(/good coffee place/i);
+  });
+
+  it('answers for the weekday that was asked about', async () => {
+    const turn = await ask('Is the Colosseum open on Saturday?');
+    expect(turn.said).toContain('on Saturday 2027-03-06');
+  });
+
   it('asks which one rather than inventing a stop from "one of these"', async () => {
     const turn = await ask('Add one of these to day 1');
     expect(turn.tools).toEqual([]);

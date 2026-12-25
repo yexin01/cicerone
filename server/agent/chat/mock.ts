@@ -2,6 +2,7 @@
  * The scripted chat agent of demo mode. Trigger words pick the same tools a model would call, with
  * the trip read from the system prompt, so every kind of chat event can be tried without a key.
  */
+import { addDays, dayOfWeek } from '../../../shared/engine/time.ts';
 import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts';
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
@@ -39,8 +40,17 @@ async function lookup(scene: Scene, query: string, near?: string): Promise<Found
 
 const stops = (trip: ViewedTrip) => trip.days.flatMap((day) => day.stops.map((stop) => ({ ...stop, day })));
 
-/** The stop a phrase names, if any. */
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
+const POSITIONED = /\b(first|second|third|fourth|fifth|sixth|last)\s+(?:stop|activity|thing|one|place)\b/i;
+
+/** The stop a phrase names or counts to ("the last stop"), if any. */
 function namedStop(scene: Scene, phrase: string) {
+  const position = POSITIONED.exec(phrase)?.[1]?.toLowerCase();
+  if (position && scene.day) {
+    const visits = scene.day.stops.filter((s) => !['logistics', 'transport', 'blocked'].includes(s.type));
+    const stop = position === 'last' ? visits.at(-1) : visits[ORDINALS.indexOf(position)];
+    return stop && { ...stop, day: scene.day };
+  }
   const said = new Set(words(phrase));
   const city = scene.trip.destination ? [scene.trip.destination] : [];
   const scored = stops(scene.trip).map((stop) => {
@@ -133,6 +143,20 @@ async function travelTime(scene: Scene): Promise<string> {
   return `From ${String(result.from)} to ${String(result.to)}: ${list}.`;
 }
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/** The date a weekday name, "today" or "tomorrow" means: a day of the trip first, else the next one. */
+function saidDate(scene: Scene): string | undefined {
+  const text = scene.text.toLowerCase();
+  const weekday = WEEKDAYS.findIndex((name) => new RegExp(`\\b${name}\\b`).test(text));
+  if (weekday >= 0) {
+    const planned = scene.trip.days.find((d) => d.date && dayOfWeek(d.date) === weekday);
+    return planned?.date ?? addDays(scene.today, (weekday - dayOfWeek(scene.today) + 7) % 7);
+  }
+  if (/\btomorrow\b/.test(text)) return addDays(scene.today, 1);
+  return /\btoday\b/.test(text) ? scene.today : undefined;
+}
+
 async function opening(scene: Scene): Promise<string> {
   const asked =
     /\b(?:is|are|will)\s+(.+?)\s+(?:be\s+)?(?:open|closed)\b/i.exec(scene.text)?.[1] ??
@@ -143,7 +167,11 @@ async function opening(scene: Scene): Promise<string> {
     ? namedStop(scene, phrase)
     : (selected ?? stops(scene.trip).find((s) => s.day === scene.day));
   const date =
-    (scene.namedDay ? scene.day?.date : undefined) ?? stop?.day?.date ?? scene.day?.date ?? scene.today;
+    saidDate(scene) ??
+    (scene.namedDay ? scene.day?.date : undefined) ??
+    stop?.day?.date ??
+    scene.day?.date ??
+    scene.today;
 
   let target: { activityId: string } | { placeId: string } | undefined = stop && { activityId: stop.id };
   if (!target && phrase) {
@@ -221,15 +249,24 @@ function newStop(phrase: string) {
   };
 }
 
+/** Looks the wanted thing up; the stop is then named after the place that was found. */
+async function stopFor(scene: Scene, phrase: string) {
+  const { query, activity } = newStop(phrase);
+  const [place] = await lookup(scene, query);
+  return {
+    ...activity,
+    ...(place ? { title: oneLine(place.label, 80), placeHandle: place.handle } : {}),
+  };
+}
+
 async function add(scene: Scene, phrase: string): Promise<string> {
   const day = scene.day;
   if (!day) return 'Open a trip first and I can suggest changes to it.';
-  const { query, activity } = newStop(phrase);
-  const [place] = await lookup(scene, query);
+  const activity = await stopFor(scene, phrase);
   return propose(scene, `Add ${activity.title} to day ${day.dayNumber}`, {
     op: 'add_activity',
     dayNumber: day.dayNumber,
-    activity: { ...activity, ...(place ? { placeHandle: place.handle } : {}) },
+    activity,
   });
 }
 
@@ -241,12 +278,11 @@ async function edit(scene: Scene): Promise<string> {
   if (swap?.[1] && swap[2]) {
     const old = namedStop(scene, swap[1]);
     if (!old) return `I cannot find "${oneLine(swap[1], 60)}" in your plan.`;
-    const { query, activity } = newStop(swap[2]);
-    const [place] = await lookup(scene, query);
+    const activity = await stopFor(scene, swap[2]);
     return propose(scene, `Replace ${old.title} with ${activity.title}`, {
       op: 'replace_activity',
       activityId: old.id,
-      activity: { ...activity, ...(place ? { placeHandle: place.handle } : {}) },
+      activity,
     });
   }
 
@@ -264,8 +300,7 @@ async function edit(scene: Scene): Promise<string> {
     /\b(?:remove|delete|cancel|skip|drop|move|postpone|shift)\s+(.+?)(?:\s+(?:from|to|on)\s+day\s*\d+|[?.!,]|$)/i.exec(
       text,
     )?.[1];
-  const anyStop =
-    !object || /^(?:it|this|that|something|anything|a stop|one stop|the last stop)$/i.test(object);
+  const anyStop = !object || /^(?:it|this|that|something|anything|a stop|one stop)$/i.test(object);
   const stop = anyStop ? looseStop(scene.day) : namedStop(scene, object);
   if (!stop) {
     return anyStop ? 'Which stop do you mean?' : `I cannot find "${oneLine(object, 60)}" in your plan.`;
