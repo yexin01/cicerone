@@ -106,15 +106,21 @@ function booking(ctx: MockLlmContext) {
   const times = [...timesIn(text)];
 
   const numbers = [...text.matchAll(/\b([A-Z]{2}\s?\d{2,4})\b/g)].map((m) => m[1] ?? '');
-  const routes = [...text.matchAll(/\b([A-Z]{3})\s*(?:->|→|–|-|to)\s*([A-Z]{3})\b/g)];
+  const written = [...text.matchAll(/\b([A-Z]{3})\s*(?:->|→|–|-|to)\s*([A-Z]{3})\b/g)].map((m) => [
+    m[1],
+    m[2],
+  ]);
+  // confirmations often name each airport on its own line, as in "Rome (FCO)"
+  const codes = [...text.matchAll(/\(([A-Z]{3})\)/g)].map((m) => m[1]);
+  const routes = written.length > 0 || codes.length < 2 ? written : [[codes[0], codes[1]]];
   const segments = mode
     ? (routes.length > 0 ? routes : [undefined]).map((route, i) => ({
         mode,
         number: numbers[i],
-        fromCode: route?.[1],
-        fromCity: AIRPORTS[route?.[1] ?? ''],
-        toCode: route?.[2],
-        toCity: AIRPORTS[route?.[2] ?? ''],
+        fromCode: route?.[0],
+        fromCity: AIRPORTS[route?.[0] ?? ''],
+        toCode: route?.[1],
+        toCity: AIRPORTS[route?.[1] ?? ''],
         departDate: i === 0 ? dates[0] : dates.at(-1),
         departTime: times[i * 2],
         arriveTime: times[i * 2 + 1],
@@ -122,7 +128,10 @@ function booking(ctx: MockLlmContext) {
     : [];
 
   const hotel = /\b(Hotel(?: [A-Z][\p{L}'’]+)+|(?:[A-Z][\p{L}'’]+ )+(?:Hotel|Hostel))\b/u.exec(text)?.[1];
-  const address = /address:\s*(.+)/i.exec(text)?.[1]?.trim();
+  // either an "Address:" line, or what follows the hotel's name on its line if it holds a number
+  const after = hotel && text.split('\n').find((line) => line.startsWith(`${hotel}, `));
+  const trailing = after ? after.slice((hotel ?? '').length + 2).trim() : '';
+  const address = /address:\s*(.+)/i.exec(text)?.[1]?.trim() ?? (/\d/.test(trailing) ? trailing : undefined);
   const stays =
     hotel || address
       ? [

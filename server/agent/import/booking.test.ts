@@ -283,6 +283,21 @@ describe('importBooking', () => {
       },
     });
   });
+
+  it('reads airports named line by line, and the address beside the hotel, in demo mode', async () => {
+    const text = [
+      'Flight AZ 610',
+      'From: New York (JFK) 5 April 2027 17:30',
+      'To: Rome (FCO) 6 April 2027 08:05',
+      'Hotel Artemide, Via Nazionale 22, 00184 Rome',
+      'Check-in: 6 April 2027',
+    ].join('\n');
+    const result = await importBooking(createTestDeps(), { text }, signal);
+    expect(result.logistics).toMatchObject({
+      arrival: { location: 'FCO', reference: 'AZ 610' },
+      accommodation: { name: 'Hotel Artemide', address: 'Via Nazionale 22, 00184 Rome' },
+    });
+  });
 });
 
 describe('evidence', () => {
