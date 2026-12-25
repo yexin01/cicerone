@@ -288,6 +288,8 @@ export const VerifyResponseSchema = z.object({
   checks: z.array(ActivityCheckSchema),
   tripWarnings: z.array(ActivityWarningSchema).default([]),
   checkedAt: z.string(),
+  /** Set only when every place in the trip was looked up in this run: copy to `itinerary.verifiedAt`. */
+  verifiedAt: z.string().optional(),
   provider: z.string(),
 });
 export type VerifyResponse = z.infer<typeof VerifyResponseSchema>;
