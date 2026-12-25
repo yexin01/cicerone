@@ -18,7 +18,8 @@ export default defineConfig({
   // Generous: several builds and browsers may share the machine.
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  use: { baseURL, trace: 'on-first-retry' },
+  // a service worker would answer in the server's place; pwa.spec.ts allows it for itself
+  use: { baseURL, serviceWorkers: 'block', trace: 'on-first-retry' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   // Tests the production build served by the standalone server, with the mock LLM.
   webServer: {
