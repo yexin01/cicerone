@@ -8,6 +8,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import api from './app.ts';
+import { isGoogleMode, loadEnv } from './env.ts';
 import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
 import { securityHeaders } from './security.ts';
 
@@ -35,7 +36,7 @@ server.all('/api/*', (c) => {
   return api.fetch(c.req.raw, c.env);
 });
 
-server.use('*', secureHeaders(securityHeaders), compress());
+server.use('*', secureHeaders(securityHeaders({ googleMap: isGoogleMode(loadEnv()) })), compress());
 server.use(
   '/assets/*',
   serveStatic({

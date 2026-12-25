@@ -10,11 +10,15 @@ const google = [
   'https://*.googleusercontent.com',
 ];
 
-/** Headers for HTML/static responses. vercel.json mirrors these (see security.test.ts). */
-export const securityHeaders: Options = {
+/**
+ * Headers for HTML/static responses. Google's guide for the Maps JavaScript API lists
+ * `'unsafe-eval'`, so a server that shows a Google map allows it and no other does. vercel.json is
+ * static and mirrors the Google variant (see security.test.ts).
+ */
+export const securityHeaders = ({ googleMap }: { googleMap: boolean }): Options => ({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"],
-    scriptSrc: ["'self'", ...google, "'wasm-unsafe-eval'", 'blob:'],
+    scriptSrc: ["'self'", ...google, "'wasm-unsafe-eval'", ...(googleMap ? ["'unsafe-eval'"] : []), 'blob:'],
     styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
     fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
     imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -41,4 +45,4 @@ export const securityHeaders: Options = {
   strictTransportSecurity: 'max-age=63072000; includeSubDomains',
   xFrameOptions: 'DENY',
   permissionsPolicy: { geolocation: ['self'], microphone: ['self'], camera: [], payment: [] },
-};
+});
