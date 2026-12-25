@@ -140,7 +140,8 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
               Say what you want to add.
             </p>
           ) : null}
-          {online ? null : (
+          {/* said up front; once they type, the search box says it itself */}
+          {online || name ? null : (
             <Callout tone="warning" className="mt-2">
               You are offline. Add it as typed; you can match it to a place later.
             </Callout>

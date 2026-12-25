@@ -526,7 +526,9 @@ describe('adding a stop', () => {
     await user.click(screen.getByRole('button', { name: 'Add a stop to day 2' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
     await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Mercato');
-    await user.click(await screen.findByRole('option', { name: /Mercato/ }));
+    // Suggestions come first; the traveler's own words may be offered after them.
+    const [suggestion] = await screen.findAllByRole('option', { name: /Mercato/ });
+    await user.click(suggestion!);
     await user.click(dialog.getByRole('button', { name: 'Add stop' }));
 
     const added = trip().days[1]!.activities.find((a) => a.title === 'Mercato')!;
