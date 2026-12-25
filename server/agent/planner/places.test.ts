@@ -238,3 +238,29 @@ describe('what a provider returns is not taken on trust', () => {
     expect(changeSummary).toContain('Left out Louvre (not in Rome).');
   });
 });
+
+describe('research from the encyclopaedia and the guide', () => {
+  it('reads guide sections however the provider names them, and asks for what is around', async () => {
+    const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));
+    const asked: string[] = [];
+    const base = testDeps();
+    const knowledge: typeof base.knowledge = {
+      ...base.knowledge,
+      search: ({ query }) => {
+        asked.push(query);
+        return Promise.resolve([]);
+      },
+      travelGuide: () =>
+        Promise.resolve({
+          title: 'Rome',
+          url: 'https://en.wikivoyage.org/wiki/Rome',
+          sections: { get_around: 'Take tram eight.', stay_safe: 'Mind bus 64.', sleep: 'Near Termini.' },
+        }),
+    };
+    await plan({}, { deps: testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()), knowledge }) });
+    expect(spy.prompts[0]).toContain('Take tram eight.');
+    expect(spy.prompts[0]).toContain('Mind bus 64.');
+    expect(spy.prompts[0]).not.toContain('Near Termini.');
+    expect(asked).toEqual(['sights']);
+  });
+});

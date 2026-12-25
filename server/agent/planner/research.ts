@@ -145,7 +145,8 @@ async function webResearch(
 
 /**
  * Candidate material that may be shown whatever the places provider returns: with Google in
- * reference mode a category search only echoes the query, so it is never used for this.
+ * reference mode a category search only echoes the query, so it is never used for this. A query as
+ * general as this one asks the encyclopaedia for whatever has a page around the centre.
  */
 async function nearbyPages(
   deps: AppDeps,
@@ -158,7 +159,7 @@ async function nearbyPages(
   const { center, radiusMeters } = area;
   if (!center || !name) return [];
   const pages = await tolerate(
-    (s) => deps.knowledge.search({ query: name, near: center, lang, limit: 20, signal: s }),
+    (s) => deps.knowledge.search({ query: 'sights', near: center, lang, limit: 20, signal: s }),
     [] as WikiSummary[],
     ms,
     signal,
@@ -263,12 +264,14 @@ export async function researchTrip(
   };
 }
 
-const GUIDE_SECTIONS = ['Understand', 'See', 'Do', 'Eat', 'Get around', 'Stay safe', 'Respect'];
+const GUIDE_SECTIONS = ['understand', 'see', 'do', 'eat', 'get around', 'stay safe', 'respect'];
+/** Providers name sections "get_around" or "Get around". */
+const sectionName = (name: string) => fold(name).replace(/[_\s]+/g, ' ');
 
 /** The research as prompt input, trimmed. */
 export function researchNotes(research: Research): ResearchNotes {
   const sections = Object.entries(research.guide?.sections ?? {})
-    .filter(([name]) => GUIDE_SECTIONS.some((wanted) => fold(name) === fold(wanted)))
+    .filter(([name]) => GUIDE_SECTIONS.includes(sectionName(name)))
     .map(([name, text]) => [name, clip(text, 1200)] as const);
   return {
     guide: sections.length > 0 ? Object.fromEntries(sections) : undefined,

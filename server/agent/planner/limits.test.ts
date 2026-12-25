@@ -5,7 +5,6 @@ import { suggestAlternatives } from './alternatives.ts';
 import { generateTrip } from './generate.ts';
 import { parseTripText } from './parse.ts';
 import { verifyTrip } from './recheck.ts';
-import { refineTrip } from './refine.ts';
 import { cleanName } from './text.ts';
 import {
   collect,
@@ -14,6 +13,7 @@ import {
   live,
   plan,
   planRequest,
+  refine,
   romePlaces,
   scriptedModel,
   stop,
@@ -40,7 +40,7 @@ describe('a request that cannot be right', () => {
     const calls = [
       verifyTrip(testDeps(), { itinerary: broken }, live()),
       suggestAlternatives(testDeps(), { itinerary: broken, activityId }, live()),
-      collect((emit) => refineTrip(testDeps(), { itinerary: broken, instruction: 'x' }, emit, live())),
+      refine({ itinerary: broken, instruction: 'x' }),
     ];
     for (const call of calls) await expect(call).rejects.toMatchObject({ code: 'bad_request' });
   });
