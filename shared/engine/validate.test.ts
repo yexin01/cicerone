@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, leg, option, trip } from '../__fixtures__/builders.ts';
 import type { Activity, Itinerary, OpeningHours } from '../schemas.ts';
 import { mergeWarnings, validateItinerary } from './validate.ts';
@@ -285,5 +285,60 @@ describe('closures verified earlier', () => {
     const result = validateItinerary(itinerary, { hoursByPlaceId });
     expect(result.byActivity.a).toBeUndefined();
     expect(mergeWarnings(itinerary, result).days[0]?.activities[0]).not.toHaveProperty('warnings');
+  });
+});
+
+describe('past midnight', () => {
+  // Monday 18:00 to Tuesday 02:00.
+  const lateBar: OpeningHours = {
+    periods: [{ open: { day: 1, hour: 18, minute: 0 }, close: { day: 2, hour: 2, minute: 0 } }],
+  };
+  const night = [
+    act('dinner', '20:00', { ...verified, type: 'leisure' }),
+    act('bar', '00:30', { ...verified, type: 'nightlife' }),
+  ];
+
+  it('checks a late stop against the night it belongs to', () => {
+    const result = check(
+      night,
+      { hoursByPlaceId: { p1: lateBar } },
+      { preferences: { dayStart: '09:00', dayEnd: '02:00' } },
+    );
+    expect(result.byActivity).toEqual({});
+  });
+
+  it('counts it as after the day, not before it, and after that evening arrival', () => {
+    const logistics = {
+      arrival: { type: 'flight' as const, location: 'FLR', time: '18:00' },
+      departure: { type: 'flight' as const, location: '', time: '' },
+      accommodation: { name: '', address: '' },
+    };
+    const result = check(night, {}, { logistics, preferences: { dayStart: '09:00', dayEnd: '22:00' } });
+    expect(result.byActivity.bar).toHaveLength(1);
+    expect(result.byActivity.bar?.[0]?.message).toBe('"bar" ends at 01:30, after your day ends at 22:00.');
+  });
+
+  it('sees an overlap with an evening that runs past midnight', () => {
+    const result = check([
+      act('show', '23:00', { ...verified, durationMinutes: 180 }),
+      act('bar', '00:30', { ...verified, type: 'nightlife' }),
+    ]);
+    expect(codes(result, 'bar')).toContain('overlap');
+  });
+
+  it('reads a day end after midnight even when no day start is set', () => {
+    const result = check([act('a', '10:00', verified)], {}, { preferences: { dayEnd: '01:00' } });
+    expect(result.byActivity).toEqual({});
+  });
+});
+
+describe('messages', () => {
+  it('format money the same way whatever the locale of the machine', () => {
+    const RealNumber = Intl.NumberFormat;
+    vi.spyOn(Intl, 'NumberFormat').mockImplementation(function (locale, options) {
+      return new RealNumber(locale ?? 'de-DE', options);
+    });
+    const result = check([act('a', '10:00', { ...verified, estimatedCost: 120 })], {}, { totalBudget: 100 });
+    expect(result.trip[0]?.message).toContain('€20 over your €100');
   });
 });

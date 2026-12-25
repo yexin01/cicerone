@@ -24,7 +24,8 @@ export interface BudgetSummary {
   hasBudget: boolean;
 }
 
-const cents = (value: number) => Math.round(value * 100) / 100;
+// `|| 0` turns the -0 left by floating-point sums into 0, which would otherwise print as "-€0".
+const cents = (value: number) => Math.round(value * 100) / 100 || 0;
 const money = (value: number | undefined) => (value !== undefined && Number.isFinite(value) ? value : 0);
 
 export function computeBudget(itinerary: Itinerary): BudgetSummary {
