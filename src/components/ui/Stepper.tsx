@@ -42,16 +42,16 @@ export function Stepper({
     const clamped = clamp(next);
     if (clamped !== value) onValueChange(clamped);
   };
+  const typed = draft === null || draft === '' ? NaN : Number(draft);
+  /** The number in the box: what is being typed once it makes sense, else the last value. */
+  const current = Number.isFinite(typed) ? clamp(typed) : value;
   const commit = () => {
-    if (draft === null) return;
-    const typed = Number(draft);
-    if (draft.trim() === '' || !Number.isFinite(typed)) setDraft(null);
-    else set(typed);
+    if (draft !== null) set(current);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') commit();
-    else if (event.key === 'ArrowUp') set(value + step);
-    else if (event.key === 'ArrowDown') set(value - step);
+    else if (event.key === 'ArrowUp') set(current + step);
+    else if (event.key === 'ArrowDown') set(current - step);
     else return;
     event.preventDefault();
   };
