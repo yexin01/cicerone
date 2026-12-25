@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest';
+import { act, leg, option, trip } from '../__fixtures__/builders.ts';
+import type { Activity, Itinerary, OpeningHours } from '../schemas.ts';
+import { mergeWarnings, validateItinerary } from './validate.ts';
+import type { ValidationContext } from './validate.ts';
+
+const verified = { place: { provider: 'google' as const, id: 'p1' }, verification: 'verified' as const };
+
+const check = (activities: Activity[], ctx?: ValidationContext, overrides?: Partial<Itinerary>) =>
+  validateItinerary(trip([activities], overrides), ctx);
+
+const codes = (result: ReturnType<typeof validateItinerary>, id: string) =>
+  (result.byActivity[id] ?? []).map((w) => w.code);
+
+// Monday (2026-05-04) 10:00-18:00.
+const mondayHours: OpeningHours = {
+  periods: [{ open: { day: 1, hour: 10, minute: 0 }, close: { day: 1, hour: 18, minute: 0 } }],
+};
+
+describe('timing', () => {
+  it('accepts a sensible day', () => {
+    const result = check([
+      act('a', '10:00', { ...verified, leg: leg(option('walk', 10)) }),
+      act('b', '11:15', verified),
+    ]);
+    expect(result).toEqual({ byActivity: {}, trip: [], score: 100 });
+  });
+
+  it('flags overlaps, including with a long earlier visit', () => {
+    const result = check([
+      act('long', '09:00', { ...verified, durationMinutes: 240 }),
+      act('short', '09:30', { ...verified, durationMinutes: 30 }),
+      act('later', '11:00', verified),
+    ]);
+    expect(codes(result, 'short')).toEqual(['overlap']);
+    expect(codes(result, 'later')).toEqual(['overlap']);
+    expect(result.byActivity.later?.[0]?.message).toContain('"long"');
+    expect(result.byActivity.later?.[0]?.message).toContain('13:00');
+    expect(result.score).toBe(70);
+  });
+
+  it('adds locked_conflict to whichever overlapping activity is fixed', () => {
+    const result = check([
+      act('a', '09:00', { ...verified, durationMinutes: 120, isLocked: true }),
+      act('b', '10:00', verified),
+    ]);
+    expect(codes(result, 'a')).toEqual(['locked_conflict']);
+    expect(codes(result, 'b')).toEqual(['overlap']);
+  });
+
+  it('flags a connection shorter than the selected leg', () => {
+    const a = act('a', '10:00', { ...verified, leg: leg(option('transit', 30, { label: 'Metro' })) });
+    const tight = check([a, act('b', '11:10', verified)]);
+    expect(codes(tight, 'b')).toEqual(['tight_connection']);
+    expect(tight.byActivity.b?.[0]?.message).toMatch(/10 min.*"b" at 11:10.*30 min by Metro/);
+    expect(codes(check([a, act('b', '11:10', { ...verified, isLocked: true })]), 'b')).toEqual([
+      'locked_conflict',
+    ]);
+    expect(codes(check([a, act('b', '11:30', verified)]), 'b')).toEqual([]);
+  });
+
+  it('checks the preferred day window but leaves transfers alone', () => {
+    const result = check(
+      [
+        act('early', '07:00', verified),
+        act('flight', '05:00', { type: 'logistics' }),
+        act('late', '21:30', verified),
+      ],
+      { preferences: { dayStart: '09:00', dayEnd: '22:00' } },
+    );
+    expect(codes(result, 'early')).toEqual(['outside_day_window']);
+    expect(codes(result, 'late')).toEqual(['outside_day_window']);
+    expect(codes(result, 'flight')).toEqual([]);
+  });
+
+  it('flags running past midnight without preferences', () => {
+    const result = check([act('a', '23:30', verified)]);
+    expect(codes(result, 'a')).toEqual(['outside_day_window']);
+  });
+
+  it('keeps day one after arrival and the last day before departure', () => {
+    const logistics = {
+      arrival: { type: 'flight' as const, location: 'FLR', time: '14:00' },
+      departure: { type: 'train' as const, location: 'SMN', time: '17:00' },
+      accommodation: { name: '', address: '' },
+    };
+    const result = validateItinerary(
+      trip(
+        [
+          [
+            act('tooSoon', '13:00', verified),
+            act('rushed', '14:30', verified),
+            act('fine', '16:00', verified),
+          ],
+          [act('ok', '10:00', verified), act('close', '15:45', verified), act('missed', '16:50', verified)],
+        ],
+        { logistics },
+      ),
+    );
+    expect(result.byActivity.tooSoon?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'error' });
+    expect(result.byActivity.rushed?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'warn' });
+    expect(result.byActivity.fine).toBeUndefined();
+    expect(result.byActivity.ok).toBeUndefined();
+    expect(result.byActivity.close?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'warn' });
+    expect(result.byActivity.missed?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'error' });
+    expect(result.byActivity.missed?.[0]?.message).toContain('17:00');
+  });
+});
+
+describe('opening hours', () => {
+  const ctx = { hoursByPlaceId: { p1: mondayHours } };
+
+  it('flags closed and partial visits', () => {
+    const closed = check([act('a', '09:00', verified)], ctx);
+    expect(closed.byActivity.a?.[0]).toMatchObject({ code: 'closed', severity: 'error' });
+    expect(closed.byActivity.a?.[0]?.message).toBe('"a" is closed at 09:00 on Monday; it opens at 10:00.');
+    const partial = check([act('a', '17:30', verified)], ctx);
+    expect(partial.byActivity.a?.[0]).toMatchObject({ code: 'closed', severity: 'warn' });
+    expect(partial.byActivity.a?.[0]?.message).toContain('closes at 18:00');
+    expect(check([act('a', '10:00', verified)], ctx).byActivity).toEqual({});
+    const tuesday = validateItinerary(trip([[], [act('a', '10:00', verified)]]), ctx);
+    expect(tuesday.byActivity.a?.[0]?.message).toBe('"a" is closed on Tuesday.');
+  });
+
+  it('notes unknown hours only where they matter and only once looked up', () => {
+    const activities = [
+      act('museum', '10:00', verified),
+      act('park', '12:00', { ...verified, type: 'nature' }),
+    ];
+    expect(check(activities).byActivity).toEqual({});
+    const result = check(activities, { hoursByPlaceId: {} });
+    expect(codes(result, 'museum')).toEqual(['hours_unknown']);
+    expect(codes(result, 'park')).toEqual([]);
+  });
+
+  it('is not confused by ids that collide with object properties', () => {
+    const odd = act('a', '10:00', { place: { provider: 'mock', id: 'constructor' } });
+    expect(codes(check([odd], { hoursByPlaceId: {} }), 'a')).toEqual(['hours_unknown']);
+  });
+});
+
+describe('places and distances', () => {
+  const at = (id: string, time: string, lat: number, extra: Partial<Activity> = {}) =>
+    act(id, time, { ...verified, coordinates: { lat, lng: 11.25 }, ...extra });
+
+  it('labels venues that are not matched to a real place', () => {
+    const result = check([
+      act('venue', '09:00'),
+      act('walk', '11:00', { type: 'leisure' }),
+      act('checked', '13:00', { verification: 'verified' }),
+    ]);
+    expect(codes(result, 'venue')).toEqual(['unverified_place']);
+    expect(Object.keys(result.byActivity)).toEqual(['venue']);
+  });
+
+  it('flags walks longer than the limit, even when a model claimed they were short', () => {
+    const a = at('a', '09:00', 43.77, { leg: leg(option('walk', 10, { source: 'llm' })) });
+    const far = check([a, at('b', '12:00', 43.81)]);
+    expect(codes(far, 'b')).toEqual(['far_from_previous']);
+    const routed = at('a', '09:00', 43.77, { leg: leg(option('walk', 20, { source: 'google' })) });
+    expect(codes(check([routed, at('b', '12:00', 43.81)]), 'b')).toEqual([]);
+    expect(
+      codes(check([routed, at('b', '12:00', 43.771)], { preferences: { maxWalkMinutes: 15 } }), 'b'),
+    ).toEqual(['far_from_previous']);
+    const transit = at('a', '09:00', 43.77, { leg: leg(option('transit', 30)) });
+    expect(codes(check([transit, at('b', '12:00', 43.81)]), 'b')).toEqual([]);
+  });
+
+  it('mentions very long hops that have no leg yet, except around transfers', () => {
+    const result = check([at('a', '09:00', 43.77), at('b', '12:00', 43.9)]);
+    expect(result.byActivity.b?.[0]).toMatchObject({ code: 'far_from_previous', severity: 'info' });
+    expect(result.byActivity.b?.[0]?.message).toContain('14 km');
+    const train = check([at('a', '09:00', 43.77, { type: 'transport' }), at('b', '12:00', 43.9)]);
+    expect(train.byActivity).toEqual({});
+  });
+});
+
+describe('trip-level advice', () => {
+  it('reports going over budget', () => {
+    const result = check([act('a', '10:00', { ...verified, estimatedCost: 120 })], {}, { totalBudget: 100 });
+    expect(result.trip).toHaveLength(1);
+    expect(result.trip[0]).toMatchObject({ code: 'over_budget', severity: 'warn' });
+    expect(result.trip[0]?.message).toContain('€20 over your €100');
+  });
+
+  it('notes an overfull day for the chosen pace', () => {
+    const activities = ['09', '10', '11', '13', '15'].map((h) =>
+      act(`s${h}`, `${h}:00`, { ...verified, type: 'leisure' }),
+    );
+    expect(check(activities).trip.filter((w) => w.message.includes('pace'))).toEqual([]);
+    const relaxed = check(activities, { preferences: { pace: 'relaxed' } });
+    expect(relaxed.trip[0]).toMatchObject({ code: 'outside_day_window', severity: 'info' });
+    expect(relaxed.trip[0]?.message).toContain('5 stops');
+  });
+
+  it('notes a full day with no time to eat', () => {
+    const busy = [
+      act('a', '09:00', { ...verified, durationMinutes: 420 }),
+      act('b', '16:30', { ...verified, durationMinutes: 120 }),
+    ];
+    expect(check(busy).trip.map((w) => w.message)).toEqual([
+      'Day 1 leaves no time for lunch between 11:30 and 15:00.',
+    ]);
+    const fed = [
+      act('a', '09:00', { ...verified, durationMinutes: 180 }),
+      act('lunch', '12:00', { ...verified, type: 'food' }),
+      act('b', '13:00', { ...verified, durationMinutes: 180 }),
+    ];
+    expect(check(fed).trip).toEqual([]);
+    const gap = [
+      act('a', '09:00', { ...verified, durationMinutes: 180 }),
+      act('b', '13:00', { ...verified, durationMinutes: 180 }),
+    ];
+    expect(check(gap).trip).toEqual([]);
+  });
+
+  it('does not look at days that are over', () => {
+    const messy = trip([
+      [act('a', '09:00'), act('b', '09:00')],
+      [act('c', '09:00'), act('d', '09:00')],
+    ]);
+    const result = validateItinerary(messy, { now: { date: '2026-05-05', time: '08:00' } });
+    expect(Object.keys(result.byActivity).sort()).toEqual(['c', 'd']);
+    expect(validateItinerary(messy, { now: { date: '2026-06-01', time: '00:00' } }).score).toBe(100);
+  });
+
+  it('handles an empty trip and bounds the score', () => {
+    expect(validateItinerary(trip([[]]))).toEqual({ byActivity: {}, trip: [], score: 100 });
+    const pileUp = Array.from({ length: 12 }, (_, i) => act(`x${i}`, '10:00'));
+    expect(check(pileUp).score).toBe(0);
+  });
+});
+
+describe('mergeWarnings', () => {
+  it('replaces engine warnings and keeps the others', () => {
+    const source = trip([
+      [
+        act('a', '09:00', {
+          ...verified,
+          warnings: [
+            { code: 'weather', severity: 'info', message: 'Rain' },
+            { code: 'overlap', severity: 'error', message: 'stale' },
+          ],
+        }),
+        act('b', '09:30', verified),
+      ],
+    ]);
+    const merged = mergeWarnings(source, validateItinerary(source));
+    const [a, b] = merged.days[0]!.activities;
+    expect(a?.warnings).toEqual([{ code: 'weather', severity: 'info', message: 'Rain' }]);
+    expect(b?.warnings?.map((w) => w.code)).toEqual(['overlap']);
+    expect(source.days[0]?.activities[1]?.warnings).toBeUndefined();
+    expect(mergeWarnings(merged, validateItinerary(merged))).toBe(merged);
+  });
+
+  it('removes the field when nothing is left', () => {
+    const source = trip([
+      [act('a', '09:00', { ...verified, warnings: [{ code: 'closed', severity: 'error', message: 'old' }] })],
+    ]);
+    const merged = mergeWarnings(source, validateItinerary(source));
+    expect(merged.days[0]?.activities[0]).not.toHaveProperty('warnings');
+  });
+});
