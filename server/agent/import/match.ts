@@ -201,9 +201,19 @@ export async function matchSeeds(
   return { places, matched, incomplete };
 }
 
+const LODGING = /lodging|hotel|hostel|motel|guest_?house|bed_and_breakfast|resort|apartment/i;
+const NOT_A_BED =
+  /church|worship|mosque|temple|synagogue|museum|gallery|restaurant|caf[eé]|^bar$|food|store|shop|market|^park$|beach|zoo|monument|castle|theat|nightclub|station|airport/i;
+
+/** A hotel named after a church or a square must not be located at the church or the square. */
+const couldBeAStay = (place: PlaceSummary) => {
+  const types = place.types ?? [];
+  return types.some((t) => LODGING.test(t)) || !types.some((t) => NOT_A_BED.test(t));
+};
+
 /**
- * The place a document's name and address point at, for logistics. `undefined` when the lookup
- * fails or nothing fits: the document's own words are still used.
+ * Where the stay a document names is. `undefined` when the lookup fails or nothing fits: the
+ * document's own words are still used.
  */
 export async function findAddress(
   run: Run,
@@ -230,6 +240,7 @@ export async function findAddress(
       .slice(0, named ? 3 : 1)
       .find(
         (place) =>
+          couldBeAStay(place) &&
           (!named || nameSimilarity(label, place.name) >= SAME_PLACE) &&
           fits(place, { name: label }, CLEARLY_ALIKE, trip),
       );

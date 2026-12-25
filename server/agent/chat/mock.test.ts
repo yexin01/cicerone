@@ -10,7 +10,15 @@ import { statedPreference } from './mock.ts';
 
 let itinerary: Itinerary;
 beforeAll(async () => {
-  itinerary = await generated(createApp(createTestDeps()));
+  const planned = await generated(createApp(createTestDeps()));
+  // the cases below ask about a place that is not in the plan, whatever the demo planner picked
+  itinerary = {
+    ...planned,
+    days: planned.days.map((d) => ({
+      ...d,
+      activities: d.activities.filter((a) => a.title !== 'Colosseum'),
+    })),
+  };
 });
 
 async function ask(text: string, extra: Partial<ChatRequest> = { itinerary }) {
@@ -62,6 +70,21 @@ describe('the demo agent', () => {
     expect((await ask(`Move ${first?.title} to day 3`)).ops).toEqual(['move_activity']);
     expect((await ask(`Replace ${first?.title} with a museum`)).ops).toEqual(['replace_activity']);
     expect((await ask(`Remove ${first?.title}`)).ops).toEqual(['remove_activity']);
+  });
+
+  it('counts to a stop: "the first stop on day 1"', async () => {
+    const [first] = itinerary.days[0]?.activities ?? [];
+    const turn = await ask('Swap the first stop on day 1 for a good coffee place nearby');
+    expect(turn.ops).toEqual(['replace_activity']);
+    const op = turn.events.flatMap((e) => (e.type === 'proposal' ? e.change.ops : []))[0];
+    expect(op).toMatchObject({ activityId: first?.id });
+    // the stop is named after the place found, not after the request
+    expect(JSON.stringify(op)).not.toMatch(/good coffee place/i);
+  });
+
+  it('answers for the weekday that was asked about', async () => {
+    const turn = await ask('Is the Colosseum open on Saturday?');
+    expect(turn.said).toContain('on Saturday 2027-03-06');
   });
 
   it('asks which one rather than inventing a stop from "one of these"', async () => {

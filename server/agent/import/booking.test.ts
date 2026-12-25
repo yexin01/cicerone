@@ -242,6 +242,23 @@ describe('importBooking', () => {
     });
   });
 
+  it.each([
+    [['church', 'tourist_attraction'], false],
+    [['restaurant', 'food'], false],
+    [['lodging'], true],
+    [['tourist_attraction'], true],
+    [['hotel', 'restaurant'], true],
+    [undefined, true],
+  ])('locates the stay at a place of types %j: %s', async (types, located) => {
+    const places = stubPlaces(() => [
+      { name: 'Hotel Aurora', address: 'Via Sistina 4', location: { lat: 41.9, lng: 12.49 }, types },
+    ]);
+    const model = stubLlm(() => ({ stays: [STAY] }));
+    const deps = createTestDeps({ llm: model.llm, places: places.places });
+    const result = await importBooking(deps, { text: TEXT }, signal);
+    expect(result.logistics.accommodation?.coordinates !== undefined).toBe(located);
+  });
+
   it('keeps the document when the lookup fails', async () => {
     const places = stubPlaces(() => []);
     places.places.searchText = () => Promise.reject(new Error('down'));

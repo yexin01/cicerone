@@ -5,7 +5,7 @@
  * has changed meanwhile simply finds nothing to apply to.
  */
 
-import type { ActivityCheck } from '../../../shared/api.ts';
+import type { VerifyResponse } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
@@ -194,10 +194,20 @@ const sameStop = (a: Activity, input: VerifiedInput) =>
   a.place?.id === input.placeId &&
   isEqual(a.coordinates, input.coordinates);
 
+/** The hotel's position as the server read it, if the trip still names the same hotel. */
+function withStayPosition(itinerary: Itinerary, position: LatLng, placeId: string | undefined): Itinerary {
+  const stay = itinerary.logistics.accommodation;
+  if (!placeId || stay.place?.id !== placeId || isEqual(stay.coordinates, position)) return itinerary;
+  const accommodation = { ...stay, coordinates: position };
+  return { ...itinerary, logistics: { ...itinerary.logistics, accommodation } };
+}
+
 export function applyChecks(
   itinerary: Itinerary,
   inputs: ReadonlyMap<string, VerifiedInput>,
-  result: { checks: ActivityCheck[]; checkedAt: string },
+  result: Pick<VerifyResponse, 'checks' | 'verifiedAt' | 'stayCoordinates'>,
+  /** The place id of the accommodation that was sent, for `result.stayCoordinates`. */
+  stayPlaceId?: string,
 ): Itinerary {
   const checks = new Map(result.checks.map((c) => [c.activityId, c]));
   const next = mapDays(itinerary, (day) => {
@@ -232,7 +242,10 @@ export function applyChecks(
       activities: activities.map((a, i) => (moved.has(i) || moved.has(i + 1) ? withoutRoute(a) : a)),
     };
   });
-  return next.verifiedAt === result.checkedAt ? next : { ...next, verifiedAt: result.checkedAt };
+  const stayed = result.stayCoordinates ? withStayPosition(next, result.stayCoordinates, stayPlaceId) : next;
+  // Stored Google coordinates may only be dated by a run that looked up every stored place.
+  if (!result.verifiedAt || stayed.verifiedAt === result.verifiedAt) return stayed;
+  return { ...stayed, verifiedAt: result.verifiedAt };
 }
 
 /* ------------------------------------------------------------------ */

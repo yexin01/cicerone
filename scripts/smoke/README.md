@@ -4,7 +4,8 @@ Small scripts that call the real providers with your own keys. They are not part
 suite (tests never touch the network) and are meant to be run by hand after configuring `.env`:
 
 ```
-node --env-file-if-exists=.env scripts/smoke/<name>.ts
+npm run smoke:live                                    # all of them
+node --env-file-if-exists=.env scripts/smoke/<name>.ts  # one
 ```
 
 Each script prints what it checked, skips providers that are not configured, and exits with a
