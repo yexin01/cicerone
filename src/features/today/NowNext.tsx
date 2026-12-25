@@ -135,7 +135,7 @@ function LeaveBy({
         : `from ${travel.fromTitle}`;
 
   return (
-    <div className="flex flex-col gap-1 rounded-lg bg-primary-subtle px-3.5 py-3">
+    <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-primary-subtle px-3.5 py-3 break-words">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="tabular text-heading">
           {leaveIn > 0 ? `Leave by ${travel.estimated ? 'about ' : ''}${clockText(leaveAt)}` : 'Leave now'}
