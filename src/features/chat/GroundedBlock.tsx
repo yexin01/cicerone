@@ -4,6 +4,7 @@ import type { GroundedAnswer } from '../../../shared/api.ts';
 import { cn } from '../../components/ui/cn.ts';
 import { GroundedText } from '../../components/ui/GroundedText.tsx';
 import { SandboxedHtml } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { SourceList } from './SourceList.tsx';
 
 const LONG_CHARS = 700;
@@ -23,22 +24,25 @@ function retrieved(iso: string): string {
 export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const demo = useCapabilities().mode === 'demo';
   const { text, grounding, generatedAt } = answer;
   const long = text.length > LONG_CHARS || text.split('\n').length > LONG_LINES;
 
   return (
     <section
-      aria-label="Live web answer"
+      aria-label={demo ? 'Demo web answer' : 'Live web answer'}
       className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-info/35 bg-info-subtle p-3.5"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="eyebrow flex items-center gap-1.5 text-info">
           <Globe aria-hidden="true" className="size-3.5" />
-          Live from the web
+          {demo ? 'Demo answer, not from the web' : 'Live from the web'}
         </p>
-        <p className="text-caption text-muted-foreground">
-          Retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
-        </p>
+        {demo ? null : (
+          <p className="text-caption text-muted-foreground">
+            Retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
+          </p>
+        )}
       </header>
       <div
         id={id}
@@ -67,7 +71,9 @@ export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
         <SandboxedHtml html={grounding.searchEntryPointHtml} title="Google Search Suggestions" />
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Live results are not saved: they are gone after a reload.
+        {demo
+          ? 'This answer is not saved: it is gone after a reload.'
+          : 'Live results are not saved: they are gone after a reload.'}
       </p>
     </section>
   );

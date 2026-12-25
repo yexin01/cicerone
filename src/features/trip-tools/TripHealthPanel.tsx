@@ -120,7 +120,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
     weather: { days: weather.days.size, kinds, concerns: rough.length },
     holidays: holidays?.length,
   });
-  const verdict = verdictOf(items, checks);
+  const verdict = verdictOf(items, checks, places.sample);
   const attention = items.filter(needsAttention);
   const notes = items.filter((item) => !needsAttention(item));
 

@@ -7,6 +7,7 @@
 import { useEffect, useId } from 'react';
 import { Button, Callout, ErrorState, useReducedMotion } from '../../components/ui/index.ts';
 import { useBrief } from '../../lib/api/queries.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
@@ -65,6 +66,9 @@ function Briefing({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const profile = useProfileStore((s) => s.profile);
   const readOnly = useTripMeta(tripId)?.ephemeral === true;
   const online = useOnlineStatus();
+  const capabilities = useCapabilities();
+  // Without a language model nobody will write the advice, however often it is asked for.
+  const noModel = capabilities.status === 'ready' && !capabilities.canPlan;
   const prefix = useId();
   const request = briefRequest(trip, profile);
   const signature = briefSignature(trip);
@@ -135,19 +139,23 @@ function Briefing({ tripId, trip }: { tripId: string; trip: Itinerary }) {
         {brief && advice === 'unavailable' ? (
           <Callout
             tone="info"
-            title="Only the facts for now"
+            title={noModel ? 'Only the facts' : 'Only the facts for now'}
             action={
-              <Button
-                size="sm"
-                variant="outline"
-                loading={query.isFetching}
-                onClick={() => void query.refetch()}
-              >
-                Try again
-              </Button>
+              noModel ? undefined : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={query.isFetching}
+                  onClick={() => void query.refetch()}
+                >
+                  Try again
+                </Button>
+              )
             }
           >
-            Tips, etiquette and packing advice could not be written this time.
+            {noModel
+              ? 'No AI model is set up on this server, so tips, etiquette and packing advice are not written.'
+              : 'Tips, etiquette and packing advice could not be written this time.'}
           </Callout>
         ) : null}
         <Chips sections={chips} />

@@ -96,7 +96,9 @@ export function statedPreference(text: string): { text: string; kind: string } |
 
 async function research(scene: Scene): Promise<string> {
   const result = await scene.call('web_research', { question: oneLine(scene.text, 300) });
-  if (result.shown === true) return 'I checked the live web. The answer is shown with its sources.';
+  if (result.shown === true) {
+    return 'This is the demo’s stand-in for a web search: nothing was looked up. The sample answer is above.';
+  }
   if (typeof result.results === 'string') {
     return 'I searched the web and listed what I found. Please confirm the details on those pages.';
   }

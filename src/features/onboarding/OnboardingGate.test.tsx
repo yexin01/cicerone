@@ -57,6 +57,13 @@ describe('a first visit', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('promises storage in this browser, not that the answers never leave it', async () => {
+    open();
+    const dialog = await welcome();
+    expect(dialog).toHaveTextContent('it is saved in this browser');
+    expect(dialog).not.toHaveTextContent('stays in this browser');
+  });
+
   it.each(['Skip for now', 'Close'])('is over after "%s"', async (name) => {
     open();
     await welcome();

@@ -71,6 +71,22 @@ describe('TripHealthPanel', () => {
     expect(screen.getByRole('button', { name: 'What was checked' })).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('does not call the demo’s made-up places real, or the plan checked against them', async () => {
+    const answer = verifying();
+    answer((activity) => ({
+      openAtScheduledTime: true,
+      place: { provider: 'mock', id: `mock:${activity.id}`, name: activity.title },
+    }));
+    createTrip();
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    expect(await screen.findByText('5 of 5 stops matched to a sample place')).toBeVisible();
+    expect(screen.queryByText('Real places')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Places, opening hours and travel times check out/)).not.toBeInTheDocument();
+    const summary = screen.getByRole('region', { name: 'Summary' });
+    expect(summary).not.toHaveTextContent('Real places');
+  });
+
   it('groups problems by day under their stop, and fixes a clash as one undo step', async () => {
     createTrip({ lunch: { time: '09:30' } });
     panel();

@@ -95,6 +95,22 @@ describe('stop cards', () => {
     expect(inStop('Boboli Gardens').queryByText('Verified')).not.toBeInTheDocument();
   });
 
+  it('never call one of the demo’s made-up places verified', async () => {
+    await open(
+      variant(
+        {
+          duomo: { verification: 'verified', place: { provider: 'mock', id: 'mock:duomo' } },
+          lunch: { verification: 'ambiguous', place: { provider: 'mock', id: 'mock:lunch' } },
+        },
+        { verifiedAt: new Date().toISOString() },
+      ),
+    );
+    for (const stop of ['Duomo', 'Trattoria Mario']) {
+      expect(inStop(stop).getByText('Sample place')).toBeVisible();
+      expect(inStop(stop).queryByText(/Verified|Located/)).not.toBeInTheDocument();
+    }
+  });
+
   it('tell estimates from what was paid, and say nothing where nothing is known', async () => {
     await open(
       variant({

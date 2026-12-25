@@ -5,6 +5,10 @@ import { claimsAPlace } from '../model/lookups.ts';
 
 /** `checked` is when the trip's places were last looked up, in words. */
 export function VerificationBadge({ activity, checked }: { activity: Activity; checked: string | null }) {
+  // The demo's places are made up: matching a stop to one verifies nothing.
+  if (activity.place?.provider === 'mock' && activity.verification !== 'unverified') {
+    return <Badge icon={<MapPin aria-hidden="true" />}>Sample place</Badge>;
+  }
   if (activity.verification === 'verified') {
     return (
       <Badge tone="success" icon={<BadgeCheck aria-hidden="true" />}>

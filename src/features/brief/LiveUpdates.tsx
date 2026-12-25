@@ -17,12 +17,18 @@ function retrieved(iso: string): string {
     : at.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function Answer({ answer }: { answer: GroundedAnswer }) {
+function Answer({ answer, demo }: { answer: GroundedAnswer; demo: boolean }) {
   const { text, grounding, generatedAt } = answer;
   return (
     <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-info/35 bg-info-subtle p-3">
       <p className="text-caption text-muted-foreground">
-        From a web search, retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
+        {demo ? (
+          'Demo answer: nothing was searched.'
+        ) : (
+          <>
+            From a web search, retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
+          </>
+        )}
       </p>
       <GroundedText text={text} />
       {grounding.sources.length > 0 ? (
@@ -67,6 +73,7 @@ export function LiveUpdates({
 }) {
   const capabilities = useCapabilities();
   const searching = capabilities.status !== 'ready' || capabilities.webSearch;
+  const demo = capabilities.mode === 'demo';
   const refresh =
     state === 'checked' && searching ? (
       <Button
@@ -86,7 +93,7 @@ export function LiveUpdates({
 
   return (
     <Section id={id} title="Live updates" aside={refresh}>
-      {state === 'checking' ? <Lines label="Checking the web" /> : null}
+      {state === 'checking' ? <Lines label={demo ? 'Preparing a demo answer' : 'Checking the web'} /> : null}
       {state === 'saved' ? (
         <p className="text-muted-foreground">
           Live updates are not kept on this device. They show when the briefing can be fetched again.
@@ -104,7 +111,7 @@ export function LiveUpdates({
           Could not refresh.{answer ? ' Below is the earlier check.' : ''}
         </p>
       ) : null}
-      {answer ? <Answer answer={answer} /> : null}
+      {answer ? <Answer answer={answer} demo={demo} /> : null}
     </Section>
   );
 }

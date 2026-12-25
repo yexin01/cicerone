@@ -127,13 +127,18 @@ test('a stop can be handed to the assistant; only the words are kept', async ({ 
   expect(await storedMessages(page)).toEqual([]);
 });
 
-test('a live web answer stands apart with its sources, and is not saved', async ({ page, expectProblem }) => {
+test('a web answer stands apart with its sources, is not saved, and the demo says so', async ({
+  page,
+  expectProblem,
+}) => {
   // A tracer (CI records one on a retry) tries to run inside the sandboxed frame.
   expectProblem(/Blocked script execution in 'about:srcdoc'/);
   await planTrip(page);
   await ask(page, 'Are there any strikes this week?');
-  const answer = page.getByRole('region', { name: 'Live web answer' });
+  const answer = page.getByRole('region', { name: 'Demo web answer' });
   await expect(answer).toContainText('nothing unusual is reported');
+  await expect(answer).toContainText('not from the web');
+  await expect(lastReply(page)).toContainText('nothing was looked up');
   await expect(answer.getByRole('list', { name: 'Sources' }).getByRole('link').first()).toHaveAttribute(
     'target',
     '_blank',

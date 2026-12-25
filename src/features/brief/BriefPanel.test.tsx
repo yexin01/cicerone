@@ -193,6 +193,42 @@ describe('BriefPanel', () => {
     expect(stored()).not.toContain('search chips');
   });
 
+  it('does not call the demo’s scripted update a web search', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    answer(FULL);
+    open();
+    const live = section('Live updates');
+    expect(await live.findByText(/Demo answer: nothing was searched/)).toBeVisible();
+    expect(live.queryByText(/From a web search/)).not.toBeInTheDocument();
+  });
+
+  it('does not say the demo’s canned text was written from the pages it links', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    answer(FULL);
+    open();
+    const sources = within(await screen.findByRole('region', { name: 'Sources and credits' }));
+    expect(await sources.findByText(/sample text written by the app/)).toBeVisible();
+    expect(sources.queryByText(/AI-written from these sources/)).not.toBeInTheDocument();
+  });
+
+  it('offers no retry for advice that no language model is there to write', async () => {
+    const config = publicConfig('openData');
+    server.use(
+      http.get(url(API_PATHS.config), () =>
+        HttpResponse.json({ ...config, features: { ...config.features, llm: false } }),
+      ),
+      http.post(url(API_PATHS.destinationBrief), () =>
+        HttpResponse.json({
+          brief: { destination: 'Florence', summary: 'A walkable city.', sources: [] },
+          advice: 'unavailable',
+        }),
+      ),
+    );
+    open();
+    expect(await screen.findByText(/No AI model is set up on this server/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
   it('says so quietly when there are no live web checks', async () => {
     server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData'))));
     answer({ brief: FULL.brief });

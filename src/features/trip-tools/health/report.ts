@@ -367,7 +367,7 @@ export function checksOf(input: CheckInput): CheckLine[] {
   return [
     {
       id: 'places',
-      label: 'Real places',
+      label: places.sample ? 'Sample places' : 'Real places',
       status: places.total === 0 || unmatched === 0 ? 'passed' : 'partial',
       detail: placesDetail.join(' '),
     },
@@ -470,7 +470,7 @@ export interface Verdict {
 /** The checks without which "no problems" would not mean much. */
 const ESSENTIAL: ReadonlySet<CheckLine['id']> = new Set<CheckLine['id']>(['places', 'hours', 'travel']);
 
-export function verdictOf(items: readonly Item[], checks: readonly CheckLine[]): Verdict {
+export function verdictOf(items: readonly Item[], checks: readonly CheckLine[], sample = false): Verdict {
   const errors = items.filter((i) => i.warning.severity === 'error').length;
   const warnings = items.filter((i) => i.warning.severity === 'warn').length;
   const notes = items.length - errors - warnings;
@@ -507,7 +507,14 @@ export function verdictOf(items: readonly Item[], checks: readonly CheckLine[]):
   return {
     tone: 'success',
     headline: 'Your plan holds up',
-    detail: ['Places, opening hours and travel times check out.', noted].filter(Boolean).join(' '),
+    detail: [
+      sample
+        ? 'Opening hours and travel times fit the demo’s sample data. The places are made up.'
+        : 'Places, opening hours and travel times check out.',
+      noted,
+    ]
+      .filter(Boolean)
+      .join(' '),
     complete,
   };
 }

@@ -112,6 +112,14 @@ describe('AlternativesDialog', () => {
     expect(second).toHaveTextContent('Not verified');
   });
 
+  it('does not promise real places in the demo', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    answering();
+    open();
+    expect(await screen.findByText(/Sample places from the demo/)).toBeVisible();
+    expect(screen.queryByText(/Real places/)).not.toBeInTheDocument();
+  });
+
   it('pins the suggestions on the map while it is open', async () => {
     answering();
     const view = open();

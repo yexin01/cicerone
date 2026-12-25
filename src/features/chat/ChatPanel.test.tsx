@@ -321,6 +321,18 @@ describe('live web answers', () => {
     expect(screen.queryByText('strike florence')).not.toBeInTheDocument();
   });
 
+  it('does not call the demo’s scripted answer live', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    answer(grounded);
+    open();
+    await screen.findByText('Demo mode: the answers are scripted.');
+    await ask('Any strikes?');
+    const block = await screen.findByRole('region', { name: 'Demo web answer' });
+    expect(block).toHaveTextContent('Demo answer, not from the web');
+    expect(block).not.toHaveTextContent(/Live from the web|Live results|Retrieved/);
+    await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('A demo answer with sources'));
+  });
+
   it('folds a long answer behind a button, without cutting it', async () => {
     const long = `${'A long sentence about the city. '.repeat(40)}The end.`;
     answer({

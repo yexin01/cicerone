@@ -2,6 +2,7 @@
 
 import { lazy, Suspense } from 'react';
 import { Dialog, LoadingBlock, Sheet, useIsMobile } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
 import { findStop } from '../../lib/trip/selectors.ts';
 import { Unavailable } from './shared/Unavailable.tsx';
@@ -28,6 +29,7 @@ export function AlternativesDialog({
 }: AlternativesDialogProps) {
   const trip = useTrip(tripId);
   const phone = useIsMobile();
+  const demo = useCapabilities().mode === 'demo';
   const title = trip ? findStop(trip, activityId)?.activity.title : undefined;
   if (!open || title === undefined) return null;
 
@@ -45,7 +47,7 @@ export function AlternativesDialog({
     open: true,
     onOpenChange,
     title: `Alternatives for ${title}`,
-    description: 'Real places nearby. Swapping is one step you can undo.',
+    description: `${demo ? 'Sample places from the demo data' : 'Real places nearby'}. Swapping is one step you can undo.`,
     children: body,
   };
   // On large screens a side sheet leaves the map, and the pins of the suggestions, in view.
