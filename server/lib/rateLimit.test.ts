@@ -51,8 +51,9 @@ describe('rateLimit', () => {
     ];
     for (const headers of clients) expect(await call(headers)).toBe(200);
     for (const headers of clients) expect(await call(headers)).toBe(429);
-    // only the first hop identifies the client, and it wins over x-real-ip
-    expect(await call({ 'x-forwarded-for': '10.0.0.2', 'x-real-ip': '10.0.0.9' })).toBe(429);
+    // x-real-ip (set by the server or the platform) wins over the client-writable chain
+    expect(await call({ 'x-forwarded-for': '10.0.0.77', 'x-real-ip': '10.0.0.1' })).toBe(429);
+    expect(await call({ 'x-forwarded-for': '10.0.0.2', 'x-real-ip': '10.0.0.9' })).toBe(200);
   });
 
   it('keeps a bounded number of clients', async () => {

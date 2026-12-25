@@ -414,5 +414,35 @@ describe('around the routes', () => {
     }
     expect((await guarded.request(`${API_PATHS.fx}?base=EUR&quote=JPY`)).status).toBe(200);
     expect((await guarded.request(API_PATHS.config)).status).toBe(200);
+    // open-data lookups stay public
+    expect((await guarded.request(`${API_PATHS.placesSearch}?q=museum`)).status).not.toBe(401);
+  });
+
+  it('asks for sign-in on billed lookups when required and Google Maps Platform is in use', async () => {
+    const guarded = createApp(
+      createTestDeps({
+        env: {
+          mock: false,
+          authRequired: true,
+          supabaseUrl: 'https://demo.supabase.co',
+          supabaseAnonKey: 'anon',
+          googleMapsServerKey: 'server-key',
+          googleMapsBrowserKey: 'browser-key',
+        },
+      }),
+    );
+    for (const path of [
+      `${API_PATHS.placesSearch}?q=museum`,
+      `${API_PATHS.placesAutocomplete}?input=rom`,
+      `${API_PATHS.placesDetails}?id=abc`,
+      `${API_PATHS.weather}?lat=41.9&lng=12.5&start=2027-03-01&days=3`,
+    ]) {
+      const res = await guarded.request(path);
+      expect(res.status, path).toBe(401);
+    }
+    expect((await guarded.request(API_PATHS.routesLegs, postJson({}))).status).toBe(401);
+    // an <img> cannot send a token, and exchange rates are free
+    expect((await guarded.request(`${API_PATHS.placesPhoto}?name=x`)).status).not.toBe(401);
+    expect((await guarded.request(`${API_PATHS.fx}?base=EUR&quote=JPY`)).status).not.toBe(401);
   });
 });

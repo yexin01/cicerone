@@ -8,19 +8,26 @@ import { secureHeaders } from 'hono/secure-headers';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import api from './app.ts';
+import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
 import { securityHeaders } from './security.ts';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtml = readFileSync(`${dist}/index.html`, 'utf8');
+const trustedHops = parseTrustedHops(process.env.TRUST_PROXY);
 
 const server = new Hono();
 // the API answers everything under /api, unknown paths included, so they never reach the SPA
 server.all('/api/*', (c) => {
   const { headers } = c.req.raw;
-  if (!headers.has('x-forwarded-for') && !headers.has('x-real-ip')) {
-    // without a proxy in front, the rate limiter keys on the socket address
-    headers.set('x-real-ip', getConnInfo(c).remote.address ?? 'unknown');
-  }
+  // The rate limiter keys on x-real-ip. Whatever the client sent is replaced by what this server
+  // observed: the socket address, or the trusted part of the proxy chain (TRUST_PROXY).
+  const clientIp = resolveClientIp({
+    forwardedFor: headers.get('x-forwarded-for'),
+    socketAddress: getConnInfo(c).remote.address,
+    trustedHops,
+  });
+  headers.set('x-real-ip', clientIp);
+  headers.delete('x-forwarded-for');
   return api.fetch(c.req.raw, c.env);
 });
 

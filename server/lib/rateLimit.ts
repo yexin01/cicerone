@@ -14,7 +14,9 @@ const WINDOW_MS = 60_000;
 function clientKey(c: Context<AuthEnv>): string {
   const userId: string | undefined = c.get('userId');
   if (userId) return `user:${userId}`;
-  const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip')?.trim();
+  // x-real-ip is written by the standalone server (socket or trusted proxy chain) and by Vercel;
+  // the forwarded chain is a fallback for platforms that set nothing else.
+  const ip = c.req.header('x-real-ip')?.trim() || c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
   return ip ? `ip:${ip.slice(0, 64)}` : 'anon';
 }
 

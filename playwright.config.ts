@@ -17,6 +17,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: { PORT: String(PORT), CICERONE_MOCK: '1' },
+    env: { PORT: String(PORT), CICERONE_MOCK: '1', RATE_LIMIT_PER_MINUTE: '600' },
   },
 });

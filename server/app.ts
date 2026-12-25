@@ -7,7 +7,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { createAuth, type AuthEnv } from './auth.ts';
 import { buildDeps, publicConfig } from './deps.ts';
-import { loadEnv } from './env.ts';
+import { isGoogleMode, loadEnv } from './env.ts';
 import { AppError, errorResponse, toAppError } from './lib/errors.ts';
 import { rateLimit } from './lib/rateLimit.ts';
 import { briefRoutes } from './routes/brief.ts';
@@ -26,6 +26,14 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 const LLM_PATHS = ['/trips/*', '/chat', '/import/*', '/destination/*', '/inspire', '/profile/*'];
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
+// Lookups billed by Google Maps Platform. Photos are left out: an <img> cannot send a token.
+const PAID_DATA_PATHS = [
+  '/places/autocomplete',
+  '/places/search',
+  '/places/details',
+  '/routes/*',
+  '/weather',
+];
 
 const ROUTE_GROUPS = [
   configRoutes,
@@ -74,6 +82,11 @@ export function createApp(deps: AppDeps) {
     if (authRequired) app.use(path, auth.requireUser);
   }
   for (const path of DATA_PATHS) app.use(path, dataLimit);
+  // AUTH_REQUIRED protects everything that costs money: model calls always, provider lookups when
+  // they are Google's. Open-data lookups stay public and rate limited.
+  if (authRequired && isGoogleMode(deps.env)) {
+    for (const path of PAID_DATA_PATHS) app.use(path, auth.requireUser);
+  }
 
   for (const group of ROUTE_GROUPS) app.route('/', group(deps));
 
