@@ -286,7 +286,8 @@ export async function generateTrip(
       cover: () =>
         coverImage(
           deps,
-          input.destinationPlace?.name ?? request.destination,
+          // pages are found by exact title: "Rome, Italy" has none, "Rome" does
+          (input.destinationPlace?.name ?? request.destination).split(',')[0]?.trim() ?? request.destination,
           lang?.slice(0, 2),
           limits.researchMs,
           signal,

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
-import type { LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
 import {
   drafts,
   fakePlaces,
@@ -240,27 +240,53 @@ describe('what a provider returns is not taken on trust', () => {
 });
 
 describe('research from the encyclopaedia and the guide', () => {
-  it('reads guide sections however the provider names them, and asks for what is around', async () => {
+  async function research(sections: Record<string, string>, destination = 'Rome') {
     const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));
-    const asked: string[] = [];
-    const base = testDeps();
-    const knowledge: typeof base.knowledge = {
-      ...base.knowledge,
+    const asked = { search: [] as string[], summary: [] as string[] };
+    const knowledge: KnowledgeProvider = {
       search: ({ query }) => {
-        asked.push(query);
+        asked.search.push(query);
         return Promise.resolve([]);
       },
+      summary: (title) => {
+        asked.summary.push(title);
+        return Promise.resolve(null);
+      },
       travelGuide: () =>
-        Promise.resolve({
-          title: 'Rome',
-          url: 'https://en.wikivoyage.org/wiki/Rome',
-          sections: { get_around: 'Take tram eight.', stay_safe: 'Mind bus 64.', sleep: 'Near Termini.' },
-        }),
+        Promise.resolve({ title: 'Rome', url: 'https://en.wikivoyage.org/wiki/Rome', sections }),
     };
-    await plan({}, { deps: testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()), knowledge }) });
-    expect(spy.prompts[0]).toContain('Take tram eight.');
-    expect(spy.prompts[0]).toContain('Mind bus 64.');
-    expect(spy.prompts[0]).not.toContain('Near Termini.');
-    expect(asked).toEqual(['sights']);
+    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()), knowledge });
+    await plan({ destination }, { deps });
+    return { prompt: spy.prompts[0] ?? '', ...asked };
+  }
+
+  it('reaches the model under readable headings, for each section that helps plan a day', async () => {
+    const { prompt } = await research({
+      get_around: 'Take tram eight.',
+      stay_safe: 'Mind bus 64.',
+      see: 'The domes.',
+      eat: 'Supplì.',
+      sleep: 'Near Termini.',
+    });
+    for (const [heading, text] of [
+      ['Get around', 'Take tram eight.'],
+      ['Stay safe', 'Mind bus 64.'],
+      ['See', 'The domes.'],
+      ['Eat', 'Supplì.'],
+    ]) {
+      expect(prompt).toContain(`"${heading}":"${text}"`);
+    }
+    expect(prompt).not.toContain('Near Termini.');
+  });
+
+  it('also reads the older spelling of the section names', async () => {
+    const { prompt } = await research({ 'Get around': 'Take tram eight.' });
+    expect(prompt).toContain('"Get around":"Take tram eight."');
+  });
+
+  it('asks for what is around the centre, and for pages by the plain place name', async () => {
+    const { search, summary } = await research({}, 'Rome, Italy');
+    expect(search).toEqual(['sights']);
+    expect(summary).toEqual(['Rome']);
   });
 });

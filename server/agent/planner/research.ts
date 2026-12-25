@@ -264,15 +264,25 @@ export async function researchTrip(
   };
 }
 
-const GUIDE_SECTIONS = ['understand', 'see', 'do', 'eat', 'get around', 'stay safe', 'respect'];
-/** Providers name sections "get_around" or "Get around". */
-const sectionName = (name: string) => fold(name).replace(/[_\s]+/g, ' ');
+/** The guide sections that help plan days, by their key, with the heading the model reads. */
+const GUIDE_HEADINGS: Readonly<Record<string, string>> = {
+  understand: 'Understand',
+  see: 'See',
+  do: 'Do',
+  eat: 'Eat',
+  get_around: 'Get around',
+  stay_safe: 'Stay safe',
+  respect: 'Respect',
+};
+/** Keys are lower snake case by contract; "Get around" is read the same way. */
+const headingFor = (name: string) => GUIDE_HEADINGS[fold(name).trim().replace(/\s+/g, '_')];
 
 /** The research as prompt input, trimmed. */
 export function researchNotes(research: Research): ResearchNotes {
-  const sections = Object.entries(research.guide?.sections ?? {})
-    .filter(([name]) => GUIDE_SECTIONS.includes(sectionName(name)))
-    .map(([name, text]) => [name, clip(text, 1200)] as const);
+  const sections = Object.entries(research.guide?.sections ?? {}).flatMap(([name, text]) => {
+    const heading = headingFor(name);
+    return heading ? [[heading, clip(text, 1200)] as const] : [];
+  });
   return {
     guide: sections.length > 0 ? Object.fromEntries(sections) : undefined,
     nearby: research.nearby.length > 0 ? research.nearby : undefined,
