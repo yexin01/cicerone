@@ -7,6 +7,8 @@ import type { Itinerary } from '../../../shared/schemas.ts';
 
 type Travel = Itinerary['logistics']['arrival'];
 
+const told = (travel: Travel) => Boolean(travel.location.trim() || travel.time.trim());
+
 function TravelLine({
   icon: Icon,
   label,
@@ -16,7 +18,7 @@ function TravelLine({
   label: string;
   travel: Travel;
 }) {
-  if (!travel.location.trim() && !travel.time.trim()) return null;
+  if (!told(travel)) return null;
   return (
     <div className="flex gap-3 text-sm">
       <Icon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
@@ -55,15 +57,17 @@ export function StayCard({
           },
         })
       : null;
-  if (!directions && !arrivalDay && !departureDay) return null;
+  const arriving = arrivalDay && told(arrival);
+  const departing = departureDay && told(departure);
+  if (!directions && !arriving && !departing) return null;
 
   return (
     <Card as="section" aria-labelledby="today-stay" className="flex flex-col gap-3 p-4">
       <h2 id="today-stay" className="text-subheading">
-        {arrivalDay || departureDay ? 'Travel and stay' : 'Your stay'}
+        {arriving || departing ? 'Travel and stay' : 'Your stay'}
       </h2>
-      {arrivalDay ? <TravelLine icon={PlaneLanding} label="Arrival" travel={arrival} /> : null}
-      {departureDay ? <TravelLine icon={PlaneTakeoff} label="Departure" travel={departure} /> : null}
+      {arriving ? <TravelLine icon={PlaneLanding} label="Arrival" travel={arrival} /> : null}
+      {departing ? <TravelLine icon={PlaneTakeoff} label="Departure" travel={departure} /> : null}
       {directions ? (
         <>
           <div className="flex gap-3 text-sm">
