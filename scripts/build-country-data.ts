@@ -224,7 +224,19 @@ const EMERGENCY: Record<string, string> = {
   ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
 };
 
-const VOLTAGE: Record<string, string> = { BR: '127/220 V', XK: '230 V' };
+const VOLTAGE: Record<string, string> = {
+  BR: '127/220 V',
+  XK: '230 V',
+  // UN members the sources are silent about
+  FM: '120 V',
+  KI: '240 V',
+  MH: '120 V',
+  NR: '240 V',
+  PW: '120 V',
+  ST: '220 V',
+  TO: '240 V',
+  TV: '220 V',
+};
 /** Where the plug sources are silent. */
 const PLUGS: Record<string, string[]> = { XK: ['C', 'F'] };
 
@@ -395,8 +407,8 @@ function otherNames(country: SourceCountry, displayName: string): [string[], str
   const seen = new Set([displayName]);
   const tier = (names: string[]) =>
     names.filter((name) => {
-      // two-letter spellings are ISO codes, which `country(code)` already serves
-      if (name.length < 3 || seen.has(name)) return false;
+      // two-letter Latin spellings are ISO codes, which `country(code)` already serves ("日本" stays)
+      if (/^[A-Za-z]{0,2}$/.test(name) || seen.has(name)) return false;
       seen.add(name);
       return true;
     });
@@ -495,6 +507,7 @@ function check(records: CountryFacts[], source: SourceCountry[]): void {
     'currencyCode',
     'drivingSide',
     'plugTypes',
+    'voltage',
     'emergencyNumber',
     'timeZones',
   ] as const;

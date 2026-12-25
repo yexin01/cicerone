@@ -143,7 +143,7 @@
     "CM": [["Republic of Cameroon"], ["Cameroun", "République du Cameroun"], []],
     "CN": [
       ["People's Republic of China"],
-      ["中华人民共和国"],
+      ["中国", "中华人民共和国"],
       ["Zhōngguó", "Zhongguo", "Zhonghua", "Zhōnghuá Rénmín Gònghéguó"]
     ],
     "CO": [["Republic of Colombia"], ["República de Colombia"], []],
@@ -238,7 +238,7 @@
     "GY": [["Co-operative Republic of Guyana"], [], []],
     "HK": [
       ["Hong Kong Special Administrative Region of the People's Republic of China"],
-      ["中华人民共和国香港特别行政区"],
+      ["香港", "中华人民共和国香港特别行政区"],
       []
     ],
     "HM": [[], [], []],
@@ -275,7 +275,7 @@
       ["الأردن", "المملكة الأردنية الهاشمية"],
       ["al-Mamlakah al-Urdunīyah al-Hāshimīyah"]
     ],
-    "JP": [[], [], ["Nippon", "Nihon"]],
+    "JP": [[], ["日本"], ["Nippon", "Nihon"]],
     "KE": [["Republic of Kenya"], [], ["Jamhuri ya Kenya"]],
     "KG": [
       ["Kyrgyz Republic"],
@@ -296,10 +296,16 @@
     "KN": [["Federation of Saint Christopher and Nevis"], [], []],
     "KP": [
       ["Democratic People's Republic of Korea"],
-      ["조선민주주의인민공화국"],
-      ["DPRK", "Chosŏn Minjujuŭi Inmin Konghwaguk", "Korea, Democratic People's Republic of", "북조선"]
+      ["조선", "조선민주주의인민공화국"],
+      [
+        "DPRK",
+        "Chosŏn Minjujuŭi Inmin Konghwaguk",
+        "Korea, Democratic People's Republic of",
+        "북한",
+        "북조선"
+      ]
     ],
-    "KR": [["Republic of Korea"], ["대한민국"], ["Korea, Republic of", "남조선"]],
+    "KR": [["Republic of Korea"], ["한국", "대한민국"], ["Korea, Republic of", "남한", "남조선"]],
     "KW": [["State of Kuwait"], ["الكويت", "دولة الكويت"], ["Dawlat al-Kuwait"]],
     "KY": [[], [], []],
     "KZ": [
@@ -375,6 +381,7 @@
       ["Macao Special Administrative Region of the People's Republic of China"],
       [
         "Região Administrativa Especial de Macau da República Popular da China",
+        "澳门",
         "中华人民共和国澳门特别行政区"
       ],
       ["Macao", "中華人民共和國澳門特別行政區"]
@@ -563,7 +570,7 @@
     "TV": [[], [], []],
     "TW": [
       ["Republic of China (Taiwan)"],
-      ["中華民國"],
+      ["台灣", "中華民國"],
       ["Táiwān", "Republic of China", "Zhōnghuá Mínguó", "Chinese Taipei"]
     ],
     "TZ": [

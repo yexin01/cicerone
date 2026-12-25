@@ -1150,6 +1150,7 @@
       "languages": ["English"],
       "drivingSide": "right",
       "plugTypes": ["A", "B"],
+      "voltage": "120 V",
       "emergencyNumber": "911",
       "callingCode": "+691",
       "timeZones": ["Pacific/Pohnpei", "Pacific/Chuuk", "Pacific/Kosrae"]
@@ -1802,6 +1803,7 @@
       "languages": ["Gilbertese", "English"],
       "drivingSide": "left",
       "plugTypes": ["I"],
+      "voltage": "240 V",
       "emergencyNumber": "999",
       "callingCode": "+686",
       "timeZones": ["Pacific/Tarawa", "Pacific/Kanton", "Pacific/Kiritimati"]
@@ -2183,6 +2185,7 @@
       "languages": ["Marshallese", "English"],
       "drivingSide": "right",
       "plugTypes": ["A", "B"],
+      "voltage": "120 V",
       "emergencyNumber": "911",
       "callingCode": "+692",
       "timeZones": ["Pacific/Majuro", "Pacific/Kwajalein"]
@@ -2589,6 +2592,7 @@
       "languages": ["English", "Nauru"],
       "drivingSide": "left",
       "plugTypes": ["I"],
+      "voltage": "240 V",
       "emergencyNumber": "110",
       "callingCode": "+674",
       "timeZones": ["Pacific/Nauru"]
@@ -2823,6 +2827,7 @@
       "languages": ["English", "Palauan"],
       "drivingSide": "right",
       "plugTypes": ["A", "B"],
+      "voltage": "120 V",
       "emergencyNumber": "911",
       "callingCode": "+680",
       "timeZones": ["Pacific/Palau"]
@@ -3206,6 +3211,7 @@
       "languages": ["Portuguese"],
       "drivingSide": "right",
       "plugTypes": ["C", "F"],
+      "voltage": "220 V",
       "emergencyNumber": "113 (police), 112 (fire, ambulance)",
       "callingCode": "+239",
       "timeZones": ["Africa/Sao_Tome"]
@@ -3425,6 +3431,7 @@
       "languages": ["Tongan", "English"],
       "drivingSide": "left",
       "plugTypes": ["I"],
+      "voltage": "240 V",
       "emergencyNumber": "911",
       "callingCode": "+676",
       "timeZones": ["Pacific/Tongatapu"]
@@ -3469,6 +3476,7 @@
       "languages": ["Tuvaluan", "English"],
       "drivingSide": "left",
       "plugTypes": ["I"],
+      "voltage": "220 V",
       "emergencyNumber": "911",
       "callingCode": "+688",
       "timeZones": ["Pacific/Funafuti"]
