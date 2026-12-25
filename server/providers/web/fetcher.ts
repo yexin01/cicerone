@@ -70,7 +70,7 @@ export function createPageFetcher(ctx: ProviderContext, options: PageFetcherOpti
   const { timeoutMs = TIMEOUT_MS, client: injected, ...net } = options;
   const client = injected ?? createSafeClient({ userAgent: buildUserAgent(ctx.env), ...net });
   const perHost = createHostLimiter(2);
-  const overall = createQueue({ concurrency: 12, minIntervalMs: 0 });
+  const overall = createQueue({ concurrency: 24, minIntervalMs: 0 });
 
   /** Short maps links: follow Google's redirects until one of them names the place. */
   async function loadShortLink(url: URL, fetching: FetchContext, hops: number): Promise<Loaded> {

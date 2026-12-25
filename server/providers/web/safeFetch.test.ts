@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { isPublicAddress } from './address.ts';
@@ -93,6 +94,8 @@ describe('assertSafeUrl', () => {
     'https://example.com:25/',
     'http://localhost/',
     'http://LOCALHOST/',
+    'http://ｌｏｃａｌｈｏｓｔ/',
+    'http://127.0.0.1.:80/',
     'http://localhost./',
     'http://localhost../',
     'http://foo.localhost/',
@@ -460,6 +463,19 @@ describe('createSafeClient', () => {
     ]) {
       await expect(strict(answer), answer.join()).rejects.toMatchObject({ code: 'blocked_url' });
     }
+  });
+
+  it('works with what the system resolver returns, and still refuses it when it points inward', async () => {
+    const system: SafeFetchOptions['resolve'] = (_host, done) =>
+      lookup('localhost', { all: true, verbatim: true }, done);
+    const local = client({ resolve: system, isAllowedAddress: (ip) => ip === '127.0.0.1' || ip === '::1' });
+    await expect(
+      local.get(new URL('/ok', srv.base), { accept: 'page', deadline: AbortSignal.timeout(2000) }),
+    ).resolves.toMatchObject({ kind: 'body' });
+    const strict = createSafeClient({ userAgent: 'x', resolve: system, allowedPorts: [String(srv.port)] });
+    await expect(
+      strict.get(new URL('/ok', srv.base), { accept: 'page', deadline: AbortSignal.timeout(2000) }),
+    ).rejects.toMatchObject({ code: 'blocked_url' });
   });
 
   it('connects to the address it checked: a rebinding resolver gets no second chance', async () => {

@@ -81,11 +81,16 @@ export function namedIn(source: Haystack, name: string): boolean {
 
 /**
  * A place counts only when the material mentions it: either its name stands there, or the model
- * quoted a passage that really is there and that shares a distinctive word with the name.
+ * quoted a passage that really is there, sharing a distinctive word with a name whose every
+ * distinctive word the material uses ("Trevi Fountain" for "throw a coin at Trevi").
  */
 export function supportedBy(source: Haystack, name: string, quote: string | undefined): boolean {
   if (namedIn(source, name)) return true;
   const quoted = squash(quote ?? '');
   if (quoted.length < 3 || !source.squashed.includes(quoted)) return false;
-  return keyWords(name).some((word) => word.length >= 3 && quoted.includes(word));
+  const words = keyWords(name);
+  return (
+    words.every((word) => source.squashed.includes(word)) &&
+    words.some((word) => word.length >= 3 && quoted.includes(word))
+  );
 }

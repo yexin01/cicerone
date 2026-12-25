@@ -108,6 +108,8 @@ describe('quarantined extraction', () => {
         { name: 'Vatican Museums', quote: 'where the carbonara is worth the queue' },
         { name: 'Colosseum', quote: 'the Colosseum at night' },
         { name: 'Navona', quote: 'coffee near Piazza Navona' },
+        // sharing one word of a real passage is not enough to smuggle in another business
+        { name: 'Trastevere Crypto Casino', quote: 'Da Enzo al 29 in Trastevere' },
       ]),
     );
     const { deps } = setup({ llm });
@@ -267,6 +269,14 @@ describe('links', () => {
     expect(model.calls).toEqual([]);
     expect(result.item.places).toEqual([]);
     expect(result.notices[0]).toMatch(/Instagram only shows a preview.*caption.*screenshot/);
+  });
+
+  it('explains a link with nothing behind it even without a model', async () => {
+    const url = 'https://www.instagram.com/p/abc/';
+    const { deps } = setup({ llm: null }, { [url]: { via: 'preview_only', siteName: 'Instagram' } });
+    const result = await importFromUrl(deps, { url }, signal);
+    expect(result.item.places).toEqual([]);
+    expect(result.notices[0]).toMatch(/only shows a preview/);
   });
 
   it('says when the link went to a third-party reader and when a page was cut', async () => {
@@ -521,6 +531,18 @@ describe('matching', () => {
       'Found 0 of 1 place on the map. The rest are kept in your list by name.',
       'Some places could not be looked up just now.',
     ]);
+  });
+
+  it('returns the list unmatched when the whole budget runs out during the lookups', async () => {
+    const places = stubPlaces(() => []);
+    places.places.searchText = ({ signal: lookup }) =>
+      new Promise((_resolve, reject) => lookup?.addEventListener('abort', () => reject(new Error('slow'))));
+    const { deps } = setup({ places: places.places });
+    const result = await importFromText(deps, { text: 'name,url\nPantheon,\nColosseum,' }, signal, {
+      totalMs: 40,
+    });
+    expect(names(result)).toEqual(['Pantheon', 'Colosseum']);
+    expect(result.notices).toContain('Some places could not be looked up just now.');
   });
 
   it('does not wait for a provider that hangs', async () => {

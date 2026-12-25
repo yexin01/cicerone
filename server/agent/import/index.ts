@@ -268,7 +268,11 @@ async function fromPage(run: Run, req: ImportUrlRequest, page: ScrapedPage): Pro
 
   const llm = run.deps.llm;
   if (!llm) {
-    if (listed.length === 0) requireModel(run);
+    if (listed.length === 0) {
+      // a link with nothing readable behind it needs no model to say so
+      if (materialOf(page).trim()) requireModel(run);
+      return finish(run, req, { ...draft, seeds: [], notices });
+    }
     return fromListing("Read from the page's own listing data: without the AI model the text was not read.");
   }
 
@@ -344,7 +348,7 @@ async function followLinks(run: Run, links: readonly ShortLink[]): Promise<Seed[
         }
       } catch (err) {
         if (run.caller.aborted) throw err;
-        run.deps.logger.debug('import: a maps link could not be followed', { error: err });
+        run.deps.logger.debug('import: a maps link could not be followed');
       }
       // the name the traveler's own file gave it is still worth keeping
       return name ? [{ name, note }] : [];

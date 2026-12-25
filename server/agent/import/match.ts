@@ -12,9 +12,10 @@ import {
   type PlaceSummary,
 } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
+import { throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { fold, keyWords, squash } from './checks.ts';
-import { checkRun, type Run } from './run.ts';
+import type { Run } from './run.ts';
 
 export interface Seed {
   name: string;
@@ -85,6 +86,8 @@ export function nameSimilarity(a: string, b: string): number {
   return Math.max(overlap, contained, dice(left.join(''), right.join('')));
 }
 
+const errorName = (err: unknown) => (err instanceof Error ? err.name : 'unknown');
+
 async function areaOf(run: Run, query: string, signal: AbortSignal): Promise<Anchor | undefined> {
   const [hit] = await run.deps.geocoding.geocode({ query: clip(query, 200), limit: 1, signal });
   if (!hit) return undefined;
@@ -133,7 +136,7 @@ async function findPlace(run: Run, seed: Seed, areas: Areas, signal: AbortSignal
   const anchor = city ?? areas.trip;
   const near = seed.location ?? anchor?.point;
   const area = seed.city ?? undefined;
-  checkRun(run);
+  throwIfAborted(run.caller);
   const results = await places.searchText({
     query: clip(area ? `${seed.name}, ${area}` : seed.name, 200),
     near,
@@ -170,7 +173,8 @@ export async function matchSeeds(
 ): Promise<MatchResult> {
   let incomplete = false;
   if (seeds.length === 0) return { places: [], matched: 0, incomplete };
-  checkRun(run);
+  // running out of time here keeps the list unmatched rather than losing it
+  throwIfAborted(run.caller);
   const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
 
   /** A failed lookup keeps the place by name; a departed traveler ends the import. */
@@ -184,7 +188,8 @@ export async function matchSeeds(
     } catch (err) {
       if (run.caller.aborted) throw err;
       incomplete = true;
-      run.deps.logger.debug('import: a place lookup failed', { error: err });
+      // only the kind of error: messages can echo what the traveler pasted
+      run.deps.logger.debug('import: a place lookup failed', { error: errorName(err) });
       return undefined;
     }
   }
@@ -217,7 +222,6 @@ export async function matchSeeds(
     seeds,
     3,
     async (seed, index): Promise<ExtractedPlace> => {
-      checkRun(run);
       const place = index < maxLookups ? await attempt(() => findPlace(run, seed, areas, signal)) : undefined;
       if (!place) return unmatched(seed);
       matched++;
@@ -239,14 +243,14 @@ export async function findAddress(
 ): Promise<PlaceSummary | undefined> {
   const label = wanted.name ?? wanted.address;
   if (!label) return undefined;
-  checkRun(run);
+  throwIfAborted(run.caller);
   const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
   const { places } = run.deps;
   try {
     const trip = wanted.city ? await areaOf(run, wanted.city, signal) : undefined;
     const named = places.content === 'full' && wanted.name !== undefined;
     if (!named && !trip) return undefined;
-    checkRun(run);
+    throwIfAborted(run.caller);
     const context = wanted.name ? (wanted.address ?? wanted.city) : wanted.city;
     const results = await places.searchText({
       query: clip([label, context].filter(Boolean).join(', '), 200),
@@ -262,7 +266,7 @@ export async function findAddress(
     );
   } catch (err) {
     if (run.caller.aborted) throw err;
-    run.deps.logger.debug('import: an address lookup failed', { error: err });
+    run.deps.logger.debug('import: an address lookup failed', { error: errorName(err) });
     return undefined;
   }
 }
