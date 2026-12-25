@@ -55,9 +55,10 @@ const Country = z.strictObject({
     .string()
     .regex(/^\d{2,3}(\/\d{2,3})? V$/)
     .optional(),
+  // "112", "17 (police), 15 (ambulance)" or "911 or 101 (police), 100 (fire)"
   emergencyNumber: z
     .string()
-    .regex(/^[\d +-]{2,14}( \([a-z ,]+\))?(, [\d +-]{2,14} \([a-z ,]+\))*$/)
+    .regex(/^\d[\d-]+( or \d+)?( \([a-z ,]+\))?(, \d[\d-]+( or \d+)? \([a-z ,]+\))*$/)
     .optional(),
   callingCode: z
     .string()
@@ -129,6 +130,111 @@ describe('bundled country data', () => {
   ])('has the right facts for %s', (code, expected) => {
     expect(data.countries.find((c) => c.code === code)).toMatchObject(expected);
   });
+});
+
+/**
+ * What a traveler dials, from the travel advice of governments and the two lists phones themselves use
+ * (Android's emergency numbers and libphonenumber). A refresh of the country data must not change one
+ * of these without somebody looking it up again.
+ */
+const EMERGENCY_NUMBERS: Record<string, string> = {
+  AE: '999 (police), 998 (ambulance), 997 (fire)',
+  AR: '911 or 101 (police), 107 (ambulance), 100 (fire)',
+  AT: '112',
+  AU: '000',
+  AW: '911',
+  BE: '112',
+  BR: '190 (police), 192 (ambulance), 193 (fire)',
+  CA: '911',
+  CH: '112',
+  CI: '111 or 170 (police), 185 (ambulance), 180 (fire)',
+  CL: '133 (police), 131 (ambulance), 132 (fire)',
+  CN: '110 (police), 120 (ambulance), 119 (fire)',
+  CO: '123',
+  CR: '911',
+  CU: '106 (police), 104 (ambulance), 105 (fire)',
+  CW: '911 (police, fire), 912 (ambulance)',
+  CY: '112',
+  DE: '112',
+  DO: '911',
+  EC: '911',
+  EG: '122 (police), 123 (ambulance), 180 (fire)',
+  EH: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  ES: '112',
+  ET: '991 or 911 (police), 907 (ambulance), 939 (fire)',
+  FJ: '917 (police), 911 (fire, ambulance)',
+  FO: '112',
+  FR: '112',
+  GB: '999',
+  GE: '112',
+  GL: '112',
+  GP: '112',
+  GR: '112',
+  GT: '110 (police), 122 or 123 (fire, ambulance)',
+  HK: '999',
+  ID: '110 (police), 118 or 119 (ambulance), 113 (fire)',
+  IE: '112',
+  IL: '100 (police), 101 (ambulance), 102 (fire)',
+  IN: '112',
+  IS: '112',
+  IT: '112',
+  JM: '119 (police), 110 (fire, ambulance)',
+  JO: '911',
+  JP: '110 (police), 119 (fire, ambulance)',
+  KE: '999',
+  KH: '117 (police), 119 (ambulance), 118 (fire)',
+  KR: '112 (police), 119 (fire, ambulance)',
+  LA: '1191 (police), 1195 (ambulance), 1190 (fire)',
+  LK: '119 (police), 1990 (ambulance), 110 (fire)',
+  MA: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  MN: '102 (police), 103 (ambulance), 101 (fire)',
+  MO: '999',
+  MU: '999 (police), 114 (ambulance), 115 (fire)',
+  MV: '119 (police), 102 (ambulance), 118 (fire)',
+  MX: '911',
+  MY: '999',
+  NA: '10111 (police), 112 (from mobiles)',
+  NC: '17 (police), 15 (ambulance), 18 (fire)',
+  NO: '112 (police), 113 (ambulance), 110 (fire)',
+  NP: '100 (police), 102 (ambulance), 101 (fire)',
+  NZ: '111',
+  OM: '9999',
+  PA: '911',
+  PE: '105 (police), 106 (ambulance), 116 (fire)',
+  PF: '17 (police), 15 (ambulance), 18 (fire)',
+  PH: '911',
+  PR: '911',
+  PT: '112',
+  QA: '999',
+  RW: '112 (police), 912 (ambulance)',
+  SA: '911',
+  SG: '999 (police), 995 (fire, ambulance)',
+  SJ: '112 (police), 113 (ambulance), 110 (fire)',
+  SN: '17 (police), 1515 (ambulance), 18 (fire)',
+  TH: '191 (police), 1669 (ambulance), 199 (fire)',
+  TN: '197 (police), 190 (ambulance), 198 (fire)',
+  TR: '112',
+  TW: '110 (police), 119 (fire, ambulance)',
+  TZ: '112',
+  US: '911',
+  UZ: '102 (police), 103 (ambulance), 101 (fire)',
+  VA: '112',
+  VI: '911',
+  VN: '113 (police), 115 (ambulance), 114 (fire)',
+  VU: '111 (police), 112 (ambulance), 113 (fire)',
+  XK: '112',
+  ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
+  ZW: '999, 112 (from mobiles)',
+};
+
+it('gives the emergency numbers that work in the country', () => {
+  const given = Object.fromEntries(
+    Object.keys(EMERGENCY_NUMBERS).map((code) => [
+      code,
+      data.countries.find((c) => c.code === code)?.emergencyNumber,
+    ]),
+  );
+  expect(given).toEqual(EMERGENCY_NUMBERS);
 });
 
 describe('country', () => {

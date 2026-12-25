@@ -121,6 +121,21 @@ describe('BriefPanel', () => {
     expect(section('Sources and credits').getByRole('link', { name: /Wikivoyage/ })).toBeVisible();
   });
 
+  it('makes every emergency number one that can be dialed whole', async () => {
+    answer({
+      brief: { ...FULL.brief, emergencyNumber: '911 or 101 (police), 2251-4242 (ambulance), 100 (fire)' },
+    });
+    open();
+    expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+    const links = section('At a glance').getAllByRole('link', { name: /^\d/ });
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'tel:911',
+      'tel:101',
+      'tel:22514242',
+      'tel:100',
+    ]);
+  });
+
   it('does not repeat the official-source advice a note already gives', async () => {
     answer({
       brief: { ...FULL.brief, entryNote: 'Check official government sources before you book.' },

@@ -74,7 +74,7 @@ const COUNTRIES: readonly Info[] = [
     drivingSide: 'left',
     plugTypes: ['A', 'B'],
     voltage: '100 V',
-    emergencyNumber: '110',
+    emergencyNumber: '110 (police), 119 (fire, ambulance)',
     callingCode: '+81',
     timeZones: ['Asia/Tokyo'],
     holidays: [
