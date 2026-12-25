@@ -117,6 +117,25 @@ describe('POST /routes/legs', () => {
   });
 });
 
+describe('the size of routing requests', () => {
+  it('refuses overlong strings, which would reach the provider and its cache keys', async () => {
+    const { app, computeChain } = setup();
+    const long = 'a'.repeat(10_000);
+    const leg = { id: '1', origin: A, destination: B };
+    for (const body of [
+      { legs: [{ ...leg, origin: { address: long } }] },
+      { legs: [{ ...leg, destination: { placeId: long } }] },
+      { legs: [{ ...leg, id: long }] },
+      { legs: [leg], timeZone: long },
+    ]) {
+      expect((await app.request('/api/routes/legs', postJson(body))).status).toBe(400);
+    }
+    const matrix = { points: [A, { address: long }] };
+    expect((await app.request('/api/routes/matrix', postJson(matrix))).status).toBe(400);
+    expect(computeChain).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /routes/matrix', () => {
   it('answers with the provider name and is never cached', async () => {
     const { app } = setup();

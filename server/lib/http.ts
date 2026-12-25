@@ -106,7 +106,10 @@ export function createHttp(opts: {
     if (!headers.has('user-agent')) headers.set('User-Agent', userAgent);
 
     const method = rest.method ?? 'GET';
-    const line = { label, method, url: redactText(url.href) };
+    // Query strings and coordinates say what someone searched for, such as the address on a pasted
+    // booking, or where they are. Only the debug line, which production does not write, keeps them.
+    const where = url.origin + url.pathname.replace(/-?\d{1,3}\.\d{3,},-?\d{1,3}\.\d{3,}/g, '*');
+    const line = { label, method, url: redactText(where) };
     const loggedHeaders = Object.fromEntries(
       [...headers].map(([name, value]) => [
         name,
@@ -146,6 +149,7 @@ export function createHttp(opts: {
       }
       logger.debug('http', {
         ...line,
+        url: redactText(url.href),
         headers: loggedHeaders,
         status: res.status,
         ms: Date.now() - started,

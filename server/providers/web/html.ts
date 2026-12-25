@@ -23,6 +23,8 @@ const MAX_JSONLD_LENGTH = 200_000;
 
 const words = (list: string) => new Set(list.split(' '));
 
+const byName = <T>(entries: Record<string, T>) => new Map(Object.entries(entries));
+
 const VOID = words('area base br col embed hr img input keygen link meta param source track wbr');
 const RAW = words('script style textarea title xmp iframe noembed noframes noscript');
 /** Removed together with everything inside. */
@@ -43,7 +45,7 @@ const INLINE = words('a abbr b cite code em i label mark q small span strong sub
 const CONTAINERS = words('ul ol menu dl table');
 
 /** Elements whose end tag may be left out: what closes them. */
-const IMPLIED: Record<string, { closes: Set<string>; within: Set<string> }> = {
+const IMPLIED = byName<{ closes: Set<string>; within: Set<string> }>({
   li: { closes: words('li'), within: words('ul ol menu') },
   dt: { closes: words('dt dd'), within: words('dl') },
   dd: { closes: words('dt dd'), within: words('dl') },
@@ -53,8 +55,8 @@ const IMPLIED: Record<string, { closes: Set<string>; within: Set<string> }> = {
   thead: { closes: words('thead tbody tfoot'), within: words('table') },
   tbody: { closes: words('thead tbody tfoot'), within: words('table') },
   tfoot: { closes: words('thead tbody tfoot'), within: words('table') },
-};
-const PARENT_ENDS: Record<string, Set<string>> = {
+});
+const PARENT_ENDS = byName<Set<string>>({
   li: words('ul ol menu'),
   dt: words('dl'),
   dd: words('dl'),
@@ -62,7 +64,7 @@ const PARENT_ENDS: Record<string, Set<string>> = {
   td: words('tr table thead tbody tfoot'),
   th: words('tr table thead tbody tfoot'),
   p: words('div section article main body td li blockquote'),
-};
+});
 
 const WANTED = words('hidden aria-hidden style class id type name property content itemprop open');
 
@@ -192,7 +194,7 @@ export function normalizeHtml(input: string): NormalizedHtml {
         if (!INLINE.has(stack[i] as string)) break;
       }
     }
-    const rule = IMPLIED[name];
+    const rule = IMPLIED.get(name);
     if (!rule) return;
     for (let i = stack.length - 1; i >= 0; i--) {
       if (rule.closes.has(stack[i] as string)) {
@@ -226,7 +228,7 @@ export function normalizeHtml(input: string): NormalizedHtml {
     if (skip) {
       const closedByThis =
         skip.nested === 0 &&
-        ((skip.name === 'p' && BLOCK.has(name)) || (IMPLIED[skip.name]?.closes.has(name) ?? false));
+        ((skip.name === 'p' && BLOCK.has(name)) || (IMPLIED.get(skip.name)?.closes.has(name) ?? false));
       if (!closedByThis) {
         if (CONTAINERS.has(name)) skip.nested++;
         if (name === skip.name) skip.depth++;
@@ -273,7 +275,7 @@ export function normalizeHtml(input: string): NormalizedHtml {
         if (--skip.depth === 0) skip = undefined;
         return;
       }
-      if (skip.nested > 0 || skip.depth > 1 || !PARENT_ENDS[skip.name]?.has(name)) return;
+      if (skip.nested > 0 || skip.depth > 1 || !PARENT_ENDS.get(skip.name)?.has(name)) return;
       skip = undefined;
     }
     const index = stack.lastIndexOf(name);
@@ -301,8 +303,10 @@ export function normalizeHtml(input: string): NormalizedHtml {
     } else if (next === '!' || next === '?') {
       i = skipPast('>', lt + 2);
     } else if (next === '/') {
-      const tag = /^[a-zA-Z]/.test(source[lt + 2] ?? '') ? readTag(source, lt + 2) : undefined;
-      if (tag) {
+      if (/[a-zA-Z]/.test(source[lt + 2] ?? '')) {
+        const tag = readTag(source, lt + 2);
+        // as for a start tag below; reading on from the next `>` would rescan the page every time
+        if (!tag) break;
         close(tag.name);
         i = tag.end;
       } else {

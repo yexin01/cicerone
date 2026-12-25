@@ -14,7 +14,7 @@ export function redactText(text: string): string {
       '$1[redacted]',
     )
     .replace(/\b(Bearer)\s+[\w.~+/=-]+/gi, '$1 [redacted]')
-    .replace(/(\/\/)[^/@\s"']+:[^/@\s"']*@/g, '$1[redacted]@')
+    .replace(/(\/\/)[^/@\s"':]+:[^/@\s"']*@/g, '$1[redacted]@')
     .replace(/\b(AIza|sb_secret_)[\w-]{8,}/g, '[redacted]');
 }
 

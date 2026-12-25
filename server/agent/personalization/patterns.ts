@@ -25,6 +25,11 @@ export interface Findings {
 
 const MAX_PATTERNS = 8;
 
+// every pattern is compared with every memory and preference, so all of them are bounded
+const MAX_STATEMENTS = 40;
+const MAX_COMPARED = 500;
+const MAX_TAGS = 20;
+
 /* Comparing short sentences -------------------------------------------------------------------- */
 
 const FILLER = new Set(
@@ -80,12 +85,12 @@ interface Tally {
 function behaviourPatterns(signals: PreferenceSignal[]): Omit<Pattern, 'id'>[] {
   const tallies = new Map<string, Tally>();
   for (const signal of signals) {
-    const { activity } = signal;
-    if (!activity) continue;
+    if (!signal.activity) continue;
+    const activity = { ...signal.activity, tags: signal.activity.tags?.slice(0, MAX_TAGS) };
     const title = oneLine(withoutUrls(activity.title), 60);
     const stop = words(title).join(' ');
     // the shared scoring decides which topics a signal speaks about and in which direction
-    for (const [topic, score] of Object.entries(updateAffinities({}, signal))) {
+    for (const [topic, score] of Object.entries(updateAffinities({}, { ...signal, activity }))) {
       if (!stop || score === 0) continue;
       const isTag = (activity.tags ?? []).some(
         (tag) =>
@@ -186,7 +191,7 @@ function statementPatterns(signals: PreferenceSignal[]): Omit<Pattern, 'id'>[] {
     }
   }
   // the most recent statements matter most
-  return [...found.values()].reverse();
+  return [...found.values()].reverse().slice(0, MAX_STATEMENTS);
 }
 
 /* Against the profile --------------------------------------------------------------------------- */
@@ -196,11 +201,12 @@ function inPreferences(pattern: Omit<Pattern, 'id'>, profile: TravelerProfile): 
   const { preferences, interests } = profile;
   if (pattern.kind === 'constraint') {
     // option ids start with the word that names them: gluten_free, nut_allergy
-    return (preferences.dietary ?? []).some((id) => about.has(words(id.split('_')[0] ?? '')[0] ?? ''));
+    const dietary = (preferences.dietary ?? []).slice(0, MAX_COMPARED);
+    return dietary.some((id) => about.has(words(id.split('_')[0] ?? '')[0] ?? ''));
   }
   const listed =
     pattern.kind === 'like' ? [...(preferences.loves ?? []), ...interests] : (preferences.avoid ?? []);
-  return listed.some((value) => {
+  return listed.slice(0, MAX_COMPARED).some((value) => {
     const known = contentWords(value.replaceAll('_', ' '));
     return isSubset(known, about) && isSubset(about, known);
   });
@@ -222,13 +228,15 @@ function goesAgainst(pattern: Omit<Pattern, 'id'>, memory: MemoryItem): boolean 
 
 export function findPatterns(profile: TravelerProfile, signals: PreferenceSignal[]): Findings {
   const ordered = signals.toSorted((a, b) => a.at.localeCompare(b.at));
+  // the newest memories are last
+  const memories = profile.memories.slice(-MAX_COMPARED);
   const all = [...statementPatterns(ordered), ...behaviourPatterns(ordered)];
   return {
     fresh: all
-      .filter((p) => !inPreferences(p, profile) && !inMemories(p, profile.memories))
+      .filter((p) => !inPreferences(p, profile) && !inMemories(p, memories))
       .slice(0, MAX_PATTERNS)
       .map((p, i) => ({ id: `p${i + 1}`, ...p })),
-    contradicted: profile.memories
+    contradicted: memories
       .filter((memory) => all.some((p) => goesAgainst(p, memory)))
       .map((memory) => memory.id),
   };

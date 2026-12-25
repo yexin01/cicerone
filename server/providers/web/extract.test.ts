@@ -243,6 +243,7 @@ describe('hostile markup', () => {
     ['entity runs', '&lt;'.repeat(700_000)],
     ['attribute flood', `<div ${'a=1 '.repeat(500_000)}>x`],
     ['unterminated quotes', '</a x="'.repeat(100_000) + '<a y="'.repeat(100_000)],
+    ['end tags that hide every closing bracket', '</a x=">"'.repeat(150_000)],
     ['unterminated comments', '<!--'.repeat(500_000)],
     ['stray end tags', '<span>'.repeat(40) + '</nothing>'.repeat(200_000)],
     ['hidden nesting', '<div hidden>'.repeat(100_000)],
@@ -259,6 +260,12 @@ describe('hostile markup', () => {
     },
     30_000,
   );
+
+  it('reads an element named like an object property as any other element', () => {
+    const page = `<div><constructor>one</constructor></div>
+      <constructor hidden><div>two</div></div></constructor><p>three</p>`;
+    expect(extractPage(page, URL_).text).toBe('one\nthree');
+  });
 
   it('bounds the depth and number of elements it hands to the DOM', () => {
     const { html } = normalizeHtml('<div>'.repeat(500) + '<p>deep</p>' + '<b>x</b>'.repeat(20_000));

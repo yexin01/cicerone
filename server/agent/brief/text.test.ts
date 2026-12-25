@@ -21,6 +21,13 @@ describe('model text', () => {
     expect(plain('zero​width‮', 20)).toBe('zerowidth');
   });
 
+  it('stays fast on text made to make a pattern backtrack', () => {
+    // request fields such as activity hints pass through here before the model is asked
+    const started = performance.now();
+    for (const text of ['['.repeat(200_000), '[]('.repeat(66_000)]) plain(text, 120);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it.each([
     'Expect 24°C in the afternoon.',
     'Days reach 75 F.',

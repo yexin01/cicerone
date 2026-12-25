@@ -377,6 +377,23 @@ describe('propose_changes', () => {
       expect(h.of('proposal')).toEqual([]);
     });
 
+    it('checks a long trip once, not once for every place and text', async () => {
+      const itinerary = romeTrip();
+      itinerary.days[0]!.activities[1]!.description = Array.from({ length: 200_000 }, (_, i) => `w${i}`).join(
+        ' ',
+      );
+      const h = setup(google().provider, 'change my plan', itinerary);
+      await h.call('lookup_places', { queries: ['dinner in Trastevere'] });
+      const tips = ['Book ahead', 'Go early', 'Bring cash', 'Ask for the terrace', 'Try the artichokes'];
+      const started = performance.now();
+      const result = await h.call('propose_changes', {
+        summary: 'Dinners',
+        ops: Array.from({ length: 8 }, (_, i) => add(`Dinner ${i} in Trastevere`, { type: 'food', tips })),
+      });
+      expect(result.proposed).toBe(true);
+      expect(performance.now() - started).toBeLessThan(1500);
+    });
+
     it('accepts a name that the traveler or our first query already used', async () => {
       for (const [text, query] of [
         [`add ${NAME}`, 'dinner in Trastevere'],

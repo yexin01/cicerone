@@ -120,12 +120,22 @@ function fromHttpException(err: HTTPException): AppError {
   return new AppError('internal', 'Something went wrong on our side.', { cause });
 }
 
+const SHOWN_ISSUES = 8;
+
+/** A large body can be wrong in hundreds of thousands of places; a few of them say enough. */
+export function describeIssues(error: z.ZodError): string {
+  const { issues } = error;
+  const more = issues.length - SHOWN_ISSUES;
+  const shown = z.prettifyError(new z.ZodError(issues.slice(0, SHOWN_ISSUES)));
+  return more > 0 ? `${shown}\n(and ${more} more)` : shown;
+}
+
 /** Maps anything that can be thrown to a client-safe `AppError`. */
 export function toAppError(err: unknown): AppError {
   if (err instanceof AppError) return err;
   if (err instanceof LlmError) return fromLlmError(err);
   if (err instanceof WebFetchError) return fromWebFetchError(err);
-  if (err instanceof z.ZodError) return new AppError('bad_request', z.prettifyError(err), { cause: err });
+  if (err instanceof z.ZodError) return new AppError('bad_request', describeIssues(err), { cause: err });
   if (err instanceof HTTPException) return fromHttpException(err);
   if (err instanceof Error && err.name === 'AbortError') return abortedError(err);
   if (err instanceof Error && err.name === 'TimeoutError') {

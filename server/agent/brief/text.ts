@@ -9,10 +9,13 @@ import { clip } from '../../lib/prompt.ts';
 /** Provider-owned facts that model text must not contradict. */
 export type KnownFacts = Pick<DestinationBrief, 'plugTypes' | 'drivingSide' | 'emergencyNumber'>;
 
+// a label holds no "[" and a target stops at the next "](", so hostile input stays linear
+const MARKDOWN_LINK = /\[([^[\]]*)\]\((?:(?!\]\()[^)])*\)/g;
+
 /** One clean line: no links (ours never come from the model), no markup, no hidden characters. */
 export function plain(value: string | undefined, max: number): string | undefined {
   const text = (value ?? '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(MARKDOWN_LINK, '$1')
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>()]+/gi, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
     .replace(/\p{Cf}|\*\*|__|`/gu, '')

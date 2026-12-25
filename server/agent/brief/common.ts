@@ -13,7 +13,8 @@ export function isCitable(url: unknown): url is string {
 /** BCP 47 tag of the language to write in: the request, else the profile, else English. */
 export function outputLanguage(requested: string | undefined, profile: TravelerProfile | undefined): string {
   const tag = (requested || profile?.preferences.language || 'en').trim();
-  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(tag) ? tag : 'en';
+  // no real tag is longer (RFC 5646), and this one is written into the model's instructions
+  return tag.length <= 35 && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(tag) ? tag : 'en';
 }
 
 export function languageName(tag: string): string {
