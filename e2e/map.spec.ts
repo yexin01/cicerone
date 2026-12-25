@@ -31,6 +31,16 @@ test('pins are named after their stops and open them', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: title })).toBeVisible();
 });
 
+test('opened again from My trips, the map still shows the stops', async ({ page }) => {
+  await planTrip(page);
+  await page.getByRole('link', { name: 'My trips' }).first().click();
+  await page.getByRole('link', { name: /Rome/ }).first().click();
+  // The map measures itself while the page is still taking shape; its pins must not end up off screen.
+  const pins = region(page).getByRole('button', { name: /^Day \d+, stop \d+: / });
+  await expect(pins.first()).toBeInViewport();
+  for (const pin of await pins.all()) await expect(pin).toBeInViewport();
+});
+
 test('draws every stop with its legs and credits the map data', async ({ page }) => {
   await planTrip(page);
   const count = await page

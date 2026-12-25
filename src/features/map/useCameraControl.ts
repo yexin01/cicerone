@@ -71,6 +71,9 @@ export function useCameraControl(input: CameraInput): CameraControl {
     const state = memory.current;
     const fresh = state.camera !== map;
     if (fresh) {
+      // The map may have measured itself before the page had its final shape, and a size that
+      // does not change again is never reported: measure once more before the first fit.
+      map.resize();
       state.camera = map;
       state.viewKey = null;
       state.previewKey = '';
