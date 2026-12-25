@@ -1,0 +1,34 @@
+{
+  "latitude": 41.9,
+  "longitude": 12.5,
+  "generationtime_ms": 0.2,
+  "utc_offset_seconds": 3600,
+  "timezone": "Europe/Rome",
+  "timezone_abbreviation": "GMT+1",
+  "elevation": 20,
+  "daily_units": {
+    "time": "unixtime",
+    "temperature_2m_max": "°C"
+  },
+  "daily": {
+    "time": [1803769200, 1803855600, 1803942000],
+    "weather_code": [61, 1, null],
+    "temperature_2m_max": [13.4, 16.2, 17],
+    "temperature_2m_min": [7.1, 8, 9.6],
+    "precipitation_probability_max": [90, 10, null],
+    "precipitation_sum": [6.4, 0, 0.2],
+    "uv_index_max": [2.5, 4.1, null],
+    "sunrise": [1803793500, 1803879840, 1803966120],
+    "sunset": [1803834060, 1803920520, 1804006980],
+    "wind_speed_10m_max": [18.3, 11, 12.5]
+  },
+  "hourly_units": {
+    "time": "unixtime"
+  },
+  "hourly": {
+    "time": [1803852000, 1803855600, 1803859200, 1803906000, 1803942000, 1803992400],
+    "temperature_2m": [8, 8.2, 8.4, 15.9, null, 16.5],
+    "precipitation_probability": [80, 70, 20, 5, 0, null],
+    "weather_code": [61, 3, 2, 1, 0, 45]
+  }
+}

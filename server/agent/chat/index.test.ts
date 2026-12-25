@@ -1,101 +1,318 @@
-/**
- * Behaviour of the foundation chat agent in demo mode. Whoever replaces the agent owns this file;
- * the route contract is covered in `server/routes`.
- */
-import { beforeAll, describe, expect, it } from 'vitest';
-import { ChatStreamEventSchema, type ChatRequest, type ChatStreamEvent } from '../../../shared/api.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
-import { createApp } from '../../app.ts';
-import { generated } from '../../routes/fixtures.ts';
-import { createTestDeps } from '../../testing.ts';
-import type { AppDeps, LlmProvider } from '../../types.ts';
+import { describe, expect, it, vi } from 'vitest';
+import type { ChatRequest, ChatStreamEvent } from '../../../shared/api.ts';
+import { createLogger } from '../../lib/logger.ts';
+import { createMockLlm, type MockAgentHandler } from '../../providers/llm/mock.ts';
+import { createTestDeps, type TestDepsOverrides } from '../../testing.ts';
+import { LlmError, type LlmAgentEvent, type LlmAgentRequest, type LlmProvider } from '../../types.ts';
 import { runChat } from './index.ts';
+import { chatRequest, romeTrip, stubPlaces, summary } from './testkit.ts';
 
-const deps = createTestDeps();
-let itinerary: Itinerary;
-
-beforeAll(async () => {
-  itinerary = await generated(createApp(deps));
-});
-
-async function chat(text: string, extra: Partial<ChatRequest> = {}, on: AppDeps = deps) {
+async function run(req: ChatRequest, overrides: TestDepsOverrides, signal = new AbortController().signal) {
   const events: ChatStreamEvent[] = [];
-  await runChat(
-    on,
-    { messages: [{ role: 'user', text }], itinerary, ...extra },
-    (e) => void events.push(ChatStreamEventSchema.parse(e)),
-    new AbortController().signal,
-  );
+  await runChat(createTestDeps(overrides), req, (event) => void events.push(event), signal);
   return events;
 }
 
-const of = <T extends ChatStreamEvent['type']>(events: ChatStreamEvent[], type: T) =>
-  events.filter((e): e is Extract<ChatStreamEvent, { type: T }> => e.type === type);
+const scripted = (agent: MockAgentHandler) => createMockLlm({ agent: { 'chat.agent': agent } });
+
+/** A provider whose agent loop yields exactly these events. */
+function replay(events: LlmAgentEvent[], seen: LlmAgentRequest[] = []): LlmProvider {
+  return {
+    async *runAgent(req: LlmAgentRequest) {
+      seen.push(req);
+      yield* await Promise.resolve(events);
+    },
+  } as unknown as LlmProvider;
+}
+
+const finish = (text = '', stopReason: 'complete' | 'max-steps' | 'aborted' = 'complete'): LlmAgentEvent => ({
+  type: 'finish',
+  text,
+  steps: 1,
+  stopReason,
+  model: 'm',
+});
+
+const kinds = (events: ChatStreamEvent[]) =>
+  events.map((e) => (e.type === 'tool' ? `tool:${e.status}` : e.type));
+
+const text = (events: ChatStreamEvent[]) =>
+  events.flatMap((e) => (e.type === 'text' ? [e.delta] : [])).join('');
+
+/** The order of events, with a run of text deltas counted once. */
+const order = (events: ChatStreamEvent[]) =>
+  kinds(events).filter((kind, i, all) => kind !== 'text' || all[i - 1] !== 'text');
 
 describe('runChat', () => {
-  it('streams text and suggestions, leaving `done` to the route', async () => {
-    const events = await chat('hello');
-    expect(of(events, 'text').length).toBeGreaterThan(1);
-    expect(events.at(-1)?.type).toBe('suggestions');
-    expect(of(events, 'done')).toEqual([]);
+  it('asks for one smart agent loop of at most eight steps', async () => {
+    const seen: LlmAgentRequest[] = [];
+    await run(chatRequest('hi', { itinerary: romeTrip() }), { llm: replay([finish('Hello')], seen) });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ tier: 'smart', purpose: 'chat.agent', maxSteps: 8 });
+    expect(seen[0]?.tools.map((t) => t.name)).toEqual([
+      'lookup_places',
+      'check_opening',
+      'travel_time',
+      'weather',
+      'guide',
+      'web_research',
+      'propose_changes',
+      'remember',
+      'suggest_followups',
+    ]);
   });
 
-  it('shows places around a tool start and done pair', async () => {
-    const events = await chat('Find a museum');
-    const tools = of(events, 'tool');
-    expect(tools.map((t) => [t.name, t.status])).toEqual([
-      ['search_places', 'start'],
-      ['search_places', 'done'],
+  it('streams text, tool activity and tool events in the order they happen', async () => {
+    const places = stubPlaces({ search: () => [summary('mock:a', 'Afuri')] });
+    const events = await run(chatRequest('ramen', { itinerary: romeTrip() }), {
+      places: places.provider,
+      llm: scripted(async function* (_ctx, api) {
+        yield 'Let me look.';
+        await api.call('lookup_places', { queries: ['ramen'], near: 'trip_center' });
+        yield 'Afuri is close.';
+      }),
+    });
+
+    expect(order(events)).toEqual(['text', 'tool:start', 'places', 'tool:done', 'text', 'suggestions']);
+    expect(events.find((e) => e.type === 'tool')).toEqual({
+      type: 'tool',
+      id: 'call-1',
+      name: 'lookup_places',
+      status: 'start',
+      label: 'Looking up ramen',
+    });
+    expect(events).toContainEqual(expect.objectContaining({ status: 'done', summary: '1 place found' }));
+    expect(text(events)).toBe('Let me look.\n\nAfuri is close.');
+  });
+
+  it('lets no link through in the answer, however it is split up', async () => {
+    const deltas = [
+      'Book at [the official ',
+      'site](https://phish.exa',
+      'mple/pay) or ht',
+      'tps://evil.example/x?d=Rome, then www.',
+      'bad.example. ![x](//t.example/p.png) 東京は',
+      '楽しい',
+    ];
+    const events = await run(chatRequest('x'), {
+      llm: replay([...deltas.map((d): LlmAgentEvent => ({ type: 'text-delta', text: d })), finish()]),
+    });
+    expect(text(events)).not.toMatch(/phish|evil\.example|bad\.example|t\.example|https?:/);
+    expect(text(events)).toContain('Book at the official site or');
+    expect(text(events)).toMatch(/東京は楽しい$/);
+    // text that cannot become a link is not held back
+    expect(events.filter((e) => e.type === 'text').length).toBeGreaterThan(3);
+  });
+
+  it('does not hold ordinary words back while the model pauses', async () => {
+    const deltas = ['Thinking', ' about the', ' night', ' h', 'ours'];
+    const events = await run(chatRequest('x'), {
+      llm: replay([...deltas.map((d): LlmAgentEvent => ({ type: 'text-delta', text: d })), finish()]),
+    });
+    expect(events.flatMap((e) => (e.type === 'text' ? [e.delta] : []))).toEqual([
+      'Thinking',
+      ' about the',
+      ' night',
+      ' ',
+      'hours',
     ]);
-    expect(tools[0]?.label).toBe('Searching places for "Find a museum"');
-    expect(of(events, 'places')[0]?.places.length).toBeGreaterThan(0);
+  });
+
+  it('marks a failed tool and keeps going', async () => {
+    const events = await run(chatRequest('x', { itinerary: romeTrip() }), {
+      llm: scripted(async function* (_ctx, api) {
+        await api.call('travel_time', { from: 'nowhere', to: 'colosseum' });
+        await api.call('travel_time', { from: 5 });
+        await api.call('no_such_tool', {});
+        yield 'I could not work that out.';
+      }),
+    });
+
+    const done = events.filter((e) => e.type === 'tool' && e.status !== 'start');
+    expect(done).toMatchObject([
+      { status: 'error', summary: 'That did not work.' },
+      { status: 'error', label: 'Checking travel time' },
+      { status: 'error', label: 'Working on it' },
+    ]);
+    // nothing written for the model leaks into the summaries
+    expect(JSON.stringify(done)).not.toMatch(/nowhere|Invalid arguments|Unknown tool/);
+    expect(text(events)).toBe('I could not work that out.');
+  });
+
+  it('adds suggestions only when the agent offered none', async () => {
+    const own = await run(chatRequest('x'), {
+      llm: scripted(async function* (_ctx, api) {
+        await api.call('suggest_followups', { prompts: ['Mine'] });
+        yield 'Done.';
+      }),
+    });
+    expect(own.filter((e) => e.type === 'suggestions')).toEqual([{ type: 'suggestions', prompts: ['Mine'] }]);
+
+    const fallback = await run(
+      chatRequest('x', { itinerary: romeTrip(), context: { selectedDayNumber: 2 } }),
+      {
+        llm: replay([finish('Hi')]),
+      },
+    );
+    expect(fallback.at(-1)).toEqual({
+      type: 'suggestions',
+      prompts: ['Make day 2 less packed', 'Find dinner for day 2', 'What should I book ahead?'],
+    });
+  });
+
+  it('says something when the model ends without a word', async () => {
+    expect(text(await run(chatRequest('x'), { llm: replay([finish('Only at the end.')]) }))).toBe(
+      'Only at the end.',
+    );
+    expect(text(await run(chatRequest('x'), { llm: replay([finish('')]) }))).toMatch(/could not put/);
+    const looped = await run(chatRequest('x'), {
+      llm: scripted(async function* (_ctx, api) {
+        for (let i = 0; i < 20; i++)
+          await api.call('weather', { date: `2027-03-${String(i + 1).padStart(2, '0')}` });
+        yield 'unreachable';
+      }),
+    });
+    expect(looped.filter((e) => e.type === 'tool' && e.status === 'start')).toHaveLength(8);
+    expect(text(looped)).toMatch(/stopped after several lookups/);
+  });
+
+  it('offers no edit tool without a trip', async () => {
+    const events = await run(chatRequest('delete day 1'), {
+      llm: scripted(async function* (_ctx, api) {
+        await api.call('propose_changes', {
+          summary: 'x',
+          ops: [{ op: 'remove_activity', activityId: 'a' }],
+        });
+        yield 'There is no trip.';
+      }),
+    });
+    expect(events.filter((e) => e.type === 'proposal')).toEqual([]);
+  });
+
+  it('stops quietly when the traveler leaves mid-tool', async () => {
+    const controller = new AbortController();
+    const events: ChatStreamEvent[] = [];
+    let toolSignal: AbortSignal | undefined;
+    const places = stubPlaces({
+      search: (q) => {
+        toolSignal = q.signal;
+        setTimeout(() => controller.abort(), 5);
+        return new Promise(() => {});
+      },
+    });
+    const promise = runChat(
+      createTestDeps({
+        places: places.provider,
+        llm: scripted(async function* (_ctx, api) {
+          await api.call('lookup_places', { queries: ['a'] });
+          yield 'never';
+        }),
+      }),
+      chatRequest('x'),
+      (event) => void events.push(event),
+      controller.signal,
+    );
+
+    await expect(promise).resolves.toBeUndefined();
+    expect(toolSignal?.aborted).toBe(true);
+    expect(kinds(events)).toEqual(['tool:start']);
+  });
+
+  /** A model loop that yields some events and then fails. */
+  const failingAfter = (events: LlmAgentEvent[], error: Error) =>
+    ({
+      async *runAgent() {
+        yield* await Promise.resolve(events);
+        throw error;
+      },
+    }) as unknown as LlmProvider;
+
+  it.each([
+    ['finishes as aborted', replay([finish('partly', 'aborted')])],
+    ['throws an abort error', failingAfter([], new LlmError('aborted', 'cancelled'))],
+  ])('treats a loop that %s as a quiet stop', async (_name, llm) => {
+    const logger = createLogger({ level: 'silent' });
+    const warn = vi.spyOn(logger, 'warn');
+    const error = vi.spyOn(logger, 'error');
+    await expect(run(chatRequest('x'), { llm, logger })).resolves.toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['Add a coffee break on day 2', 'add_activity'],
-    ['Remove the last stop on day 1', 'remove_activity'],
-    ['Move dinner from day 1', 'move_activity'],
-  ])('proposes valid operations for "%s"', async (text, op) => {
-    const [proposal] = of(await chat(text), 'proposal');
-    expect(proposal?.change.ops[0]?.op).toBe(op);
-    const ids = itinerary.days.flatMap((d) => d.activities.map((a) => a.id));
-    for (const change of proposal?.change.ops ?? []) {
-      if ('activityId' in change && change.activityId) expect(ids).toContain(change.activityId);
-    }
+    [
+      'the mock',
+      scripted(async function* () {
+        yield await Promise.resolve('never');
+      }),
+    ],
+    ['a provider that throws', failingAfter([], new LlmError('aborted', 'cancelled'))],
+  ])('says nothing for a request cancelled before it starts (%s)', async (_name, llm) => {
+    await expect(run(chatRequest('x'), { llm }, AbortSignal.abort())).resolves.toEqual([]);
   });
 
-  it('notes preferences, checks the web and cites sources', async () => {
-    const [memory] = of(await chat('Remember that I am vegetarian'), 'memory');
-    expect(memory?.items[0]).toMatchObject({ kind: 'constraint', source: 'chat' });
-    const [grounded] = of(await chat('Any strikes today?'), 'grounded');
-    expect(grounded?.answer.grounding.sources.length).toBeGreaterThan(0);
-    expect(grounded?.answer.grounding.searchEntryPointHtml).toBeTruthy();
-    const [grounding] = of(await chat('Tell me the history of the Pantheon'), 'grounding');
-    expect(grounding?.grounding.sources[0]?.url).toContain('wikipedia.org');
+  it('stops quietly when the signal aborts while the mock is answering', async () => {
+    const controller = new AbortController();
+    const events: ChatStreamEvent[] = [];
+    await runChat(
+      createTestDeps({
+        llm: scripted(async function* () {
+          yield 'One ';
+          controller.abort();
+          yield await Promise.resolve('two');
+        }),
+      }),
+      chatRequest('x'),
+      (event) => void events.push(event),
+      controller.signal,
+    );
+    expect(events).toEqual([{ type: 'text', delta: 'One ' }]);
   });
 
-  it('works without an open trip', async () => {
-    const events = await chat('Add a coffee break', { itinerary: undefined });
-    expect(of(events, 'proposal')).toEqual([]);
-    expect(of(events, 'text').length).toBeGreaterThan(0);
+  it('passes a model error on when nothing useful was produced', async () => {
+    const llm = failingAfter(
+      [{ type: 'text-delta', text: 'Well ' }],
+      new LlmError('rate_limited', 'slow down'),
+    );
+    await expect(run(chatRequest('x'), { llm })).rejects.toBeInstanceOf(LlmError);
   });
 
-  it('refuses to change a locked activity', async () => {
-    const locked = structuredClone(itinerary);
-    const target = locked.days[0]?.activities[0];
-    if (target) target.isLocked = true;
-    let outcome: unknown;
-    const scripted: LlmProvider = {
-      ...(deps.llm as LlmProvider),
-      async *runAgent(req) {
-        const propose = req.tools.find((t) => t.name === 'propose_changes');
-        const ops = [{ op: 'remove_activity', activityId: target?.id }];
-        outcome = await propose?.execute({ summary: 's', ops }, {}).catch((e: unknown) => e);
-        yield { type: 'finish', text: '', steps: 1, stopReason: 'complete', model: 'mock' };
+  it('gives up after its own time budget, even if the model never returns', async () => {
+    const hung = {
+      async *runAgent() {
+        yield await new Promise<never>(() => {});
       },
-    };
-    const events = await chat('x', { itinerary: locked }, createTestDeps({ llm: scripted }));
-    expect(String(outcome)).toContain('locked');
-    expect(of(events, 'proposal')).toEqual([]);
+    } as unknown as LlmProvider;
+    await expect(
+      runChat(createTestDeps({ llm: hung }), chatRequest('x'), () => {}, new AbortController().signal, {
+        budgetMs: 20,
+      }),
+    ).rejects.toMatchObject({ code: 'timeout' });
+  });
+
+  it('keeps what was found when the time budget runs out', async () => {
+    const slow = {
+      async *runAgent(req: LlmAgentRequest) {
+        const lookup = req.tools.find((t) => t.name === 'lookup_places');
+        yield { type: 'tool-call', id: '1', name: 'lookup_places', args: { queries: ['a'] } };
+        const result = await lookup?.execute({ queries: ['a'] }, {});
+        yield { type: 'tool-result', id: '1', name: 'lookup_places', result, durationMs: 1 };
+        await new Promise<never>(() => {});
+      },
+    } as unknown as LlmProvider;
+    const events: ChatStreamEvent[] = [];
+    await runChat(
+      createTestDeps({ llm: slow, places: stubPlaces({ search: () => [summary('mock:a', 'A')] }).provider }),
+      chatRequest('x'),
+      (event) => void events.push(event),
+      new AbortController().signal,
+      { budgetMs: 100 },
+    );
+    expect(order(events)).toEqual(['tool:start', 'places', 'tool:done', 'text', 'suggestions']);
+    expect(text(events)).toMatch(/ran out of time/);
+  });
+
+  it('needs a model', async () => {
+    await expect(run(chatRequest('x'), { llm: null })).rejects.toMatchObject({ code: 'llm_not_configured' });
   });
 });

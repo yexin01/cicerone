@@ -455,6 +455,8 @@ export const PlaceDetailsQuerySchema = z.object({
   session: z.string().max(80).optional(),
   /** The caller's own name for the place (our title); helps match open data when the provider returns no names. */
   name: z.string().max(200).optional(),
+  /** The planned visit date: opening hours are then given for that day rather than today. */
+  forDate: DateSchema.optional(),
 });
 export type PlaceDetailsQuery = z.infer<typeof PlaceDetailsQuerySchema>;
 

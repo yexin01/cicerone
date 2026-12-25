@@ -1,0 +1,136 @@
+/** Pure questions about a trip that more than one screen asks. */
+
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
+import {
+  MINUTES_PER_DAY,
+  diffDays,
+  isValidDate,
+  nowTimeInTimeZone,
+  todayInTimeZone,
+  tryParseTime,
+} from '../../../shared/engine/time.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+
+export const DAY_COLOR_COUNT = 8;
+
+/** 1..8, for the day colour of list, map and calendar. */
+export function dayColorNumber(dayNumber: number): number {
+  return ((((dayNumber - 1) % DAY_COLOR_COUNT) + DAY_COLOR_COUNT) % DAY_COLOR_COUNT) + 1;
+}
+
+export interface Stop {
+  activity: Activity;
+  dayNumber: number;
+  date: string;
+  /** Position in the day, from 0. */
+  index: number;
+  /** `index + 1`, the number shown on pins. */
+  number: number;
+  color: number;
+}
+
+const stopsOfDay = (day: DayPlan): Stop[] =>
+  day.activities.map((activity, index) => ({
+    activity,
+    dayNumber: day.dayNumber,
+    date: day.date,
+    index,
+    number: index + 1,
+    color: dayColorNumber(day.dayNumber),
+  }));
+
+export function allStops(itinerary: Itinerary): Stop[] {
+  return itinerary.days.flatMap(stopsOfDay);
+}
+
+export function stopsForDay(itinerary: Itinerary, dayNumber: number): Stop[] {
+  const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
+  return day ? stopsOfDay(day) : [];
+}
+
+export function findStop(itinerary: Itinerary, activityId: string): Stop | undefined {
+  return allStops(itinerary).find((s) => s.activity.id === activityId);
+}
+
+function neighbour(itinerary: Itinerary, activityId: string, offset: number): Stop | undefined {
+  const stop = findStop(itinerary, activityId);
+  return stop ? stopsForDay(itinerary, stop.dayNumber)[stop.index + offset] : undefined;
+}
+
+/** The stop before this one on the same day. */
+export const previousStop = (itinerary: Itinerary, activityId: string) =>
+  neighbour(itinerary, activityId, -1);
+
+/** The stop after this one on the same day. */
+export const nextStop = (itinerary: Itinerary, activityId: string) => neighbour(itinerary, activityId, 1);
+
+/** Stops with coordinates, i.e. those a map can show. Numbers stay those of the full day. */
+export function locatedStops(itinerary: Itinerary, dayNumber?: number): Stop[] {
+  const stops = dayNumber === undefined ? allStops(itinerary) : stopsForDay(itinerary, dayNumber);
+  return stops.filter((s) => s.activity.coordinates !== undefined);
+}
+
+export function tripDateRange(itinerary: Itinerary): { start: string; end: string } | null {
+  const dates = itinerary.days.map((d) => d.date).sort();
+  const start = dates[0];
+  const end = dates.at(-1);
+  return start && end ? { start, end } : null;
+}
+
+export function isTripActiveOn(itinerary: Itinerary, date: string): boolean {
+  const range = tripDateRange(itinerary);
+  return range !== null && date >= range.start && date <= range.end;
+}
+
+export function dayForDate(itinerary: Itinerary, date: string): DayPlan | undefined {
+  return itinerary.days.find((d) => d.date === date);
+}
+
+export interface LocalMoment {
+  date: string;
+  time: string;
+}
+
+/** The wall clock at the destination (the device's own zone when the trip has none). */
+export function destinationNow(itinerary: Itinerary, now: Date = new Date()): LocalMoment {
+  return {
+    date: todayInTimeZone(itinerary.timeZone, now),
+    time: nowTimeInTimeZone(itinerary.timeZone, now),
+  };
+}
+
+/**
+ * What is going on at a local moment. Stops sit on the timeline as the engine reads them: a 00:30
+ * bar that closes an evening belongs to that evening, so at 00:40 the next morning it is `current`.
+ * `next` is the first stop that has not started yet, on that day or a later one.
+ */
+export function currentAndNextStop(
+  itinerary: Itinerary,
+  moment: LocalMoment,
+): { current: Stop | undefined; next: Stop | undefined } {
+  const now = tryParseTime(moment.time) ?? 0;
+  let current: Stop | undefined;
+  let next: { stop: Stop; start: number } | undefined;
+  for (const day of itinerary.days) {
+    if (!isValidDate(day.date) || !isValidDate(moment.date)) continue;
+    // Minutes from the start of the moment's date to the start of this stop's day.
+    const offset = diffDays(moment.date, day.date) * MINUTES_PER_DAY;
+    const starts = timelineStarts(day.activities);
+    for (const stop of stopsOfDay(day)) {
+      const local = starts[stop.index];
+      if (local === null || local === undefined) continue;
+      const start = offset + local;
+      if (start <= now && now < start + stop.activity.durationMinutes) current = stop;
+      if (start > now && (!next || start < next.start)) next = { stop, start };
+    }
+  }
+  return { current, next: next?.stop };
+}
+
+/** Today at the destination is a day of the trip, or its last night out is still going. */
+export function isTripHappeningToday(itinerary: Itinerary, now: Date = new Date()): boolean {
+  const moment = destinationNow(itinerary, now);
+  return (
+    isTripActiveOn(itinerary, moment.date) || currentAndNextStop(itinerary, moment).current !== undefined
+  );
+}
