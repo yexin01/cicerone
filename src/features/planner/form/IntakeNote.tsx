@@ -45,7 +45,7 @@ export function IntakeNote({
       {...(onRestore
         ? {
             action: (
-              <Button size="sm" variant="ghost" onClick={onRestore}>
+              <Button size="sm" variant="outline" onClick={onRestore}>
                 Restore my earlier details
               </Button>
             ),

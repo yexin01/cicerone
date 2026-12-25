@@ -1,0 +1,357 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { API_PATHS, GenerateRequestSchema, type GenerateRequest } from '../../../shared/api.ts';
+import { Toaster } from '../../components/ui/index.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { useTripsStore } from '../../lib/stores/trips.ts';
+import {
+  controlledStream,
+  createTestQueryClient,
+  planStream,
+  publicConfig,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+  sseResponse,
+  url,
+} from '../../test/msw/server.ts';
+import { PlannerPage, PlanSummary } from './index.ts';
+
+const server = setupMswServer();
+
+beforeEach(() => {
+  resetDataLayer();
+  window.history.replaceState(null, '', '/plan');
+  // only the calendar is frozen; timers run as usual
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function open() {
+  const user = userEvent.setup();
+  const view = render(
+    <StrictMode>
+      <QueryClientProvider client={createTestQueryClient()}>
+        <PlannerPage />
+        <Toaster />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  return { user, ...view };
+}
+
+/** Records what is sent to be planned; answers with a finished plan unless told otherwise. */
+function planning(answer: () => Response = () => sseResponse(planStream(sampleItinerary()))) {
+  const sent: GenerateRequest[] = [];
+  server.use(
+    http.post(url(API_PATHS.tripsGenerate), async ({ request }) => {
+      sent.push(GenerateRequestSchema.parse(await request.json()));
+      return answer();
+    }),
+  );
+  return sent;
+}
+
+const destination = () => screen.getByRole('combobox', { name: 'Destination' });
+const submit = () => screen.getByRole('button', { name: 'Plan my trip' });
+const ready = () => waitFor(() => expect(submit()).toBeEnabled());
+
+async function ask(user: ReturnType<typeof userEvent.setup>, where = 'Rome') {
+  await user.type(destination(), where);
+  await ready();
+  await user.click(submit());
+}
+
+describe('the planner form', () => {
+  it('asks for a destination before anything is sent', async () => {
+    const sent = planning();
+    const { user } = open();
+    await ready();
+    await user.click(submit());
+    expect(screen.getByRole('alert')).toHaveTextContent('Say where you want to go.');
+    expect(destination()).toHaveFocus();
+    expect(destination()).toHaveAttribute('aria-invalid', 'true');
+    expect(sent).toEqual([]);
+  });
+
+  it('sends exactly what an untouched form shows', async () => {
+    const sent = planning();
+    const { user } = open();
+    await ask(user);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const { input } = sent[0]!;
+    expect(input).toMatchObject({
+      destination: 'Rome',
+      startDate: '2026-05-15',
+      durationDays: 3,
+      travelers: 2,
+      currency: 'EUR',
+      interests: [],
+    });
+    expect(input.budgetAmount).toBeUndefined();
+    expect(input.logistics.accommodation).toEqual({ name: '', address: '' });
+  });
+
+  it('can be completed with the keyboard alone', async () => {
+    const sent = planning();
+    const { user } = open();
+    await ready();
+    destination().focus();
+    await user.keyboard('Rom');
+    await screen.findByRole('option', { name: /Rom/ });
+    await user.keyboard('{ArrowDown}{Enter}{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input.destinationPlace?.placeId).toBe('osm:node/1');
+  });
+
+  it('starts from the profile and lets one trip differ without changing it', async () => {
+    useProfileStore.getState().updateProfile({
+      interests: ['art'],
+      homeCurrency: 'GBP',
+      preferences: { pace: 'relaxed', dietary: ['vegan'] },
+    });
+    const before = useProfileStore.getState().profile;
+    const sent = planning();
+    const { user } = open();
+    expect(screen.getByRole('radio', { name: /Relaxed/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Art & Museums' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: 'Currency' })).toHaveValue('GBP');
+
+    await user.click(screen.getByRole('radio', { name: /Packed/ }));
+    await user.click(screen.getByRole('button', { name: 'Art & Museums' }));
+    await user.click(screen.getByRole('button', { name: 'Food & Dining' }));
+    expect(screen.getByRole('button', { name: 'Use my profile: pace' })).toBeInTheDocument();
+    await ask(user);
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const { input, profile } = sent[0]!;
+    expect(input.preferences).toMatchObject({ pace: 'packed', dietary: ['vegan'] });
+    expect(input.interests).toEqual(['food']);
+    expect(input.currency).toBe('GBP');
+    expect(profile).toMatchObject({ preferences: { pace: 'packed' }, interests: ['food'] });
+    expect(useProfileStore.getState().profile).toEqual(before);
+  });
+
+  it('keeps what was typed through a reload', async () => {
+    const first = open();
+    await first.user.type(destination(), 'Kyoto');
+    await first.user.click(screen.getByRole('button', { name: 'Increase days' }));
+    await first.user.type(screen.getByRole('textbox', { name: 'Budget for everyone' }), '1,200');
+    first.unmount();
+
+    const sent = planning();
+    const { user } = open();
+    expect(destination()).toHaveValue('Kyoto');
+    expect(screen.getByRole('textbox', { name: 'Budget for everyone' })).toHaveValue('1,200');
+    await ready();
+    await user.click(submit());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input).toMatchObject({ durationDays: 4, budgetAmount: 1200, currency: 'EUR' });
+  });
+
+  it('refuses a budget it cannot read instead of guessing', async () => {
+    const sent = planning();
+    const { user } = open();
+    await user.type(screen.getByRole('textbox', { name: 'Budget for everyone' }), 'about 500');
+    await ask(user);
+    expect(screen.getByRole('textbox', { name: 'Budget for everyone' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it('fills flights from a pasted booking', async () => {
+    const sent = planning();
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: /Getting there and away/ }));
+    await user.click(screen.getByRole('button', { name: 'Import a booking' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import a booking' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Confirmation text' }), 'Flight AZ 100');
+    await user.click(within(dialog).getByRole('button', { name: 'Read booking' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Use these details' }));
+    expect(screen.getByLabelText('Arrival time')).toHaveValue('10:40');
+    await ask(user);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input.logistics.arrival).toMatchObject({ location: 'FLR', time: '10:40' });
+  });
+});
+
+describe('planning', () => {
+  const steps = () => within(screen.getByRole('list', { name: 'Planning steps' })).getAllByRole('listitem');
+  const current = () => steps().find((step) => step.getAttribute('aria-current') === 'step');
+
+  function driven() {
+    const stream = controlledStream();
+    const sent = planning(() => stream.response());
+    return { stream, sent };
+  }
+  const requested = (stream: ReturnType<typeof controlledStream>) =>
+    waitFor(() => expect(stream.requested()).toBe(true));
+
+  it('shows each real step, then opens the new trip', async () => {
+    const { stream } = driven();
+    const { user } = open();
+    await ask(user);
+    expect(screen.getByRole('heading', { level: 1, name: 'Planning Rome' })).toHaveFocus();
+    await requested(stream);
+    expect(current()).toBeUndefined();
+
+    stream.send({ type: 'stage', stage: 'research', status: 'start', message: 'Reading up on Rome' });
+    await waitFor(() => expect(current()).toHaveTextContent('Looking into Rome, in progress'));
+    expect(current()).toHaveTextContent('Reading up on Rome');
+
+    stream.send(
+      { type: 'stage', stage: 'research', status: 'done' },
+      { type: 'stage', stage: 'candidates', status: 'skipped' },
+      { type: 'stage', stage: 'draft', status: 'start' },
+      { type: 'outline', title: 'Two days in Rome', days: [{ dayNumber: 1, date: '2026-05-15' }] },
+    );
+    await screen.findByRole('heading', { name: 'Two days in Rome' });
+    expect(steps()[0]).toHaveTextContent('done');
+    expect(steps()[1]).toHaveTextContent('skipped');
+    expect(current()).toHaveTextContent('Drafting your days');
+    expect(useTripsStore.getState().order).toEqual([]);
+
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    stream.end();
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    expect(useTripsStore.getState().order).toHaveLength(1);
+    expect(useGenerationStore.getState().generation).toBeNull();
+    // the request is done with: the next visit starts a new one
+    expect(window.localStorage.getItem('cicerone.planner.v1')).toBeNull();
+  });
+
+  it('reports what was done on the new trip, until dismissed', async () => {
+    planning(() => sseResponse(planStream(sampleItinerary(), { changeSummary: 'Planned 5 stops.' })));
+    const { user, unmount } = open();
+    await ask(user);
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    unmount();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <PlanSummary tripId={useTripsStore.getState().order[0]!} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('region', { name: 'What Cicerone did' })).toHaveTextContent('Planned 5 stops.');
+    expect(screen.getByText(/stops? matched to/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss plan summary' }));
+    expect(screen.queryByRole('region', { name: 'What Cicerone did' })).not.toBeInTheDocument();
+  });
+
+  it('starts once however often the button is pressed', async () => {
+    const { stream, sent } = driven();
+    const { user } = open();
+    await user.type(destination(), 'Rome');
+    await ready();
+    await user.dblClick(submit());
+    await requested(stream);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('can be cancelled, keeping the details and saving nothing', async () => {
+    const { stream } = driven();
+    const { user } = open();
+    await ask(user);
+    await requested(stream);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText(/Planning cancelled/)).toBeInTheDocument();
+    expect(destination()).toHaveValue('Rome');
+    expect(useTripsStore.getState().order).toEqual([]);
+  });
+
+  it('carries on when the traveler leaves, and tells them when it is done', async () => {
+    const { stream } = driven();
+    const { user, unmount } = open();
+    await ask(user);
+    await requested(stream);
+    unmount();
+    window.history.pushState(null, '', '/trips');
+    render(<Toaster />);
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    stream.end();
+    expect(await screen.findByText('Your trip is ready')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    expect(window.location.pathname).toBe(`/trip/${useTripsStore.getState().order[0]}`);
+  });
+
+  it('explains a failure, keeps the input and tries again', async () => {
+    let attempts = 0;
+    const sent = planning(() =>
+      attempts++ === 0
+        ? sseResponse([
+            { type: 'error', code: 'upstream_error', message: 'The model did not answer.', retryable: true },
+          ])
+        : sseResponse(planStream()),
+    );
+    const { user } = open();
+    await ask(user);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The model did not answer.');
+    expect(alert).toHaveTextContent('Everything you entered is still there.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.input).toEqual(sent[0]!.input);
+  });
+
+  it('goes back to the details after a failure', async () => {
+    planning(() => sseResponse([{ type: 'error', code: 'internal', message: 'Oh.', retryable: true }]));
+    const { user } = open();
+    await ask(user);
+    await user.click(await screen.findByRole('button', { name: 'Change the details' }));
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  const refusal = (status: number, code: string, headers?: Record<string, string>) => () =>
+    HttpResponse.json(
+      { error: { code, message: 'Refused.', retryable: status === 429 } },
+      { status, ...(headers ? { headers } : {}) },
+    );
+
+  it('says how long to wait when there were too many plans', async () => {
+    planning(refusal(429, 'rate_limited', { 'retry-after': '30' }));
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('You can try again in 30 seconds.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  it('does not offer to retry without a language model', async () => {
+    planning(refusal(503, 'llm_not_configured'));
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('GEMINI_API_KEY');
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('offers to sign in when the server wants that', async () => {
+    planning(refusal(401, 'unauthorized'));
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('says beforehand that this server cannot plan', async () => {
+    server.use(
+      http.get(url(API_PATHS.config), () =>
+        HttpResponse.json(
+          publicConfig('openData', {
+            features: { ...publicConfig('openData').features, llm: false },
+          }),
+        ),
+      ),
+    );
+    open();
+    expect(await screen.findByText(/GEMINI_API_KEY/)).toBeInTheDocument();
+    expect(submit()).toBeDisabled();
+  });
+});
