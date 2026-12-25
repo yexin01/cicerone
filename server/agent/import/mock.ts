@@ -125,6 +125,13 @@ function dateAfter(text: string, keyword: RegExp): string | undefined {
   return date;
 }
 
+/** An address ends where the booking turns to its dates. */
+function beforeDates(line = ''): string {
+  return (
+    line.split(/[,;]?\s*\b(?:check[- ]?(?:in|out)|arriv(?:al|es|ing)|depart(?:ure|s|ing)?)\b/i)[0] ?? ''
+  ).trim();
+}
+
 function booking(ctx: MockLlmContext) {
   const text = fencedText(ctx);
   const isFlight = /\bflight\b|\bboarding\b|\bairport\b|\bairways\b|\bairlines\b/i.test(text);
@@ -170,8 +177,9 @@ function booking(ctx: MockLlmContext) {
   // either an "Address:" line, or what follows the hotel's name in its sentence if it holds a number
   const at = hotel ? text.indexOf(`${hotel}, `) : -1;
   const trailing =
-    at < 0 ? '' : (text.slice(at + (hotel ?? '').length + 2).split(/\n|\.\s|\.$/)[0] ?? '').trim();
-  const address = /address:\s*(.+)/i.exec(text)?.[1]?.trim() ?? (/\d/.test(trailing) ? trailing : undefined);
+    at < 0 ? '' : beforeDates(text.slice(at + (hotel ?? '').length + 2).split(/\n|\.\s|\.$/)[0]);
+  const labelled = beforeDates(/address:\s*(.+)/i.exec(text)?.[1]);
+  const address = labelled || (/\d/.test(trailing) ? trailing : undefined);
   const stays =
     hotel || address
       ? [
