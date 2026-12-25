@@ -146,7 +146,7 @@ export function NearMe({
     const walk = estimateTravel('walk', meters(place) ?? 0).durationMinutes;
     const insertion = planInsert(trip, dayNumber, activity, freeFrom + walk, booked, preferences);
     if (!insertion) {
-      toast.info('There is no room for it today without moving something booked or locked.');
+      toast.info('There is no room for it in what is left of today.');
       return;
     }
     const change = applyChange(

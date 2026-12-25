@@ -4,7 +4,7 @@ import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import { formatTime } from '../../../shared/engine/time.ts';
 import type { Activity, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
 import { sampleActivity, sampleItinerary } from '../../test/msw/fixtures.ts';
-import { planReplan, planWrapUp, skipOps, type Choice, type ReplanRequest } from './replan.ts';
+import { planInsert, planReplan, planWrapUp, skipOps, type Choice, type ReplanRequest } from './replan.ts';
 
 const at = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -407,6 +407,44 @@ describe('awkward days', () => {
     expect(plan.rows.find((r) => r.activityId === 's4')!.after).toBe('17:30');
     const shortened = plan.rows.find((r) => r.activityId === 's2')!;
     expect(shortened).toMatchObject({ after: '16:00', shortened: true, minutes: 75 });
+  });
+
+  it('does not send a stop back into the afternoon when the new time is past midnight', () => {
+    const itinerary = dayOf('d 19:00 90 food | j 23:00 90 nightlife | k 00:45 60 nightlife');
+    const past = planReplan(
+      request({
+        itinerary,
+        nowMin: at(24, 10),
+        mode: { kind: 'now' },
+        startId: 'j',
+        doneIds: new Set(['d']),
+      }),
+    )!;
+    expect(past.blocker).toMatch(/“j” would start after midnight/);
+    expect(past.ops).toEqual([]);
+    expect(past.rows).toEqual([]);
+
+    // What is planned for after midnight can still be moved.
+    const later = planReplan(
+      request({ itinerary, nowMin: at(24, 10), startId: 'k', doneIds: new Set(['d']) }),
+    )!;
+    expect(later.blocker).toBeNull();
+    expect(timesOf(later.itinerary)).toEqual(['d 19:00', 'j 23:00', 'k 01:15']);
+  });
+
+  it('never adds a find earlier than now, late at night or past midnight', () => {
+    const itinerary = dayOf('d 19:00 90 food | j 23:00 90 nightlife');
+    const bar = { title: 'Bar', type: 'nightlife' as const, durationMinutes: 45 };
+    const past = planInsert(itinerary, 1, bar, at(24, 40), new Set());
+    // The bar before it ends at 00:30, and there is the walk.
+    expect(past).toMatchObject({ time: '00:45' });
+    const added = applyOps(itinerary, past!.ops).itinerary.days[0]!;
+    expect(timelineStarts(added.activities).at(-1)).toBe(at(24, 45));
+
+    // Nothing in the evening: "00:40" would be read as this morning, so there is no place for it.
+    expect(
+      planInsert(dayOf('m 09:00 60 culture'), 1, { ...bar, type: 'culture' }, at(24, 40), new Set()),
+    ).toBeNull();
   });
 
   it('keeps its promises on any day: bookings stay, nothing clashes with them or goes unsaid', () => {

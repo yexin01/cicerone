@@ -24,6 +24,7 @@ import { applyChange, type Change } from './actions.ts';
 import type { DayStop } from './dayModel.ts';
 import { clockText } from './format.ts';
 import { planReplan, type Choice, type ReplanIssue, type ReplanRow } from './replan.ts';
+import { MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
 import { useOpeningHours } from './useOpeningHours.ts';
 
 const QUICK = [15, 30, 45, 60];
@@ -34,8 +35,15 @@ export interface RetimeStart {
 }
 
 /** Where re-timing begins unless the traveler says otherwise. */
-function defaultStart(stops: readonly DayStop[], kind: RetimeStart['kind']): string | undefined {
-  const open = stops.filter((s) => s.status !== 'done');
+function defaultStart(
+  stops: readonly DayStop[],
+  kind: RetimeStart['kind'],
+  nowMin: number,
+): string | undefined {
+  const left = stops.filter((s) => s.status !== 'done');
+  // Past midnight, what was planned for before it can no longer be given a new time.
+  const late = left.filter((s) => nowMin < MINUTES_PER_DAY || s.start >= MINUTES_PER_DAY);
+  const open = late.length > 0 ? late : left;
   const current = open.filter((s) => s.status === 'current').at(-1);
   const next = open.find((s) => s.status === 'upcoming');
   const first = kind === 'late' ? (next ?? current) : (current ?? next);
@@ -147,7 +155,7 @@ export function RetimeSheet({
   const online = useOnlineStatus();
 
   const open = stops.filter((s) => s.status !== 'done');
-  const startId = open.some((s) => s.activity.id === picked) ? picked! : defaultStart(stops, kind);
+  const startId = open.some((s) => s.activity.id === picked) ? picked! : defaultStart(stops, kind, nowMin);
   const startStop = open.find((s) => s.activity.id === startId);
   const { hours, loading, unknown } = useOpeningHours(open, date);
   const lastDay = !trip.days.some((d) => d.dayNumber > dayNumber);
@@ -268,7 +276,7 @@ export function RetimeSheet({
           </Callout>
         ) : null}
 
-        {plan ? <Preview rows={plan.rows} /> : null}
+        {plan && plan.rows.length > 0 ? <Preview rows={plan.rows} /> : null}
 
         {plan?.issues.map((issue) => (
           <div key={issue.activityId} className="flex flex-col gap-2 rounded-lg bg-warning-subtle p-3">

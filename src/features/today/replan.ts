@@ -614,6 +614,20 @@ export function planReplan(request: ReplanRequest): Replan | null {
     dayEnd: dayEndMinutes(request.preferences?.dayEnd ?? DEFAULT_DAY_END, firstStart) ?? MINUTES_PER_DAY,
   };
 
+  // A stop planned for before midnight cannot be given a time after it: the plan would read it as
+  // the small hours of the same morning.
+  const first = candidates[0]!;
+  if (first.start < MINUTES_PER_DAY && !first.fixed && startFloor(context) >= MINUTES_PER_DAY) {
+    return {
+      ops: [],
+      itinerary: request.itinerary,
+      rows: [],
+      issues: [],
+      changed: false,
+      blocker: `${quoted(first.activity.title)} would start after midnight, which cannot be planned here. Start from a later stop, or skip this one.`,
+    };
+  }
+
   const user = request.choices ?? {};
   const issues = new Map<string, Found>();
   const choices = new Map<string, Choice>();
@@ -825,21 +839,22 @@ export function planInsert(
   const day = dayNumbered(itinerary, dayNumber);
   if (!day) return null;
   const known = new Set(day.activities.map((a) => a.id));
-  const from = Math.min(roundUpMinutes(earliest, ROUND), MINUTES_PER_DAY - ROUND);
+  // `earliest` may be past 24:00, on a night that is still going.
+  const from = roundUpMinutes(earliest, ROUND);
   const afterBookings = [...spans(day).values()]
     .filter(({ activity: other, end }) => fixedReason(other, bookedIds) && end > from)
-    .map(({ end }) => roundUpMinutes(end + DEFAULT_TRAVEL, ROUND))
-    .filter((minute) => minute < MINUTES_PER_DAY);
+    .map(({ end }) => roundUpMinutes(end + DEFAULT_TRAVEL, ROUND));
 
   for (const at of [from, ...afterBookings]) {
     const ops: ItineraryOp[] = [
-      { op: 'add_activity', dayNumber, activity: { ...activity, time: formatTime(at) } },
+      { op: 'add_activity', dayNumber, activity: { ...activity, time: formatTime(at % MINUTES_PER_DAY) } },
       ...holdOps(day),
     ];
     const result = applyOps(itinerary, ops, { preferences }).itinerary;
     if (disturbed({ bookedIds, doneIds: new Set() }, result, [day], new Set())) continue;
-    const added = dayNumbered(result, dayNumber)!.activities.find((a) => !known.has(a.id));
-    if (added) return { ops, time: added.time };
+    const added = [...spans(dayNumbered(result, dayNumber)!).values()].find((s) => !known.has(s.activity.id));
+    // Never earlier than asked: a small-hours time the day would read as this morning is no use.
+    if (added && added.start >= from) return { ops, time: added.activity.time };
   }
   return null;
 }
