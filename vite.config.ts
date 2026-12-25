@@ -32,9 +32,10 @@ function honoDev(entry: string): Plugin {
  */
 function installable() {
   return VitePWA({
-    // a new version waits until the app is closed, so an open page never loses its lazy chunks
+    // a new version waits until the traveler agrees to it (src/app/updates.ts, which also registers the
+    // worker), so an open page never loses its lazy chunks
     registerType: 'prompt',
-    injectRegister: 'script-defer',
+    injectRegister: false,
     manifest: {
       id: '/',
       name: 'Cicerone — AI travel planner',
