@@ -1,0 +1,11 @@
+{
+  "trip": {
+    "status": 0,
+    "units": "kilometers",
+    "summary": { "time": 1469.7, "length": 1.851 },
+    "legs": [
+      { "summary": { "time": 960.2, "length": 1.21 }, "shape": "cyw{nAk{myVcnCbhFo|CvcK" },
+      { "summary": { "time": 509.5, "length": 0.641 }, "shape": "wea|nAomzxV_zCvlD_eArdD" }
+    ]
+  }
+}

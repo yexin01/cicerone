@@ -14,5 +14,6 @@ export function createRoutingProvider(ctx: ProviderContext): RoutingProvider {
     isGoogleMode(ctx.env)
       ? [createGoogleRouting(ctx), createEstimateRouting(ctx)]
       : [createOsrmRouting(ctx), createValhallaRouting(ctx), createEstimateRouting(ctx)],
+    { logger: ctx.logger },
   );
 }
