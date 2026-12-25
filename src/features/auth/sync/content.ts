@@ -1,8 +1,6 @@
-/** What a trip or profile looks like in the cloud, and how two copies are compared. */
+/** What a trip looks like in the cloud, and how two copies are compared. */
 
-import { migrateItinerary, migrateProfile } from '../../../../shared/migrate.ts';
-import { TravelerProfileSchema, createDefaultProfile } from '../../../../shared/profile.ts';
-import type { MemoryItem, TravelerProfile } from '../../../../shared/profile.ts';
+import { migrateItinerary } from '../../../../shared/migrate.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
 import { isRecord, parseJson } from '../../../lib/stores/persistence.ts';
@@ -117,50 +115,4 @@ export function isAfter(a: string, b: string): boolean {
   const right = Date.parse(b);
   if (Number.isNaN(left)) return false;
   return Number.isNaN(right) || left > right;
-}
-
-/* ------------------------------------------------------------------ */
-/* Traveler profile                                                    */
-/* ------------------------------------------------------------------ */
-
-const profileContent = (profile: TravelerProfile) => canonical({ ...profile, updatedAt: undefined });
-
-/** A short stable fingerprint (cyrb53): enough to notice a change. */
-export function profileHash(profile: TravelerProfile): string {
-  const text = profileContent(profile);
-  let a = 0xdeadbeef;
-  let b = 0x41c6ce57;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    a = Math.imul(a ^ code, 2654435761);
-    b = Math.imul(b ^ code, 1597334677);
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
-}
-
-/** Whether there is anything in it that a fresh profile does not have. */
-export function hasSubstance(profile: TravelerProfile): boolean {
-  return profileContent(profile) !== profileContent(createDefaultProfile());
-}
-
-/** `null` when the stored value holds nothing of a profile. */
-export function readRemoteProfile(data: unknown): TravelerProfile | null {
-  const strict = TravelerProfileSchema.safeParse(data);
-  if (strict.success) return strict.data;
-  const migrated = migrateProfile(data);
-  return hasSubstance(migrated) ? migrated : null;
-}
-
-const MAX_MEMORIES = 200;
-
-/** `winner` plus the memories only `loser` has, so joining two devices forgets nothing learned. */
-export function keepMemories(winner: TravelerProfile, loser: TravelerProfile): TravelerProfile {
-  const key = (memory: MemoryItem) => memory.text.trim().toLowerCase();
-  const ids = new Set(winner.memories.map((m) => m.id));
-  const texts = new Set(winner.memories.map(key));
-  const extra = loser.memories.filter((m) => !ids.has(m.id) && !texts.has(key(m)));
-  if (extra.length === 0) return winner;
-  return { ...winner, memories: [...winner.memories, ...extra].slice(0, MAX_MEMORIES) };
 }

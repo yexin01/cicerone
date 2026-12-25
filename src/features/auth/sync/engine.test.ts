@@ -3,10 +3,11 @@ import { v1Trip } from '../../../../shared/__fixtures__/v1-trip.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 import { createMemoryStorage } from '../../../lib/stores/persistence.ts';
+import { PROFILE_STORAGE_KEY } from '../../../lib/stores/profile.ts';
 import { createClock, createDevice } from '../testing/device.ts';
-import type { Clock } from '../testing/device.ts';
+import type { Clock, Device } from '../testing/device.ts';
 import { FakeCloud } from '../testing/fakeCloud.ts';
-import { adoptLocalTrips, detachAll, localOnlyTrips } from './engine.ts';
+import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal } from './engine.ts';
 import { RemoteError } from './remote.ts';
 
 let cloud: FakeCloud;
@@ -626,5 +627,223 @@ describe('the traveler profile', () => {
     device.signIn('user-b');
     await device.sync();
     expect(cloud.profiles.has('user-b')).toBe(false);
+  });
+});
+
+describe('what was deleted from the profile stays deleted', () => {
+  const profileOf = (device: Device) => device.profile.getState().profile;
+  const texts = (device: Device) =>
+    profileOf(device)
+      .memories.map((m) => m.text)
+      .sort();
+  const inCloud = () => JSON.stringify(cloud.profiles.get('user-a')?.data);
+  const like = (tag: string) => ({
+    kind: 'like' as const,
+    activity: { title: tag, type: 'food', tags: [tag] },
+  });
+  /** What "Delete everything Cicerone knows about me" does to the profile. */
+  const deleteEverything = (device: Device) => {
+    device.profile.getState().resetProfile();
+    device.profile.getState().completeOnboarding();
+  };
+
+  /** Two devices that agree on a profile with something of everything in it. */
+  async function known() {
+    const laptop = createDevice(cloud, clock);
+    const phone = createDevice(cloud, clock);
+    laptop.profile.getState().updateProfile({ homeCity: 'Turin', preferences: { pace: 'relaxed' } });
+    laptop.profile.getState().addMemory({ text: 'Loves markets', kind: 'like' });
+    laptop.profile.getState().addMemory({ text: 'Avoids queues', kind: 'dislike' });
+    laptop.profile.getState().recordSignal(like('gelato'));
+    await laptop.sync();
+    await phone.sync();
+    return { laptop, phone };
+  }
+
+  const expectForgotten = (...devices: Device[]) => {
+    for (const device of devices) {
+      expect(profileOf(device)).toMatchObject({ memories: [], affinities: {}, preferences: {} });
+      expect(profileOf(device).homeCity).toBeUndefined();
+    }
+    expect(inCloud()).not.toMatch(/Turin|markets|queues|gelato|relaxed/);
+  };
+
+  it('empties the account and every other device', async () => {
+    const { laptop, phone } = await known();
+    phone.profile
+      .getState()
+      .setSuggestions([
+        { id: 's1', text: 'Likes wine', kind: 'like', source: 'chat', confidence: 0.6, createdAt: 'x' },
+      ]);
+    deleteEverything(laptop);
+    await laptop.sync();
+    await phone.sync();
+    await laptop.sync();
+    expectForgotten(laptop, phone);
+    expect(phone.profile.getState().suggestions).toEqual([]);
+    expect(phone.profile.getState().pendingSignals).toEqual([]);
+
+    const writes = cloud.writes().length;
+    await phone.sync();
+    await laptop.sync();
+    expect(cloud.writes()).toHaveLength(writes);
+  });
+
+  it('also against a device that was offline with changes of its own', async () => {
+    const { laptop, phone } = await known();
+    // The phone is offline: it learns something and is edited, then the laptop deletes everything.
+    phone.profile.getState().addMemory({ text: 'Learned on the train', kind: 'fact' });
+    phone.profile.getState().updateProfile({ homeCity: 'Genoa' });
+    deleteEverything(laptop);
+    await laptop.sync();
+    // Still unaware, the phone is used again, which makes its profile the newest one.
+    phone.profile.getState().addMemory({ text: 'Told afterwards', kind: 'fact' });
+    phone.profile.getState().recordSignal(like('ramen'));
+    await phone.sync();
+    await laptop.sync();
+
+    expect(texts(phone)).toEqual(['Told afterwards']);
+    expect(texts(laptop)).toEqual(['Told afterwards']);
+    expect(inCloud()).not.toMatch(/Turin|Genoa|markets|queues|gelato|train/);
+  });
+
+  it('also when the deleting device was the offline one', async () => {
+    const { laptop, phone } = await known();
+    deleteEverything(laptop);
+    phone.profile.getState().updateProfile({ units: 'imperial' });
+    await phone.sync();
+    await laptop.sync();
+    await phone.sync();
+    expectForgotten(laptop, phone);
+  });
+
+  it('keeps a removed memory removed, whatever another device changes later', async () => {
+    const { laptop, phone } = await known();
+    const markets = profileOf(laptop).memories.find((m) => m.text === 'Loves markets')!;
+    laptop.profile.getState().removeMemory(markets.id);
+    await laptop.sync();
+    phone.profile.getState().updateProfile({ homeAirport: 'TRN' });
+    phone.profile.getState().addMemory({ text: 'Likes trams', kind: 'like' });
+    await phone.sync();
+    await laptop.sync();
+    for (const device of [laptop, phone]) {
+      expect(texts(device)).toEqual(['Avoids queues', 'Likes trams']);
+      expect(profileOf(device).homeAirport).toBe('TRN');
+    }
+    expect(inCloud()).not.toContain('markets');
+  });
+
+  it('keeps a cleared field and a reset taste cleared', async () => {
+    const { laptop, phone } = await known();
+    laptop.profile.getState().updateProfile({ homeCity: undefined, affinities: {} });
+    await laptop.sync();
+    phone.profile.getState().recordSignal(like('ramen'));
+    await phone.sync();
+    await laptop.sync();
+    for (const device of [laptop, phone]) {
+      expect(profileOf(device).homeCity).toBeUndefined();
+      expect(Object.keys(profileOf(device).affinities)).toEqual(['ramen']);
+    }
+  });
+
+  it('can be undone, also after it reached the cloud', async () => {
+    const { laptop, phone } = await known();
+    const { profile, pendingSignals, rejected } = laptop.profile.getState();
+    deleteEverything(laptop);
+    await laptop.sync();
+    await phone.sync();
+    expect(texts(phone)).toEqual([]);
+
+    laptop.profile.setState({ profile, pendingSignals, rejected });
+    laptop.profile.getState().updateProfile({});
+    await laptop.sync();
+    await phone.sync();
+    for (const device of [laptop, phone]) {
+      expect(texts(device)).toEqual(['Avoids queues', 'Loves markets']);
+      expect(profileOf(device).homeCity).toBe('Turin');
+    }
+  });
+
+  it('drops what a device that never synced had from before, but not what it got since', async () => {
+    const tablet = createDevice(cloud, clock);
+    tablet.profile.getState().addMemory({ text: 'From long ago', kind: 'fact' });
+    const { laptop } = await known();
+    deleteEverything(laptop);
+    await laptop.sync();
+    const replacement = createDevice(cloud, clock);
+    replacement.profile.getState().updateProfile({ homeCity: 'Lyon' });
+
+    await tablet.sync();
+    expect(texts(tablet)).toEqual([]);
+    await replacement.sync();
+    expect(profileOf(replacement).homeCity).toBe('Lyon');
+    expect(inCloud()).not.toContain('long ago');
+  });
+
+  it('does not wipe an account from a browser that was never connected to it', async () => {
+    await known();
+    const borrowed = createDevice(cloud, clock);
+    deleteEverything(borrowed);
+    await borrowed.sync();
+    expect(profileOf(borrowed).homeCity).toBe('Turin');
+    expect(texts(borrowed)).toEqual(['Avoids queues', 'Loves markets']);
+  });
+
+  it('after the cloud data was deleted, is not uploaded again by another device', async () => {
+    const { laptop, phone } = await known();
+    await cloud.forUser('user-a').purge();
+    detachAll({ trips: laptop.trips, profile: laptop.profile, state: laptop.state, userId: 'user-a' });
+    phone.profile.getState().recordSignal(like('ramen'));
+    await phone.sync();
+    phone.profile.getState().updateProfile({ homeCity: 'Genoa' });
+    await phone.sync();
+    await laptop.sync();
+    expect(cloud.profiles.has('user-a')).toBe(false);
+    expect(phone.pending()).toBe(0);
+
+    const deps = { trips: phone.trips, profile: phone.profile, state: phone.state, userId: 'user-a' };
+    expect(profileStaysLocal(deps)).toBe(true);
+    adoptLocalTrips(deps);
+    await phone.sync();
+    expect(inCloud()).toContain('Genoa');
+    expect(profileStaysLocal(deps)).toBe(false);
+  });
+
+  it('leaves a profile from a newer version of the app alone', async () => {
+    const newer = { version: 2, homeCity: 'Turin', somethingNew: true };
+    cloud.profiles.set('user-a', { data: newer, version: 'v1' });
+    const device = createDevice(cloud, clock);
+    device.profile.getState().updateProfile({ homeCity: 'Milan' });
+    const report = await device.sync();
+    expect(report.unreadable).toBe(1);
+    expect(cloud.profiles.get('user-a')?.data).toEqual(newer);
+    expect(profileOf(device).homeCity).toBe('Milan');
+  });
+
+  it('is not remembered as done when this browser could not save it', async () => {
+    const { laptop, phone } = await known();
+    const storage = createMemoryStorage();
+    let full = false;
+    const small = createDevice(cloud, clock, {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full && key === PROFILE_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+          storage.setItem(key, value);
+        },
+      },
+    });
+    await small.sync();
+    deleteEverything(laptop);
+    await laptop.sync();
+    full = true;
+    await expect(small.sync()).rejects.toThrow();
+    full = false;
+    // After a reload the old profile is back from storage; it must still lose.
+    small.profile.getState().rehydrate();
+    expect(profileOf(small).homeCity).toBe('Turin');
+    await small.sync();
+    await phone.sync();
+    expectForgotten(small, phone, laptop);
   });
 });

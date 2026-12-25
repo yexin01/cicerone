@@ -9,6 +9,7 @@ import {
   detachAll,
   localOnlyTrips,
   pendingChanges,
+  profileStaysLocal,
   syncOnce,
 } from './engine.ts';
 import type { SyncDeps, SyncReport } from './engine.ts';
@@ -77,6 +78,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
   const counts = () => ({
     pending: pendingChanges(deps),
     localOnly: localOnlyTrips(deps).length,
+    profileLocal: profileStaysLocal(deps),
   });
 
   /** Runs after `delay`, or earlier if something already asked for that. */
@@ -174,8 +176,9 @@ export function startSyncController(options: ControllerOptions): SyncController 
   /** A change in this browser: wait for quiet, but not for ever. */
   const changed = () => {
     if (lifetime.signal.aborted) return;
-    const waiting = pendingChanges(deps);
-    onStatus({ pending: waiting, localOnly: localOnlyTrips(deps).length });
+    const now = counts();
+    const waiting = now.pending;
+    onStatus(now);
     if (waiting === 0) return;
     debounceStarted ??= Date.now();
     const left = debounceStarted + timing.maxWait - Date.now();

@@ -27,6 +27,21 @@ const LinkSchema = z.object({
 });
 export type TripLink = z.infer<typeof LinkSchema>;
 
+/** What the profile looked like when both sides last agreed. Fingerprints only, no content. */
+const ProfileBaseSchema = z.object({
+  version: z.string(),
+  hash: z.string(),
+  /** Each field, so that only what one side changed is taken from it. */
+  fields: z.record(z.string(), z.string()).catch({}),
+  /** Memory ids and hashed taste names: one that is missing on a side was removed there. */
+  memories: z.array(z.string()).catch([]),
+  tastes: z.array(z.string()).catch([]),
+  wipedAt: z.string().optional().catch(undefined),
+  /** The cloud copy was deleted with the cloud data: it is not sent again unasked. */
+  detached: z.boolean().optional().catch(undefined),
+});
+export type ProfileBase = z.infer<typeof ProfileBaseSchema>;
+
 const AccountSchema = z.object({
   /** Local trip id -> what was last synced. */
   trips: z.record(z.string(), LinkSchema).catch({}),
@@ -34,7 +49,7 @@ const AccountSchema = z.object({
   deletes: z.record(z.string(), z.string()).catch({}),
   /** Cloud row id -> version of rows this app cannot read; they are left alone. */
   unreadable: z.record(z.string(), z.string()).catch({}),
-  profile: z.object({ version: z.string(), hash: z.string() }).optional().catch(undefined),
+  profile: ProfileBaseSchema.optional().catch(undefined),
   lastSyncedAt: z.string().optional().catch(undefined),
 });
 export type AccountSync = z.infer<typeof AccountSchema>;

@@ -251,10 +251,15 @@ function SignedIn({
           {sync.rejected === 1 ? 'It stays' : 'They stay'} in this browser.
         </p>
       ) : null}
-      {sync.localOnly > 0 ? (
+      {sync.localOnly > 0 || sync.profileLocal ? (
         <div className="flex flex-col items-start gap-1.5 rounded-md bg-surface-sunken p-2.5">
           <p className="text-caption">
-            {plural(sync.localOnly, 'trip is', 'trips are')} only in this browser, not in your account.
+            {sync.localOnly === 0
+              ? 'Your travel profile is'
+              : sync.profileLocal
+                ? `Your travel profile and ${plural(sync.localOnly, 'trip', 'trips')} are`
+                : plural(sync.localOnly, 'trip is', 'trips are')}{' '}
+            only in this browser, not in your account.
           </p>
           <Button size="sm" variant="outline" onClick={() => void addLocalTrips()}>
             Add to my account

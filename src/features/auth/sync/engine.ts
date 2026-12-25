@@ -15,18 +15,9 @@ import type { createTripsStore, TripMeta } from '../../../lib/stores/trips.ts';
 import { isRecord } from '../../../lib/stores/persistence.ts';
 import { isSafeId } from '../../../lib/stores/tripsStorage.ts';
 import { carryViewData } from '../../../lib/trip/viewData.ts';
-import {
-  compareTrips,
-  conflictTitle,
-  hasSubstance,
-  isAfter,
-  keepMemories,
-  profileHash,
-  readRemoteProfile,
-  readRemoteTrip,
-  uploadDocument,
-} from './content.ts';
+import { compareTrips, conflictTitle, isAfter, readRemoteTrip, uploadDocument } from './content.ts';
 import { decide, isDirty } from './decide.ts';
+import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 import { emptyAccount } from './state.ts';
@@ -124,7 +115,8 @@ export function pendingChanges(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state
   if (owner === undefined || owner === deps.userId) {
     const local = deps.profile.getState().profile;
     const base = account.profile;
-    if (base ? profileHash(local) !== base.hash : hasSubstance(local)) pending += 1;
+    const changed = base ? profileHash(local) !== base.hash : hasSubstance(local);
+    if (changed && !base?.detached) pending += 1;
   }
   return pending;
 }
@@ -141,7 +133,13 @@ export function localOnlyTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'
     );
 }
 
-/** The traveler asked: upload those trips to this account after all. */
+/** Whether the profile stays in this browser since the cloud data was deleted. */
+export function profileStaysLocal(deps: Pick<SyncDeps, 'profile' | 'state' | 'userId'>): boolean {
+  const base = deps.state.account(deps.userId).profile;
+  return base?.detached === true && hasSubstance(deps.profile.getState().profile);
+}
+
+/** The traveler asked: upload what is only here to this account after all. */
 export function adoptLocalTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): void {
   const ids = localOnlyTrips(deps);
   deps.state.updateAccount(deps.userId, (account, s) => {
@@ -149,6 +147,7 @@ export function adoptLocalTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId
       s.owners[id] = deps.userId;
       delete account.trips[id];
     }
+    if (account.profile?.detached) delete account.profile;
   });
 }
 
@@ -174,7 +173,7 @@ export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | '
         state: 'detached',
       };
     }
-    account.profile = { version: '', hash: profileHash(deps.profile.getState().profile) };
+    account.profile = { ...profileBase(deps.profile.getState().profile, ''), detached: true };
   });
   for (const id of ids) deps.trips.getState().setTripMeta(id, { cloud: undefined });
 }
@@ -586,7 +585,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Traveler profile: the newer whole document wins                     */
+/* Traveler profile                                                    */
 /* ------------------------------------------------------------------ */
 
 /** Replaces the profile: every optional field is named, so that absent ones are cleared. */
@@ -608,6 +607,7 @@ function applyProfile(store: ProfileStore, next: TravelerProfile): void {
     memories: next.memories,
     affinities: next.affinities,
     onboardingCompleted: next.onboardingCompleted,
+    wipedAt: next.wipedAt,
   });
 }
 
@@ -620,12 +620,12 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
 
   const owner = state.read().profileOwner;
   const foreign = owner !== undefined && owner !== userId;
-  const base = foreign ? undefined : (state.read().accounts[userId] ?? emptyAccount()).profile;
+  const stored = foreign ? undefined : (state.read().accounts[userId] ?? emptyAccount()).profile;
   const local = profile.getState().profile;
 
-  const remember = (version: string, stored: TravelerProfile) =>
+  const remember = (version: string, agreed: TravelerProfile) =>
     state.updateAccount(userId, (account, s) => {
-      account.profile = { version, hash: profileHash(stored) };
+      account.profile = profileBase(agreed, version);
       s.profileOwner = userId;
     });
   const send = async (next: TravelerProfile, version: string | null) => {
@@ -634,16 +634,25 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     if (written === null) report.again = true;
     else remember(written, next);
   };
-  const take = (next: TravelerProfile, version: string) => {
+  const replace = (next: TravelerProfile, fresh: boolean) => {
+    // Also forgets what was waiting to be learned or decided on: it is from before.
+    if (fresh) profile.getState().resetProfile();
     applyProfile(profile, next);
-    remember(version, profile.getState().profile);
+    // What is not saved here must not be remembered as agreed: the old data would return.
+    const error = profile.getState().persistError;
+    if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+    return profile.getState().profile;
   };
 
   if (!row) {
-    // Nothing in the cloud. A profile another account filled in is not copied into this one.
-    if (!foreign && hasSubstance(local) && (!base || profileHash(local) !== base.hash)) {
-      await send(local, null);
+    // It was here and is gone: the cloud data was deleted. It is not sent again unasked.
+    if (stored?.version) {
+      state.updateAccount(userId, (account) => {
+        account.profile = { ...stored, version: '', detached: true };
+      });
     }
+    // A profile another account filled in is not copied into this one.
+    if (!stored && !foreign && hasSubstance(local)) await send(local, null);
     return;
   }
   const cloud = readRemoteProfile(row.data);
@@ -651,19 +660,16 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     report.unreadable += 1;
     return;
   }
-  const cloudIsNewer = isAfter(cloud.updatedAt ?? '', local.updatedAt ?? '');
+  if (foreign) return remember(row.version, replace(cloud, true));
+  // A detached copy starts over, as two that never met.
+  const base = stored?.detached ? undefined : stored;
+  if (base && row.version === base.version && profileHash(local) === base.hash) return;
 
-  if (foreign || (!base && !hasSubstance(local))) return take(cloud, row.version);
-  if (!base) {
-    // First sync on this device: the newer one wins, and learned memories are joined.
-    const merged = cloudIsNewer ? keepMemories(cloud, local) : keepMemories(local, cloud);
-    if (profileHash(merged) !== profileHash(local)) applyProfile(profile, merged);
-    const stored = profile.getState().profile;
-    if (profileHash(stored) === profileHash(cloud)) return remember(row.version, stored);
-    return send(stored, row.version);
-  }
-  const changedHere = profileHash(local) !== base.hash;
-  const changedThere = row.version !== base.version;
-  if (changedThere && (!changedHere || cloudIsNewer)) return take(cloud, row.version);
-  if (changedHere) return send(local, row.version);
+  // A browser with nothing to say takes the account's profile as it is.
+  const merged = !base && !hasSubstance(local) ? cloud : mergeProfiles(base, local, cloud);
+  const heardOfWipe =
+    merged.wipedAt !== undefined && merged.wipedAt !== local.wipedAt && merged.wipedAt !== base?.wipedAt;
+  const agreed = profileHash(merged) === profileHash(local) ? local : replace(merged, heardOfWipe);
+  if (profileHash(agreed) === profileHash(cloud)) return remember(row.version, agreed);
+  return send(agreed, row.version);
 }

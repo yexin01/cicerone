@@ -73,7 +73,9 @@ The dashboard's Advisors (Security) should report nothing about these two tables
   routes and coordinates), which Google's terms do not allow keeping here. It is looked up again when
   the trip is opened.
 - A share link's copy also leaves out personal details such as booking references.
-- The traveler profile, including what the assistant has learned.
+- The traveler profile, including what the assistant has learned. What the traveler deletes there is
+  deleted here and on their other devices; "Delete everything" leaves an emptied profile with the time
+  of the deletion (`wipedAt`), so that a device that was offline cannot bring anything back.
 
 "Delete cloud data" in the app removes the user's trips and profile rows. It does not remove the
 sign-in itself: delete that under Authentication, Users (which also removes any rows left).

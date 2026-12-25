@@ -12,6 +12,8 @@ export interface CloudStatus {
   rejected: number;
   /** Trips that stay in this browser until added to the account. */
   localOnly: number;
+  /** The profile stays in this browser since the cloud data was deleted. */
+  profileLocal: boolean;
 }
 
 export const IDLE_STATUS: CloudStatus = {
@@ -22,4 +24,5 @@ export const IDLE_STATUS: CloudStatus = {
   unreadable: 0,
   rejected: 0,
   localOnly: 0,
+  profileLocal: false,
 };
