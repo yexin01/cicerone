@@ -10,6 +10,7 @@
  * - textbox "Message Cicerone"; button "Send message"
  * - article "Suggested change: <summary>" with buttons starting "Apply" and "Dismiss"
  * - dialog "Share this trip" with textbox "Share link" and button "Close"
+ * - the trip name as heading 1 of the trip and of the shared page, and as its link in "My trips"
  */
 
 import { ask, movedDown, proposal, shareLink, stopList, stopTitles, stopWith } from './support/app.ts';
