@@ -15,7 +15,7 @@ import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { unsuitable } from './assemble.ts';
-import { languageCode } from './context.ts';
+import { languageCode, requireRealDates } from './context.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { AlternativesSchema, STOP_TYPES, type StopType } from './llmSchemas.ts';
 import { askModel } from './model.ts';
@@ -36,6 +36,7 @@ export async function suggestAlternatives(
 ): Promise<AlternativesResponse> {
   const llm = requireLlm(deps);
   const { itinerary, activityId, hint } = req;
+  requireRealDates(itinerary.days.map((d) => d.date));
   const day = itinerary.days.find((d) => d.activities.some((a) => a.id === activityId));
   const index = day?.activities.findIndex((a) => a.id === activityId) ?? -1;
   const original = day?.activities[index];

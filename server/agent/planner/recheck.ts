@@ -17,7 +17,7 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
-import { dayWindow, languageCode } from './context.ts';
+import { dayWindow, languageCode, requireRealDates } from './context.ts';
 import { forecast } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
@@ -111,6 +111,7 @@ export async function verifyTrip(
   limits: Limits = LIMITS,
 ): Promise<VerifyResponse> {
   const { itinerary } = req;
+  requireRealDates(itinerary.days.map((d) => d.date));
   const preferences = mergePreferences(undefined, itinerary.preferences);
   const resolver = createResolver(deps, {
     limits: { ...limits, verifyStageMs: limits.verifyStageMs * 2 },
@@ -212,5 +213,8 @@ export async function verifyTrip(
 async function stayChecked(deps: AppDeps, resolver: Resolver, itinerary: Itinerary): Promise<boolean> {
   const stay = itinerary.logistics.accommodation;
   if (stay.place?.provider !== 'google') return true;
-  return deps.places.id === 'google' && Boolean(await resolver.details(stay.place.id, stay.name));
+  return (
+    deps.places.id === 'google' &&
+    Boolean(await resolver.details(stay.place.id, stay.name, undefined, 'basic'))
+  );
 }

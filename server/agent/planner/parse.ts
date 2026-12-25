@@ -115,7 +115,7 @@ export async function parseTripText(
   limits: Limits = LIMITS,
 ): Promise<ParseTripResponse> {
   const llm = requireLlm(deps);
-  const today = req.today ?? deps.now().toISOString().slice(0, 10);
+  const today = req.today && isValidDate(req.today) ? req.today : deps.now().toISOString().slice(0, 10);
   const { system, prompt } = parsePrompt({ text: req.text, today, profile: req.profile });
   const answer = await askModel(
     llm,

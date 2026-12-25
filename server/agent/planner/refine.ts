@@ -21,7 +21,14 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { tolerate } from './async.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
-import { dayWindow, languageCode, legPreferences, travelDayWindow, travelModes } from './context.ts';
+import {
+  dayWindow,
+  languageCode,
+  legPreferences,
+  requireRealDates,
+  travelDayWindow,
+  travelModes,
+} from './context.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
 import { forecast, providerWarnings, sealItinerary } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
@@ -117,7 +124,9 @@ async function refreshPlaces(
     wanted.slice(0, CAPS.verifyActivities),
     CAPS.lookupConcurrency,
     async ({ day, activity, id }) => {
-      const details = await resolver.details(id, activity.title, day.date);
+      // a day that keeps its times only needs positions, which spares the slow hours lookup
+      const level = changed.has(day.dayNumber) ? 'planning' : 'basic';
+      const details = await resolver.details(id, activity.title, day.date, level);
       if (!details) return;
       fresh.add(id);
       if (details.openingHours) hours[id] = details.openingHours;
@@ -126,7 +135,7 @@ async function refreshPlaces(
   );
   let stay = logistics.accommodation;
   if (stay.place?.provider === 'google' && deps.places.id === 'google') {
-    const details = await resolver.details(stay.place.id, stay.name);
+    const details = await resolver.details(stay.place.id, stay.name, undefined, 'basic');
     if (details) fresh.add(stay.place.id);
     if (details?.location) stay = { ...stay, coordinates: details.location };
   }
@@ -211,6 +220,7 @@ export async function refineTrip(
 ): Promise<void> {
   const llm = requireLlm(deps);
   const original = req.itinerary;
+  requireRealDates([...original.days.map((d) => d.date), ...(req.now ? [req.now.date] : [])]);
   if (req.dayNumber !== undefined && !original.days.some((d) => d.dayNumber === req.dayNumber)) {
     throw new AppError('bad_request', 'That day is not part of the trip.');
   }

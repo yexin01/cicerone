@@ -212,3 +212,29 @@ describe('the time budget of the lookups', () => {
     expect(messages).toContain('Confirmed 6 of 6 stops');
   });
 });
+
+describe('what a provider returns is not taken on trust', () => {
+  it('ignores a position that cannot exist', async () => {
+    const places = fakePlaces([
+      { name: 'Pantheon', location: near(0) },
+      { name: 'Colosseum', location: { lat: Number.NaN, lng: 500 } },
+    ]);
+    const llm = scriptedModel(drafts([[stop('Pantheon'), stop('Colosseum')]]));
+    const { itinerary } = await plan({}, { deps: testDeps({ llm, places }) });
+    expect(ItinerarySchema.safeParse(itinerary).success).toBe(true);
+    expect(stopNamed(itinerary, 'Colosseum').coordinates).toBeUndefined();
+  });
+
+  it('leaves out a stop far from all the others when nothing says where the city is', async () => {
+    const places = fakePlaces([...romePlaces(), { name: 'Louvre', location: { lat: 48.86, lng: 2.34 } }]);
+    const llm = scriptedModel(
+      drafts([['Pantheon', 'Louvre', 'Colosseum', 'Piazza Navona'].map((n) => stop(n))]),
+    );
+    const base = testDeps();
+    const geocoding = { ...base.geocoding, geocode: () => Promise.reject(new Error('down')) };
+    const { itinerary, changeSummary } = await plan({}, { deps: testDeps({ llm, places, geocoding }) });
+    expect(stopsOf(itinerary).map((a) => a.title)).not.toContain('Louvre');
+    expect(stopsOf(itinerary)).toHaveLength(3);
+    expect(changeSummary).toContain('Left out Louvre (not in Rome).');
+  });
+});

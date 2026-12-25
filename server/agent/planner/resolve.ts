@@ -3,8 +3,14 @@
  * and, if the provider returns names, when the name is recognisably the one we asked for.
  */
 import { haversineMeters } from '../../../shared/engine/index.ts';
-import type { ActivityType, PlaceDetails, PlaceRef, PlaceSummary } from '../../../shared/schemas.ts';
-import type { AppDeps } from '../../types.ts';
+import {
+  LatLngSchema,
+  type ActivityType,
+  type PlaceDetails,
+  type PlaceRef,
+  type PlaceSummary,
+} from '../../../shared/schemas.ts';
+import type { AppDeps, PlaceDetailLevel } from '../../types.ts';
 import { attempt, busyClock } from './async.ts';
 import { CAPS, type Limits } from './limits.ts';
 import type { Area } from './research.ts';
@@ -41,7 +47,12 @@ export type Resolution =
 export interface Resolver {
   resolve(query: PlaceQuery): Promise<Resolution>;
   /** `undefined` when the lookup failed, `null` when the provider does not know the id. */
-  details(placeId: string, nameHint: string, date?: string): Promise<PlaceDetails | null | undefined>;
+  details(
+    placeId: string,
+    nameHint: string,
+    date?: string,
+    level?: PlaceDetailLevel,
+  ): Promise<PlaceDetails | null | undefined>;
   /** How many lookups could not be completed. */
   failures(): number;
 }
@@ -85,7 +96,8 @@ function wrongKind(query: PlaceQuery, place: PlaceSummary, whole: boolean): bool
 type Pick = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' } | 'elsewhere' | null;
 
 export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: 'full' | 'reference'): Pick {
-  const located = results.filter((r) => r.location);
+  // one impossible position would make the finished plan invalid
+  const located = results.filter((r) => LatLngSchema.safeParse(r.location).success);
   const inside = located.filter((r) => insideArea(query.area, r));
   if (content === 'reference') {
     // the name only echoes our own label, so position, and the kind when given, is all there is to check
@@ -118,7 +130,12 @@ export function createResolver(
    * Searches and detail fetches each have their own time budget and breaker: slow opening hours
    * must not stop stops from being confirmed.
    */
-  const lane = (ms: number) => ({ ms, clock: busyClock(limits.verifyStageMs), consecutive: 0 });
+  // the free map services answer about once a second, so what a trip needs grows with its stops
+  const budget = () => {
+    const extra = Math.max(0, searches.size - CAPS.lookupsInBaseBudget) * CAPS.extraMsPerLookup;
+    return limits.verifyStageMs + Math.min(limits.verifyStageMs, extra);
+  };
+  const lane = (ms: number) => ({ ms, clock: busyClock(budget), consecutive: 0 });
   const lanes = { search: lane(limits.lookupMs), details: lane(limits.detailsMs) };
 
   /** A provider call that respects its lane. `null` when it was not made or did not succeed. */
@@ -140,10 +157,15 @@ export function createResolver(
     return null;
   }
 
-  async function details(placeId: string, nameHint: string, date?: string) {
+  async function details(
+    placeId: string,
+    nameHint: string,
+    date?: string,
+    level: PlaceDetailLevel = 'planning',
+  ) {
     const answer = await call(lanes.details, (s) =>
       deps.places.getDetails(placeId, {
-        level: 'planning',
+        level,
         nameHint,
         forDate: date,
         languageCode,

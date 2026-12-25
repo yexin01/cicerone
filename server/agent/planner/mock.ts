@@ -104,6 +104,11 @@ function genericSpots(city: string): Spot[] {
  * generates a place for a proper name it does not know, which these words are.
  */
 const EXTRA_WORDS = 'Vellano Quillon Brimsel Oriolo Alverne Corvel Mirabek Soltane Pellmar Undine'.split(' ');
+/** A second round with other kinds, so that a trip of several weeks does not run out. */
+const MORE_WORDS =
+  'Ambrel Bassano Cortile Delmara Estrel Fontane Garbelli Iverno Lisandro Montaro Noventa Orsola Piazzetta Quercia Rovello Serrano Tavolo Ulivo Vantella Zerbino'.split(
+    ' ',
+  );
 const EXTRA_KINDS: [suffix: string, type: StopType, kind: string, hours: string][] = [
   ['Gallery', 'culture', 'art_gallery', '09:00-23:00'],
   ['Gardens', 'nature', 'park', 'always'],
@@ -116,13 +121,21 @@ function extras(city: string): Spot[] {
     name,
     rating: 1,
   });
-  return EXTRA_WORDS.flatMap((word, i) => {
+  const pair = (word: string, i: number, eatery: string) => {
     const [suffix, type, kind, hours] = EXTRA_KINDS[i % EXTRA_KINDS.length] ?? ['Gallery', 'culture', '', ''];
     return [
-      filler(`Trattoria ${word}`, 'food', 'restaurant', '09:00-23:00'),
+      filler(`${eatery} ${word}`, 'food', 'restaurant', '09:00-23:00'),
       filler(`${word} ${suffix}`, type, kind, hours),
     ];
-  });
+  };
+  const words = [...EXTRA_WORDS, ...MORE_WORDS];
+  return [
+    ...words.flatMap((word, i) => pair(word, i, 'Trattoria')),
+    ...words.flatMap((word, i) => [
+      ...pair(word, i + 1, 'Osteria'),
+      ...pair(word, i + 2, 'Osteria').slice(1),
+    ]),
+  ];
 }
 
 function catalogue(destination: string): { city: string; spots: Spot[] } {

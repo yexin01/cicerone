@@ -18,11 +18,12 @@ import {
   languageCode,
   legPreferences,
   readRequest,
+  requireRealDates,
   travelDayWindow,
   travelModes,
   type TripRequest,
 } from './context.ts';
-import { draftDays, draftOutline, type DraftContext, type TripOutline } from './draft.ts';
+import { draftDays, draftOutline, hasFreeTime, type DraftContext, type TripOutline } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import { chooseBudget, coverImage, plannedCost, providerWarnings, sealItinerary } from './finish.ts';
 import { judge } from './judge.ts';
@@ -31,7 +32,7 @@ import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
 import { createResolver } from './resolve.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
-import { includesPlaceName } from './text.ts';
+import { cleanName, includesPlaceName } from './text.ts';
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -99,6 +100,10 @@ export async function generateTrip(
   const started = Date.now();
   const request = readRequest(req.input, req.profile);
   const { input, preferences } = request;
+  requireRealDates([input.startDate]);
+  if (!cleanName(input.destination)) {
+    throw new AppError('bad_request', 'Tell us where you want to go.');
+  }
   const dates = dateRange(input.startDate, input.durationDays);
   const lang = languageCode(preferences);
   const { stage, progress, waiting } = stageEvents(emit, signal);
@@ -151,7 +156,8 @@ export async function generateTrip(
     };
     return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
   });
-  if (allStops(plan.days).length === 0) {
+  const someTime = hasFreeTime(drafting);
+  if (allStops(plan.days).length === 0 && someTime) {
     throw new AppError(
       'invalid_model_output',
       'The planner found no real places for this trip. Please try again.',
@@ -201,6 +207,7 @@ export async function generateTrip(
     notes: input.notes,
   };
   const notes = [...plan.notes];
+  if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
 
   /** Code first: move, swap and drop. Changed days are routed again, which may need one more pass. */
   async function tidy(current: DayPlan[]): Promise<DayPlan[]> {

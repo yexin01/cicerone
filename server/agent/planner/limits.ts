@@ -16,7 +16,10 @@ export interface Limits {
   /** One place search, and one fetch of details (opening hours can queue behind a slow service). */
   lookupMs: number;
   detailsMs: number;
-  /** The time spent searching, and separately fetching details, over a whole run. */
+  /**
+   * The time spent searching, and separately fetching details, over a whole run. A long trip earns
+   * more, up to twice this.
+   */
   verifyStageMs: number;
   /** Legs of one day. */
   routingMs: number;
@@ -54,7 +57,10 @@ export const CAPS = {
   /** Consecutive provider failures after which the rest of a run stops asking. */
   breakerFailures: 5,
   /** Place searches of one run, whatever the trip asks for. */
-  lookupsPerRun: 160,
+  lookupsPerRun: 250,
+  /** Past this many lookups each further one adds a little to the time budget. */
+  lookupsInBaseBudget: 30,
+  extraMsPerLookup: 1_500,
   mustVisit: 15,
   wishlistPlaces: 20,
   /** Edits accepted from one model answer. */

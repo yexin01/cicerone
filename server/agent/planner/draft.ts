@@ -43,6 +43,8 @@ export interface DraftContext {
 /** More than the pace allows, so that unconfirmed or closed places can go and leave a full day. */
 const spareStops = (request: TripRequest) => request.pace.maxActivitiesPerDay + 3;
 
+const NO_FREE_TIME = 'no free time';
+
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
@@ -59,7 +61,7 @@ export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
     freeTime:
       window.end - window.start >= 60
         ? `${formatTime(window.start)}-${formatTime(window.end % 1440)}`
-        : 'no free time',
+        : NO_FREE_TIME,
     maxStops: request.pace.maxActivitiesPerDay,
     weather: weather
       ? `${weather.kind === 'climate' ? 'typically ' : ''}${weather.condition.replace('_', ' ')}, ${Math.round(weather.tempMaxC)} C${rain === undefined ? '' : `, rain ${Math.round(rain)}%`}`
@@ -101,6 +103,10 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
   };
 }
 
+/** A late landing and an early flight home can leave a trip with no time in it at all. */
+export const hasFreeTime = (ctx: DraftContext) =>
+  ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
+
 export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
   const { llm, request, currency, dates, limits, signal } = ctx;
   const { system, prompt } = outlinePrompt({
@@ -116,7 +122,7 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
     signal,
   );
   const outline = normaliseOutline(answer, request, dates);
-  if (outline.days.every((day) => day.stops.length === 0)) {
+  if (outline.days.every((day) => day.stops.length === 0) && hasFreeTime(ctx)) {
     throw new AppError('invalid_model_output', 'The planner could not draft this trip. Please try again.');
   }
   return outline;

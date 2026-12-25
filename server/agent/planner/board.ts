@@ -236,6 +236,19 @@ function dropCandidate(day: DayPlan, rules: Rules): Activity | undefined {
     .sort((a, b) => b.score - a.score)[0]?.activity;
 }
 
+const SHORTEST_VISIT = 45;
+
+/** Every visit that may change, a quarter of an hour shorter; `null` when none can. */
+function shorterVisits(day: DayPlan, rules: Rules): DayPlan | null {
+  let changed = false;
+  const activities = day.activities.map((a) => {
+    if (!movable(rules, a) || a.type === 'food' || a.durationMinutes <= SHORTEST_VISIT) return a;
+    changed = true;
+    return { ...a, durationMinutes: Math.max(SHORTEST_VISIT, a.durationMinutes - 15) };
+  });
+  return changed ? { ...day, activities } : null;
+}
+
 export interface RepairResult {
   days: DayPlan[];
   /** Notable decisions, for the change summary. */
@@ -291,19 +304,34 @@ export function repairDays(
     }
   }
 
+  const isLate = (day: DayPlan) =>
+    issuesOf(day, rules).some((i) => i.kind === 'late' || i.kind === 'overlap');
+
   days = days.map((day) => {
     if (!editable(day)) return day;
     let current = day;
     for (;;) {
-      const late = issuesOf(current, rules).some((i) => i.kind === 'late' || i.kind === 'overlap');
-      if (!late && overload(current, rules) === 0) return current;
+      if (!isLate(current) && overload(current, rules) === 0) return current;
       const victim = dropCandidate(current, rules);
-      if (!victim) return current;
+      if (!victim) break;
       notes.push(
         `Left out ${victim.title}: day ${current.dayNumber} (${weekdayName(current.date)}) has no room for it.`,
       );
       current = settle(without(current, victim.id), rules, legs);
     }
+    // what is left may not be dropped, so visits get shorter before the timetable breaks
+    let shortened = false;
+    while (isLate(current)) {
+      const shorter = shorterVisits(current, rules);
+      if (!shorter) break;
+      current = settle(shorter, rules, legs);
+      shortened = true;
+    }
+    if (shortened) notes.push(`Shortened visits on day ${current.dayNumber} to fit them in.`);
+    if (isLate(current)) {
+      notes.push(`Day ${current.dayNumber} holds more than fits into it: another day would help.`);
+    }
+    return current;
   });
 
   return { days, notes: [...new Set(notes)] };

@@ -76,14 +76,14 @@ export function stageClock(ms: number): { left: (cap: number) => number; expired
  * A time budget that only runs while a call is in flight: a slow model between two lookups must not
  * use up the time the lookups have.
  */
-export function busyClock(ms: number) {
+export function busyClock(budget: () => number) {
   let used = 0;
   let running = 0;
   let since = 0;
   const spent = () => used + (running > 0 ? Date.now() - since : 0);
   return {
-    left: (cap: number) => Math.max(0, Math.min(cap, ms - spent())),
-    expired: () => spent() >= ms,
+    left: (cap: number) => Math.max(0, Math.min(cap, budget() - spent())),
+    expired: () => spent() >= budget(),
     async run<T>(work: () => Promise<T>): Promise<T> {
       if (running++ === 0) since = Date.now();
       try {

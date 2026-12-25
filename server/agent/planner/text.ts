@@ -29,6 +29,8 @@ const PRICE_CLAIM =
   /[$€£¥₩₹]\s?\d|\d\s?[€£¥₩₹$]|\b\d+(?:[.,]\d+)?\s?(?:eur|euros?|usd|dollars?|gbp|pounds?|yen|jpy|chf)\b|\b(?:eur|usd|gbp|jpy|chf)\s?\d/i;
 const RATING_CLAIM = /\b\d(?:[.,]\d)?\s*(?:\/\s*5\b|out of 5|-?stars?\b)|\brated\s+\d/i;
 
+const BRACKETED = /[([][^()[\]]*[)\]]/g;
+
 const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 function scrub(text: string): string {
@@ -62,7 +64,12 @@ export function cleanProse(text: string | null | undefined, max: number): string
 export function cleanName(text: string | null | undefined, max = 120): string {
   if (!text) return '';
   const name = collapse(
-    scrub(text).replace(URL_LIKE, ' ').replace(DOMAIN_LIKE, ' ').replace(COORDINATES, ' '),
+    scrub(text)
+      // "(€18, open 9:00-19:00)" after a name is a claim, not part of the name
+      .replace(BRACKETED, (aside) => (isFactClaim(aside) ? ' ' : aside))
+      .replace(URL_LIKE, ' ')
+      .replace(DOMAIN_LIKE, ' ')
+      .replace(COORDINATES, ' '),
   ).replace(/^[\s,;:|#*>-]+|[\s,;:|#*<-]+$/g, '');
   return /[\p{L}\p{N}]/u.test(name) ? clip(name, max) : '';
 }

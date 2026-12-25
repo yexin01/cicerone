@@ -112,6 +112,31 @@ function createAreas(ctx: AssembleContext) {
   };
 }
 
+const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+
+/**
+ * With no geocoder to say where the destination is, the stops themselves do: one far from the rest
+ * of its city is somewhere else.
+ */
+function withoutStrays<T extends { day: DraftDay; resolution: Resolution }>(lookups: T[]): T[] {
+  const position = ({ resolution }: T) =>
+    resolution.status === 'matched' ? resolution.place.location : undefined;
+  const middles = new Map<string, LatLng>();
+  for (const city of new Set(lookups.map((l) => l.day.city))) {
+    const points = lookups.flatMap((l) => (l.day.city === city ? (position(l) ?? []) : []));
+    // two places cannot say which of them is the odd one
+    if (points.length < 3) continue;
+    middles.set(city, { lat: median(points.map((p) => p.lat)), lng: median(points.map((p) => p.lng)) });
+  }
+  return lookups.map((lookup) => {
+    const point = position(lookup);
+    const middle = middles.get(lookup.day.city);
+    return point && middle && haversineMeters(point, middle) > CITY_RADIUS_METERS
+      ? { ...lookup, resolution: { status: 'elsewhere' } }
+      : lookup;
+  });
+}
+
 const kindOfPlace = (types: readonly string[] = []): StopType => {
   const has = (...wanted: string[]) => types.some((t) => wanted.some((w) => t.includes(w)));
   if (has('night_club', 'bar', 'pub')) return 'nightlife';
@@ -181,6 +206,7 @@ export async function assembleDays(
     signal,
   );
 
+  const checked = ctx.research.center ? lookups : withoutStrays(lookups);
   let counter = 0;
   const seenPlaces = new Set<string>();
   const seenNames = new Set<string>();
@@ -245,7 +271,7 @@ export async function assembleDays(
   }
 
   out.days = drafted.map((day) => {
-    const own = lookups.filter((l) => l.day === day);
+    const own = checked.filter((l) => l.day === day);
     // stops without a time keep the model's order; a late-night one comes after the evening
     if (own.every((l) => l.proposal.start !== undefined)) {
       const at = ({ proposal }: (typeof own)[number]) => onTimeline(proposal.type, proposal.start ?? 0);

@@ -4,6 +4,7 @@ import { ARRIVAL_BUFFER_MINUTES, DEPARTURE_BUFFER_MINUTES } from '../../../share
 import {
   dayEndMinutes,
   formatTime,
+  isValidDate,
   MINUTES_PER_DAY,
   normalizeTime,
   parseTime,
@@ -18,6 +19,7 @@ import type {
   TripInput,
   TripLogistics,
 } from '../../../shared/schemas.ts';
+import { AppError } from '../../lib/errors.ts';
 import { CAPS } from './limits.ts';
 import { cleanName, cleanProse, nameKey } from './text.ts';
 
@@ -121,6 +123,15 @@ export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
   });
   const named = places.filter((p) => p.name);
   return [...new Map(named.map((p) => [nameKey(p.name), p])).values()].slice(0, CAPS.wishlistPlaces);
+}
+
+/** The request schemas only check the shape of a date: "2027-02-30" gets this far. */
+export function requireRealDates(dates: Iterable<string>): void {
+  for (const date of dates) {
+    if (!isValidDate(date)) {
+      throw new AppError('bad_request', 'One of the dates does not exist. Please check the trip’s dates.');
+    }
+  }
 }
 
 export interface TripRequest {
