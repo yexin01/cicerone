@@ -1,9 +1,11 @@
 /** The steps the server says it is taking. */
 
 import { CircleCheck, CircleDashed, CircleMinus } from 'lucide-react';
+import { useRef } from 'react';
 import { Button, Progress, Spinner, cn } from '../../../components/ui/index.ts';
 import type { PlanRun, RefineInput } from '../../../lib/stores/generation.ts';
 import type { PlanStage } from '../../../../shared/api.ts';
+import { useClaimFocus } from '../shared/focus.ts';
 
 const STAGES: Array<[PlanStage, string]> = [
   ['draft', 'Working out what to change'],
@@ -16,6 +18,8 @@ const STAGES: Array<[PlanStage, string]> = [
 
 export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel: () => void }) {
   const current = STAGES.find(([id]) => id === run.stage);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useClaimFocus(cancel);
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="rounded-lg bg-muted p-3 break-words">“{run.request.instruction}”</p>
@@ -66,7 +70,7 @@ export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel
       <p className="text-caption text-muted-foreground">
         Your plan changes only when the work is done. Closing this stops it.
       </p>
-      <Button variant="outline" className="self-start" onClick={onCancel}>
+      <Button ref={cancel} variant="outline" className="self-start" onClick={onCancel}>
         Cancel
       </Button>
     </div>

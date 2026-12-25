@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { cn } from '../../../components/ui/index.ts';
 import type { Verdict } from './report.ts';
 
@@ -18,9 +19,17 @@ const HEADLINES: Record<Verdict['tone'], string> = {
   neutral: 'text-foreground',
 };
 
-export function HealthSummary({ score, verdict }: { score: number; verdict: Verdict }) {
+export function HealthSummary({
+  score,
+  verdict,
+  ref,
+}: {
+  score: number;
+  verdict: Verdict;
+  ref?: Ref<HTMLElement>;
+}) {
   return (
-    <section aria-label="Summary" className="flex items-center gap-4">
+    <section ref={ref} tabIndex={-1} aria-label="Summary" className="flex items-center gap-4 rounded-lg">
       <div className="relative size-18 shrink-0">
         <svg viewBox="0 0 64 64" aria-hidden="true" className="size-full -rotate-90">
           <circle cx="32" cy="32" r={RADIUS} fill="none" strokeWidth="6" className="stroke-muted" />

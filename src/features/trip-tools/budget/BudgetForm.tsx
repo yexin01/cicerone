@@ -1,6 +1,6 @@
 /** The total budget and the currency the trip is priced in. */
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Button, Field, Input, Select } from '../../../components/ui/index.ts';
 import { parseLocalizedNumber } from '../../../../shared/currency.ts';
 import { editWithUndo } from '../shared/undo.ts';
@@ -18,6 +18,14 @@ export function BudgetForm({
 }) {
   const [text, setText] = useState(amount > 0 ? String(amount) : '');
   const [chosen, setChosen] = useState(currency);
+  const input = useRef<HTMLInputElement>(null);
+  // The fields follow the trip when it changes underneath them (an undo, another tab).
+  const [shown, setShown] = useState({ amount, currency });
+  if (shown.amount !== amount || shown.currency !== currency) {
+    setShown({ amount, currency });
+    setText(amount > 0 ? String(amount) : '');
+    setChosen(currency);
+  }
   // An empty field means no budget.
   const value = text.trim() === '' ? 0 : parseLocalizedNumber(text);
   const changed = (value !== null && value !== amount) || chosen !== currency;
@@ -29,6 +37,8 @@ export function BudgetForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (value === null || !changed) return;
+    // The save button goes quiet once there is nothing left to save, so the focus leaves it first.
+    input.current?.focus();
     editWithUndo(
       tripId,
       [
@@ -52,7 +62,12 @@ export function BudgetForm({
           className="min-w-32 flex-1"
           error={value === null ? 'Enter a number, such as 1500.' : undefined}
         >
-          <Input inputMode="decimal" value={text} onChange={(event) => setText(event.target.value)} />
+          <Input
+            ref={input}
+            inputMode="decimal"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
         </Field>
         <Field label="Currency" className="w-24">
           <Select options={options} value={chosen} onValueChange={setChosen} />

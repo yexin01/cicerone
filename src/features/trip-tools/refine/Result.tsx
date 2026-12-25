@@ -1,10 +1,12 @@
 /** What a re-plan changed, with the way back. */
 
+import { useRef } from 'react';
 import { Button, Callout } from '../../../components/ui/index.ts';
 import type { PlanRun, RefineInput } from '../../../lib/stores/generation.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { diffItineraries } from '../../../../shared/engine/ops.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
+import { useClaimFocus } from '../shared/focus.ts';
 import type { Outcome } from './run.ts';
 
 const SHOWN = 6;
@@ -66,6 +68,8 @@ export function Result({
   onDone: () => void;
 }) {
   const { before } = outcome;
+  const done = useRef<HTMLButtonElement>(null);
+  useClaimFocus(done);
   const broken = before ? brokenLocks(before, trip) : [];
   return (
     <div className="flex flex-col gap-4 text-sm">
@@ -91,7 +95,7 @@ export function Result({
             Undo
           </Button>
         ) : null}
-        <Button data-autofocus="" onClick={onDone}>
+        <Button ref={done} data-autofocus="" onClick={onDone}>
           Done
         </Button>
       </div>

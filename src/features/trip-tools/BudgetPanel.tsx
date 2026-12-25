@@ -195,14 +195,7 @@ function Budget({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           budget={trip.totalBudget}
         />
       ) : null}
-      {readOnly ? null : (
-        <BudgetForm
-          key={`${trip.totalBudget}|${trip.currency}`}
-          tripId={tripId}
-          amount={trip.totalBudget}
-          currency={summary.currency}
-        />
-      )}
+      {readOnly ? null : <BudgetForm tripId={tripId} amount={trip.totalBudget} currency={summary.currency} />}
       {empty ? (
         <EmptyState
           compact

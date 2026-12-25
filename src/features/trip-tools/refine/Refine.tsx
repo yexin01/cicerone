@@ -1,7 +1,7 @@
 /** The inside of the re-plan dialog: ask, watch it work, see what changed. */
 
 import { Lock } from 'lucide-react';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import {
   Button,
   Callout,
@@ -17,6 +17,7 @@ import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
 import { useGenerationStore, useRefinement } from '../../../lib/stores/generation.ts';
 import { useTrip, useTripMeta } from '../../../lib/stores/trips.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
+import { useClaimFocus } from '../shared/focus.ts';
 import { undoIfLatest } from '../shared/undo.ts';
 import { Result } from './Result.tsx';
 import { Running } from './Running.tsx';
@@ -34,6 +35,11 @@ const MAX = 2000;
 
 const without = (instruction: string, sentence: string) =>
   instruction.replace(sentence, '').replace(/ {2,}/g, ' ').trim();
+
+function ClaimFocus({ target }: { target: RefObject<HTMLElement | null> }) {
+  useClaimFocus(target);
+  return null;
+}
 
 export default function Refine({
   tripId,
@@ -64,6 +70,7 @@ export default function Refine({
   const [undone, setUndone] = useState(false);
   const hintId = useId();
   const form = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
 
   if (!trip) return null;
   if (readOnly) {
@@ -115,6 +122,7 @@ export default function Refine({
 
   return (
     <form ref={form} onSubmit={start} className="flex flex-col gap-4 text-sm">
+      <ClaimFocus target={field} />
       {run?.status === 'failed' ? (
         <Callout tone="danger" live title="Re-planning did not work">
           {run.error?.message} Your plan is as it was.
@@ -174,6 +182,7 @@ export default function Refine({
       </div>
       <Field label="What should change?">
         <Textarea
+          ref={field}
           value={instruction}
           maxLength={MAX}
           rows={3}

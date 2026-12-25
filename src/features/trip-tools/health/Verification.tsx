@@ -1,7 +1,7 @@
 /** How much of the plan has been checked against real places, and checking it again. */
 
 import { CircleCheck, RefreshCw } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Button, Callout, Progress, cn } from '../../../components/ui/index.ts';
 import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
 import { cancelHydration, type HydrationState } from '../../../lib/trip/hydrate.ts';
@@ -79,6 +79,7 @@ export function Verification({
 }: VerificationProps) {
   const id = useId();
   const online = useOnlineStatus();
+  const recheck = useRef<HTMLButtonElement>(null);
   const checking = hydration?.status === 'checking';
   const hours = lines.find((l) => l.id === 'hours');
   const travel = lines.find((l) => l.id === 'travel');
@@ -133,12 +134,20 @@ export function Verification({
               loading={checking}
               disabled={!online || places.total === 0}
               leadingIcon={<RefreshCw aria-hidden="true" />}
+              ref={recheck}
               onClick={() => void recheckTrip(tripId)}
             >
               Re-check now
             </Button>
             {checking ? (
-              <Button size="sm" variant="ghost" onClick={() => cancelHydration(tripId)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  recheck.current?.focus();
+                  cancelHydration(tripId);
+                }}
+              >
                 Stop checking
               </Button>
             ) : null}

@@ -3,7 +3,7 @@
  * when, and which checks ran.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Collapsible, EmptyState } from '../../components/ui/index.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { useCapabilities } from '../../lib/config.ts';
@@ -38,6 +38,7 @@ import {
 import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextData.ts';
 import { roughDays } from './weather/conditions.ts';
 import { Verification } from './health/Verification.tsx';
+import { focusIsLost } from './shared/focus.ts';
 import { editWithUndo } from './shared/undo.ts';
 import { useTripWeather } from './weather/useTripWeather.ts';
 
@@ -66,6 +67,12 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const now = useNow(60_000);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [notesOpen, setNotesOpen] = useState<boolean | null>(null);
+  const summary = useRef<HTMLElement>(null);
+  // A fix or a swap takes its own button with it; the keyboard is then put on the new verdict.
+  const [acted, setActed] = useState(0);
+  useEffect(() => {
+    if (acted && focusIsLost()) summary.current?.focus();
+  }, [acted]);
 
   // While the configuration is loading nothing is known to be missing.
   const suggest = canPlan || status === 'loading';
@@ -137,6 +144,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           title: fix.label,
           description: fix.alsoMoves.length ? `Also moved ${fix.alsoMoves.join(', ')}.` : undefined,
         });
+        setActed((n) => n + 1);
         return;
       case 'alternatives':
         setOpened({ kind: 'alternatives', activityId: fix.activityId, hint: fix.hint });
@@ -162,10 +170,15 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   };
 
   const openBrief = workspace ? () => workspace.openPanel('brief') : undefined;
+  const closeOpened = (open: boolean) => {
+    if (open) return;
+    setOpened(null);
+    setActed((n) => n + 1);
+  };
 
   return (
     <div className="flex flex-col gap-6 p-4 text-sm">
-      <HealthSummary score={warnings.score} verdict={verdict} />
+      <HealthSummary ref={summary} score={warnings.score} verdict={verdict} />
 
       {attention.length ? (
         <section aria-labelledby={`${tripId}-attention`} className="flex flex-col gap-3">
@@ -220,9 +233,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           activityId={opened.activityId}
           initialHint={opened.hint}
           open
-          onOpenChange={(open) => {
-            if (!open) setOpened(null);
-          }}
+          onOpenChange={closeOpened}
         />
       ) : null}
       {opened?.kind === 'replan' ? (
@@ -231,9 +242,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           dayNumber={opened.dayNumber}
           initialInstruction={opened.instruction}
           open
-          onOpenChange={(open) => {
-            if (!open) setOpened(null);
-          }}
+          onOpenChange={closeOpened}
         />
       ) : null}
     </div>

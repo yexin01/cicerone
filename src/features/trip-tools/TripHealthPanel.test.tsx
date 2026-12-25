@@ -85,6 +85,8 @@ describe('TripHealthPanel', () => {
     expect(timeOf('lunch')).toMatch(/^10:/);
     expect(timeOf('uffizi')).toBe('14:30');
     expect(screen.queryByRole('region', { name: 'To fix and check' })).not.toBeInTheDocument();
+    // the button that was pressed is gone, so the keyboard lands on the new verdict
+    expect(screen.getByRole('region', { name: 'Summary' })).toHaveFocus();
 
     useTripsStore.getState().undo('trip-florence');
     expect(timeOf('lunch')).toBe('09:30');

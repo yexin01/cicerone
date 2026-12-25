@@ -198,6 +198,7 @@ describe('RefineDialog', () => {
     await userEvent.type(await field(), 'Lighter');
     await submit();
     await screen.findByText('Plan updated');
+    expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'open' }));

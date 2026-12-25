@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -71,6 +71,10 @@ describe('BudgetPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save budget' }));
     expect(trip().totalBudget).toBe(1650.5);
     expect(useTripsStore.getState().lastUndoLabel('trip-florence')).toBe('Change budget');
+    expect(field()).toHaveFocus();
+    // the field follows the trip when the change is taken back
+    act(() => void useTripsStore.getState().undo('trip-florence'));
+    expect(field()).toHaveValue('400');
   });
 
   it('refuses something that is not a number', async () => {
