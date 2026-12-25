@@ -7,14 +7,18 @@ import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import api from './app.ts';
 import { isGoogleMode, loadEnv } from './env.ts';
 import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
+import { standaloneDefaults } from './lib/standalone.ts';
 import { securityHeaders } from './security.ts';
 
 // Opening-hours rules are evaluated on the process clock. UTC keeps the results identical on every
 // host and free of a host zone's daylight-saving gaps; times shown to travelers carry their own zone.
 process.env.TZ = 'UTC';
+
+const { port } = standaloneDefaults(process.env);
+// loaded only now: the app reads the environment as it is built
+const { default: api } = await import('./app.ts');
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtml = readFileSync(`${dist}/index.html`, 'utf8');
@@ -48,7 +52,6 @@ server.get('/assets/*', (c) => c.notFound());
 server.use('*', serveStatic({ root: dist }));
 server.get('*', (c) => c.html(indexHtml, 200, { 'Cache-Control': 'no-cache' }));
 
-const port = Number(process.env.PORT ?? 3000);
 const http = serve({ fetch: server.fetch, port, hostname: '0.0.0.0' }, (info) => {
   console.log(`listening on http://localhost:${info.port}`);
 });
