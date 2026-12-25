@@ -202,6 +202,15 @@ describe('BriefPanel', () => {
     expect(live.queryByText(/From a web search/)).not.toBeInTheDocument();
   });
 
+  it('does not say the demo’s canned text was written from the pages it links', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    answer(FULL);
+    open();
+    const sources = within(await screen.findByRole('region', { name: 'Sources and credits' }));
+    expect(await sources.findByText(/sample text written by the app/)).toBeVisible();
+    expect(sources.queryByText(/AI-written from these sources/)).not.toBeInTheDocument();
+  });
+
   it('offers no retry for advice that no language model is there to write', async () => {
     const config = publicConfig('openData');
     server.use(

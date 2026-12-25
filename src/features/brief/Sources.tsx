@@ -15,14 +15,16 @@ export function Sources({
   /** The tips and phrases were written by the model. */
   written: boolean;
 }) {
-  const { attributions } = useCapabilities();
+  const { attributions, mode } = useCapabilities();
+  const demo = mode === 'demo';
   if (brief.sources.length === 0 && attributions.length === 0 && !written) return null;
   return (
     <Section id={id} title="Sources and credits">
       {written ? (
         <p className="text-muted-foreground">
-          Tips and phrases are AI-written from these sources and general knowledge. Check anything that
-          matters.
+          {demo
+            ? 'Demo briefing: sample text written by the app. The links show where a real one reads from.'
+            : 'Tips and phrases are AI-written from these sources and general knowledge. Check anything that matters.'}
         </p>
       ) : null}
       {brief.sources.length > 0 ? (
