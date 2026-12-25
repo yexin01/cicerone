@@ -4,6 +4,7 @@
  */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { createMiddleware } from 'hono/factory';
 import { secureHeaders } from 'hono/secure-headers';
 import { createAuth, type AuthEnv } from './auth.ts';
 import { buildDeps, publicConfig } from './deps.ts';
@@ -47,6 +48,21 @@ const ROUTE_GROUPS = [
   profileRoutes,
 ];
 
+/*
+ * Any website can make a visitor's browser send a GET (an <img> is enough) and so spend the owner's
+ * money from many addresses. The app is served from its own origin and sends no CORS headers, so
+ * nothing legitimate asks from another site. Clients without this header are not browsers.
+ */
+const ownSiteOnly = createMiddleware<AuthEnv>(async (c, next) => {
+  if (c.req.header('sec-fetch-site') === 'cross-site') {
+    const refusal = new AppError('bad_request', 'Requests from other websites are not accepted.', {
+      status: 403,
+    });
+    return errorResponse(c, refusal);
+  }
+  await next();
+});
+
 export function createApp(deps: AppDeps) {
   const app = new Hono<AuthEnv>().basePath('/api');
   const auth = createAuth(deps.env);
@@ -72,6 +88,9 @@ export function createApp(deps: AppDeps) {
     }),
   );
   app.use('*', auth.optionalUser);
+
+  // before the limiters, so that another site cannot use up a visitor's allowance either
+  for (const path of [...LLM_PATHS, ...DATA_PATHS]) app.use(path, ownSiteOnly);
 
   const { rateLimitPerMinute } = deps.env;
   const llmLimit = rateLimit({ perMinute: rateLimitPerMinute, keyPrefix: 'llm' });
