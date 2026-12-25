@@ -159,7 +159,7 @@ const cases: Case[] = [
     }),
     schema: BriefResponseSchema,
     invalid: { body: { destination: '' } },
-    llm: true,
+    llm: false,
   },
   {
     name: 'inspire',
