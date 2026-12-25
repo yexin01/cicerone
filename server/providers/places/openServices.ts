@@ -464,7 +464,8 @@ function createOpenData(ctx: ProviderContext): OpenData {
         signal,
         label: `open-meteo.${path}`,
         timeoutMs: TIMEOUTS.openMeteo,
-        okStatuses: path === 'get' ? [404] : [],
+        // an id it does not know is a "bad request" to this service
+        okStatuses: path === 'get' ? [400, 404] : [],
       });
       if (path === 'get') return parseEach(City, [data]);
       return parseEach(City, parseAnswer(CityAnswer, data, 'open-meteo').results ?? []);

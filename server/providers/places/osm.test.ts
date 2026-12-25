@@ -606,6 +606,12 @@ describe('getDetails', () => {
       timeZone: 'Europe/Rome',
     });
   });
+
+  it('answers null for a city that the table no longer has', async () => {
+    const gone = () => Response.json({ error: true, reason: 'Location ID not found.' }, { status: 400 });
+    const { places } = setup(byHost({ 'geocoding-api.open-meteo.com/v1/get': gone }));
+    await expect(settle(places.getDetails('osm:geonames/99999999'))).resolves.toBeNull();
+  });
 });
 
 describe('autocomplete', () => {
