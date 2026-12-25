@@ -1,7 +1,15 @@
 import { ThinkingLevel } from '@google/genai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmBaseRequest } from '../../types.ts';
-import { apiError, script, setup, textReply, zeroQuota } from './__fixtures__/fakeGemini.ts';
+import {
+  apiError,
+  quotaFailure,
+  retryInfo,
+  script,
+  setup,
+  textReply,
+  zeroQuota,
+} from './__fixtures__/fakeGemini.ts';
 
 const ok = () => textReply('ok');
 const video = { fileUri: 'https://www.youtube.com/watch?v=abc123' };
@@ -96,9 +104,11 @@ describe('request building', () => {
     expect(older.config).toEqual({ temperature: 0.2 });
   });
 
-  it('uses v1beta only for preview models', async () => {
+  it('uses v1beta only for preview models and for video links, which are a preview', async () => {
     const preview = await sent({}, { geminiModelFast: 'gemini-5-flash-preview' });
     expect(preview.config.httpOptions).toEqual({ apiVersion: 'v1beta' });
+    expect((await sent({ media: [video] })).config.httpOptions).toEqual({ apiVersion: 'v1beta' });
+    expect((await sent({ images: [photo] })).config).not.toHaveProperty('httpOptions');
   });
 
   it('refuses remote media on a model that cannot read it', async () => {
@@ -183,6 +193,54 @@ describe('grounding requests', () => {
     const calls = requests.length;
     await expect(llm.generateText(grounded)).rejects.toMatchObject({ code: 'grounding_unavailable' });
     expect(requests).toHaveLength(calls);
+  });
+
+  // what a key without billing gets for a search: a used-up quota, but neither which one nor for how long
+  const noSearchQuota = (message = 'You exceeded your current quota, please check your plan and billing.') =>
+    apiError(429, message);
+  const search = { tier: 'fast' as const, prompt: 'x', grounding: { googleSearch: true } };
+
+  it('asks a model that works once, then knows that this key cannot search', async () => {
+    const { llm, requests } = setup(({ config }) => (config.tools ? noSearchQuota() : ok()));
+    await llm.generateText({ tier: 'fast', prompt: 'x' });
+    for (let i = 0; i < 3; i++) {
+      await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'grounding_unavailable' });
+    }
+    expect(requests).toHaveLength(2);
+    // the model itself is not held responsible
+    expect(await llm.generateText({ tier: 'fast', prompt: 'x' })).toMatchObject({ model: 'gemini-helium' });
+  });
+
+  it('asks each model once when none has answered yet', async () => {
+    const { llm, models } = setup(() => noSearchQuota('Resource has been exhausted (e.g. check quota).'));
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'grounding_unavailable' });
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'grounding_unavailable' });
+    expect(models()).toEqual(['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+  });
+
+  it('believes a refusal that says it is about the search', async () => {
+    const { llm, requests } = setup(() =>
+      noSearchQuota('Grounding with Google Search requires an active paid billing tier.'),
+    );
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'grounding_unavailable' });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('does not take a limit that will pass for a missing search', async () => {
+    const perMinute = quotaFailure('10', 'GenerateRequestsPerMinutePerProjectPerModel');
+    const { llm } = setup(({ config }) =>
+      config.tools ? apiError(429, 'You exceeded your current quota.', [perMinute, retryInfo('31s')]) : ok(),
+    );
+    await llm.generateText({ tier: 'fast', prompt: 'x' });
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'rate_limited', retryable: true });
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'rate_limited', retryable: true });
+  });
+
+  it('keeps an unexplained limit on opening a page for what it is', async () => {
+    const { llm } = setup(() => noSearchQuota());
+    await expect(
+      llm.generateText({ tier: 'fast', prompt: 'x', grounding: { urlContext: true } }),
+    ).rejects.toMatchObject({ code: 'rate_limited', retryable: true });
   });
 
   it('reads a refusal from a model that has worked as a refusal of the tool', async () => {

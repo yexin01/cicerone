@@ -92,6 +92,8 @@ describe('web_research with search grounding', () => {
 
   it.each([
     ['is unavailable', () => Promise.reject(new LlmError('grounding_unavailable', 'no quota'))],
+    ['is rate limited', () => Promise.reject(new LlmError('rate_limited', 'slow down'))],
+    ['is overloaded', () => Promise.reject(new LlmError('upstream', 'overloaded'))],
     [
       'returns nothing to cite',
       () => Promise.resolve({ ...answer, sources: [], searchQueries: [], searchEntryPointHtml: undefined }),
@@ -103,10 +105,10 @@ describe('web_research with search grounding', () => {
     expect(result).toMatchObject({ shown: false, count: 1 });
   });
 
-  it('passes other model errors back as a tool error', async () => {
+  it('passes a model error back when there is no other way to search', async () => {
     const h = setup({
       generate: () => Promise.reject(new LlmError('rate_limited', 'slow down')),
-      search: results,
+      search: null,
     });
     const result = await h.call('web_research', ask);
     expect(result.error).toBeDefined();

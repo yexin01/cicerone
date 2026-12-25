@@ -453,6 +453,22 @@ describe('update_trip and update_day', () => {
     expect(result.changedDayNumbers).toEqual([2]);
     expect(result.errors).toHaveLength(1);
   });
+
+  it('changes nothing when the trip already says so', () => {
+    const source = { ...base(), totalBudget: 500, travelers: 2 };
+    source.preferences = { pace: 'relaxed', dietary: ['vegan'] };
+    const { title, startDate, logistics } = source;
+    const same: ItineraryOp[] = [
+      { op: 'update_trip', patch: { title, startDate, totalBudget: 500, travelers: 2 } },
+      { op: 'update_trip', patch: { logistics: structuredClone(logistics) } },
+      { op: 'update_trip', patch: { preferences: { dietary: ['vegan'] } } },
+      { op: 'update_trip', patch: {} },
+    ];
+    const result = apply(same, {}, source);
+    expect(result.itinerary).toBe(source);
+    expect(result.errors).toEqual([]);
+    expect(apply([{ op: 'update_trip', patch: { preferences: {} } }]).itinerary.preferences).toBeUndefined();
+  });
 });
 
 describe('applyOps as a pure reducer', () => {

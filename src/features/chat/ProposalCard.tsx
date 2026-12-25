@@ -238,13 +238,15 @@ export function ProposalCard({ tripId, proposalId, basis }: ProposalCardProps) {
 
       {preview && applicable === 0 ? (
         <p className="text-caption font-semibold">None of this can be applied to your plan as it is now.</p>
+      ) : preview?.unchanged ? (
+        <p className="text-caption font-semibold">Your plan already has this change.</p>
       ) : null}
 
       {status === 'pending' ? (
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            disabled={!preview || applicable === 0}
+            disabled={!preview || applicable === 0 || preview.unchanged}
             aria-label={
               applicable > 0 && applicable < ops.length
                 ? `Apply ${applicable} of ${ops.length}: ${summary}`
@@ -278,7 +280,7 @@ export function ProposalCard({ tripId, proposalId, basis }: ProposalCardProps) {
         </div>
       ) : null}
 
-      {status === 'applied' ? (
+      {status === 'applied' && step ? (
         <div className="flex flex-wrap items-center gap-2">
           {isLastStep ? (
             <Button

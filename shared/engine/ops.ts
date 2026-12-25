@@ -308,17 +308,16 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   if (keys.length === 0) return holdRestatedTime();
 
   if (state.options.respectLocks && isProtected(activity)) {
-    const forbidden = keys.filter((key) => !HARMLESS_ON_LOCKED.has(key));
-    if (forbidden.length > 0) {
-      throw new OpError(
-        `${quoted(activity.title)} is locked; only notes and feedback can change (not ${forbidden.join(', ')}).`,
-      );
+    if (keys.some((key) => !HARMLESS_ON_LOCKED.has(key))) {
+      throw new OpError(`${quoted(activity.title)} is locked, so only its notes and feedback can change.`);
     }
   }
 
   if (state.options.respectLocks && activity.isMandatory && changes.isMandatory === false) {
     // Otherwise a proposal could drop the flag and then the stop.
-    throw new OpError(`${quoted(activity.title)} is marked as a must-do; only the traveler can change that.`);
+    throw new OpError(
+      `${quoted(activity.title)} is marked as a must-do, and a suggestion cannot change that.`,
+    );
   }
 
   const { selectedTransportOptionId, time, actualCost, ...fields } = changes;
@@ -469,9 +468,7 @@ function reorderDay(state: State, op: Extract<ItineraryOp, { op: 'reorder_day' }
 
 function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }>): void {
   const { startDate, preferences, ...fields } = op.patch;
-  const patch: Partial<Itinerary> = Object.fromEntries(
-    Object.entries(fields).filter(([, v]) => v !== undefined),
-  );
+  const wanted: Partial<Itinerary> = { ...fields };
 
   if (startDate !== undefined) {
     if (!isValidDate(startDate)) throw new OpError(`"${startDate}" is not a valid start date.`);
@@ -484,10 +481,18 @@ function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }
       day.plan = { ...day.plan, date: addDays(startDate, day.plan.dayNumber - 1) };
       touch(day, false);
     }
-    patch.startDate = startDate;
+    wanted.startDate = startDate;
   }
-  if (preferences !== undefined) patch.preferences = mergePreferences(state.trip.preferences, preferences);
+  const current = state.trip.preferences;
+  if (preferences !== undefined) wanted.preferences = mergePreferences(current, preferences);
 
+  const before = { ...state.trip, preferences: current ?? {} };
+  const patch = Object.fromEntries(
+    Object.entries(wanted).filter(
+      ([key, v]) => v !== undefined && !sameValue(v, before[key as keyof Itinerary]),
+    ),
+  );
+  if (Object.keys(patch).length === 0) return;
   state.trip = { ...state.trip, ...patch };
   state.tripChanged = true;
 }
