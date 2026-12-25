@@ -151,6 +151,16 @@ describe('createHttp', () => {
     expect(lines.join('\n')).not.toContain('SECRET');
     expect(lines.join('\n')).toContain('q=rome');
   });
+
+  it('keeps search text and positions out of the warnings that production writes', async () => {
+    const { http, lines } = setup(status(503), status(503), status(503));
+    await http
+      .fetchJson('https://api.example/route/12.49221,41.89021;12.5,41.9?q=12+Via+Roma')
+      .catch(() => {});
+    const warnings = lines.filter((line) => line.includes('"level":"warn"')).join('\n');
+    expect(warnings).toContain('api.example/route/');
+    expect(warnings).not.toMatch(/Via|12\.49221|41\.89021/);
+  });
 });
 
 describe('buildUserAgent', () => {
