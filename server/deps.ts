@@ -67,6 +67,24 @@ export function describeProviders(deps: AppDeps): NonNullable<PublicConfig['prov
   };
 }
 
+/** Credit for destination suggestions and geocoding on open data (Open-Meteo serves GeoNames). */
+const GEONAMES_ATTRIBUTION = 'Place names from GeoNames (CC BY 4.0) via Open-Meteo';
+
+/** One entry per credit the providers in use ask for. Demo data needs none. */
+export function providerAttributions(deps: AppDeps): string[] {
+  if (deps.env.mock) return [];
+  // providers that fall back on one another join their credits with a middle dot
+  const split = (credit: string | undefined) => credit?.split(' · ') ?? [];
+  const credits = [
+    ...deps.places.attributions(),
+    ...split(deps.routing.attribution?.()),
+    ...split(deps.weather.attribution()),
+    ...split(deps.events?.attribution()),
+    ...(deps.geocoding.id === 'open' ? [GEONAMES_ATTRIBUTION] : []),
+  ];
+  return [...new Set(credits.map((credit) => credit.trim()).filter(Boolean))];
+}
+
 /** What the browser may know. Only values that are public by design belong here. */
 export function publicConfig(deps: AppDeps): PublicConfig {
   const { env } = deps;
@@ -97,6 +115,7 @@ export function publicConfig(deps: AppDeps): PublicConfig {
         : undefined,
     tiles: { url: env.tileUrl ?? OSM_TILES, attribution: env.tileAttribution ?? OSM_ATTRIBUTION },
     providers: describeProviders(deps),
+    attributions: providerAttributions(deps),
     siteUrl: env.siteUrl,
   };
 }

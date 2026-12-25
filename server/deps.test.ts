@@ -136,6 +136,26 @@ describe('provider selection', () => {
   });
 });
 
+describe('provider credits', () => {
+  // the fakes credit themselves by id; providers that fall back on one another join their credits
+  it('lists every credit of the providers in use once', () => {
+    const open = publicConfig(build({})).attributions ?? [];
+    expect(open).toEqual(
+      expect.arrayContaining(['osm', 'open-meteo', 'Place names from GeoNames (CC BY 4.0) via Open-Meteo']),
+    );
+    expect(new Set(open).size).toBe(open.length);
+    expect(open.some((credit) => credit.includes(' · '))).toBe(false);
+
+    const google = publicConfig(build(KEYS)).attributions ?? [];
+    expect(google).toEqual(expect.arrayContaining(['google', 'open-meteo']));
+    expect(new Set(google).size).toBe(google.length);
+  });
+
+  it('asks for none in demo mode', () => {
+    expect(publicConfig(build({ CICERONE_MOCK: '1', ...KEYS })).attributions).toEqual([]);
+  });
+});
+
 describe('publicConfig', () => {
   const secrets = {
     GEMINI_API_KEY: 'secret-gemini',
