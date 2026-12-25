@@ -22,8 +22,12 @@ export const SECTION_KEYS = [
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
 const SECTION_CHARS = 2_000;
-/** Far above any real article; bounds the work on a runaway one. */
+/**
+ * Far above any real article or heading. Anyone can edit these pages and some of the patterns below
+ * grow quadratically with their input, so they only ever see short lines and cut sections.
+ */
 const ARTICLE_CHARS = 400_000;
+const HEADING_CHARS = 200;
 
 /** Lower case, no accents, words separated by single spaces. */
 export function foldWords(text: string): string {
@@ -198,7 +202,8 @@ export function parseGuide(extract: string, lang: string): ParsedGuide {
   let pending: string | undefined;
 
   for (const line of extract.slice(0, ARTICLE_CHARS).split('\n')) {
-    const heading = HEADING_LINE.exec(line.trim());
+    const trimmed = line.trim();
+    const heading = trimmed.length <= HEADING_CHARS ? HEADING_LINE.exec(trimmed) : null;
     if (heading) {
       const [, marks = '', title = ''] = heading;
       if (marks.length === 2) {
@@ -209,15 +214,17 @@ export function parseGuide(extract: string, lang: string): ParsedGuide {
       } else {
         pending = title;
       }
-    } else if (current && line.trim() !== '') {
+    } else if (current && trimmed !== '') {
       if (pending !== undefined) current.push('', pending);
       pending = undefined;
       current.push(line);
     }
   }
 
-  const clean = (lines: string[]) =>
-    truncate(plainText(stripWikitext(lines.join('\n')), SECTION_CHARS * 2, { lines: true }), SECTION_CHARS);
+  const clean = (lines: string[]) => {
+    const text = stripWikitext(lines.join('\n').slice(0, SECTION_CHARS * 4));
+    return truncate(plainText(text, SECTION_CHARS * 2, { lines: true }), SECTION_CHARS);
+  };
   const sections: ParsedGuide['sections'] = {};
   for (const key of SECTION_KEYS) {
     const text = clean(bodies.get(key) ?? []);
@@ -249,7 +256,8 @@ export function parseDestination(input: string): Destination | null {
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean);
-  return primary ? { full, primary, qualifiers } : null;
+  // the last ones are kept: that is where the country is
+  return primary ? { full, primary, qualifiers: qualifiers.slice(-4) } : null;
 }
 
 const US_STATES = new Map(

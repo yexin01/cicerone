@@ -372,6 +372,31 @@ describe('travelGuide', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it.each([
+    ['a heading that never closes', `== a${' '.repeat(300_000)}x`],
+    ['a link that never closes', `== See ==\n[http://x${' '.repeat(300_000)}x`],
+    ['a flood of braces', `== See ==\n${'{{'.repeat(150_000)}`],
+  ])('reads an article with %s quickly', async (_, hostile) => {
+    const { knowledge } = provider((call) =>
+      query(call).prop?.startsWith('extracts')
+        ? { query: { pages: [{ title: 'Rome', extract: `Italy.\n== Do ==\nWalk.\n${hostile}` }] } }
+        : titlesRome,
+    );
+    const started = performance.now();
+
+    await expect(knowledge.travelGuide('Rome, Italy')).resolves.not.toBeNull();
+
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('asks for a handful of titles however many commas a destination has', async () => {
+    const { knowledge, calls } = provider(romeWiki);
+
+    await knowledge.travelGuide(`Rome${', a, b, c, d, e, f, g'.repeat(8)}`);
+
+    expect(query(calls[0]).titles?.split('|').length).toBeLessThanOrEqual(10);
+  });
+
   it('cuts long sections short', async () => {
     const long = `Rome, Italy.\n\n== See ==\n${'A very fine sight indeed. '.repeat(500)}`;
     const { knowledge } = provider((call) =>

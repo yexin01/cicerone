@@ -194,7 +194,8 @@ export function createWikimediaKnowledge(
         signal,
         ttlSeconds: WEEK,
         failureTtlSeconds: FAILURE_TTL,
-        label: key.slice(0, key.indexOf(':', 5)),
+        // the kind of lookup, without what was looked up
+        label: key.split(':', 2).join('.'),
       },
       load,
     );
