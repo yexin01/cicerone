@@ -1,54 +1,48 @@
-/** Canned learning for demo mode: likes and dislikes of kinds of places. */
-import type { MemoryItem, PreferenceSignal } from '../../../shared/profile.ts';
-import { stableId } from '../../lib/hash.ts';
-import type { MockHandlers } from '../../providers/llm/mock.ts';
-import { readPayload } from '../payload.ts';
+/** Canned wording for demo mode: the same patterns, phrased by rule. */
+import type { MemoryKind } from '../../../shared/profile.ts';
+import type { MockHandlers, MockLlmContext } from '../../providers/llm/mock.ts';
 
-interface LearnPayload {
-  memories: { id: string; text: string; kind: string }[];
-  signals: PreferenceSignal[];
+interface Given {
+  patterns: { id: string; source: string; kind: MemoryKind; topic: string; count: number }[];
 }
 
-const POSITIVE = new Set<PreferenceSignal['kind']>(['like', 'added', 'locked', 'wishlist']);
-const NEGATIVE = new Set<PreferenceSignal['kind']>(['dislike', 'removed', 'replaced']);
+/** The data is the one JSON line inside the fence. */
+function read(ctx: MockLlmContext): Given {
+  const json = ctx.lastUserText.split('\n').find((line) => line.startsWith('{'));
+  return json ? (JSON.parse(json) as Given) : { patterns: [] };
+}
 
-function learn({ memories = [], signals = [] }: Partial<LearnPayload>) {
-  const tally = new Map<string, { score: number; titles: string[]; at: string }>();
-  for (const signal of signals) {
-    const activity = signal.activity;
-    const delta = POSITIVE.has(signal.kind) ? 1 : NEGATIVE.has(signal.kind) ? -1 : 0;
-    if (!activity || delta === 0) continue;
-    const topic = (activity.tags?.[0] ?? activity.type).replaceAll('_', ' ');
-    const entry = tally.get(topic) ?? { score: 0, titles: [], at: signal.at };
-    entry.score += delta;
-    entry.titles.push(activity.title);
-    entry.at = signal.at;
-    tally.set(topic, entry);
-  }
+const REWORD: [RegExp, string][] = [
+  [/^.*?\b(?:i am|i'm|we are|we're) (?:a |an )?/i, 'Is '],
+  [/^.*?\b(?:i|we) (?:have|has) /i, 'Has '],
+  [/^.*?\b(?:i|we) (?:can't|cannot) /i, 'Cannot '],
+  [/^.*?\b(?:i|we) (?:don't|do not) (?:like|enjoy) /i, 'Dislikes '],
+  [/^.*?\b(?:i|we) (?:don't|do not|never) /i, 'Does not '],
+  [
+    /^.*?\b(?:i|we) (?:really |absolutely |generally |always |usually |just |also )?(hate|dislike|avoid|love|like|enjoy|prefer|adore)\b/i,
+    '$1s',
+  ],
+];
 
-  const suggestions: MemoryItem[] = [];
-  const contradicted: string[] = [];
-  for (const [topic, { score, titles, at }] of tally) {
-    if (score === 0) continue;
-    const likes = score > 0;
-    const text = `${likes ? 'Enjoys' : 'Not keen on'} ${topic} stops.`;
-    suggestions.push({
-      id: stableId('mem', text),
-      text,
-      kind: likes ? 'like' : 'dislike',
-      source: 'feedback',
-      confidence: Math.min(0.9, 0.4 + Math.abs(score) * 0.15),
-      evidence: titles.slice(0, 3).join(', ').slice(0, 300),
-      createdAt: at,
-    });
-    const opposite = likes ? 'dislike' : 'like';
-    contradicted.push(
-      ...memories.filter((m) => m.kind === opposite && m.text.toLowerCase().includes(topic)).map((m) => m.id),
-    );
+function phrase(pattern: Given['patterns'][number]): string {
+  if (pattern.source === 'signals') {
+    return `${pattern.kind === 'like' ? 'Enjoys' : 'Not keen on'} ${pattern.topic} stops.`;
   }
-  return { suggestions: suggestions.slice(0, 5), contradicted };
+  const rule = REWORD.find(([match]) => match.test(pattern.topic));
+  const line = rule ? pattern.topic.replace(rule[0], rule[1]) : `Said: "${pattern.topic}"`;
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 }
 
 export const mockHandlers: MockHandlers = {
-  object: { 'profile.learn': (ctx) => learn(readPayload<LearnPayload>(ctx)) },
+  object: {
+    'profile.learn': (ctx) => ({
+      memories: read(ctx).patterns.map((pattern) => ({
+        patternId: pattern.id,
+        text: phrase(pattern),
+        kind: pattern.kind,
+        confidence: pattern.source === 'statement' ? 0.85 : 0.9,
+      })),
+      contradicted: [],
+    }),
+  },
 };
