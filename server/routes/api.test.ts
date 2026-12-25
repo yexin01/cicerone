@@ -1,5 +1,5 @@
 /** Every JSON route in demo mode, plus what the app adds around them. */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 import {
   AlternativesResponseSchema,
@@ -226,8 +226,15 @@ describe('details and behaviour', () => {
     });
     const res = await app.request(API_PATHS.config);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    const config = PublicConfigSchema.parse(await res.json());
-    expect(config.models).toEqual({ smart: 'mock-smart', fast: 'mock-fast' });
+    expect(PublicConfigSchema.parse(await res.json())).toMatchObject({ mode: 'mock', version: '2.0.0' });
+  });
+
+  it('answers the configuration without asking the model service anything', async () => {
+    const deps = createTestDeps();
+    const unanswered = vi.fn(() => new Promise<never>(() => {}));
+    const slow = createApp({ ...deps, llm: { ...deps.llm!, describe: unanswered } });
+    expect((await slow.request(API_PATHS.config)).status).toBe(200);
+    expect(unanswered).not.toHaveBeenCalled();
   });
 
   it('marks place and route answers as not cacheable', async () => {
