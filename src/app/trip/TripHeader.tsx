@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
+import { dismissUndoToast } from '../../components/trip/undo.ts';
 import { Badge } from '../../components/ui/Badge.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { cn } from '../../components/ui/cn.ts';
@@ -174,7 +175,9 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
 
   const step = (direction: 'undo' | 'redo') => {
     const label = useTripsStore.getState()[direction](tripId);
-    if (label) toast.info(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`, { id: 'history' });
+    if (!label) return;
+    dismissUndoToast(tripId);
+    toast.info(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`, { id: 'history' });
   };
 
   const saveCopy = () => {

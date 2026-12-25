@@ -1,9 +1,10 @@
 /** The one dialog that can be open over the timeline. */
 
 import { lazy } from 'react';
+import { toastWithUndo } from '../../../components/trip/undo.ts';
 import { AlternativesDialog, RefineDialog } from '../../trip-tools/index.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
-import { toastWithUndo, type ActionHost, type ItineraryActions } from '../actions.ts';
+import type { ActionHost, ItineraryActions } from '../actions.ts';
 import type { Panel } from '../context.ts';
 import { locate } from '../model/drag.ts';
 import { Unavailable } from './Unavailable.tsx';

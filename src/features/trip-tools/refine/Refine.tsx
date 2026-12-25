@@ -2,6 +2,7 @@
 
 import { Lock } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { undoIfLatest } from '../../../components/trip/undo.ts';
 import {
   Button,
   Callout,
@@ -18,7 +19,6 @@ import { useGenerationStore, useRefinement } from '../../../lib/stores/generatio
 import { useTrip, useTripMeta } from '../../../lib/stores/trips.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { useClaimFocus } from '../shared/focus.ts';
-import { undoIfLatest } from '../shared/undo.ts';
 import { Result } from './Result.tsx';
 import { Running } from './Running.tsx';
 import { startReplan, useOutcomeStore } from './run.ts';

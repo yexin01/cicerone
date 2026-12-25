@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toastWithUndo } from '../../components/trip/undo.ts';
 import {
   Button,
   Callout,
@@ -30,7 +31,7 @@ import { useProposals, useTrip, useTripHistory, useTripMeta, useTripsStore } fro
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
-import { createActions, toastWithUndo } from './actions.ts';
+import { createActions } from './actions.ts';
 import { DaySection } from './components/DaySection.tsx';
 import { DayStrip } from './components/DayStrip.tsx';
 import { Panels } from './components/Panels.tsx';
@@ -263,11 +264,10 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
       return;
     }
     const missed = result.errors.length;
-    toastWithUndo(
-      tripId,
-      'Applied the suggestion',
-      missed > 0 ? `${missed} ${missed === 1 ? 'change' : 'changes'} could not be made.` : undefined,
-    );
+    toastWithUndo(tripId, 'Applied the suggestion', {
+      description:
+        missed > 0 ? `${missed} ${missed === 1 ? 'change' : 'changes'} could not be made.` : undefined,
+    });
     focus(shown.days.map((d) => `day:${d.dayNumber}`));
   };
   const dismiss = (proposalId: string) => {

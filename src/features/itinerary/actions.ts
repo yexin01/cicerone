@@ -3,6 +3,7 @@
  * step each, never respecting locks: the traveler is the one deciding), and say what happened.
  */
 
+import { dismissUndoToast, toastWithUndo } from '../../components/trip/undo.ts';
 import { toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
@@ -32,30 +33,6 @@ const tripOf = (tripId: string): Itinerary | undefined => {
 
 const preferencesOf = (trip: Itinerary) =>
   effectivePreferences(trip, useProfileStore.getState().profile.preferences);
-
-/**
- * "Removed X" with an Undo that only ever takes back that change: once something newer has been
- * done, it says so instead.
- */
-export function toastWithUndo(tripId: string, title: string, description?: string): void {
-  const state = useTripsStore.getState();
-  const label = state.lastUndoLabel(tripId);
-  const depth = state.history[tripId]?.past.length;
-  toast.success(title, {
-    id: 'itinerary-change',
-    ...(description ? { description } : {}),
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        const now = useTripsStore.getState();
-        if (now.lastUndoLabel(tripId) === label && now.history[tripId]?.past.length === depth)
-          now.undo(tripId);
-        // Not the same id: the toast closes itself after its action has run.
-        else toast.info('The plan has changed since. Use Undo to step back.', { id: 'itinerary-stale' });
-      },
-    },
-  });
-}
 
 export function createActions(tripId: string, host: ActionHost) {
   /** Applies operations as one step. `false`, with a message, when nothing could be done. */
@@ -135,7 +112,7 @@ export function createActions(tripId: string, host: ActionHost) {
       if (op?.op !== 'move_activity') return;
       const title = locate(trip, source.activityId)?.activity.title ?? 'stop';
       if (actions.moveTo(op.activityId, op.toDayNumber, op.toIndex)) {
-        toastWithUndo(tripId, `Moved ${title}`, `Day ${op.toDayNumber}`);
+        toastWithUndo(tripId, `Moved ${title}`, { description: `Day ${op.toDayNumber}` });
       }
     },
 
@@ -191,11 +168,13 @@ export function createActions(tripId: string, host: ActionHost) {
       const neighbour = day.activities[index + 1] ?? day.activities[index - 1];
       if (!apply([{ op: 'remove_activity', activityId }], `Remove ${activity.title}`)) return;
       host.focus([`title:${neighbour?.id ?? ''}`, `add:${day.dayNumber}`, `day:${day.dayNumber}`]);
-      toastWithUndo(
-        tripId,
-        `Removed ${activity.title}`,
-        activity.isLocked ? 'It was locked.' : activity.isMandatory ? 'It was a must-do.' : undefined,
-      );
+      toastWithUndo(tripId, `Removed ${activity.title}`, {
+        description: activity.isLocked
+          ? 'It was locked.'
+          : activity.isMandatory
+            ? 'It was a must-do.'
+            : undefined,
+      });
     },
 
     clear(dayNumber: number) {
@@ -208,11 +187,10 @@ export function createActions(tripId: string, host: ActionHost) {
       }
       if (!apply(ops, `Clear day ${dayNumber}`)) return;
       host.focus([`add:${dayNumber}`, `day:${dayNumber}`]);
-      toastWithUndo(
-        tripId,
-        `Cleared day ${dayNumber}`,
-        kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : undefined,
-      );
+      toastWithUndo(tripId, `Cleared day ${dayNumber}`, {
+        description:
+          kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : undefined,
+      });
     },
 
     /**
@@ -288,17 +266,16 @@ export function createActions(tripId: string, host: ActionHost) {
       });
       if (!added) return;
       recordWishlistSave(idea, trip.destination);
-      toastWithUndo(
-        tripId,
-        `Added ${idea.name} to day ${target}`,
-        best?.reason === 'near'
-          ? 'Its stops are the closest.'
-          : best?.reason === 'city'
-            ? `It is the day in ${idea.city}.`
-            : best
-              ? 'Where it is relative to your stops is unknown, so it went to the emptiest day.'
-              : undefined,
-      );
+      toastWithUndo(tripId, `Added ${idea.name} to day ${target}`, {
+        description:
+          best?.reason === 'near'
+            ? 'Its stops are the closest.'
+            : best?.reason === 'city'
+              ? `It is the day in ${idea.city}.`
+              : best
+                ? 'Where it is relative to your stops is unknown, so it went to the emptiest day.'
+                : undefined,
+      });
     },
 
     details(activityId: string) {
@@ -329,7 +306,7 @@ export function createActions(tripId: string, host: ActionHost) {
       const label = useTripsStore.getState()[direction](tripId);
       if (!label) return;
       // An "Undo" offered for the step just taken back has nothing left to offer.
-      toast.dismiss('itinerary-change');
+      dismissUndoToast(tripId);
       const message = `${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`;
       // The trip header uses the same id, so one confirmation shows wherever the step came from.
       toast.info(message, { id: 'history' });

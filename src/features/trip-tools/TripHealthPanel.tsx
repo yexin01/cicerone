@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { editWithUndo } from '../../components/trip/undo.ts';
 import { Collapsible, EmptyState } from '../../components/ui/index.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { useCapabilities } from '../../lib/config.ts';
@@ -39,7 +40,6 @@ import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextDat
 import { roughDays } from './weather/conditions.ts';
 import { Verification } from './health/Verification.tsx';
 import { focusIsLost } from './shared/focus.ts';
-import { editWithUndo } from './shared/undo.ts';
 import { useTripWeather } from './weather/useTripWeather.ts';
 
 type Opened =
