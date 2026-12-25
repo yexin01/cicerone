@@ -30,6 +30,7 @@ export class FakeLeafletMap {
   handlers: MapHandlers = {};
   readonly attributionControl = { setPrefix: () => {} };
   private readonly size = L.point(800, 600);
+  private readonly container = document.createElement('div');
   center: L.LatLng;
   zoom: number;
 
@@ -43,6 +44,9 @@ export class FakeLeafletMap {
   }
   getZoom() {
     return this.zoom;
+  }
+  getContainer() {
+    return this.container;
   }
   project(at: L.LatLng, zoom: number) {
     return L.CRS.EPSG3857.latLngToPoint(at, zoom);
@@ -73,7 +77,8 @@ export class FakeLeafletMap {
   }
 }
 
-export const leaflet: { maps: FakeLeafletMap[] } = { maps: [] };
+/** Set `broken` to make the next map fail as it is made. */
+export const leaflet: { maps: FakeLeafletMap[]; broken: boolean } = { maps: [], broken: false };
 
 export function theMap(): FakeLeafletMap {
   const map = leaflet.maps.at(-1);
@@ -111,6 +116,7 @@ export function MapContainer({
   dragging: boolean;
 }) {
   const [map] = useState(() => new FakeLeafletMap(center, zoom));
+  if (leaflet.broken) throw new Error('This device cannot draw a map');
   useEffect(() => {
     leaflet.maps.push(map);
     return () => void leaflet.maps.splice(leaflet.maps.indexOf(map), 1);

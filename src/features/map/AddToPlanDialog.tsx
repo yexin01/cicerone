@@ -25,8 +25,10 @@ export function AddToPlanDialog({
 }) {
   const { placeDetailsUi } = useCapabilities();
   const place = pin.kind === 'preview' ? pin.place : pin.saved.place;
-  // A Google name is never written into a trip. In strict mode the name shown is our own.
-  const borrowed = place?.provider === 'google' && placeDetailsUi !== 'google_ui_kit';
+  // A Google name is never written into a trip. A saved place is named by what the traveler pasted,
+  // and in strict mode a suggestion's name is already our own.
+  const borrowed =
+    pin.kind === 'preview' && place?.provider === 'google' && placeDetailsUi !== 'google_ui_kit';
   const [day, setDay] = useState(String(initialDay));
   const [name, setName] = useState('');
   const title = (borrowed ? name : pin.title).trim().slice(0, 200);

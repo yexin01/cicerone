@@ -145,6 +145,15 @@ describe('TripMap on OpenStreetMap', () => {
     expect(await pin('Day 1, stop 1: Duomo')).toHaveFocus();
   });
 
+  it('does not send the map back to a pin whose card was closed by pointer', async () => {
+    open();
+    const user = userEvent.setup();
+    await user.click(await pin('Day 1, stop 1: Duomo'));
+    await user.click(within(card(/Duomo/)).getByRole('button', { name: 'Close' }));
+    expect(ui().selectedActivityId).toBeNull();
+    expect(await pin('Day 1, stop 1: Duomo')).not.toHaveFocus();
+  });
+
   it('shows the selected day and keeps the others as context', async () => {
     open();
     await pin('Day 1, stop 1: Duomo');
@@ -177,6 +186,10 @@ describe('TripMap on OpenStreetMap', () => {
     act(() => resizeElement(host, 700, 500));
     expect(calls('resize')).toHaveLength(1);
     expect(calls('fit')).toHaveLength(2);
+
+    // Hidden altogether, it waits.
+    act(() => resizeElement(host, 0, 0));
+    expect(calls('resize')).toHaveLength(1);
 
     act(() => theMap().handlers.dragstart?.());
     act(() => resizeElement(host, 600, 500));
@@ -299,6 +312,23 @@ describe('TripMap on OpenStreetMap', () => {
     expect(screen.getByText('Nothing to show on the map yet')).toBeVisible();
   });
 
+  it('lists the places when the map cannot start, and can try again', async () => {
+    leaflet.broken = true;
+    const quiet = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')];
+    for (const spy of quiet) spy.mockImplementation(() => {});
+    try {
+      open();
+      expect(await screen.findByText('The map could not start')).toBeVisible();
+      expect(screen.getByRole('region', { name: 'Day 1 places' })).toHaveTextContent('Uffizi');
+      leaflet.broken = false;
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByTestId('leaflet-map')).toBeInTheDocument();
+    } finally {
+      leaflet.broken = false;
+      for (const spy of quiet) spy.mockRestore();
+    }
+  });
+
   it('leaves no map behind when it goes away', async () => {
     const view = open();
     await pin('Day 1, stop 1: Duomo');
@@ -368,6 +398,22 @@ describe('TripMap on Google Maps', () => {
     await openGoogle();
     await act(() => vi.advanceTimersByTimeAsync(GOOGLE_LOAD_TIMEOUT_MS));
     expect(await screen.findByText(/did not answer in time/)).toBeVisible();
+  });
+
+  it('asks for the traveler’s own words before keeping a Google suggestion', async () => {
+    await openGoogle();
+    const found = placeSummary({ provider: 'google', id: 'ChIJ9', name: 'Trattoria Zà Zà' });
+    act(() => ui().setPreviewPlaces({ source: 'search', places: [found] }));
+    await userEvent.click(await pin('Search result: Trattoria Zà Zà'));
+    await userEvent.click(screen.getByRole('button', { name: /Add to day/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Add to your plan' });
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Name for this stop/ }), 'Dinner');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add to plan' }));
+
+    const added = useTripsStore.getState().trips[TRIP]?.days[0]?.activities.at(-1);
+    expect(added).toMatchObject({ title: 'Dinner', place: { provider: 'google', id: 'ChIJ9' } });
+    expect(added?.location).not.toBe(found.address);
+    expect(JSON.stringify(added)).not.toContain('Zà Zà');
   });
 
   it('never moves Google places to another map', async () => {

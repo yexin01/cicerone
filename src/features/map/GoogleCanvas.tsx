@@ -49,6 +49,7 @@ function LoadWatch({ onFailure }: { onFailure: (reason: GoogleFailure) => void }
   useEffect(() => {
     if (status === APILoadingStatus.LOADING) tried.current = true;
     if (status === APILoadingStatus.FAILED && tried.current) fail('load');
+    if (status === APILoadingStatus.AUTH_FAILURE) fail('auth');
     if (status === APILoadingStatus.LOADED) return;
     const timer = window.setTimeout(() => fail('timeout'), GOOGLE_LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(timer);

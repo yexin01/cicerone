@@ -242,7 +242,10 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
     control.goTo(userLocation.location);
   }, [userLocation, control]);
 
-  const [sizeRef, size] = useResizeObserver<HTMLDivElement>(() => control.resized());
+  const [sizeRef, size] = useResizeObserver<HTMLDivElement>((next) => {
+    // Hidden with no size at all, there is nothing to lay out; the next size does it.
+    if (next.width > 0 && next.height > 0) control.resized();
+  });
   const attachHost = useMemo(
     () => (node: HTMLDivElement | null) => {
       host.current = node;
@@ -274,12 +277,15 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
     setHoveredExtra(pin && !isStopPin(pin) ? pin.key : null);
   };
 
+  // Focus returns to the pin for the keyboard only: the map pans to a focused pin, which a
+  // traveler who closed the card by pointer did not ask for.
+  const byPointer = useRef(false);
   const closeCard = () => {
     const key = selectedKey;
     const hadFocus = foot.current?.contains(document.activeElement) ?? false;
     useUiStore.getState().clearSelection();
     setExtraKey(null);
-    if (!hadFocus || !key) return;
+    if (!hadFocus || !key || byPointer.current) return;
     const pins = host.current?.querySelectorAll<HTMLElement>('[data-pin-key]') ?? [];
     Array.from(pins)
       .find((node) => node.dataset.pinKey === key)
@@ -389,7 +395,16 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
 
   return (
     <>
-      <div className="trip-map relative isolate h-full w-full overflow-hidden" onKeyDown={onKeyDown}>
+      <div
+        className="trip-map relative isolate h-full w-full overflow-hidden"
+        onKeyDown={onKeyDown}
+        onKeyDownCapture={() => {
+          byPointer.current = false;
+        }}
+        onPointerDownCapture={() => {
+          byPointer.current = true;
+        }}
+      >
         <div
           ref={top}
           inert={listOpen}

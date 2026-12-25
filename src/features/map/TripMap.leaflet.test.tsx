@@ -45,6 +45,8 @@ describe('TripMap with Leaflet', () => {
       'https://www.openstreetmap.org/copyright',
     );
 
+    expect(screen.getByRole('group', { name: /^Trip map:/ })).toHaveAttribute('tabindex', '0');
+
     // Leaflet itself does not turn Enter into a click on a marker.
     act(() => uffizi.focus());
     await userEvent.keyboard('{Enter}');

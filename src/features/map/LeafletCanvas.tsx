@@ -49,6 +49,9 @@ function Bridge({
   const attach = useEffectEvent((instance: L.Map) => {
     // The credit line keeps to the data: the library's own link would not fit on a phone.
     instance.attributionControl?.setPrefix(false);
+    // The map takes focus for the arrow and zoom keys, so it needs a role and a name.
+    instance.getContainer().setAttribute('role', 'group');
+    instance.getContainer().setAttribute('aria-label', 'Trip map: arrow keys move it, plus and minus zoom');
     onCamera(leafletCamera(instance));
     onZoom(instance.getZoom());
   });

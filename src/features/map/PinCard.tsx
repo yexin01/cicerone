@@ -1,6 +1,7 @@
 /**
- * What one pin is, docked at the foot of the map. It shows the plan's own fields, never a
- * provider's content, so it is the same on a Google map in strict mode.
+ * What one pin is, docked at the foot of the map: the plan's own fields, and for a suggestion the
+ * name it came with. Ratings, photos, hours and Google addresses stay in the details panel, so the
+ * card is the same on a Google map in strict mode.
  */
 
 import { CalendarPlus, Info, Navigation, X } from 'lucide-react';
