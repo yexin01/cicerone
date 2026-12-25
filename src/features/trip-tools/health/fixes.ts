@@ -2,7 +2,8 @@
  * The one-tap ways out of a warning.
  *
  * A change to the plan is only offered when a dry run of it shows that the warning goes away,
- * that no other problem appears, and that locked stops and booked travel stay where they are.
+ * that no other problem appears, that locked stops and booked travel stay where they are, and that
+ * nothing is sent out before the day starts.
  * Journeys the dry run does not know yet (a swap creates new neighbours) are filled with
  * straight-line estimates first, so that a warning cannot vanish just because travel is unknown.
  */
@@ -79,6 +80,11 @@ const CLASHES: ReadonlySet<ActivityWarningCode> = new Set<ActivityWarningCode>([
 const MIN_VISIT_MINUTES = 15;
 /** At most this many changes per warning, so that the choice stays quick. */
 const MAX_CHANGES = 2;
+/** No fix makes a stop earlier than this when the traveler has not said when their day starts. */
+const EARLIEST_SENSIBLE = 8 * 60;
+
+/** Times a fix proposes are on the five minutes. */
+const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
 
 /** Times the traveler or a booking set: no fix moves these. */
 export const staysPut = (activity: Activity): boolean =>
@@ -187,12 +193,14 @@ function dryRun(context: FixContext, target: Located, code: ActivityWarningCode,
   const alsoMoves: string[] = [];
   for (const day of trip.days) {
     for (const activity of day.activities) {
+      const was = locate(trip, activity.id);
       const now = locate(next, activity.id);
-      if (!now) continue;
+      if (!was || !now) continue;
       const moved = now.day.dayNumber !== day.dayNumber || now.activity.time !== activity.time;
       const changed = moved || now.activity.durationMinutes !== activity.durationMinutes;
       if (!changed) continue;
       if (staysPut(activity)) return null;
+      if (now.start < was.start && now.start < dayFloor(trip, now.day, preferences)) return null;
       if (moved && activity.id !== id) alsoMoves.push(`${activity.title} to ${now.activity.time}`);
     }
   }
@@ -332,7 +340,7 @@ function closedChanges(context: FixContext, at: Located, warning: ActivityWarnin
     candidates.push(moveTo(activity, open, `Move to ${clock(open)}, when it is open`));
   }
   if (closes !== null && closes > 0) {
-    const sooner = closes - activity.durationMinutes;
+    const sooner = roundDown(closes - activity.durationMinutes);
     if (sooner < start && sooner >= earliestStart(day, index)) {
       candidates.push(moveTo(activity, sooner, `Start at ${clock(sooner)} instead`));
     }
@@ -369,11 +377,11 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
     candidates.push(moveTo(activity, earliest, `Move to ${clock(earliest)}, after ${previous.title}`));
   }
   if (previous && !staysPut(previous) && previousStart !== null && previousStart !== undefined) {
-    const length = start - travel - previousStart;
+    const length = roundDown(start - travel - previousStart);
     if (fits(length, previous)) {
       candidates.push(shorten(previous, length, `End ${previous.title} at ${clock(previousStart + length)}`));
     }
-    const sooner = start - travel - previous.durationMinutes;
+    const sooner = roundDown(start - travel - previous.durationMinutes);
     if (sooner < previousStart && sooner >= earliestStart(day, index - 1)) {
       candidates.push(moveTo(previous, sooner, `Start ${previous.title} at ${clock(sooner)}`));
     }
@@ -385,7 +393,7 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
       if (other === activity || staysPut(other) || otherStart === null || otherStart === undefined) return;
       if (otherStart >= end || otherStart + other.durationMinutes <= start) return;
       const after = roundUpMinutes(end, 5);
-      const before = start - other.durationMinutes;
+      const before = roundDown(start - other.durationMinutes);
       if (after < MINUTES_PER_DAY) {
         candidates.push(moveTo(other, after, `Move ${other.title} to ${clock(after)}`));
       }
@@ -425,6 +433,12 @@ function windowFor(trip: Itinerary, day: DayPlan, preferences: TravelPreferences
   return { from, until };
 }
 
+/** The earliest a fix may newly put a stop on this day. */
+function dayFloor(trip: Itinerary, day: DayPlan, preferences: TravelPreferences): number {
+  const set = tryParseTime(preferences.dayStart) ?? EARLIEST_SENSIBLE;
+  return Math.max(set, windowFor(trip, day, preferences).from ?? 0);
+}
+
 function windowChanges(context: FixContext, at: Located): Fix[] {
   const { activity, day, index, start, end } = at;
   const { from, until } = windowFor(context.trip, day, context.preferences);
@@ -435,7 +449,7 @@ function windowChanges(context: FixContext, at: Located): Fix[] {
       candidates.push(moveTo(activity, from, `Move to ${clock(from)}`));
     }
     if (end > latest) {
-      const sooner = latest - activity.durationMinutes;
+      const sooner = roundDown(latest - activity.durationMinutes);
       if (sooner < start && sooner >= Math.max(from ?? 0, earliestStart(day, index))) {
         candidates.push(moveTo(activity, sooner, `Start at ${clock(sooner)} instead`));
       }

@@ -35,7 +35,7 @@ import {
   verdictOf,
   type Item,
 } from './health/report.ts';
-import { useCachedHolidays, useHoursOfClosedStops } from './health/useContextData.ts';
+import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextData.ts';
 import { roughDays } from './weather/conditions.ts';
 import { Verification } from './health/Verification.tsx';
 import { editWithUndo } from './shared/undo.ts';
@@ -59,7 +59,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const result = useRecheckStore((s) => s.byTrip[tripId]);
   const weather = useTripWeather(tripId);
   const holidays = useCachedHolidays(trip);
-  const hours = useHoursOfClosedStops(trip, warnings);
+  const hours = useHoursOfStopsToMove(trip, warnings);
   const units = useDistanceUnits();
   const workspace = useTripWorkspace();
   const { status, canPlan } = useCapabilities();

@@ -82,6 +82,33 @@ describe('overlapping stops', () => {
     expect(changes(fixes(before, 'lunch', warning)).length).toBeGreaterThan(0);
   });
 
+  it('never sends a stop out before the day starts to make room', () => {
+    const before = trip({ duomo: { durationMinutes: 105 }, lunch: { time: '09:10' } });
+    const warning = warningsOf(before, 'lunch').find((w) => w.code === 'overlap')!;
+    const offered = (dayStart?: string) =>
+      fixes(before, 'lunch', warning, { preferences: dayStart ? { dayStart } : {} }).map((f) => f.text);
+    // Making room by starting the first visit earlier would mean 07:25.
+    expect(offered().join()).not.toMatch(/Start Duomo/);
+    expect(offered('09:00').join()).not.toMatch(/Start Duomo/);
+    expect(offered('07:00')).toContain('Start Duomo at 07:25');
+  });
+
+  it('does not move a stop to a time when the place is closed', () => {
+    const before = trip({ lunch: { time: '09:30', place } });
+    const warning = warningsOf(before, 'lunch').find((w) => w.code === 'overlap')!;
+    /** Shut from 10:00 on, so there is no later slot after the Duomo. */
+    const mornings: OpeningHours = {
+      periods: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+        open: { day, hour: 9, minute: 0 },
+        close: { day, hour: 10, minute: 30 },
+      })),
+    };
+    const offered = changes(fixes(before, 'lunch', warning, { hours: { [place.id]: mornings } }));
+    for (const fix of offered) {
+      expect(times(after(before, fix)).lunch).toBe('09:30');
+    }
+  });
+
   it('offers nothing that changes anything when both stops are locked', () => {
     const before = trip({ duomo: { isLocked: true }, lunch: { time: '09:30', isLocked: true } });
     const warning = warningsOf(before, 'lunch').find((w) => w.severity !== 'info')!;

@@ -4,9 +4,14 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getPlaceDetails } from '../../../lib/api/endpoints.ts';
 import { queryKeys } from '../../../lib/api/keys.ts';
-import { allStops, tripDateRange } from '../../../lib/trip/selectors.ts';
+import { allStops, tripDateRange, type Stop } from '../../../lib/trip/selectors.ts';
 import type { TripWarnings } from '../../../lib/stores/trips.ts';
-import type { DestinationBrief, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
+import type {
+  ActivityWarningCode,
+  DestinationBrief,
+  Itinerary,
+  OpeningHours,
+} from '../../../../shared/schemas.ts';
 
 /**
  * Public holidays during the trip, if the destination brief has already been read. Looking them up
@@ -33,25 +38,41 @@ export function useCachedHolidays(trip: Itinerary): DestinationBrief['holidays']
 
 const NONE: NonNullable<DestinationBrief['holidays']> = [];
 
+/** Warnings a fix answers by giving a stop another time. */
+const RETIMED: ReadonlySet<ActivityWarningCode> = new Set<ActivityWarningCode>([
+  'closed',
+  'overlap',
+  'tight_connection',
+  'locked_conflict',
+  'outside_day_window',
+]);
+
+/** The flagged stops, and the one before each, which a fix may move instead. */
+function stopsToMove(trip: Itinerary, warnings: TripWarnings): Stop[] {
+  const stops = allStops(trip);
+  const flagged = stops.map(
+    (s) =>
+      warnings.byActivity[s.activity.id]?.some(
+        (w) => RETIMED.has(w.code) && w.severity !== 'info' && !/closed permanently/i.test(w.message),
+      ) ?? false,
+  );
+  return stops.filter(
+    (s, i) =>
+      s.activity.place &&
+      (flagged[i] || (flagged[i + 1] === true && stops[i + 1]?.dayNumber === s.dayNumber)),
+  );
+}
+
 /**
- * Opening hours of the stops flagged as closed, so that a fix can be checked against them. Only
- * those are asked for: place details are billed on some providers.
+ * Opening hours of the stops a fix might move, so that a fix which would leave one of them at a
+ * closed door is never offered. Only those are asked for: place details are billed on some
+ * providers.
  */
-export function useHoursOfClosedStops(
+export function useHoursOfStopsToMove(
   trip: Itinerary,
   warnings: TripWarnings,
 ): Record<string, OpeningHours> | undefined {
-  const wanted = useMemo(
-    () =>
-      allStops(trip).filter(
-        (s) =>
-          s.activity.place &&
-          warnings.byActivity[s.activity.id]?.some(
-            (w) => w.code === 'closed' && !/closed permanently/i.test(w.message),
-          ),
-      ),
-    [trip, warnings],
-  );
+  const wanted = useMemo(() => stopsToMove(trip, warnings), [trip, warnings]);
   const answers = useQueries({
     queries: wanted.map(({ activity, date }) => {
       // The same question the stop card asks, so the answer is shared.
