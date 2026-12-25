@@ -753,6 +753,90 @@ describe('autocomplete', () => {
     expect(sent[0]?.url.searchParams.get('apikey')).toBe('meteo-key');
   });
 
+  describe('of destinations', () => {
+    const town = (name: string, admin1: string, population: number, at: [number, number]) => ({
+      id: population + 1,
+      name,
+      latitude: at[0],
+      longitude: at[1],
+      feature_code: 'PPL',
+      country_code: 'XX',
+      population,
+      admin1,
+      country: 'Somewhere',
+    });
+    const region = (name: string, osm_value: string, at: [number, number], state?: string) =>
+      fx.photonFeature(at[1], at[0], {
+        osm_type: 'R',
+        osm_id: Math.round(at[0] * 100),
+        osm_key: 'place',
+        osm_value,
+        name,
+        country: 'Italy',
+        countrycode: 'IT',
+        ...(state ? { state } : {}),
+      });
+    const tuscany = region('Tuscany', 'state', [43.46, 11.14]);
+
+    const suggest = async (input: string, cities: unknown, photon: unknown) => {
+      const { places, sent } = setup(byHost({ 'geocoding-api': cities, photon }));
+      const found = await settle(places.autocomplete({ input, kind: 'destination' }));
+      return { texts: found.map((s) => [s.primaryText, s.secondaryText].join(', ')), sent };
+    };
+
+    it('puts a region before the towns that have its name', async () => {
+      const cities = { results: [town('Tuscany', 'Alberta', 19_884, [51.12, -114.24])] };
+      const { texts, sent } = await suggest('Tuscany', cities, fx.photonAnswer(tuscany));
+      expect(texts).toEqual(['Tuscany, Italy', 'Tuscany, Alberta, Somewhere']);
+      expect(sent[1]?.url.searchParams.getAll('osm_tag')).toEqual(
+        expect.arrayContaining(['place:state', 'place:region', 'place:island', 'natural:water']),
+      );
+      expect(sent[1]?.url.searchParams.getAll('osm_tag')).not.toContain('place:city');
+    });
+
+    it('offers it while its name is being typed, and by its local name', async () => {
+      const cities = { results: [town('Tuscaloosa', 'Alabama', 98_332, [33.2, -87.57])] };
+      await expect(suggest('Tusc', cities, fx.photonAnswer(tuscany))).resolves.toMatchObject({
+        texts: ['Tuscany, Italy', 'Tuscaloosa, Alabama, Somewhere'],
+      });
+      const namesake = { results: [town('Toscana', 'Peru', 300, [-9, -75])] };
+      await expect(suggest('Toscana', namesake, fx.photonAnswer(tuscany))).resolves.toMatchObject({
+        texts: ['Toscana, Peru, Somewhere', 'Tuscany, Italy'],
+      });
+    });
+
+    it('means the town by the name of its province', async () => {
+      const cities = { results: [town('Siena', 'Tuscany', 53_943, [43.32, 11.33])] };
+      const province = region('Siena', 'county', [43.2, 11.4], 'Tuscany');
+      const lake = region('Lake Siena', 'water', [40, 10]);
+      const { texts } = await suggest('siena', cities, fx.photonAnswer(province, lake));
+      expect(texts).toEqual(['Siena, Tuscany, Somewhere', 'Lake Siena, Italy']);
+    });
+
+    it('does not ask for regions when a large city answers', async () => {
+      const cities = { results: [town('Milan', 'Lombardy', 1_371_498, [45.46, 9.19])] };
+      const { sent } = await suggest('Mil', cities, fx.photonAnswer());
+      expect(hosts(sent)).toEqual(['geocoding-api.open-meteo.com']);
+    });
+
+    it('shows the towns when the regions take too long', async () => {
+      const cities = { results: [town('Siena', 'Tuscany', 53_943, [43.32, 11.33])] };
+      const started = Date.now();
+      await expect(suggest('Siena', cities, never)).resolves.toMatchObject({
+        texts: ['Siena, Tuscany, Somewhere'],
+      });
+      expect(Date.now() - started).toBeLessThan(3_000);
+    });
+
+    it('takes the towns from the map while the city table is down', async () => {
+      const florence = region('Florence', 'city', [43.77, 11.26], 'Tuscany');
+      const { texts, sent } = await suggest('Florence', down, fx.photonAnswer(florence));
+      expect(texts).toEqual(['Florence, Tuscany, Italy']);
+      expect(sent.at(-1)?.url.searchParams.getAll('osm_tag')).toContain('place:city');
+      await expect(suggest('Florence', down, down)).rejects.toMatchObject({ code: 'upstream_error' });
+    });
+  });
+
   it.each([
     [
       'lodging',
