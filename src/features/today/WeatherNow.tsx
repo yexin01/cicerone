@@ -119,7 +119,13 @@ export function WeatherNow({
           </p>
         ) : null}
         {coming.length > 0 ? (
-          <ul aria-label="Next hours" className="flex justify-between gap-2 overflow-x-auto">
+          // Scrolls sideways on a narrow screen, so it takes focus for the arrow keys; `relative` keeps the
+          // words for screen readers inside it, or they widen the whole page.
+          <ul
+            aria-label="Next hours"
+            tabIndex={0}
+            className="relative flex justify-between gap-2 overflow-x-auto"
+          >
             {coming.map((h) => {
               const [label, HourIcon] = CONDITIONS[h.condition];
               return (
