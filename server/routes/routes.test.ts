@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from 'vitest';
+import { LegsResponseSchema, MatrixResponseSchema } from '../../shared/api.ts';
+import type { TransportOption } from '../../shared/schemas.ts';
+import { createApp } from '../app.ts';
+import { createEstimateRouting } from '../providers/routing/estimate.ts';
+import { createTestDeps, postJson } from '../testing.ts';
+import type { ChainQuery, RoutingProvider } from '../types.ts';
+
+const A = { location: { lat: 41.89, lng: 12.49 } };
+const B = { location: { lat: 41.9, lng: 12.48 } };
+const C = { location: { lat: 41.91, lng: 12.47 } };
+const D = { location: { lat: 41.92, lng: 12.46 } };
+
+/** A provider that records its chain calls and answers each pair as measured by `source`. */
+function setup(source: 'osrm' | 'estimate' = 'osrm') {
+  const option: TransportOption = { id: 'walk', mode: 'walk', label: 'Walk', durationMinutes: 5, source };
+  const computeChain = vi.fn((q: ChainQuery) => Promise.resolve(q.points.slice(1).map(() => [option])));
+  const routing: RoutingProvider = {
+    ...createEstimateRouting(),
+    id: 'osrm',
+    computeChain,
+    attribution: () => '© OpenStreetMap contributors',
+  };
+  const app = createApp(createTestDeps({ routing }));
+  const post = async (body: object) => {
+    const res = await app.request('/api/routes/legs', postJson(body));
+    return { res, body: await res.json() };
+  };
+  return { app, computeChain, post };
+}
+
+const asked = (computeChain: ReturnType<typeof setup>['computeChain']) =>
+  computeChain.mock.calls.map(([q]) => q);
+
+describe('POST /routes/legs', () => {
+  it('routes each run of connected legs as one chain and keeps the ids in order', async () => {
+    const { computeChain, post } = setup();
+    const { res, body } = await post({
+      legs: [
+        { id: 'ab', origin: A, destination: B },
+        { id: 'bc', origin: B, destination: C },
+        { id: 'da', origin: D, destination: A },
+      ],
+      modes: ['walk'],
+      currency: 'CHF',
+      travelers: 3,
+      lang: 'it',
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(asked(computeChain).map((q) => q.points)).toEqual([
+      [A, B, C],
+      [D, A],
+    ]);
+    expect(asked(computeChain)[0]).toMatchObject({ currency: 'CHF', travelers: 3, languageCode: 'it' });
+    const reply = LegsResponseSchema.parse(body);
+    expect(reply.legs.map((leg) => leg.id)).toEqual(['ab', 'bc', 'da']);
+    expect(reply).toMatchObject({ provider: 'osrm', attribution: '© OpenStreetMap contributors' });
+  });
+
+  it.each([
+    // the clocks go forward on 2027-03-28 in Rome
+    ['the day before the clocks change', '2027-03-27', '09:00', '2027-03-27T08:00:00.000Z'],
+    ['the day they change', '2027-03-28', '09:00', '2027-03-28T07:00:00.000Z'],
+    ['a time the change skips', '2027-03-28', '02:30', '2027-03-28T01:30:00.000Z'],
+    ['a time that happens twice', '2027-10-31', '02:30', '2027-10-31T00:30:00.000Z'],
+    ['no time of its own', '2027-03-27', undefined, '2027-03-27T09:00:00.000Z'],
+  ])('reads the local departure time on %s', async (_name, date, departureTime, expected) => {
+    const { computeChain, post } = setup();
+    await post({
+      legs: [{ id: 'ab', origin: A, destination: B, departureTime }],
+      date,
+      timeZone: 'Europe/Rome',
+    });
+    expect(asked(computeChain)[0]?.departureTime).toBe(expected);
+    expect(asked(computeChain)[0]?.departureTimes).toEqual([expected]);
+  });
+
+  it('gives transit the departure time of every leg in a chain', async () => {
+    const { computeChain, post } = setup();
+    await post({
+      legs: [
+        { id: 'ab', origin: A, destination: B, departureTime: '10:00' },
+        { id: 'bc', origin: B, destination: C, departureTime: '15:30' },
+      ],
+      date: '2027-04-05',
+      timeZone: 'Asia/Tokyo',
+    });
+    expect(asked(computeChain)[0]?.departureTimes).toEqual([
+      '2027-04-05T01:00:00.000Z',
+      '2027-04-05T06:30:00.000Z',
+    ]);
+  });
+
+  it('leaves the departure open without both a date and a time zone', async () => {
+    const { computeChain, post } = setup();
+    await post({ legs: [{ id: 'ab', origin: A, destination: B, departureTime: '10:00' }], modes: ['walk'] });
+    expect(asked(computeChain)[0]?.departureTime).toBeUndefined();
+  });
+
+  it('refuses an unknown time zone', async () => {
+    const { post } = setup();
+    const { res } = await post({
+      legs: [{ id: 'ab', origin: A, destination: B }],
+      date: '2027-04-05',
+      timeZone: 'Mars/Olympus',
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('credits nobody for figures that are only estimates', async () => {
+    const { post } = setup('estimate');
+    const { body } = await post({ legs: [{ id: 'ab', origin: A, destination: B }] });
+    expect(body).not.toHaveProperty('attribution');
+  });
+});
+
+describe('POST /routes/matrix', () => {
+  it('answers with the provider name and is never cached', async () => {
+    const { app } = setup();
+    const res = await app.request('/api/routes/matrix', postJson({ points: [A, B] }));
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(MatrixResponseSchema.parse(await res.json()).provider).toBe('osrm');
+  });
+});
