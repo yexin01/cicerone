@@ -107,6 +107,17 @@ describe('proposals', () => {
     expect(suggestion).not.toHaveTextContent('Your plan changed');
   });
 
+  it('keeps the change when Apply is double clicked, although Undo takes its place', async () => {
+    open();
+    await ask('Add gelato');
+    const suggestion = await card();
+    await userEvent.click(within(suggestion).getByRole('button', { name: /^Apply/ }));
+    // In a browser the second click of a double click arrives on whatever is there now.
+    fireEvent.click(within(suggestion).getByRole('button', { name: /^Undo/ }), { detail: 2 });
+    expect(titles()).toContain('Gelato');
+    expect(suggestion).toHaveTextContent('Applied');
+  });
+
   it('dismisses without touching the plan', async () => {
     open();
     await ask('Add gelato');

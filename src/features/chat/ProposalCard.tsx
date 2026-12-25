@@ -285,10 +285,14 @@ export function ProposalCard({ tripId, proposalId, basis }: ProposalCardProps) {
               size="sm"
               variant="outline"
               aria-label={`Undo: ${summary}`}
-              onClick={act(() => {
-                useTripsStore.getState().undo(tripId);
-                return 'Change undone.';
-              })}
+              onClick={(event) => {
+                // Undo appears where Apply was, so the second click of a double click lands on it.
+                if (event.detail > 1) return;
+                act(() => {
+                  useTripsStore.getState().undo(tripId);
+                  return 'Change undone.';
+                })();
+              }}
             >
               Undo
             </Button>
