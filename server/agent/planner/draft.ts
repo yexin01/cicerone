@@ -1,13 +1,14 @@
 /** The model's two passes: an outline of the whole trip, then each day in detail. */
 import { formatTime } from '../../../shared/engine/index.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
-import { attempt, stageClock, withDeadline } from './async.ts';
+import { stageClock } from './async.ts';
 import { travelDayWindow, type TripRequest } from './context.ts';
 import { CAPS, type Limits } from './limits.ts';
-import { DayDraftSchema, OutlineSchema, type Outline } from './llmSchemas.ts';
+import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
+import { askModel, modelUnavailable } from './model.ts';
 import { dayPrompt, outlinePrompt, type DayFacts } from './prompts.ts';
 import { researchNotes, type Research } from './research.ts';
 import { toProposal, type Proposal } from './stops.ts';
@@ -108,20 +109,13 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
     days: dates.map((_, i) => dayFacts(ctx, i + 1)),
     research: researchNotes(ctx.research),
   });
-  const result = await withDeadline(
-    (s) =>
-      llm.generateObject({
-        tier: 'smart',
-        purpose: 'planner.outline',
-        schema: OutlineSchema,
-        system,
-        prompt,
-        signal: s,
-      }),
+  const answer = await askModel(
+    llm,
+    { tier: 'smart', purpose: 'planner.outline', schema: OutlineSchema, system, prompt },
     limits.outlineMs + dates.length * limits.outlinePerDayMs,
     signal,
   );
-  const outline = normaliseOutline(result.object, request, dates);
+  const outline = normaliseOutline(answer, request, dates);
   if (outline.days.every((day) => day.stops.length === 0)) {
     throw new AppError('invalid_model_output', 'The planner could not draft this trip. Please try again.');
   }
@@ -153,6 +147,7 @@ export async function draftDays(
   const { llm, request, currency, limits, signal } = ctx;
   const clock = stageClock(limits.draftStageMs);
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
+  let unavailable = false;
 
   return mapLimit(
     outline.days,
@@ -179,25 +174,33 @@ export async function draftDays(
         },
         elsewhere,
       });
-      const result = await attempt(
-        (s) =>
-          llm.generateObject({
-            tier: 'smart',
-            purpose: 'planner.day',
-            schema: DayDraftSchema,
-            system,
-            prompt,
-            signal: s,
-          }),
-        clock.left(limits.dayMs),
-        signal,
-      );
+      let answer: DayDraft | undefined;
+      if (!unavailable && !clock.expired()) {
+        try {
+          answer = await askModel(
+            llm,
+            {
+              tier: 'smart',
+              thinking: 'low',
+              purpose: 'planner.day',
+              schema: DayDraftSchema,
+              system,
+              prompt,
+            },
+            clock.left(limits.dayMs),
+            signal,
+          );
+        } catch (err) {
+          throwIfAborted(signal);
+          // a quota or key problem will not go away for the next day
+          unavailable ||= modelUnavailable(err);
+        }
+      }
 
       let detailed: Proposal[] = [];
       let title = day.title;
       let summary = day.summary;
-      if (result.ok) {
-        const answer = result.value.object;
+      if (answer) {
         detailed = answer.stops
           .flatMap((stop) => toProposal(stop, day.city) ?? [])
           .slice(0, spareStops(request));

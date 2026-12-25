@@ -3,6 +3,8 @@
 export interface Limits {
   /** What a whole plan should take; past it the optional model repair is skipped. */
   runMs: number;
+  /** How often a slow model call says that it is still going. */
+  progressEveryMs: number;
   /** Each research source (guide, holidays, weather, one search...). */
   researchMs: number;
   /** The outline call; long trips get more. */
@@ -22,18 +24,23 @@ export interface Limits {
   parseMs: number;
 }
 
+/*
+ * A model turn may take two minutes with a real provider. The calls a result depends on (outline,
+ * refine) get generous deadlines; the ones with a fallback (day details, repair) get tight ones.
+ */
 export const LIMITS: Limits = {
   runMs: 90_000,
+  progressEveryMs: 15_000,
   researchMs: 8_000,
-  outlineMs: 60_000,
+  outlineMs: 100_000,
   outlinePerDayMs: 2_000,
   dayMs: 45_000,
-  draftStageMs: 70_000,
+  draftStageMs: 60_000,
   lookupMs: 8_000,
   verifyStageMs: 30_000,
   routingMs: 12_000,
   repairMs: 25_000,
-  editMs: 45_000,
+  editMs: 90_000,
   parseMs: 30_000,
 };
 

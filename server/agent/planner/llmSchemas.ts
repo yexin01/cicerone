@@ -53,6 +53,7 @@ export const DayDraftSchema = z.object({
   summary: z.string(),
   stops: z.array(DraftStopSchema),
 });
+export type DayDraft = z.infer<typeof DayDraftSchema>;
 
 /** A flat form of `ItineraryOp`: the fields a model must never write do not exist here. */
 export const EditSchema = z.object({

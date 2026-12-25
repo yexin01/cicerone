@@ -12,6 +12,7 @@ import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { assembleDays, findWishes, type Assembled, type AssembleContext } from './assemble.ts';
+import { tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   languageCode,
@@ -94,7 +95,7 @@ export async function generateTrip(
   const { input, preferences } = request;
   const dates = dateRange(input.startDate, input.durationDays);
   const lang = languageCode(preferences);
-  const { stage, progress } = stageEvents(emit, signal);
+  const { stage, progress, waiting } = stageEvents(emit, signal);
   const resolver = createResolver(deps, { limits, signal, languageCode: lang });
 
   const research: Research = await stage(
@@ -121,7 +122,9 @@ export async function generateTrip(
 
   const drafting: DraftContext = { llm, request, research, currency, dates, limits, signal };
   const draft: TripOutline = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
-    const outline = await draftOutline(drafting);
+    const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
+      draftOutline(drafting),
+    );
     await emit({
       type: 'outline',
       title: outline.title,
@@ -256,7 +259,7 @@ export async function generateTrip(
       research,
       plan,
       proposedBudget: draft.proposedBudget,
-      model: llm.describe(),
+      model: () => tolerate(async () => (await llm.describe()).smart, undefined, limits.lookupMs, signal),
       cover: () =>
         coverImage(
           deps,
@@ -292,7 +295,8 @@ interface Finalize {
   research: Research;
   plan: Assembled;
   proposedBudget: number | undefined;
-  model: { smart: string; fast: string } | Promise<{ smart: string; fast: string }>;
+  /** The model that wrote the plan, when the provider can say. */
+  model: () => Promise<string | undefined>;
   cover: () => Promise<string | undefined>;
 }
 
@@ -311,6 +315,7 @@ async function finalize(
   const { request, research, plan } = f;
   const now = deps.now().toISOString();
   const coverImageUrl = await f.cover();
+  const model = await f.model();
   const budgeted: Itinerary = {
     ...f.itinerary,
     totalBudget: chooseBudget(request.budget, f.proposedBudget, plannedCost(f.itinerary)),
@@ -342,7 +347,7 @@ async function finalize(
     // only when the places in this plan were resolved in this run
     ...(allStops(judged.itinerary.days).some((a) => a.place) ? { verifiedAt: now } : {}),
     generatedBy: {
-      model: (await f.model).smart,
+      model,
       pipeline: 'research-draft-verify',
       mode: deps.env.mock ? 'mock' : 'live',
     },

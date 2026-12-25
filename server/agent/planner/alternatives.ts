@@ -15,11 +15,11 @@ import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
-import { withDeadline } from './async.ts';
 import { unsuitable } from './assemble.ts';
 import { languageCode } from './context.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { AlternativesSchema, STOP_TYPES, type StopType } from './llmSchemas.ts';
+import { askModel } from './model.ts';
 import { alternativesPrompt } from './prompts.ts';
 import { CITY_RADIUS_METERS } from './research.ts';
 import { createResolver } from './resolve.ts';
@@ -63,23 +63,23 @@ export async function suggestAlternatives(
     profile: req.profile,
     preferences,
   });
-  const answer = await withDeadline(
-    (s) =>
-      llm.generateObject({
-        tier: 'smart',
-        purpose: 'planner.alternatives',
-        schema: AlternativesSchema,
-        system,
-        prompt,
-        signal: s,
-      }),
+  const answer = await askModel(
+    llm,
+    {
+      tier: 'smart',
+      thinking: 'low',
+      purpose: 'planner.alternatives',
+      schema: AlternativesSchema,
+      system,
+      prompt,
+    },
     limits.editMs,
     signal,
   );
 
   const kind = STOP_TYPES.includes(original.type as StopType) ? (original.type as StopType) : undefined;
   const seen: string[] = all.map((a) => a.title);
-  const proposals = answer.object.options.slice(0, 8).flatMap((option): Proposal[] => {
+  const proposals = answer.options.slice(0, 8).flatMap((option): Proposal[] => {
     const proposal = toProposal({ ...option, ...(kind ? { type: kind } : {}) }, city);
     if (!proposal || seen.some((title) => samePlaceName(proposal.name, title))) return [];
     seen.push(proposal.name);

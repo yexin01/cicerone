@@ -6,11 +6,12 @@ import { computeBudget } from '../../../shared/engine/index.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import type { DayPlan, Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
+import { throwIfAborted } from '../../lib/errors.ts';
 import type { LlmProvider } from '../../types.ts';
-import { attempt } from './async.ts';
 import { issuesOf, type Rules } from './board.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
-import { EditsSchema } from './llmSchemas.ts';
+import { EditsSchema, type Edit } from './llmSchemas.ts';
+import { askModel } from './model.ts';
 import { repairPrompt, weekdayName } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { closedAllDay } from './schedule.ts';
@@ -100,21 +101,21 @@ export async function repairWithModel(
     profile: call.profile,
     preferences: call.preferences,
   });
-  const answer = await attempt(
-    (s) =>
-      llm.generateObject({
-        tier: 'smart',
-        purpose: 'planner.repair',
-        schema: EditsSchema,
-        system,
-        prompt,
-        signal: s,
-      }),
-    call.ms,
-    signal,
-  );
-  if (!answer.ok) return null;
-  const applied = await applyEdits(itinerary, answer.value.object.edits, {
+  let edits: Edit[];
+  try {
+    const answer = await askModel(
+      llm,
+      { tier: 'smart', thinking: 'low', purpose: 'planner.repair', schema: EditsSchema, system, prompt },
+      call.ms,
+      signal,
+    );
+    edits = answer.edits;
+  } catch {
+    // the plan stands as code left it, with its warnings
+    throwIfAborted(signal);
+    return null;
+  }
+  const applied = await applyEdits(itinerary, edits, {
     guards: { named: new Set(), keep: rules.keep, frozen: rules.frozen },
     verify: call.verify,
     signal,

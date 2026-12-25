@@ -5,9 +5,9 @@ import { AVOID_OPTIONS, DIETARY_OPTIONS, INTEREST_OPTIONS } from '../../../share
 import type { TravelPreferences } from '../../../shared/schemas.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import type { AppDeps } from '../../types.ts';
-import { withDeadline } from './async.ts';
 import { LIMITS, type Limits } from './limits.ts';
 import { ParsedSchema, type Parsed } from './llmSchemas.ts';
+import { askModel } from './model.ts';
 import { parsePrompt } from './prompts.ts';
 import { cleanName } from './text.ts';
 
@@ -117,20 +117,13 @@ export async function parseTripText(
   const llm = requireLlm(deps);
   const today = req.today ?? deps.now().toISOString().slice(0, 10);
   const { system, prompt } = parsePrompt({ text: req.text, today, profile: req.profile });
-  const answer = await withDeadline(
-    (s) =>
-      llm.generateObject({
-        tier: 'fast',
-        purpose: 'planner.parse',
-        schema: ParsedSchema,
-        system,
-        prompt,
-        signal: s,
-      }),
+  const answer = await askModel(
+    llm,
+    { tier: 'fast', purpose: 'planner.parse', schema: ParsedSchema, system, prompt },
     limits.parseMs,
     signal,
   );
-  const draft = toDraft(answer.object, req.text, today);
+  const draft = toDraft(answer, req.text, today);
   const open = QUESTIONS.filter(([field]) => draft[field] === undefined);
   return {
     draft,

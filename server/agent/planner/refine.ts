@@ -15,11 +15,11 @@ import { mergePreferences, paceSettings } from '../../../shared/personalization.
 import { knownTimeZone } from '../../../shared/storage.ts';
 import type { Activity, DayPlan, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
-import { attempt, tolerate, withDeadline } from './async.ts';
+import { tolerate } from './async.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import { dayWindow, languageCode, legPreferences, travelDayWindow, travelModes } from './context.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
@@ -27,6 +27,7 @@ import { forecast, providerWarnings, sealItinerary } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { EditsSchema, type Edit } from './llmSchemas.ts';
+import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { CITY_RADIUS_METERS, type Area } from './research.ts';
@@ -213,7 +214,7 @@ export async function refineTrip(
   if (req.dayNumber !== undefined && !original.days.some((d) => d.dayNumber === req.dayNumber)) {
     throw new AppError('bad_request', 'That day is not part of the trip.');
   }
-  const { stage, skip, progress } = stageEvents(emit, signal);
+  const { stage, skip, progress, waiting } = stageEvents(emit, signal);
   const preferences = mergePreferences(req.profile?.preferences, original.preferences);
   const lang = languageCode(preferences);
   const now = momentOf(deps, req);
@@ -240,29 +241,28 @@ export async function refineTrip(
       profile: req.profile,
       preferences,
     });
-    return withDeadline(
-      (s) =>
-        llm.generateObject({
-          tier: 'smart',
-          purpose: 'planner.refine',
-          schema: EditsSchema,
-          system,
-          prompt,
-          signal: s,
-        }),
-      limits.editMs,
-      signal,
-    ).then((result) => result.object.edits);
+    return waiting('Still working on your request', limits.progressEveryMs, async () => {
+      const answer = await askModel(
+        llm,
+        { tier: 'smart', thinking: 'low', purpose: 'planner.refine', schema: EditsSchema, system, prompt },
+        limits.editMs,
+        signal,
+      );
+      return answer.edits;
+    });
   };
 
   const notes: string[] = [];
   const edits: Edit[] = await stage('draft', 'Working out what to change', async () => {
     if (!now) return ask();
     // replanning can still fit the day into the time left without a model
-    const answer = await attempt(() => ask(), limits.editMs, signal);
-    if (answer.ok) return answer.value;
-    notes.push('The assistant did not answer, so the day was only re-timed.');
-    return [];
+    try {
+      return await ask();
+    } catch {
+      throwIfAborted(signal);
+      notes.push('The assistant did not answer, so the day was only re-timed.');
+      return [];
+    }
   });
 
   const areas = new Map<number, Promise<Area>>();
@@ -282,7 +282,13 @@ export async function refineTrip(
     const first = await apply(edits);
     if (first.changedDays.size > 0 || first.rejected.length === 0) return first;
     await progress('Looking for another way to do that');
-    const second = await ask(first.rejected).then(apply, () => first);
+    let second = first;
+    try {
+      second = await apply(await ask(first.rejected));
+    } catch {
+      // the first answer's refusals are still worth reporting
+      throwIfAborted(signal);
+    }
     return second.changedDays.size > 0 ? second : first;
   });
 

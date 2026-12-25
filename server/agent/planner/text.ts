@@ -79,7 +79,7 @@ export function cleanList(
 export function cleanTags(values: readonly string[] | null | undefined, maxItems = 8): string[] {
   const out = (values ?? [])
     .map((v) =>
-      v
+      cleanName(v, 60)
         .toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, '-')
         .replace(/^-+|-+$/g, '')
