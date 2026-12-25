@@ -164,13 +164,15 @@ function ideas({ vibe, interests = [], exclude = [] }: Partial<IdeaRequest>) {
       .slice(0, 6)
       .map((c) => {
         const [tagline, bestFor, estimatedDailyBudget] = PITCHES[c.key] ?? ['', [], 100];
+        const shared = bestFor.filter((i) => wanted.has(i)).map((i) => i.replaceAll('_', ' '));
+        const general = vibe
+          ? `A good match for "${vibe.slice(0, 80)}".`
+          : `${c.name} is easy to enjoy on a first visit.`;
         return {
           destination: c.name,
           country: c.country,
           tagline,
-          why: vibe
-            ? `A good match for "${vibe.slice(0, 80)}".`
-            : `${c.name} is easy to enjoy on a first visit.`,
+          why: shared.length > 0 ? `Strong on ${shared.join(' and ')}, which you asked for.` : general,
           bestFor,
           estimatedDailyBudget,
           currency: 'EUR',
