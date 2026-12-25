@@ -211,3 +211,29 @@ describe('suggestions', () => {
     ]);
   });
 });
+
+describe('the size of a request', () => {
+  it('does not decide how long the patterns take', () => {
+    // every statement used to be compared with every memory: minutes for a body under the size limit
+    const signals = Array.from({ length: 100 }, (_, i) =>
+      said(
+        Array.from({ length: 25 }, (_, j) => `I hate x${i}q${j}.`)
+          .join(' ')
+          .slice(0, 500),
+      ),
+    );
+    signals.push(
+      did(
+        'like',
+        'A',
+        Array.from({ length: 100_000 }, (_, i) => `t${i}`),
+      ),
+    );
+    const memories = Array.from({ length: 20_000 }, (_, i) => memory(`m${i}`, `Likes loud bars ${i}`));
+    const req = request(signals, { memories, preferences: { avoid: Array(100_000).fill('queues') } });
+
+    const started = performance.now();
+    findPatterns(req.profile, req.signals);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
