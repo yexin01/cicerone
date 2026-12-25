@@ -49,7 +49,8 @@ function CostForm({
 }: {
   stop: DayStop;
   currency: string;
-  onSave: (amount: number) => void;
+  /** `null` removes what was noted before. */
+  onSave: (amount: number | null) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState(stop.activity.actualCost?.toString() ?? '');
@@ -57,7 +58,7 @@ function CostForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const amount = parseLocalizedNumber(text);
-    if (amount === null) {
+    if (amount === null && (text.trim() !== '' || stop.activity.actualCost === undefined)) {
       setError('Enter an amount, such as 12.50.');
       return;
     }
@@ -68,7 +69,9 @@ function CostForm({
     <form onSubmit={submit} className="flex flex-col gap-2 rounded-lg bg-muted p-3" noValidate>
       <Field
         label={`Spent at ${stop.activity.title}`}
-        hint={`In ${currency}, for everyone together.`}
+        hint={`In ${currency}, for everyone together.${
+          stop.activity.actualCost === undefined ? '' : ' Empty it to remove the amount.'
+        }`}
         error={error}
       >
         <Input
@@ -97,7 +100,7 @@ function CostForm({
 export interface TimelineActions {
   onDone: (stop: DayStop, done: boolean) => void;
   onSkip: (stop: DayStop) => void;
-  onCost: (stop: DayStop, amount: number) => void;
+  onCost: (stop: DayStop, amount: number | null) => void;
 }
 
 function Row({

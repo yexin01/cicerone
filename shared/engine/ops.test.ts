@@ -163,6 +163,14 @@ describe('update_activity', () => {
     expect(result.changedDayNumbers).toEqual([1]);
   });
 
+  it('takes a recorded amount away again, and does nothing where there is none', () => {
+    const source = trip([[act('a', '09:00', { actualCost: 12 }), act('b', '15:00')]]);
+    const result = apply([update('a', { actualCost: null })], {}, source);
+    expect(find(result.itinerary, 'a')).not.toHaveProperty('actualCost');
+    expect(ItinerarySchema.safeParse(result.itinerary).success).toBe(true);
+    expect(apply([update('b', { actualCost: null })], {}, source).changedDayNumbers).toEqual([]);
+  });
+
   it('lengthens a visit and pushes what follows, not what precedes', () => {
     const source = trip([[act('a', '09:00'), act('b', '14:00'), act('c', '15:15')]]);
     const result = apply([update('b', { durationMinutes: 180 })], {}, source);
