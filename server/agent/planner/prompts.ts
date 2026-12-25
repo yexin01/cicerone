@@ -80,7 +80,8 @@ function tripFacts(request: TripRequest, currency: string) {
     pace: preferences.pace ?? 'balanced',
     maxStopsPerDay: pace.maxActivitiesPerDay,
     mobility: preferences.mobility ?? 'none',
-    dietary: preferences.dietary ?? [],
+    // the request schema bounds neither the list nor its entries
+    dietary: (preferences.dietary ?? []).slice(0, 20).map((need) => clip(need, 60)),
     mustVisit,
     arrival: arrival.time ? { by: arrival.type, time: clip(arrival.time, 20) } : null,
     departure: departure.time ? { by: departure.type, time: clip(departure.time, 20) } : null,
@@ -273,8 +274,8 @@ export function alternativesPrompt(args: {
     profile: renderProfileForPrompt(args.profile, args.preferences),
     untrusted: { original: args.stop, alreadyInTrip: args.taken },
     payload: {
-      destination: args.destination,
-      currency: args.currency,
+      destination: clip(args.destination, 200),
+      currency: clip(args.currency, 10),
       weekday: weekdayName(args.stop.date),
       time: args.stop.time,
       type: args.stop.type,

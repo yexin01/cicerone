@@ -92,6 +92,8 @@ export async function learnFromSignals(
       evidence,
     })),
     memories: existing
+      // ids are ours and short; a long one would push the data past its limit and cut it apart
+      .filter((m) => m.id.length <= 100)
       .slice(-MAX_MEMORIES_SENT)
       .map(({ id, text, kind }) => ({ id, text: oneLine(text, 200), kind })),
   };
