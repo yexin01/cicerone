@@ -49,10 +49,3 @@ export function nameWords(text: string, ignore: readonly string[] = []): string[
   const skip = new Set(ignore.flatMap(words));
   return [...new Set(words(text).filter((word) => !GENERIC_WORDS.has(word) && !skip.has(word)))];
 }
-
-/** Whether a text mentions a stop by name (all of its identifying words, or its whole title). */
-export function mentions(text: string, title: string): boolean {
-  const said = new Set(words(text));
-  const wanted = nameWords(title).length > 0 ? nameWords(title) : words(title);
-  return wanted.length > 0 && wanted.every((word) => said.has(word));
-}

@@ -78,7 +78,7 @@ export function weatherTool(turn: Turn): ChatTool {
       if (days.length === 1) return `${typical}${readable(only.condition)}, ${only.tempMaxC}°C`;
       const low = Math.min(...days.map((d) => d.tempMaxC));
       const high = Math.max(...days.map((d) => d.tempMaxC));
-      return `${typical}${days.length} days, highs ${low} to ${high}°C`;
+      return `${typical}highs of ${low} to ${high}°C over ${days.length} days`;
     },
   });
 }

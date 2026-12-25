@@ -1,8 +1,14 @@
 /** `check_opening`: is a stop or a looked-up place open on a date. */
 import { z } from 'zod';
 import { checkOpen, describeHoursForDate, openIntervalsForDate } from '../../../../shared/engine/hours.ts';
-import { formatDate, formatTime, isValidDate, parseTime } from '../../../../shared/engine/time.ts';
-import { DateSchema, TimeSchema } from '../../../../shared/schemas.ts';
+import {
+  formatDate,
+  formatTime,
+  isValidDate,
+  parseTime,
+  tryParseTime,
+} from '../../../../shared/engine/time.ts';
+import { DateSchema, TimeSchema, type Activity } from '../../../../shared/schemas.ts';
 import { oneLine } from '../text.ts';
 import { findStop, hoursAreOpenData } from '../trip.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
@@ -15,6 +21,19 @@ const Parameters = z.object({
   durationMinutes: z.number().int().min(5).max(1440).optional(),
 });
 type Args = z.infer<typeof Parameters>;
+
+const SMALL_HOURS_END = 5 * 60;
+
+/**
+ * Whether a stop closing its day in the small hours is after midnight: a 00:30 bar listed after
+ * dinner starts on the next date, and `HH:MM` alone cannot say so.
+ */
+function afterMidnight(activities: Activity[], activity: Activity): boolean {
+  if (activity.type !== 'nightlife' && activity.type !== 'food') return false;
+  const small = (a: Activity) => (tryParseTime(a.time) ?? SMALL_HOURS_END) < SMALL_HOURS_END;
+  const index = activities.indexOf(activity);
+  return activities.slice(index).every(small) && activities.slice(0, index).some((a) => !small(a));
+}
 
 /** Only places the model was shown, or that the trip already holds, can be asked about. */
 function target(turn: Turn, { activityId, placeId }: Args) {
@@ -88,12 +107,15 @@ export function checkOpeningTool(turn: Turn): ChatTool {
       }
 
       const duration = args.durationMinutes ?? found.stop?.activity.durationMinutes ?? 60;
-      const check = checkOpen(hours, date, parseTime(time), duration);
+      const nextDay =
+        scheduled && time === scheduled.time && afterMidnight(found.stop?.day.activities ?? [], scheduled);
+      const check = checkOpen(hours, date, parseTime(time) + (nextDay ? 1440 : 0), duration);
       if (check.status === 'unknown') return unknown('Opening hours are not known.');
       const open = check.status !== 'closed';
       return {
         ...base,
         time,
+        ...(nextDay ? { afterMidnight: true } : {}),
         open,
         ...(check.status === 'partial' ? { fitsVisit: false, note: 'It closes before the visit ends.' } : {}),
         ...(openData && check.status === 'closed' && check.opensAtMin !== undefined

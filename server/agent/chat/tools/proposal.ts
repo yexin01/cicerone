@@ -26,7 +26,6 @@ import {
   TimeSchema,
   TransferTypeSchema,
   TravelModeSchema,
-  type Activity,
   type ActivityType,
   type ActivityWarning,
   type Itinerary,
@@ -39,7 +38,7 @@ import {
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { effectivePreferences, today } from '../prompt.ts';
-import { mentions, nameWords, oneLine, words, withoutUrls } from '../text.ts';
+import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
 import { dayCenter, findStop, hoursAreOpenData, modelWarning, tripCenter } from '../trip.ts';
 import type { KnownPlace } from './handles.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
@@ -336,12 +335,6 @@ function mergeLogistics(
   };
 }
 
-/** Text of the traveler's message and of what they are answering. */
-function recentWords(turn: Turn): string {
-  const [previous, current] = [turn.req.messages.at(-2), turn.req.messages.at(-1)];
-  return `${previous?.role === 'model' ? previous.text : ''}\n${current?.text ?? ''}`;
-}
-
 export function draftOps(turn: Turn, itinerary: Itinerary, modelOps: ModelOp[]): Draft {
   const draft: Draft = { ops: [], placements: [], problems: [] };
   const ignore = cityWords(itinerary);
@@ -363,12 +356,6 @@ export function draftOps(turn: Turn, itinerary: Itinerary, modelOps: ModelOp[]):
     return activity;
   };
 
-  const mustKeep = (stop: Activity | undefined, where: string) => {
-    if (!stop?.isMandatory || mentions(recentWords(turn), stop.title)) return;
-    const message = `"${oneLine(stop.title, 80)}" is a must-visit, so it stays unless the traveler asks to drop it.`;
-    draft.problems.push({ message: `${where}: ${message} Ask them first.`, shown: message });
-  };
-
   modelOps.forEach((model, index) => {
     const where = `Operation ${index + 1} (${model.op})`;
     switch (model.op) {
@@ -383,15 +370,10 @@ export function draftOps(turn: Turn, itinerary: Itinerary, modelOps: ModelOp[]):
       }
       case 'replace_activity': {
         const stop = findStop(itinerary, model.activityId);
-        mustKeep(stop?.activity, where);
         const activity = place(model.activity, stop?.day.dayNumber ?? 1, where);
         draft.ops.push({ op: model.op, activityId: model.activityId, activity });
         return;
       }
-      case 'remove_activity':
-        mustKeep(findStop(itinerary, model.activityId)?.activity, where);
-        draft.ops.push(model);
-        return;
       case 'update_activity': {
         const stop = findStop(itinerary, model.activityId)?.activity;
         const patch = patchFor(model.patch);

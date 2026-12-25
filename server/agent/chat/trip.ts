@@ -177,10 +177,12 @@ export interface ViewedStop {
   title: string;
   type: string;
   isLocked: boolean;
+  isMandatory: boolean;
 }
 
 export interface ViewedTrip {
   destination?: string;
+  stay?: string;
   selectedDayNumber?: number;
   selectedActivityId?: string;
   days: { dayNumber: number; date: string; stops: ViewedStop[] }[];
@@ -205,11 +207,13 @@ export function readTripView(text: string): ViewedTrip {
           title: stop[3] ?? '',
           type,
           isLocked: flags.split(', ').includes('locked'),
+          isMandatory: flags.split(', ').includes('must-visit'),
         });
       }
       continue;
     }
     if (line.startsWith('Destination: ')) trip.destination = line.slice('Destination: '.length);
+    if (line.startsWith('Stay: ')) trip.stay = line.slice('Stay: '.length);
     const selectedDay = /^Selected day: (\d+)/.exec(line);
     if (selectedDay) trip.selectedDayNumber = Number(selectedDay[1]);
     const selectedStop = /^Selected stop: \[(.+?)\]/.exec(line);

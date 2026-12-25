@@ -51,10 +51,10 @@ function namedStop(scene: Scene, phrase: string) {
   return best && best.score >= 0.5 ? best.stop : undefined;
 }
 
-/** A stop that can be dropped or moved: not locked, not a journey, and preferably not a meal. */
+/** A stop that can be dropped: not locked or must-visit, not a journey, preferably not a meal. */
 function looseStop(day: Day | undefined): ViewedStop | undefined {
   const movable = (day?.stops ?? []).filter(
-    (s) => !s.isLocked && !['logistics', 'transport', 'blocked'].includes(s.type),
+    (s) => !s.isLocked && !s.isMandatory && !['logistics', 'transport', 'blocked'].includes(s.type),
   );
   return movable.findLast((s) => s.type !== 'food') ?? movable.at(-1);
 }
@@ -120,9 +120,14 @@ async function travelTime(scene: Scene): Promise<string> {
   const [first, second] = scene.day?.stops ?? [];
   const a = from ? await endpoint(scene, from) : first?.id;
   const b = to ? await endpoint(scene, to) : second?.id;
-  if (!a || !b) return 'Tell me the two places, for example "from my hotel to the Colosseum".';
-  const result = await scene.call('travel_time', { from: a, to: b });
-  if (failed(result)) return `I could not work that out. ${String(result.error)}`;
+  if (!a || !b) return 'Tell me the two places, as in "from my hotel to the first stop".';
+  let result = await scene.call('travel_time', { from: a, to: b });
+  // what a model does when the hotel has no known position: look it up and ask again
+  if (failed(result) && a === 'accommodation' && scene.trip.stay) {
+    const [hotel] = await lookup(scene, scene.trip.stay);
+    if (hotel) result = await scene.call('travel_time', { from: hotel.handle, to: b });
+  }
+  if (failed(result)) return 'I could not work out that journey.';
   const options = result.options as { mode: string; minutes: number }[];
   const list = options.map((o) => `${o.minutes} min by ${o.mode}`).join(', ');
   return `From ${String(result.from)} to ${String(result.to)}: ${list}.`;
@@ -203,7 +208,7 @@ function newStop(phrase: string) {
       .replace(/[?.!]+$/, '')
       .trim() || 'coffee';
   const meal = MEALS.find(([pattern]) => pattern.test(subject));
-  const sight = /\b(museum|gallery|church|temple)\b/i.test(subject) ? 'culture' : 'sightseeing';
+  const sight = /\b(museum|gallery|church|temple)\b/i.test(subject) ? 'culture' : 'leisure';
   const named = `${subject.charAt(0).toUpperCase()}${subject.slice(1)}`;
   return {
     query: meal ? subject.replace(/\bbreak\b/i, '').trim() : subject,
@@ -249,8 +254,16 @@ async function edit(scene: Scene): Promise<string> {
   if (added) return add(scene, added);
 
   // "move X to day 3": the day named there is where it goes, not where it is
-  const stop = namedStop(scene, text) ?? looseStop(scene.day);
-  if (!stop) return 'Which stop do you mean?';
+  const object =
+    /\b(?:remove|delete|cancel|skip|drop|move|postpone|shift)\s+(.+?)(?:\s+(?:from|to|on)\s+day\s*\d+|[?.!,]|$)/i.exec(
+      text,
+    )?.[1];
+  const anyStop =
+    !object || /^(?:it|this|that|something|anything|a stop|one stop|the last stop)$/i.test(object);
+  const stop = anyStop ? looseStop(scene.day) : namedStop(scene, object);
+  if (!stop) {
+    return anyStop ? 'Which stop do you mean?' : `I cannot find "${oneLine(object, 60)}" in your plan.`;
+  }
   if (/\b(?:move|postpone|shift)\b/i.test(text)) {
     const here = scene.trip.days.find((d) => d.stops.some((s) => s.id === stop.id));
     const to =
@@ -339,8 +352,10 @@ const agent: MockAgentHandler = async function* (ctx, api) {
   }
 
   // a statement about taste is not also a search for it
-  const rest = preference ? text.replace(TASTE, '').replace(DIET, '').replace(REMEMBER, '') : text;
-  const intent = INTENTS.find(([pattern]) => pattern.test(rest))?.[1];
+  if (preference) {
+    scene.text = text.replace(TASTE, '').replace(DIET, '').replace(REMEMBER, '').replace(/^\W+/, '');
+  }
+  const intent = INTENTS.find(([pattern]) => pattern.test(scene.text))?.[1];
   if (intent) {
     const answer = await intent(scene);
     yield* chunks(sentences.length > 0 ? ` ${answer}` : answer);

@@ -88,7 +88,14 @@ export function travelTimeTool(turn: Turn): ChatTool {
         travelers: turn.req.itinerary?.travelers,
         signal,
       });
-      if (options.length === 0) return { error: 'No route could be found between these two.' };
+      if (options.length === 0) {
+        const vague = [origin, destination].find((end) => !end.point.location && !end.point.placeId);
+        return {
+          error: vague
+            ? `The exact position of ${oneLine(vague.name, 60)} is not known. Look it up with lookup_places and pass the handle.`
+            : 'No route could be found between these two.',
+        };
+      }
       return {
         from: oneLine(origin.name, 80),
         to: oneLine(destination.name, 80),
