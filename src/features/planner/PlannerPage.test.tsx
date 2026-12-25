@@ -21,14 +21,24 @@ import {
   sseResponse,
   url,
 } from '../../test/msw/server.ts';
+import type { Session } from '../auth/index.ts';
 import { leaveForSetup, takeForSetup } from '../import/handoff.ts';
 import { useInboxStore } from '../import/inbox.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
+
+const account = vi.hoisted((): { session: Session } => ({
+  session: { status: 'signed-out', user: null },
+}));
+vi.mock('../auth/index.ts', async (original) => ({
+  ...(await original<object>()),
+  useSession: () => account.session,
+}));
 
 const server = setupMswServer();
 
 beforeEach(() => {
   resetDataLayer();
+  account.session = { status: 'signed-out', user: null };
   useInboxStore.getState().reload();
   window.history.replaceState(null, '', '/plan');
   // only the calendar is frozen; timers run as usual
@@ -573,11 +583,61 @@ describe('planning', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
-  it('offers to sign in when the server wants that', async () => {
+  it('offers to sign in when the server wants that, then to go on', async () => {
     planning(refusal(401, 'unauthorized'));
     const { user } = open();
     await ask(user);
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in to plan this trip');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    // nothing to try before that
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+
+    const sent = planning();
+    account.session = { status: 'signed-in', user: { id: 'me' } };
+    await user.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 3000 }));
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
+    ['rate_limited', 'The daily AI quota of this server is used up.'],
+    ['bad_request', 'The AI model declined this request. Try rewording it.'],
+    ['upstream_error', 'The AI service rejected the server credentials or billing setup.'],
+  ])('does not offer to repeat what cannot work (%s)', async (code, message) => {
+    planning(() => sseResponse([{ type: 'error', code, message, retryable: false }]));
+    const { user } = open();
+    await ask(user);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The plan could not be made');
+    expect(alert).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change the details' }));
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  it('offers another try after a failure nobody can explain', async () => {
+    planning(() =>
+      sseResponse([
+        { type: 'error', code: 'internal', message: 'Something went wrong on our side.', retryable: false },
+      ]),
+    );
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('keeps what only a developer can read out of the explanation', async () => {
+    const issue = '✖ Too big: expected string to have <=200 characters\n  → at input.destination';
+    planning(refusal(400, 'bad_request', undefined, issue));
+    const { user } = open();
+    await ask(user);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/Something in your details could not be used/)).toBeVisible();
+    expect(
+      within(alert)
+        .getByText(/expected string/)
+        .closest('details'),
+    ).not.toHaveAttribute('open');
   });
 
   it('says beforehand that this server cannot plan', async () => {

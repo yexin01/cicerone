@@ -13,7 +13,7 @@ import { useGenerationStore, type GenerateInput, type PlanRun } from '../../lib/
 import { waitLabel } from '../../lib/trip/labels.ts';
 import type { PlanStage } from '../../../shared/api.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
-import { AuthDialog } from '../auth/index.ts';
+import { AuthDialog, useSession } from '../auth/index.ts';
 
 const STAGES: Array<{ id: PlanStage; title: (destination: string) => string; detail: string }> = [
   { id: 'research', title: (d) => `Looking into ${d}`, detail: 'Weather, holidays and travel notes' },
@@ -154,9 +154,19 @@ function Running({ run }: { run: PlanRun<GenerateInput> }) {
   );
 }
 
+interface Explanation {
+  title: string;
+  message: string;
+  /** Asking for the same again can help. */
+  retry: boolean;
+  /** For whoever is asked to help. */
+  details?: string;
+}
+
 /** What happened in the traveler's terms, and whether asking again can help. */
-function explain(error: ApiError | null, online: boolean) {
-  if (error?.code === 'llm_not_configured') {
+function explain(error: ApiError | null, online: boolean, signedIn: boolean): Explanation {
+  const code = error?.code;
+  if (code === 'llm_not_configured') {
     return {
       title: 'This server cannot write plans yet',
       message:
@@ -165,23 +175,37 @@ function explain(error: ApiError | null, online: boolean) {
     };
   }
   if (!online) {
+    return { title: 'You are offline', message: 'Try again once you are back online.', retry: true };
+  }
+  if (code === 'unauthorized' && signedIn) {
     return {
-      title: 'You are offline',
-      message: 'Your details are kept. Try again once you are back online.',
+      title: 'You are signed in',
+      message: 'Try again. If that is refused too, sign out and back in first.',
       retry: true,
     };
   }
+  if (error?.status === 400) {
+    // the server lists what it could not read by the names of our own fields
+    return {
+      title: 'The plan could not be made',
+      message: 'Something in your details could not be used. Change them and try again.',
+      retry: false,
+      details: error.message,
+    };
+  }
+  // A failure nobody can explain may well be gone the next time.
+  const retry = !error || error.retryable || code === 'internal';
   const title =
-    error?.code === 'rate_limited'
-      ? 'Too many plans just now'
-      : error?.code === 'network'
+    code === 'unauthorized'
+      ? 'Sign in to plan this trip'
+      : code === 'network'
         ? 'The connection failed'
-        : error?.code === 'unauthorized'
-          ? 'Sign in to plan this trip'
-          : error?.code === 'timeout'
-            ? 'That took too long'
+        : code === 'timeout'
+          ? 'That took too long'
+          : code === 'rate_limited' && retry
+            ? 'Too many plans just now'
             : 'The plan could not be made';
-  return { title, message: error?.message ?? 'Something went wrong.', retry: true };
+  return { title, message: error?.message ?? 'Something went wrong.', retry };
 }
 
 /** Seconds until the server wants to be asked again. It counts from its answer, which ended the run. */
@@ -194,9 +218,11 @@ function waitLeft({ error, endedAt }: PlanRun<GenerateInput>, now: Date): number
 
 function Failed({ run }: { run: PlanRun<GenerateInput> }) {
   const online = useOnlineStatus();
+  const signedIn = useSession().status === 'signed-in';
   const now = useNow(1000);
   const [signingIn, setSigningIn] = useState(false);
-  const { title, message, retry } = explain(run.error, online);
+  const { title, message, retry, details } = explain(run.error, online, signedIn);
+  const needsSignIn = online && run.error?.code === 'unauthorized' && !signedIn;
   const wait = waitLeft(run, now);
   // The countdown says it all, and the server's own "try again in 30 seconds" would soon be wrong.
   const counted = online && run.error?.code === 'rate_limited' && !!run.error.retryAfterSeconds;
@@ -204,6 +230,12 @@ function Failed({ run }: { run: PlanRun<GenerateInput> }) {
   // The button that had the focus is gone: bring it to the explanation.
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
+
+  const again = () =>
+    void useGenerationStore
+      .getState()
+      .retry()
+      ?.catch(() => {});
 
   return (
     <div ref={box} tabIndex={-1} className="rounded-xl outline-hidden">
@@ -221,27 +253,21 @@ function Failed({ run }: { run: PlanRun<GenerateInput> }) {
             <span className="mt-2 block">Everything you entered is still there.</span>
           </>
         }
+        details={details}
         action={
           <>
-            {retry ? (
-              <Button
-                disabled={!online || wait > 0}
-                onClick={() =>
-                  void useGenerationStore
-                    .getState()
-                    .retry()
-                    ?.catch(() => {})
-                }
-              >
+            {/* one and the same button, so that the focus is still on it after signing in */}
+            {needsSignIn ? (
+              <Button onClick={() => setSigningIn(true)}>Sign in</Button>
+            ) : retry ? (
+              <Button disabled={!online || wait > 0} onClick={again}>
                 Try again
               </Button>
             ) : null}
-            {run.error?.code === 'unauthorized' ? (
-              <Button variant="outline" onClick={() => setSigningIn(true)}>
-                Sign in
-              </Button>
-            ) : null}
-            <Button variant="outline" onClick={() => useGenerationStore.getState().dismiss()}>
+            <Button
+              variant={needsSignIn || retry ? 'outline' : 'primary'}
+              onClick={() => useGenerationStore.getState().dismiss()}
+            >
               Change the details
             </Button>
           </>

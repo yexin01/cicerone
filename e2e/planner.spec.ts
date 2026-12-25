@@ -68,7 +68,8 @@ test('planning can be cancelled without losing anything', async ({ page }) => {
 });
 
 test('a plan that fails can be tried again as it was', async ({ page }) => {
-  const failure = { type: 'error', code: 'upstream_error', message: 'The model did not answer.' };
+  const message = 'The model did not answer.';
+  const failure = { type: 'error', code: 'upstream_error', message, retryable: true };
   await page.route(
     '**/api/trips/generate',
     (route) =>
