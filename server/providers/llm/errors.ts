@@ -39,7 +39,10 @@ export type FailureKind =
 
 export type GroundingTool = 'googleSearch' | 'googleMaps' | 'urlContext';
 
-/** What the upstream message talks about, read from the full text before it is discarded. */
+/**
+ * What the upstream message talks about, read from the full text before it is discarded. `unspecified`
+ * is an error that names nothing: a bare 400, or a 429 without the quota it met.
+ */
 export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media' | 'unspecified';
 
 export interface FailureInit {
@@ -216,11 +219,15 @@ export function classify(err: unknown): Failure {
   if (err instanceof ApiError || (err instanceof Error && err.name === 'ApiError' && 'status' in err)) {
     const status = Number((err as { status: unknown }).status);
     const body = readBody(err.message);
+    const topics = topicsOf(body.message);
+    if (status === 429 && body.quotaIds.length === 0 && body.retryDelayMs === undefined) {
+      topics.push('unspecified');
+    }
     return new Failure(fromStatus(status, body), {
       status,
       retryDelayMs: body.retryDelayMs,
       detail: summarize(body.message),
-      topics: topicsOf(body.message),
+      topics,
     });
   }
   if (err instanceof Error && isNetworkError(err)) return new Failure('network');
@@ -239,7 +246,12 @@ export interface RequestTraits {
 /** Re-reads a generic failure in the light of the features the request used. */
 export function attribute(failure: Failure, traits: RequestTraits): Failure {
   const { kind, status, detail, topics } = failure;
-  const refused = isModelUnavailable(kind) && kind !== 'model_missing';
+  // Google's own search tools need billing. Without it the answer is that a quota is used up, not which one.
+  const unpaid =
+    kind === 'rate_limited' &&
+    topics.includes('unspecified') &&
+    traits.grounding.some((tool) => tool !== 'urlContext');
+  const refused = unpaid || (isModelUnavailable(kind) && kind !== 'model_missing');
   const rejected = kind === 'bad_request';
   const as = (next: FailureKind, tools?: GroundingTool[]) =>
     new Failure(next, { status, detail, topics: [...topics], tools });
@@ -254,6 +266,8 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
     if (blamesTools || ((refused || exhausted) && traits.modelKnownGood)) {
       return as('grounding', named.length > 0 ? named : traits.grounding);
     }
+    // or it was the model after all: another one will tell
+    if (unpaid) return as('model_forbidden');
   }
   if (traits.media && ((rejected && topics.includes('media')) || (refused && traits.modelKnownGood))) {
     return as('unsupported');
