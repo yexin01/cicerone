@@ -1,33 +1,20 @@
 /**
- * The one-tap ways out of a warning.
- *
- * A change to the plan is only offered when a dry run of it shows that the warning goes away,
- * that no other problem appears, that locked stops and booked travel stay where they are, that
- * nothing is sent out before the day starts, and that the rest of the day is not thrown far back.
- * Journeys the dry run does not know yet (a swap creates new neighbours) are filled with
- * straight-line estimates first, so that a warning cannot vanish just because travel is unknown.
+ * The one-tap ways out of a warning. Each change is offered only once a dry run of it has passed
+ * (`lib/trip/safeChange.ts`).
  */
 
-import { estimateLegOptions, haversineMeters } from '../../../../shared/engine/geo.ts';
+import { haversineMeters } from '../../../../shared/engine/geo.ts';
 import { checkOpen, openIntervalsForDate } from '../../../../shared/engine/hours.ts';
-import { applyOps } from '../../../../shared/engine/ops.ts';
-import { dayEndMinutes, isFixedActivity, timelineStarts } from '../../../../shared/engine/schedule.ts';
+import { isFixedActivity, timelineStarts } from '../../../../shared/engine/schedule.ts';
 import {
   MINUTES_PER_DAY,
   addDays,
   formatTime,
   isValidDate,
-  normalizeTime,
   roundUpMinutes,
   tryParseTime,
 } from '../../../../shared/engine/time.ts';
-import { getSelectedOption, legMinutes, pickDefaultOption } from '../../../../shared/engine/transport.ts';
-import {
-  ARRIVAL_BUFFER_MINUTES,
-  DEPARTURE_BUFFER_MINUTES,
-  validateItinerary,
-  type ValidationResult,
-} from '../../../../shared/engine/validate.ts';
+import { getSelectedOption, legMinutes } from '../../../../shared/engine/transport.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { ItineraryOp } from '../../../../shared/ops.ts';
 import type {
@@ -39,7 +26,14 @@ import type {
   OpeningHours,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
-import { keepTimes } from '../shared/keepTimes.ts';
+import {
+  locate,
+  staysPut,
+  tryChange,
+  windowFor,
+  type Located,
+  type Trial,
+} from '../../../lib/trip/safeChange.ts';
 
 export type Fix =
   /** A change code can make. `alsoMoves` names the other stops whose time it changes. */
@@ -69,71 +63,15 @@ const PERMANENT = /closed permanently/i;
 const OPENS_AT = /it opens at (\d{1,2}:\d{2})/;
 const CLOSES_AT = /closes at (\d{1,2}:\d{2})/;
 
-/** Warnings that are about two stops getting in each other's way. */
-const CLASHES: ReadonlySet<ActivityWarningCode> = new Set<ActivityWarningCode>([
-  'overlap',
-  'tight_connection',
-  'locked_conflict',
-]);
-
 /** Shorter visits than this are not worth offering. */
 const MIN_VISIT_MINUTES = 15;
 /** At most this many changes per warning, so that the choice stays quick. */
 const MAX_CHANGES = 2;
-/** No fix makes a stop earlier than this when the traveler has not said when their day starts. */
-const EARLIEST_SENSIBLE = 8 * 60;
-
-/** How much later a fix may make a stop it does not name. */
-const MAX_KNOCK_ON = 60;
-
 /** Times a fix proposes are on the five minutes. */
 const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
 
-/** Times the traveler or a booking set: no fix moves these. */
-export const staysPut = (activity: Activity): boolean =>
-  isFixedActivity(activity) || activity.type === 'logistics' || activity.type === 'transport';
-
 const clock = (minutes: number) =>
   formatTime(((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY);
-
-interface Located {
-  day: DayPlan;
-  index: number;
-  activity: Activity;
-  /** Minutes on the day's timeline; past 1440 after midnight. */
-  start: number;
-  end: number;
-}
-
-function locate(trip: Itinerary, activityId: string): Located | null {
-  for (const day of trip.days) {
-    const index = day.activities.findIndex((a) => a.id === activityId);
-    const activity = day.activities[index];
-    if (!activity) continue;
-    const start = timelineStarts(day.activities)[index];
-    return start === null || start === undefined
-      ? null
-      : { day, index, activity, start, end: start + activity.durationMinutes };
-  }
-  return null;
-}
-
-/** Fills journeys that have no travel data with straight-line estimates, for checking only. */
-export function withEstimatedLegs(trip: Itinerary, preferences: TravelPreferences): Itinerary {
-  return {
-    ...trip,
-    days: trip.days.map((day) => ({
-      ...day,
-      activities: day.activities.map((activity, i) => {
-        const next = day.activities[i + 1];
-        if (activity.leg?.options.length || !next?.coordinates || !activity.coordinates) return activity;
-        const options = estimateLegOptions(activity.coordinates, next.coordinates);
-        const selected = pickDefaultOption(options, preferences);
-        return { ...activity, leg: { options, ...(selected ? { selectedOptionId: selected.id } : {}) } };
-      }),
-    })),
-  };
-}
 
 /** The journey to the next stop, as the reducer counts it (a quarter hour while it is unknown). */
 const travelAfter = (activity: Activity | undefined) => (activity ? Math.ceil(legMinutes(activity)) : 0);
@@ -146,26 +84,10 @@ function earliestStart(day: DayPlan, index: number): number {
   return roundUpMinutes(start + previous.durationMinutes + travelAfter(previous), 5);
 }
 
-/** Problems and warnings, identified so that "before" and "after" can be compared. */
-function serious(result: ValidationResult): Set<string> {
-  const keys = new Set<string>();
-  for (const [id, warnings] of Object.entries(result.byActivity)) {
-    for (const w of warnings) if (w.severity !== 'info') keys.add(`${id}|${w.code}|${w.severity}`);
-  }
-  for (const w of result.trip) if (w.severity !== 'info') keys.add(`trip|${w.code}|${w.severity}`);
-  return keys;
-}
-
 /** Straight-line metres walked through a day's located stops, in order. */
 function dayDistance(day: DayPlan): number {
   const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
   return points.reduce((sum, p, i) => (i === 0 ? 0 : sum + haversineMeters(points[i - 1]!, p)), 0);
-}
-
-interface Trial {
-  /** The stop as it would be. */
-  at: Located;
-  alsoMoves: string[];
 }
 
 interface Candidate {
@@ -174,63 +96,6 @@ interface Candidate {
   ops: ItineraryOp[];
   /** Further proof that this particular change works. */
   accept?: (trial: Trial) => boolean;
-}
-
-/** Applies a candidate to a copy and keeps it only if it helps and harms nothing. */
-function dryRun(context: FixContext, target: Located, code: ActivityWarningCode, asked: ItineraryOp[]) {
-  const { trip, preferences, hours } = context;
-  const ops = keepTimes(trip, asked, preferences);
-  const result = applyOps(trip, ops, { preferences });
-  if (result.errors.length > 0 || result.applied === 0) return null;
-  const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
-  const before = validateItinerary(withEstimatedLegs(trip, preferences), options);
-  const next = withEstimatedLegs(result.itinerary, preferences);
-  const after = validateItinerary(next, options);
-
-  // The times the change asks for by name: it promises them, so they have to come out that way.
-  const promised = new Map(
-    asked.flatMap((op) =>
-      op.op === 'update_activity' && op.patch.time ? [[op.activityId, op.patch.time] as const] : [],
-    ),
-  );
-  // Stops that are sent somewhere else altogether: to another day, or into another's place.
-  const relocated = new Set(
-    asked.flatMap((op) => {
-      if (op.op === 'move_activity') return [op.activityId];
-      if (op.op !== 'reorder_day') return [];
-      const day = trip.days.find((d) => d.dayNumber === op.dayNumber);
-      return op.activityIds.filter((other, i) => day?.activities[i]?.id !== other);
-    }),
-  );
-
-  const id = target.activity.id;
-  const family = CLASHES.has(code) ? CLASHES : new Set([code]);
-  if (after.byActivity[id]?.some((w) => family.has(w.code) && w.severity !== 'info')) return null;
-  const known = serious(before);
-  if ([...serious(after)].some((key) => !known.has(key))) return null;
-
-  const alsoMoves: string[] = [];
-  for (const day of trip.days) {
-    for (const activity of day.activities) {
-      const was = locate(trip, activity.id);
-      const now = locate(next, activity.id);
-      if (!was || !now) continue;
-      const moved = now.day.dayNumber !== day.dayNumber || now.activity.time !== activity.time;
-      const changed = moved || now.activity.durationMinutes !== activity.durationMinutes;
-      if (!changed) continue;
-      if (staysPut(activity)) return null;
-      if (now.start < was.start && now.start < dayFloor(trip, now.day, preferences)) return null;
-      const time = promised.get(activity.id);
-      if (time !== undefined && now.activity.time !== time) return null;
-      const named = time !== undefined || relocated.has(activity.id);
-      if (!named && now.start - was.start > MAX_KNOCK_ON) return null;
-      if (moved && activity.id !== id && time === undefined) {
-        alsoMoves.push(`${activity.title} to ${now.activity.time}`);
-      }
-    }
-  }
-  const at = locate(next, id);
-  return at ? { at, alsoMoves, ops } : null;
 }
 
 /** The candidates that survive their dry run, best first. */
@@ -247,7 +112,7 @@ function proven(
     const key = JSON.stringify(ops);
     if (seen.has(key)) continue;
     seen.add(key);
-    const trial = dryRun(context, target, code, ops);
+    const trial = tryChange(context, target.activity.id, code, ops);
     if (!trial || (accept && !accept(trial))) continue;
     fixes.push({ kind: 'apply', text, label, ops: trial.ops, alsoMoves: trial.alsoMoves });
   }
@@ -431,38 +296,6 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
 }
 
 /* The day window, arrival and departure ------------------------------- */
-
-interface Window {
-  from: number | null;
-  until: number | null;
-}
-
-/** When stops on this day may start and have to be over. */
-function windowFor(trip: Itinerary, day: DayPlan, preferences: TravelPreferences): Window {
-  const numbers = trip.days.map((d) => d.dayNumber);
-  const { arrival, departure } = trip.logistics;
-  const opens = tryParseTime(preferences.dayStart);
-  let from = opens;
-  let until = dayEndMinutes(preferences.dayEnd, opens ?? 9 * 60);
-  if (day.dayNumber === Math.min(...numbers)) {
-    const landing = tryParseTime(normalizeTime(arrival.time));
-    if (landing !== null) from = Math.max(from ?? 0, landing + ARRIVAL_BUFFER_MINUTES[arrival.type]);
-  }
-  if (day.dayNumber === Math.max(...numbers)) {
-    const leaving = tryParseTime(normalizeTime(departure.time));
-    if (leaving !== null) {
-      const over = leaving - DEPARTURE_BUFFER_MINUTES[departure.type];
-      until = Math.min(until ?? over, over);
-    }
-  }
-  return { from, until };
-}
-
-/** The earliest a fix may newly put a stop on this day. */
-function dayFloor(trip: Itinerary, day: DayPlan, preferences: TravelPreferences): number {
-  const set = tryParseTime(preferences.dayStart) ?? EARLIEST_SENSIBLE;
-  return Math.max(set, windowFor(trip, day, preferences).from ?? 0);
-}
 
 function windowChanges(context: FixContext, at: Located): Fix[] {
   const { activity, day, index, start, end } = at;

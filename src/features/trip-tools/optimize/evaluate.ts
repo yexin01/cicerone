@@ -12,7 +12,7 @@ import type { ItineraryOp } from '../../../../shared/ops.ts';
 import type { DayPlan, Itinerary, TravelMode, TravelPreferences } from '../../../../shared/schemas.ts';
 import { hopKey, needsLeg } from '../../../lib/trip/itinerary.ts';
 import { applyLegFacts, type LegFact } from '../../../lib/trip/viewData.ts';
-import { staysPut, withEstimatedLegs } from '../health/fixes.ts';
+import { staysPut, withEstimatedLegs } from '../../../lib/trip/safeChange.ts';
 
 /** Two stops next to each other that may trade places: without them there is nothing to reorder. */
 export function canReorder(day: DayPlan): boolean {
