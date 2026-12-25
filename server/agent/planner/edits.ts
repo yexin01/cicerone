@@ -1,0 +1,340 @@
+/**
+ * A model's edits, turned into engine operations. Code decides what may change: locks, must-visits,
+ * the traveler's own entries, the day in scope and the hours already past. New stops are checked
+ * against real places before they are applied, and no model text reaches a field a provider owns.
+ */
+import {
+  applyOps,
+  formatTime,
+  normalizeTime,
+  parseTime,
+  roundUpMinutes,
+} from '../../../shared/engine/index.ts';
+import { indexByTime } from '../../../shared/engine/internal.ts';
+import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
+import { STRUCTURAL } from './board.ts';
+import { CAPS } from './limits.ts';
+import type { Edit } from './llmSchemas.ts';
+import type { Resolution } from './resolve.ts';
+import {
+  isPlaceholderName,
+  priceOf,
+  proposedActivity,
+  toProposal,
+  withPlace,
+  type Proposal,
+} from './stops.ts';
+import { samePlaceName } from './text.ts';
+import type { Unconfirmed } from './judge.ts';
+
+export interface EditGuards {
+  /** Only this day may change. */
+  dayNumber?: number;
+  /** Stops the traveler named, so that a lock or must-visit flag does not hold them. */
+  named: ReadonlySet<string>;
+  /** Stops that may not be removed or replaced: must-visits. */
+  keep: ReadonlySet<string>;
+  /** Stops already over or under way. */
+  frozen: ReadonlySet<string>;
+  /** When replanning: nothing is scheduled before this moment. */
+  now?: { date: string; time: string };
+}
+
+export type VerifyStop = (proposal: Proposal, day: DayPlan) => Promise<Resolution>;
+
+export interface AppliedEdits {
+  itinerary: Itinerary;
+  changedDays: Set<number>;
+  /** New or replaced stops that could not be confirmed. */
+  unconfirmed: Map<string, Unconfirmed>;
+  /** Ids of new or replaced stops. */
+  added: Set<string>;
+  /** What happened, in our own words. */
+  notes: string[];
+  rejected: string[];
+}
+
+interface Planned {
+  ops: ItineraryOp[];
+  /** Verified data to attach once the operation has been applied. */
+  attach?: { id: string; proposal: Proposal; resolution: Resolution };
+  note: string;
+}
+
+const locate = (itinerary: Itinerary, id: string) => {
+  for (const day of itinerary.days) {
+    const activity = day.activities.find((a) => a.id === id);
+    if (activity) return { day, activity };
+  }
+  return undefined;
+};
+
+/** Where a stop starting at `time` belongs; a day may run past midnight, so not by the clock string. */
+const timeIndex = (day: DayPlan, time: string, type: Activity['type'], skip?: string) =>
+  indexByTime(
+    day.activities.filter((a) => a.id !== skip),
+    time,
+    type,
+  );
+
+/**
+ * Why this stop may not be touched in this way, or `undefined` when it may. A must-visit is never
+ * removed or replaced by the model, though it may be moved; naming a stop lifts its lock.
+ */
+function refusal(activity: Activity, action: Edit['action'], guards: EditGuards): string | undefined {
+  const { title, id } = activity;
+  const destroys = action === 'remove' || action === 'replace';
+  if (guards.frozen.has(id)) return `${title} has already started, so it stays.`;
+  if (activity.type === 'blocked') return `${title} is a blocked time, so it stays.`;
+  if (destroys && (activity.isMandatory || guards.keep.has(id))) {
+    return `${title} is a must-see you asked for, so it stays. You can remove it yourself in the plan.`;
+  }
+  if (guards.named.has(id)) return undefined;
+  if (activity.isLocked) return `${title} is locked, so it was left as it is.`;
+  if (destroys && (STRUCTURAL.has(activity.type) || activity.type === 'custom')) {
+    return `${title} is your own entry, so it stays.`;
+  }
+  return undefined;
+}
+
+function newActivity(proposal: Proposal, time: string, city: string, itinerary: Itinerary): NewActivity {
+  const travelers = itinerary.travelers ?? 1;
+  const draft = proposedActivity(proposal, 'draft', city, parseTime(time), {
+    travelers,
+    currency: itinerary.currency,
+  });
+  return {
+    title: draft.title,
+    description: draft.description,
+    location: city,
+    type: draft.type,
+    time,
+    durationMinutes: draft.durationMinutes,
+    estimatedCost: draft.estimatedCost,
+    priceDetail: priceOf(proposal.cost, proposal.priceNote, { travelers, currency: itinerary.currency }),
+    tags: draft.tags,
+    why: draft.why,
+    tips: draft.tips,
+  };
+}
+
+export interface EditOptions {
+  guards: EditGuards;
+  verify: VerifyStop;
+  signal: AbortSignal;
+  nowIso: string;
+}
+
+export async function applyEdits(
+  itinerary: Itinerary,
+  edits: readonly Edit[],
+  { guards, verify, signal, nowIso }: EditOptions,
+): Promise<AppliedEdits> {
+  const rejected: string[] = [];
+  const titles = new Map(itinerary.days.flatMap((d) => d.activities.map((a) => [a.id, a.title])));
+  const ids = new Set(titles.keys());
+  const touched = new Set<string>();
+  let counter = 0;
+  const freshId = () => {
+    do counter++;
+    while (ids.has(`act-new-${counter}`));
+    ids.add(`act-new-${counter}`);
+    return `act-new-${counter}`;
+  };
+
+  const inScope = (day: DayPlan) => guards.dayNumber === undefined || day.dayNumber === guards.dayNumber;
+  const past = (day: DayPlan) => Boolean(guards.now && day.date < guards.now.date);
+  /** A time on the day that is not already over. */
+  const timeOn = (day: DayPlan, wanted: string | null, fallback: string) => {
+    const time = (wanted && normalizeTime(wanted)) || fallback;
+    if (!guards.now || day.date !== guards.now.date || time >= guards.now.time) return time;
+    return formatTime(Math.min(23 * 60 + 55, roundUpMinutes(parseTime(guards.now.time), 5)));
+  };
+
+  async function plan(edit: Edit): Promise<Planned | string | undefined> {
+    const found = edit.activityId ? locate(itinerary, edit.activityId) : undefined;
+    const target = itinerary.days.find((d) => d.dayNumber === edit.dayNumber);
+
+    if (edit.action !== 'add') {
+      if (!found) return undefined;
+      const { activity, day } = found;
+      if (!inScope(day)) return `Only day ${guards.dayNumber} was open to changes.`;
+      const reason = refusal(activity, edit.action, guards);
+      if (reason) return reason;
+      if (past(day)) return `${activity.title} is in the past.`;
+      if (touched.has(activity.id)) return undefined;
+      touched.add(activity.id);
+
+      if (edit.action === 'remove') {
+        return {
+          ops: [{ op: 'remove_activity', activityId: activity.id }],
+          note: `Removed ${activity.title} from day ${day.dayNumber}.`,
+        };
+      }
+      if (edit.action === 'retime') {
+        const time = timeOn(day, edit.startTime, activity.time);
+        const length = edit.durationMinutes;
+        const durationMinutes =
+          typeof length === 'number' && Number.isFinite(length)
+            ? Math.min(720, Math.max(15, Math.round(length)))
+            : activity.durationMinutes;
+        if (time === activity.time && durationMinutes === activity.durationMinutes) return undefined;
+        return {
+          ops: [{ op: 'update_activity', activityId: activity.id, patch: { time, durationMinutes } }],
+          note: `Changed the timing of ${activity.title} on day ${day.dayNumber}.`,
+        };
+      }
+      if (edit.action === 'move') {
+        const to = target ?? day;
+        if (!inScope(to)) return `Only day ${guards.dayNumber} was open to changes.`;
+        if (past(to)) return `Day ${to.dayNumber} is over.`;
+        const time = timeOn(to, edit.startTime, activity.time);
+        if (to === day && time === activity.time) return undefined;
+        return {
+          ops: [
+            {
+              op: 'move_activity',
+              activityId: activity.id,
+              toDayNumber: to.dayNumber,
+              toIndex: timeIndex(to, time, activity.type, activity.id),
+            },
+            { op: 'update_activity', activityId: activity.id, patch: { time } },
+          ],
+          note:
+            to === day
+              ? `Moved ${activity.title} to another time on day ${day.dayNumber}.`
+              : `Moved ${activity.title} from day ${day.dayNumber} to day ${to.dayNumber}.`,
+        };
+      }
+    }
+
+    const day =
+      edit.action === 'add'
+        ? (target ?? itinerary.days.find((d) => d.dayNumber === guards.dayNumber))
+        : found?.day;
+    if (!day || !edit.stop) return undefined;
+    if (!inScope(day)) return `Only day ${guards.dayNumber} was open to changes.`;
+    if (past(day)) return `Day ${day.dayNumber} is over.`;
+    const city = day.city ?? itinerary.destination;
+    const proposal = toProposal(edit.stop, city);
+    if (!proposal) return undefined;
+    const replaced = edit.action === 'replace' ? found?.activity : undefined;
+    const taken = [...titles].some(
+      ([id, title]) => id !== replaced?.id && samePlaceName(proposal.name, title),
+    );
+    if (taken) return `${proposal.name} is already in the trip.`;
+
+    const resolution = await verify(proposal, day);
+    if (resolution.status === 'closed_permanently') return `${proposal.name} has closed for good.`;
+    if (resolution.status === 'elsewhere') return `${proposal.name} is not in ${city}.`;
+    if (resolution.status === 'not_found' && isPlaceholderName(proposal.name, city)) {
+      return `"${proposal.name}" is not a specific place.`;
+    }
+    const id = replaced?.id ?? freshId();
+    titles.set(id, proposal.name);
+    const time = timeOn(
+      day,
+      edit.startTime ?? edit.stop.startTime,
+      replaced?.time ?? (proposal.start !== undefined ? formatTime(proposal.start) : '12:00'),
+    );
+    const activity = newActivity(proposal, time, city, itinerary);
+    return replaced
+      ? {
+          ops: [{ op: 'replace_activity', activityId: id, activity }],
+          attach: { id, proposal, resolution },
+          note: `Swapped ${replaced.title} for ${proposal.name} on day ${day.dayNumber}.`,
+        }
+      : {
+          ops: [
+            {
+              op: 'add_activity',
+              dayNumber: day.dayNumber,
+              activityId: id,
+              index: timeIndex(day, time, activity.type),
+              activity,
+            },
+          ],
+          attach: { id, proposal, resolution },
+          note: `Added ${proposal.name} to day ${day.dayNumber}.`,
+        };
+  }
+
+  // lookups run side by side; the bookkeeping inside `plan` happens before and after each await
+  const planned = await mapLimit(edits.slice(0, CAPS.edits), 1, plan, signal);
+
+  // named stops are unlocked for this run only; the reducer still guards every other lock
+  const unlocked: Itinerary = {
+    ...itinerary,
+    days: itinerary.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((a) => (guards.named.has(a.id) ? { ...a, isLocked: false } : a)),
+    })),
+  };
+
+  let next = unlocked;
+  const changedDays = new Set<number>();
+  const unconfirmed = new Map<string, Unconfirmed>();
+  const added = new Set<string>();
+  const notes: string[] = [];
+
+  for (const item of planned) {
+    if (item === undefined) continue;
+    if (typeof item === 'string') {
+      rejected.push(item);
+      continue;
+    }
+    const result = applyOps(next, item.ops, { respectLocks: true, retime: false, now: nowIso });
+    if (result.errors.length > 0) {
+      rejected.push(...result.errors.map((e) => e.message));
+      continue;
+    }
+    next = result.itinerary;
+    result.changedDayNumbers.forEach((n) => changedDays.add(n));
+    notes.push(item.note);
+    if (item.attach) {
+      const { id, proposal, resolution } = item.attach;
+      added.add(id);
+      if (resolution.status !== 'matched') {
+        unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');
+      } else if (resolution.confidence === 'ambiguous') unconfirmed.set(id, 'ambiguous');
+      next = decorate(next, id, proposal, resolution);
+    }
+  }
+
+  // a named stop that survived in place keeps its lock
+  const original = new Map(itinerary.days.flatMap((d) => d.activities.map((a) => [a.id, a])));
+  next = {
+    ...next,
+    days: next.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((a) => {
+        const before = original.get(a.id);
+        return guards.named.has(a.id) && before?.isLocked && !added.has(a.id) ? { ...a, isLocked: true } : a;
+      }),
+    })),
+  };
+
+  return { itinerary: next, changedDays, unconfirmed, added, notes, rejected: [...new Set(rejected)] };
+}
+
+function decorate(itinerary: Itinerary, id: string, proposal: Proposal, resolution: Resolution): Itinerary {
+  return {
+    ...itinerary,
+    days: itinerary.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((activity) => {
+        if (activity.id !== id) return activity;
+        const base: Activity = {
+          ...activity,
+          isLocked: false,
+          verification: 'unverified',
+          ...(proposal.mustBook ? { bookingRequired: true } : {}),
+        };
+        delete base.warnings;
+        return resolution.status === 'matched' ? withPlace(base, resolution) : base;
+      }),
+    })),
+  };
+}
