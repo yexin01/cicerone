@@ -87,6 +87,12 @@ describe('the demo agent', () => {
     expect(turn.said).toContain('on Saturday 2027-03-06');
   });
 
+  it('does not say it checked the web: nothing is looked up in the demo', async () => {
+    const turn = await ask('Any strikes or events during my trip?');
+    expect(turn.said).toContain('nothing was looked up');
+    expect(turn.said).not.toMatch(/checked the live web/);
+  });
+
   it('asks which one rather than inventing a stop from "one of these"', async () => {
     const turn = await ask('Add one of these to day 1');
     expect(turn.tools).toEqual([]);

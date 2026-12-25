@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getCapabilitiesSnapshot } from '../../lib/config.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { nextSentences } from './speech.ts';
 import { replyText, type ReplyEntry } from './thread.ts';
@@ -16,7 +17,7 @@ interface Heard {
 }
 
 /** What a finished reply holds besides its words. */
-function cardsIn(reply: ReplyEntry, offersMemory: boolean): string[] {
+function cardsIn(reply: ReplyEntry, offersMemory: boolean, demo: boolean): string[] {
   return reply.parts.flatMap((part) => {
     if (part.kind === 'tool' && part.name === 'propose_changes' && part.status === 'error') {
       return [`A change was refused. ${part.summary ?? ''}`.trim()];
@@ -30,7 +31,9 @@ function cardsIn(reply: ReplyEntry, offersMemory: boolean): string[] {
     if (part.kind === 'proposal') {
       return [`Suggested change: ${part.change.summary}. Nothing changes until you apply it.`];
     }
-    if (part.kind === 'grounded') return ['A live web answer with sources is shown.'];
+    if (part.kind === 'grounded') {
+      return [`A ${demo ? 'demo' : 'live web'} answer with sources is shown.`];
+    }
     return [];
   });
 }
@@ -67,7 +70,8 @@ export function Announcer({ reply }: { reply: ReplyEntry | undefined }) {
 
     if (finished) {
       state.over = true;
-      say.push(...cardsIn(reply, useProfileStore.getState().learningEnabled));
+      const demo = getCapabilitiesSnapshot().mode === 'demo';
+      say.push(...cardsIn(reply, useProfileStore.getState().learningEnabled, demo));
       if (reply.status === 'done') say.push('Reply complete.');
       else if (reply.status === 'stopped') say.push('Reply stopped.');
       else say.push(`Reply failed. ${reply.error?.message ?? ''}`.trim());
