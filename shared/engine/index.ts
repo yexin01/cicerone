@@ -1,5 +1,6 @@
 /** Public surface of the deterministic engine (isomorphic: server and browser). */
 
+export * from './bestDay.ts';
 export * from './budget.ts';
 export * from './geo.ts';
 export * from './hours.ts';

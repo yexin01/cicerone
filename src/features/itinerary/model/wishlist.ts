@@ -1,6 +1,6 @@
 /** Places the traveler collected (from links, posts, screenshots) that can be pulled into the plan. */
 
-import { haversineMeters } from '../../../../shared/engine/geo.ts';
+import { bestDayForPlace, sameName, type BestDay } from '../../../../shared/engine/bestDay.ts';
 import { isSafeHttpUrl } from '../../../../shared/links.ts';
 import type { NewActivity } from '../../../../shared/ops.ts';
 import type { ActivityType, Itinerary, LatLng, PlaceRef, WishlistItem } from '../../../../shared/schemas.ts';
@@ -66,48 +66,17 @@ export function savedIdeas(wishlist: ReadonlyArray<WishlistItem>): SavedIdea[] {
   });
 }
 
-const same = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
-
 export function dayWithIdea(trip: Itinerary, idea: SavedIdea): number | null {
   const day = trip.days.find((d) =>
-    d.activities.some((a) => (idea.place && a.place?.id === idea.place.id) || same(a.title, idea.name)),
+    d.activities.some((a) => (idea.place && a.place?.id === idea.place.id) || sameName(a.title, idea.name)),
   );
   return day?.dayNumber ?? null;
 }
 
-export interface BestDay {
-  dayNumber: number;
-  /** Why this day: its stops are closest, it is in the same city, or it simply has most room. */
-  reason: 'near' | 'city' | 'room';
-}
+export type { BestDay };
 
 export function bestDayFor(trip: Itinerary, idea: SavedIdea): BestDay | null {
-  const emptiest = (days: Itinerary['days']) =>
-    [...days].sort((a, b) => a.activities.length - b.activities.length || a.dayNumber - b.dayNumber)[0];
-
-  const inCity = idea.city ? trip.days.filter((d) => d.city !== undefined && same(d.city, idea.city!)) : [];
-  const candidates = inCity.length > 0 ? inCity : trip.days;
-
-  const point = idea.coordinates;
-  if (point) {
-    const near = candidates
-      .map((day) => ({
-        day,
-        meters: Math.min(
-          ...day.activities.flatMap((a) => (a.coordinates ? [haversineMeters(a.coordinates, point)] : [])),
-        ),
-      }))
-      .filter((entry) => Number.isFinite(entry.meters))
-      // Distances in steps of 250 m, so that a lighter day wins between equally close ones.
-      .sort(
-        (a, b) =>
-          Math.round(a.meters / 250) - Math.round(b.meters / 250) ||
-          a.day.activities.length - b.day.activities.length,
-      )[0];
-    if (near) return { dayNumber: near.day.dayNumber, reason: 'near' };
-  }
-  const day = emptiest(candidates);
-  return day ? { dayNumber: day.dayNumber, reason: inCity.length > 0 ? 'city' : 'room' } : null;
+  return bestDayForPlace(trip, idea);
 }
 
 const LENGTHS: Partial<Record<ActivityType, number>> = {

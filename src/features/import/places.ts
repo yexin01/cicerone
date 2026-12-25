@@ -4,7 +4,7 @@
  * the source used, the place id and coordinates.
  */
 
-import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { bestDayForPlace, sameName } from '../../../shared/engine/bestDay.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
 import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
@@ -16,8 +16,6 @@ import type {
   PlaceSummary,
   WishlistItem,
 } from '../../../shared/schemas.ts';
-
-const same = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
 /** The traveler's choice of the place behind a row that was not found. */
 export function withMatch(extracted: ExtractedPlace, chosen: PlaceSummary): ExtractedPlace {
@@ -42,14 +40,14 @@ export const coordinatesOf = (extracted: ExtractedPlace) => extracted.place?.loc
 /** Whether two rows mean the same place. */
 function samePlace(a: ExtractedPlace, b: ExtractedPlace): boolean {
   if (a.place && b.place) return a.place.id === b.place.id;
-  return same(a.name, b.name) && (!a.city || !b.city || same(a.city, b.city));
+  return sameName(a.name, b.name) && (!a.city || !b.city || sameName(a.city, b.city));
 }
 
 /** The day of the trip that already has this place, if any. */
 export function dayWith(trip: Itinerary, extracted: ExtractedPlace): number | null {
   const day = trip.days.find((d) =>
     d.activities.some(
-      (a) => (extracted.place && a.place?.id === extracted.place.id) || same(a.title, extracted.name),
+      (a) => (extracted.place && a.place?.id === extracted.place.id) || sameName(a.title, extracted.name),
     ),
   );
   return day?.dayNumber ?? null;
@@ -125,34 +123,10 @@ export function activityFor(extracted: ExtractedPlace, item: WishlistItem): NewA
   };
 }
 
-/**
- * The day that suits a place: in its city if the trip names one, then nearest to what is already
- * planned (the lighter day winning between equals), else the day with the most room.
- */
+/** The day that suits a place (see the engine's `bestDayForPlace`). */
 export function bestDayFor(trip: Itinerary, extracted: ExtractedPlace): number | null {
-  const { city } = extracted;
-  const inCity = city ? trip.days.filter((d) => d.city !== undefined && same(d.city, city)) : [];
-  const candidates = inCity.length > 0 ? inCity : trip.days;
-
-  const point = coordinatesOf(extracted);
-  if (point) {
-    const near = candidates
-      .map((day) => ({
-        day,
-        steps: Math.round(
-          Math.min(
-            ...day.activities.flatMap((a) => (a.coordinates ? [haversineMeters(a.coordinates, point)] : [])),
-          ) / 250,
-        ),
-      }))
-      .filter((entry) => Number.isFinite(entry.steps))
-      .sort((a, b) => a.steps - b.steps || a.day.activities.length - b.day.activities.length)[0];
-    if (near) return near.day.dayNumber;
-  }
-  const emptiest = [...candidates].sort(
-    (a, b) => a.activities.length - b.activities.length || a.dayNumber - b.dayNumber,
-  )[0];
-  return emptiest?.dayNumber ?? null;
+  const best = bestDayForPlace(trip, { city: extracted.city, coordinates: coordinatesOf(extracted) });
+  return best?.dayNumber ?? null;
 }
 
 export interface PlannedStops {
