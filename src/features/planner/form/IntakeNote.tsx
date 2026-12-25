@@ -70,7 +70,12 @@ export function IntakeNote({
           ))}
         </ul>
       ) : (
-        <p>Change anything you like below.</p>
+        <p>
+          Change anything you like below.
+          {intake.source === 'idea' && form.draft.budget
+            ? ' Check the budget: it should cover food, sights and getting around, without the journey there or your stay.'
+            : ''}
+        </p>
       )}
     </Callout>
   );

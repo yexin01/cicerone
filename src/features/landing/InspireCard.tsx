@@ -103,7 +103,7 @@ export function InspireCard({ onAsked }: { onAsked: () => void }) {
               data-budget=""
               inputMode="decimal"
               maxLength={20}
-              placeholder="For everyone"
+              placeholder="Whole trip"
               value={form.budget}
               onChange={(event) => {
                 setBadBudget(false);
