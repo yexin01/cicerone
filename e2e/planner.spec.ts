@@ -38,3 +38,49 @@ test('keeps a finished plan when the traveler has walked away', async ({ page })
   await expect(page).toHaveURL(/\/trips$/);
   await expect(page.getByRole('list', { name: 'Your trips' }).getByRole('listitem')).toHaveCount(1);
 });
+
+test('keeps what was typed through a reload', async ({ page }) => {
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Kyoto');
+  await page.getByRole('textbox', { name: 'Budget for everyone' }).fill('1,200');
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveValue('Kyoto');
+  await expect(page.getByRole('textbox', { name: 'Budget for everyone' })).toHaveValue('1,200');
+});
+
+test('planning can be cancelled without losing anything', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/trips/generate', async (route) => {
+    await held;
+    await route.abort('aborted');
+  });
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Rome');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Planning Rome' })).toBeFocused();
+  await expect(page.getByRole('list', { name: 'Planning steps' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  release();
+  await expect(page.getByText('Planning cancelled.')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveValue('Rome');
+});
+
+test('a plan that fails can be tried again as it was', async ({ page }) => {
+  const failure = { type: 'error', code: 'upstream_error', message: 'The model did not answer.' };
+  await page.route(
+    '**/api/trips/generate',
+    (route) =>
+      route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(failure)}\n\n` }),
+    { times: 1 },
+  );
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Rome');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await expect(page.getByRole('alert')).toContainText('The model did not answer.');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.waitForURL(/\/trip\//);
+  await expect(page.getByRole('region', { name: 'What Cicerone did' })).toBeVisible();
+  await expect(stopList(page, 1)).toBeVisible();
+});
