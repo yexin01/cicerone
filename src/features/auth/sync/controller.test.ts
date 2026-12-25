@@ -45,13 +45,13 @@ afterEach(() => {
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-async function start() {
+async function start(remote = cloud.forUser('user-a')) {
   controller = startSyncController({
     userId: 'user-a',
     trips: device.trips,
     profile: device.profile,
     state: device.state,
-    remote: () => cloud.forUser('user-a'),
+    remote: () => remote,
     onStatus: (patch) => (status = { ...status, ...patch }),
     onReport: (report) => reports.push(report),
   });
@@ -125,6 +125,16 @@ describe('trouble', () => {
     await wait(TIMING.retryFirst * 4);
     expect(status).toMatchObject({ state: 'synced', error: null });
     expect(cloud.live('user-a')).toHaveLength(1);
+  });
+
+  it('backs off instead of spinning when a pass never settles', async () => {
+    added();
+    // Every write is refused as out of date, however often the row is read again.
+    await start({ ...cloud.forUser('user-a'), insertTrip: () => Promise.resolve(null) });
+    await wait(60_000);
+    // Four passes a run, at 0, 2, 6, 14 and 30 seconds.
+    expect(count('listTrips')).toBeLessThanOrEqual(24);
+    expect(status.pending).toBe(1);
   });
 
   it('does not hammer a server that is not set up', async () => {

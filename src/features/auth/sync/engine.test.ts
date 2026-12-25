@@ -546,6 +546,31 @@ describe('several accounts on one browser', () => {
     expect(rowsOf('user-b')).toHaveLength(1);
     expect(localOnlyTrips(deps)).toEqual([]);
   });
+
+  it('gives a trip its own id when another account’s trip here already has it', async () => {
+    const device = createDevice(cloud, clock);
+    const id = device.trips.getState().createTrip(florence());
+    await device.sync();
+    // The second account holds a trip with the same id, as after restoring a backup elsewhere.
+    const elsewhere = createDevice(cloud, clock, { userId: 'user-b' });
+    elsewhere.trips.getState().createTrip(florence());
+    elsewhere.rename(id, 'Florence with friends');
+    await elsewhere.sync();
+
+    device.signOut();
+    device.signIn('user-b');
+    expect((await device.sync()).again).toBe(false);
+    expect(device.saved()).toHaveLength(2);
+    expect(device.titles()).toContain('Florence with friends');
+    expect(device.trip(id).title).not.toBe('Florence with friends');
+
+    const writes = cloud.writes().length;
+    await device.sync();
+    expect(cloud.writes()).toHaveLength(writes);
+    expect(device.saved()).toHaveLength(2);
+    expect(rowsOf('user-a')).toHaveLength(1);
+    expect(rowsOf('user-b')).toHaveLength(1);
+  });
 });
 
 describe('after deleting the cloud data', () => {

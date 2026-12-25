@@ -102,6 +102,16 @@ alter table public.travels
   add column if not exists share_data jsonb;
 
 alter table public.travels alter column user_id set default auth.uid();
+
+-- The app leaves created_at to the database. A hand-made table may require it and fill in nothing.
+do $$
+begin
+  alter table public.travels alter column created_at set default now();
+exception when datatype_mismatch then
+  alter table public.travels alter column created_at drop not null;
+end
+$$;
+
 update public.travels set updated_at = now() where updated_at is null;
 
 -- A table made without a primary key: give duplicate or missing ids their own, then add one.

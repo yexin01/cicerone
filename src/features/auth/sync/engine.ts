@@ -339,11 +339,18 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   }
 
   function download(id: string, row: TripRow, cloud: Itinerary): void {
+    let incoming = cloud;
     if (savedTrip(trips, id)) {
-      report.again = true;
-      return;
+      const owner = own(state.read().owners, id);
+      // It appeared here since the decision was made: decide again with it.
+      if (owner === undefined || owner === userId) {
+        report.again = true;
+        return;
+      }
+      // Another account's trip in this browser has the same id: this one gets its own.
+      incoming = { ...cloud, id: newId('trip') };
     }
-    const [added] = trips.getState().importTrips([cloud], { origin: 'cloud' }).imported;
+    const [added] = trips.getState().importTrips([incoming], { origin: 'cloud' }).imported;
     if (!added) return;
     ensureWritable();
     if (row.archived) trips.getState().setTripMeta(added, { archived: true });

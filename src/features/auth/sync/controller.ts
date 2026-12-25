@@ -109,7 +109,6 @@ export function startSyncController(options: ControllerOptions): SyncController 
         last = report;
         if (!report.again) return;
       }
-      requested = true;
     });
     const report = last;
     if (lifetime.signal.aborted || !report) return false;
@@ -123,7 +122,8 @@ export function startSyncController(options: ControllerOptions): SyncController 
       rejected,
       ...counts(),
     });
-    if (problem) retry();
+    // Still unsettled after several passes: back off, so that nothing can make this spin.
+    if (problem || report.again) retry();
     else failures = 0;
     return !problem;
   }
