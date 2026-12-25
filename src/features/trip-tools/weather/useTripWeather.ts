@@ -9,12 +9,15 @@ import { getWeather, type WeatherParams } from '../../../lib/api/endpoints.ts';
 import { queryKeys } from '../../../lib/api/keys.ts';
 import { useWeather } from '../../../lib/api/queries.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
+import { haversineMeters } from '../../../../shared/engine/geo.ts';
 import { diffDays, isValidDate } from '../../../../shared/engine/time.ts';
-import type { DailyWeather, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
+import type { DailyWeather, DayPlan, Itinerary, LatLng } from '../../../../shared/schemas.ts';
 
 /** The longest range the server answers. */
 const MAX_RANGE_DAYS = 31;
-/** About 11 km: close enough that two places share their weather. */
+/** Two places this close share their weather. */
+const SAME_AREA_METERS = 15_000;
+/** About 11 km: coarse enough that nothing exact leaves the device for a weather question. */
 const round = (value: number) => Math.round(value * 10) / 10;
 
 export interface WeatherRequest {
@@ -22,30 +25,25 @@ export interface WeatherRequest {
   dayNumbers: number[];
 }
 
-function areaOf(trip: Itinerary, day: DayPlan) {
-  const at = day.activities.find((a) => a.coordinates)?.coordinates ?? trip.center;
-  return at ? { lat: round(at.lat), lng: round(at.lng) } : null;
-}
+const placeOf = (trip: Itinerary, day: DayPlan) =>
+  day.activities.find((a) => a.coordinates)?.coordinates ?? trip.center;
 
 export function weatherRequests(trip: Itinerary): WeatherRequest[] {
-  const groups: WeatherRequest[] = [];
-  const open = new Map<string, WeatherRequest>();
+  const groups: Array<WeatherRequest & { at: LatLng }> = [];
   const days = trip.days.filter((d) => isValidDate(d.date)).sort((a, b) => a.date.localeCompare(b.date));
   for (const day of days) {
-    const area = areaOf(trip, day);
-    if (!area) continue;
-    const key = `${area.lat},${area.lng}`;
-    const group = open.get(key);
+    const at = placeOf(trip, day);
+    if (!at) continue;
+    const group = groups.findLast((g) => haversineMeters(g.at, at) <= SAME_AREA_METERS);
     if (group && diffDays(group.params.start, day.date) < MAX_RANGE_DAYS) {
       group.params.end = day.date;
       group.dayNumbers.push(day.dayNumber);
       continue;
     }
-    const next = { params: { ...area, start: day.date, end: day.date }, dayNumbers: [day.dayNumber] };
-    open.set(key, next);
-    groups.push(next);
+    const params = { lat: round(at.lat), lng: round(at.lng), start: day.date, end: day.date };
+    groups.push({ at, params, dayNumbers: [day.dayNumber] });
   }
-  return groups;
+  return groups.map(({ params, dayNumbers }) => ({ params, dayNumbers }));
 }
 
 export interface DayWeatherState {

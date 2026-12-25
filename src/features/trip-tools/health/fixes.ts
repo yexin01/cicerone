@@ -166,9 +166,40 @@ interface Candidate {
   accept?: (trial: Trial) => boolean;
 }
 
+/**
+ * An edit lets the stops after it slide earlier to close gaps. A fix should only change what it
+ * says, so this asks for those stops to keep their time; the ones that have to give way still do.
+ */
+function keepTimes(trip: Itinerary, ops: ItineraryOp[], preferences: TravelPreferences): ItineraryOp[] {
+  const result = applyOps(trip, ops, { preferences });
+  const named = new Set(
+    ops.flatMap((op) => (op.op === 'update_activity' && op.patch.time ? [op.activityId] : [])),
+  );
+  const pins: ItineraryOp[] = [];
+  for (const day of trip.days) {
+    const next = result.itinerary.days.find((d) => d.dayNumber === day.dayNumber);
+    if (!next) continue;
+    // Stops that trade places are meant to take new times.
+    const sameOrder = (id: string) =>
+      day.activities.findIndex((a) => a.id === id) - next.activities.findIndex((a) => a.id === id);
+    const before = timelineStarts(day.activities);
+    const after = timelineStarts(next.activities);
+    day.activities.forEach((activity, i) => {
+      const at = next.activities.findIndex((a) => a.id === activity.id);
+      const pulled = (after[at] ?? Infinity) < (before[i] ?? 0);
+      const swapped = ops.some((op) => op.op === 'reorder_day') && sameOrder(activity.id) !== 0;
+      if (pulled && !swapped && !named.has(activity.id)) {
+        pins.push({ op: 'update_activity', activityId: activity.id, patch: { time: activity.time } });
+      }
+    });
+  }
+  return pins.length ? [...ops, ...pins] : ops;
+}
+
 /** Applies a candidate to a copy and keeps it only if it helps and harms nothing. */
-function dryRun(context: FixContext, target: Located, code: ActivityWarningCode, ops: ItineraryOp[]) {
+function dryRun(context: FixContext, target: Located, code: ActivityWarningCode, asked: ItineraryOp[]) {
   const { trip, preferences, hours } = context;
+  const ops = keepTimes(trip, asked, preferences);
   const result = applyOps(trip, ops, { preferences });
   if (result.errors.length > 0 || result.applied === 0) return null;
   const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
@@ -195,7 +226,7 @@ function dryRun(context: FixContext, target: Located, code: ActivityWarningCode,
     }
   }
   const at = locate(next, id);
-  return at ? { at, alsoMoves } : null;
+  return at ? { at, alsoMoves, ops } : null;
 }
 
 /** The candidates that survive their dry run, best first. */
@@ -214,7 +245,7 @@ function proven(
     seen.add(key);
     const trial = dryRun(context, target, code, ops);
     if (!trial || (accept && !accept(trial))) continue;
-    fixes.push({ kind: 'apply', text, label, ops, alsoMoves: trial.alsoMoves });
+    fixes.push({ kind: 'apply', text, label, ops: trial.ops, alsoMoves: trial.alsoMoves });
   }
   return fixes;
 }

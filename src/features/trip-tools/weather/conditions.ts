@@ -135,7 +135,10 @@ export function describeWeather(weather: DailyWeather, units: DistanceUnits): st
     `${KINDS[weather.kind].label} for ${formatDate(weather.date)}: ${CONDITIONS[weather.condition].label}`,
     `high ${degrees(weather.tempMaxC, units)}`,
     `low ${degrees(weather.tempMinC, units)}`,
-    ...(rain === null ? [] : [`${rain}% chance of rain`]),
+    // For past years' figures this is how often it rains, not what is coming.
+    ...(rain === null
+      ? []
+      : [weather.kind === 'climate' ? `rain on about ${rain}% of such days` : `${rain}% chance of rain`]),
   ].join(', ');
 }
 

@@ -1,0 +1,177 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { API_PATHS, VerifyRequestSchema, type ActivityCheck } from '../../../shared/api.ts';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { useTripsStore } from '../../lib/stores/trips.ts';
+import { useUiStore } from '../../lib/stores/ui.ts';
+import { revalidate } from '../../lib/trip/itinerary.ts';
+import {
+  createQueryWrapper,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+  url,
+  verifyResponse,
+} from '../../test/msw/server.ts';
+import { TripHealthPanel } from './index.ts';
+
+const server = setupMswServer();
+beforeEach(() => resetDataLayer());
+
+/** With the warnings on each stop that a planned or edited trip carries. */
+function createTrip(patches: Record<string, Partial<Activity>> = {}, overrides: Partial<Itinerary> = {}) {
+  const base = sampleItinerary(overrides);
+  const patched = {
+    ...base,
+    days: base.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((a) => ({ ...a, ...patches[a.id] })),
+    })),
+  };
+  return useTripsStore.getState().createTrip(revalidate(patched, {}));
+}
+const trip = () => useTripsStore.getState().trips['trip-florence']!;
+const timeOf = (id: string) =>
+  trip()
+    .days.flatMap((d) => d.activities)
+    .find((a) => a.id === id)?.time;
+const panel = (id = 'trip-florence') =>
+  render(<TripHealthPanel tripId={id} />, { wrapper: createQueryWrapper() });
+
+/** Verification answers, changed by the test between calls. */
+function verifying() {
+  let check: (activity: Activity) => Partial<ActivityCheck> = () => ({});
+  server.use(
+    http.post(url(API_PATHS.tripsVerify), async ({ request }) => {
+      const { itinerary } = VerifyRequestSchema.parse(await request.json());
+      return HttpResponse.json({ ...verifyResponse(itinerary, check), checkedAt: new Date().toISOString() });
+    }),
+  );
+  return (next: typeof check) => {
+    check = next;
+  };
+}
+
+const closedForGood = (activity: Activity): Partial<ActivityCheck> =>
+  activity.id === 'duomo'
+    ? { warnings: [{ code: 'closed', severity: 'error', message: 'Duomo is closed permanently.' }] }
+    : {};
+
+describe('TripHealthPanel', () => {
+  it('does not call a plan fine while checks have not run', () => {
+    createTrip();
+    panel();
+    expect(screen.getByText('0 of 5 stops matched to a real place')).toBeVisible();
+    expect(screen.queryByText('Your plan holds up')).not.toBeInTheDocument();
+    expect(screen.getByText(/Not fully checked/)).toBeVisible();
+    const verification = screen.getByRole('region', { name: 'Verification' });
+    expect(within(verification).getByText(/Not checked in this session/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'What was checked' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('groups problems by day under their stop, and fixes a clash as one undo step', async () => {
+    createTrip({ lunch: { time: '09:30' } });
+    panel();
+    const section = screen.getByRole('region', { name: 'To fix and check' });
+    expect(within(section).getByRole('heading', { name: /Day 1/ })).toBeVisible();
+    expect(within(section).queryByRole('heading', { name: /Day 2/ })).not.toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Show in plan: Trattoria Mario' })).toBeVisible();
+
+    await userEvent.click(
+      within(section).getByRole('button', { name: /^Move to 10:\d\d, after Duomo \(Trattoria Mario\)$/ }),
+    );
+    expect(timeOf('lunch')).toMatch(/^10:/);
+    expect(timeOf('uffizi')).toBe('14:30');
+    expect(screen.queryByRole('region', { name: 'To fix and check' })).not.toBeInTheDocument();
+
+    useTripsStore.getState().undo('trip-florence');
+    expect(timeOf('lunch')).toBe('09:30');
+    expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
+  });
+
+  it('selects and focuses the stop a problem belongs to', async () => {
+    createTrip({ lunch: { time: '09:30' } });
+    useUiStore.getState().selectDay(2);
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Show in plan: Trattoria Mario' }));
+    expect(useUiStore.getState()).toMatchObject({ selectedDayNumber: 1, selectedActivityId: 'lunch' });
+    expect(useUiStore.getState().focusRequest?.activityId).toBe('lunch');
+  });
+
+  it('checks the places again and says what is different', async () => {
+    const answer = verifying();
+    createTrip();
+    panel();
+    const recheck = () => userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+
+    await recheck();
+    expect(await screen.findByText('5 of 5 stops matched to a real place')).toBeVisible();
+    expect(screen.getByText(/Places last checked today at/)).toBeVisible();
+
+    await recheck();
+    expect(await screen.findByText('Nothing changed since the previous check.')).toBeVisible();
+
+    answer((activity) =>
+      activity.id === 'boboli'
+        ? { warnings: [{ code: 'closed', severity: 'error', message: 'Closed on Tuesdays.' }] }
+        : {},
+    );
+    await recheck();
+    const changes = await screen.findByText('1 change since the previous check');
+    expect(changes.parentElement).toHaveTextContent('Day 2, Boboli Gardens');
+    expect(changes.parentElement).toHaveTextContent('Closed on Tuesdays.');
+  });
+
+  it('says why the places could not be checked', async () => {
+    server.use(
+      http.post(url(API_PATHS.tripsVerify), () =>
+        HttpResponse.json(
+          { error: { code: 'provider_error', message: 'Maps is not answering.' } },
+          { status: 502 },
+        ),
+      ),
+    );
+    createTrip();
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    expect(await screen.findByText('The places could not be checked')).toBeVisible();
+    expect(screen.queryByText('Nothing changed since the previous check.')).not.toBeInTheDocument();
+  });
+
+  it('offers another place for one that has closed for good', async () => {
+    verifying()(closedForGood);
+    createTrip();
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Find an alternative (Duomo)' }));
+    expect(await screen.findByRole('dialog', { name: 'Alternatives for Duomo' })).toBeVisible();
+  });
+
+  it('opens the re-plan dialog with the wording the warning calls for', async () => {
+    createTrip({}, { totalBudget: 10 });
+    panel();
+    await userEvent.click(await screen.findByRole('button', { name: /^Re-plan to spend less/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Re-plan the trip' });
+    expect(await within(dialog).findByRole('textbox', { name: 'What should change?' })).toHaveValue(
+      'Make the plan cheaper so that it fits the budget.',
+    );
+  });
+
+  it('shows problems on a shared trip without offering to change it', async () => {
+    const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary({ id: 'shared', totalBudget: 10 }));
+    panel(id);
+    expect(screen.getByRole('region', { name: 'To fix and check' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Re-plan|Move|Swap|Find/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Re-check now' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Save a copy of this trip/)).toBeVisible());
+  });
+
+  it('has nothing to check in an empty plan', () => {
+    const base = sampleItinerary();
+    createTrip({}, { days: base.days.map((d) => ({ ...d, activities: [] })) });
+    panel();
+    expect(screen.getByRole('heading', { name: 'Nothing to check yet' })).toBeVisible();
+  });
+});
