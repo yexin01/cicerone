@@ -445,4 +445,15 @@ describe('around the routes', () => {
     expect((await guarded.request(`${API_PATHS.placesPhoto}?name=x`)).status).not.toBe(401);
     expect((await guarded.request(`${API_PATHS.fx}?base=EUR&quote=JPY`)).status).not.toBe(401);
   });
+
+  it('keeps paid routes shut when sign-in is required but cannot be checked', async () => {
+    // AUTH_REQUIRED without Supabase: a forgotten or mistyped variable must not open the doors
+    const app = createApp(createTestDeps({ env: { mock: false, authRequired: true } }));
+    for (const path of [API_PATHS.tripsGenerate, API_PATHS.chat, API_PATHS.importText, API_PATHS.inspire]) {
+      const res = await app.request(path, postJson({}));
+      expect(res.status, path).toBe(503);
+      expect(await res.json()).toMatchObject({ error: { code: 'provider_unavailable' } });
+    }
+    expect((await app.request(API_PATHS.config)).status).toBe(200);
+  });
 });

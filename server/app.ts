@@ -95,16 +95,27 @@ export function createApp(deps: AppDeps) {
   const { rateLimitPerMinute } = deps.env;
   const llmLimit = rateLimit({ perMinute: rateLimitPerMinute, keyPrefix: 'llm' });
   const dataLimit = rateLimit({ perMinute: rateLimitPerMinute * 4, keyPrefix: 'data' });
-  const { authRequired } = publicConfig(deps).features;
-  for (const path of LLM_PATHS) {
-    app.use(path, llmLimit);
-    if (authRequired) app.use(path, auth.requireUser);
-  }
+  for (const path of LLM_PATHS) app.use(path, llmLimit);
   for (const path of DATA_PATHS) app.use(path, dataLimit);
+
   // AUTH_REQUIRED protects everything that costs money: model calls always, provider lookups when
   // they are Google's. Open-data lookups stay public and rate limited.
-  if (authRequired && isGoogleMode(deps.env)) {
-    for (const path of PAID_DATA_PATHS) app.use(path, auth.requireUser);
+  const { authRequired } = publicConfig(deps).features;
+  // Asked for but impossible to check (no Supabase, or a secret key where the public one belongs):
+  // refuse the paid calls, rather than leaving them open to everyone.
+  const broken = deps.env.authRequired && !authRequired && !deps.env.mock;
+  if (broken) deps.logger.error('AUTH_REQUIRED is set but Supabase is not: paid endpoints are off');
+  const signInMissing = createMiddleware<AuthEnv>(async (c) =>
+    errorResponse(
+      c,
+      new AppError('provider_unavailable', 'Sign-in is required here but has not been set up.'),
+    ),
+  );
+  if (authRequired || broken) {
+    const gate = broken ? signInMissing : auth.requireUser;
+    for (const path of [...LLM_PATHS, ...(isGoogleMode(deps.env) ? PAID_DATA_PATHS : [])]) {
+      app.use(path, gate);
+    }
   }
 
   for (const group of ROUTE_GROUPS) app.route('/', group(deps));
