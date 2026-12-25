@@ -18,7 +18,9 @@ import {
   suggestAlternatives,
   verifyTrip,
 } from '../agent/planner/index.ts';
+import { CAPS } from '../agent/planner/limits.ts';
 import { requireLlm } from '../lib/llm.ts';
+import { workLimit } from '../lib/rateLimit.ts';
 import { sse } from '../lib/sse.ts';
 import { jsonBody, jsonReply } from '../lib/validate.ts';
 import type { AppDeps } from '../types.ts';
@@ -26,6 +28,8 @@ import type { AppDeps } from '../types.ts';
 export function tripsRoutes(deps: AppDeps): Hono {
   const app = new Hono();
   const { logger } = deps;
+  // a verification is one request but a paid lookup for every stop in it, so those are counted too
+  const lookups = workLimit({ limit: Math.max(2 * CAPS.verifyActivities, deps.env.rateLimitPerMinute * 20) });
 
   app.post('/trips/generate', jsonBody(GenerateRequestSchema), (c) => {
     requireLlm(deps);
@@ -40,9 +44,13 @@ export function tripsRoutes(deps: AppDeps): Hono {
   });
 
   // verification is deterministic: it works without a model
-  app.post('/trips/verify', jsonBody(VerifyRequestSchema), async (c) =>
-    jsonReply(c, VerifyResponseSchema, await verifyTrip(deps, c.req.valid('json'), c.req.raw.signal)),
-  );
+  app.post('/trips/verify', jsonBody(VerifyRequestSchema), async (c) => {
+    const body = c.req.valid('json');
+    const stops = body.itinerary.days.reduce((n, day) => n + day.activities.length, 0);
+    const refusal = lookups(c, Math.min(stops, CAPS.verifyActivities));
+    if (refusal) return refusal;
+    return jsonReply(c, VerifyResponseSchema, await verifyTrip(deps, body, c.req.raw.signal));
+  });
 
   app.post('/trips/alternatives', jsonBody(AlternativesRequestSchema), async (c) => {
     requireLlm(deps);
