@@ -1,9 +1,9 @@
-import { firstStop, planTrip, stopList, stopTitles } from './support/app.ts';
+import { movedDown, planTrip, stopList, stopTitles, stopWith } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 test('edits are saved and can be taken back', async ({ page }) => {
   await planTrip(page);
-  const title = await firstStop(page);
+  const title = await stopWith(page, 'Lock');
 
   await page.getByRole('button', { name: `Lock ${title}`, exact: true }).click();
   await page.reload();
@@ -11,7 +11,7 @@ test('edits are saved and can be taken back', async ({ page }) => {
 
   const before = await stopTitles(page);
   await page.getByRole('button', { name: `Remove ${title}`, exact: true }).click();
-  await expect.poll(() => stopTitles(page)).toEqual(before.slice(1));
+  await expect.poll(() => stopTitles(page)).toEqual(before.filter((other) => other !== title));
   await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
   await expect.poll(() => stopTitles(page)).toEqual(before);
 });
@@ -29,8 +29,9 @@ test.describe('on a phone', () => {
   test('has undo in the plan itself', async ({ page }) => {
     await planTrip(page);
     const before = await stopTitles(page);
-    await page.getByRole('button', { name: `Move ${before[0]} down`, exact: true }).click();
-    await expect.poll(() => stopTitles(page)).not.toEqual(before);
+    const title = await stopWith(page, 'Move');
+    await page.getByRole('button', { name: `Move ${title} down`, exact: true }).click();
+    await expect.poll(() => stopTitles(page)).toEqual(movedDown(before, title));
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => stopTitles(page)).toEqual(before);
   });

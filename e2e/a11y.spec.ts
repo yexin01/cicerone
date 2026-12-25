@@ -1,6 +1,15 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { firstStop, openView, planTrip, shareLink, stopTitles, tabTo } from './support/app.ts';
+import {
+  firstStop,
+  movedDown,
+  openView,
+  planTrip,
+  shareLink,
+  stopTitles,
+  stopWith,
+  tabTo,
+} from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 /** Serious and critical violations of WCAG 2.2 A and AA, one line each. */
@@ -97,11 +106,13 @@ test('plan, reorder and undo with the keyboard alone', async ({ page }) => {
 
   await expect(page.getByRole('list', { name: 'Day 1 stops' })).toBeVisible();
   const before = await stopTitles(page);
-  await tabTo(page, page.getByRole('button', { name: `Move ${before[0]} down`, exact: true }));
+  const title = await stopWith(page, 'Move');
+  const moveDown = page.getByRole('button', { name: `Move ${title} down`, exact: true });
+  await tabTo(page, moveDown);
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await stopTitles(page))[1]).toBe(before[0]);
+  await expect.poll(() => stopTitles(page)).toEqual(movedDown(before, title));
   // Focus stays with the stop that moved.
-  await expect(page.getByRole('button', { name: `Move ${before[0]} down`, exact: true })).toBeFocused();
+  await expect(moveDown).toBeFocused();
 
   // Undo sits above the plan.
   await tabTo(page, page.getByRole('button', { name: 'Undo', exact: true }), 'Shift+Tab');

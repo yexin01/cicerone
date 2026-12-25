@@ -34,6 +34,28 @@ export async function firstStop(page: Page): Promise<string> {
   return title ?? '';
 }
 
+/**
+ * The stop behind a day's first enabled button of a kind ("Move … down", "Lock …"). A plan may
+ * start with an arrival or a locked stop, so tests pick a stop that allows what they need.
+ */
+export async function stopWith(page: Page, verb: 'Move' | 'Lock', day = 1): Promise<string> {
+  const [before, after] = verb === 'Move' ? ['Move ', ' down'] : ['Lock ', ''];
+  const button = stopList(page, day)
+    .getByRole('button', { name: new RegExp(`^${before}.+${after}$`), disabled: false })
+    .first();
+  const label = (await button.getAttribute('aria-label')) ?? '';
+  expect(label).toMatch(new RegExp(`^${before}.`));
+  return label.slice(before.length, label.length - after.length);
+}
+
+/** The order after moving one stop down by one place. */
+export function movedDown(titles: string[], title: string): string[] {
+  const at = titles.indexOf(title);
+  const next = [...titles];
+  next.splice(at, 2, titles[at + 1] ?? '', title);
+  return next;
+}
+
 /** A view of the trip screen: a side panel on larger screens, one of the bottom tabs on phones. */
 export async function openView(page: Page, name: string): Promise<void> {
   const button = page

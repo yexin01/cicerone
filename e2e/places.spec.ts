@@ -5,12 +5,13 @@ test('a place found nearby can be added to a day', async ({ page }) => {
   await planTrip(page);
   const before = await stopTitles(page);
   await openView(page, 'Explore');
-  await page.getByRole('textbox', { name: 'Search nearby' }).fill('coffee');
+  // A name nothing has: demo mode then makes up one such place close to the plan.
+  await page.getByRole('textbox', { name: 'Search nearby' }).fill('Quokka Lantern');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
 
-  const add = page.getByRole('button', { name: /^Add .+ to day 1$/ }).first();
-  await add.click();
-  await expect.poll(async () => (await stopTitles(page)).length).toBe(before.length + 1);
+  await page.getByRole('button', { name: 'Add Quokka Lantern to day 1' }).click();
+  await expect.poll(() => stopTitles(page)).toHaveLength(before.length + 1);
+  expect(await stopTitles(page)).toContain('Quokka Lantern');
 });
 
 test('a stop opens its details', async ({ page }) => {

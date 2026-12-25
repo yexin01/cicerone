@@ -12,7 +12,7 @@
  * - dialog "Share this trip" with textbox "Share link" and button "Close"
  */
 
-import { ask, firstStop, proposal, shareLink, stopList, stopTitles } from './support/app.ts';
+import { ask, movedDown, proposal, shareLink, stopList, stopTitles, stopWith } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 test('plan, rearrange, ask for a change, share and save a copy', async ({ page, newTraveler }) => {
@@ -31,14 +31,13 @@ test('plan, rearrange, ask for a change, share and save a copy', async ({ page, 
 
   const planned = await stopTitles(page);
   expect(planned.length).toBeGreaterThan(1);
-  const [first = '', second = ''] = planned;
+  const target = await stopWith(page, 'Move');
 
-  await page.getByRole('button', { name: `Move ${first} down`, exact: true }).click();
-  await expect.poll(async () => (await stopTitles(page)).slice(0, 2)).toEqual([second, first]);
+  await page.getByRole('button', { name: `Move ${target} down`, exact: true }).click();
+  await expect.poll(() => stopTitles(page)).toEqual(movedDown(planned, target));
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(() => stopTitles(page)).toEqual(planned);
 
-  const target = await firstStop(page);
   await ask(page, `Replace ${target} with a coffee place`);
   await expect(proposal(page)).toBeVisible();
   // Nothing changes until it is applied.
