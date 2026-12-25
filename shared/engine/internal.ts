@@ -1,4 +1,7 @@
-/** Helpers shared by the engine modules. Not part of the public barrel. */
+/**
+ * Helpers shared by the engine modules. Only `timelineStarts` and `SMALL_HOURS_END` are public (they are
+ * re-exported by `schedule.ts`); everything else is private to the engine.
+ */
 
 import type { Activity, ActivityType } from '../schemas.ts';
 import { MINUTES_PER_DAY, tryParseTime } from './time.ts';

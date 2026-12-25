@@ -8,44 +8,21 @@ import {
   type LegsRequest,
   type Waypoint,
 } from '../../shared/api.ts';
+import { zonedDateTimeToUtc } from '../../shared/engine/time.ts';
 import type { TransportOption } from '../../shared/schemas.ts';
 import { mapLimit } from '../lib/concurrency.ts';
-import { AppError, throwIfAborted } from '../lib/errors.ts';
+import { AppError } from '../lib/errors.ts';
 import { computeLegChain } from '../lib/routing.ts';
 import { jsonBody, jsonReply } from '../lib/validate.ts';
 import type { AppDeps } from '../types.ts';
 
-/** Milliseconds the zone is ahead of UTC at `instant`. Throws `RangeError` for an unknown zone. */
-function zoneOffset(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(instant);
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  const wall = Date.UTC(
-    part('year'),
-    part('month') - 1,
-    part('day'),
-    part('hour'),
-    part('minute'),
-    part('second'),
-  );
-  return wall - Math.floor(instant / 1000) * 1000;
-}
+/** Stands in when a day of travel has no time of its own, so transit is not asked for "right now". */
+const DEFAULT_DEPARTURE = '10:00';
 
 /** The UTC instant of a local date and time in an IANA zone. */
 function toInstant(date: string, time: string, timeZone: string): string {
-  const wall = Date.parse(`${date}T${time}:00Z`);
   try {
-    // the second pass corrects guesses that land on the other side of a DST change
-    const guess = wall - zoneOffset(wall, timeZone);
-    return new Date(wall - zoneOffset(guess, timeZone)).toISOString();
+    return zonedDateTimeToUtc(date, time, timeZone).toISOString();
   } catch (err) {
     throw new AppError('bad_request', 'Unknown date or time zone.', { cause: err });
   }
@@ -57,47 +34,51 @@ const sameWaypoint = (a: Waypoint, b: Waypoint) =>
   a.location?.lat === b.location?.lat &&
   a.location?.lng === b.location?.lng;
 
+/** Consecutive legs that continue one another, so that a day costs one request per mode. */
+function chains(legs: LegsRequest['legs']): { start: number; legs: LegsRequest['legs'] }[] {
+  const runs: { start: number; legs: LegsRequest['legs'] }[] = [];
+  legs.forEach((leg, i) => {
+    const run = runs.at(-1);
+    const previous = run?.legs.at(-1);
+    if (run && previous && sameWaypoint(previous.destination, leg.origin)) run.legs.push(leg);
+    else runs.push({ start: i, legs: [leg] });
+  });
+  return runs;
+}
+
 async function requestedLegs(
   deps: AppDeps,
   body: LegsRequest,
   signal: AbortSignal,
 ): Promise<TransportOption[][]> {
   const { legs, modes, date, timeZone, currency, travelers, lang } = body;
-  const shared = { modes, currency, travelers, languageCode: lang, signal };
-  const departure = (time: string | undefined) =>
-    date && time && timeZone ? toInstant(date, time, timeZone) : undefined;
-  const departures = legs.map((leg) => departure(leg.departureTime));
+  const departures = legs.map((leg) =>
+    date && timeZone ? toInstant(date, leg.departureTime ?? DEFAULT_DEPARTURE, timeZone) : undefined,
+  );
 
-  const isChain = legs.every((leg, i) => {
-    const previous = legs[i - 1];
-    return !previous || sameWaypoint(previous.destination, leg.origin);
-  });
-  const [first] = legs;
-  if (isChain && first) {
-    return computeLegChain(deps.routing, {
-      ...shared,
-      departureTime: departures[0],
-      points: [first.origin, ...legs.map((leg) => leg.destination)],
-    });
-  }
-  return mapLimit(
-    legs,
+  const routed = await mapLimit(
+    chains(legs),
     3,
-    async ({ origin, destination }, i) => {
-      try {
-        return await deps.routing.computeLeg({
-          ...shared,
-          origin,
-          destination,
-          departureTime: departures[i],
-        });
-      } catch {
-        throwIfAborted(signal);
-        return [];
-      }
+    (run) => {
+      const [first] = run.legs;
+      if (!first) return Promise.resolve([]);
+      return computeLegChain(deps.routing, {
+        modes,
+        currency,
+        travelers,
+        languageCode: lang,
+        signal,
+        points: [first.origin, ...run.legs.map((leg) => leg.destination)],
+        departureTime: departures[run.start],
+        // only timetables care when each single leg starts
+        ...(modes.includes('transit')
+          ? { departureTimes: departures.slice(run.start, run.start + run.legs.length) }
+          : {}),
+      });
     },
     signal,
   );
+  return routed.flat();
 }
 
 export function routesRoutes(deps: AppDeps): Hono {
@@ -111,17 +92,21 @@ export function routesRoutes(deps: AppDeps): Hono {
   app.post('/routes/legs', jsonBody(LegsRequestSchema), async (c) => {
     const body = c.req.valid('json');
     const options = await requestedLegs(deps, body, c.req.raw.signal);
+    // a service's name or credit line over nothing but estimates would pass them off as its figures
+    const all = options.flat();
+    const measured = all.some((option) => option.source !== 'estimate');
     return jsonReply(c, LegsResponseSchema, {
       legs: body.legs.map((leg, i) => ({ id: leg.id, options: options[i] ?? [] })),
-      provider: deps.routing.id,
-      attribution: deps.routing.attribution?.(),
+      provider: all.length > 0 && !measured ? 'estimate' : deps.routing.id,
+      attribution: measured ? deps.routing.attribution?.() : undefined,
     });
   });
 
   app.post('/routes/matrix', jsonBody(MatrixRequestSchema), async (c) => {
     const { points, mode } = c.req.valid('json');
     const matrix = await deps.routing.computeMatrix({ points, mode, signal: c.req.raw.signal });
-    return jsonReply(c, MatrixResponseSchema, { ...matrix, provider: deps.routing.id });
+    // estimates must not go out under the name of a service that measures
+    return jsonReply(c, MatrixResponseSchema, { ...matrix, provider: matrix.provider ?? deps.routing.id });
   });
 
   return app;

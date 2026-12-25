@@ -1,6 +1,6 @@
 /** Pure questions about a trip that more than one screen asks. */
 
-import { timelineStarts } from '../../../shared/engine/internal.ts';
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import {
   MINUTES_PER_DAY,
   diffDays,
