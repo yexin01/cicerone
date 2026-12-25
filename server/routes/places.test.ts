@@ -87,7 +87,8 @@ describe.each(['open', 'reference', 'full'] as const)('places routes, %s mode', 
 
   it('suggests names that will be saved from open data, whoever else is set up', async () => {
     const { get } = setup(mode);
-    for (const query of [{ kind: 'destination' }, { kind: 'place', keepName: 'true' }]) {
+    const saved: Record<string, string>[] = [{ kind: 'destination' }, { kind: 'place', keepName: 'true' }];
+    for (const query of saved) {
       const { json } = await get(API_PATHS.placesAutocomplete, { q: 'Rome', ...query });
       expect(json.provider).toBe('osm');
     }
