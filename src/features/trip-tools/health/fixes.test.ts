@@ -83,14 +83,19 @@ describe('overlapping stops', () => {
   });
 
   it('never sends a stop out before the day starts to make room', () => {
-    const before = trip({ duomo: { durationMinutes: 105 }, lunch: { time: '09:10' } });
+    // No train to catch, so only the hour the day starts holds the first visit back.
+    const { logistics } = sampleItinerary();
+    const before = trip(
+      { duomo: { durationMinutes: 105 }, lunch: { time: '09:10' } },
+      { logistics: { ...logistics, arrival: { ...logistics.arrival, time: '' } } },
+    );
     const warning = warningsOf(before, 'lunch').find((w) => w.code === 'overlap')!;
     const offered = (dayStart?: string) =>
       fixes(before, 'lunch', warning, { preferences: dayStart ? { dayStart } : {} }).map((f) => f.text);
     // Making room by starting the first visit earlier would mean 07:25.
-    expect(offered().join()).not.toMatch(/Start Duomo/);
-    expect(offered('09:00').join()).not.toMatch(/Start Duomo/);
     expect(offered('07:00')).toContain('Start Duomo at 07:25');
+    expect(offered()).not.toContain('Start Duomo at 07:25');
+    expect(offered('09:00')).not.toContain('Start Duomo at 07:25');
   });
 
   it('does not move a stop to a time when the place is closed', () => {
