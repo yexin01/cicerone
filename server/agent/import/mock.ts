@@ -29,10 +29,23 @@ const demoEntry = (place: DemoPlace) => ({
 
 /** Short lines that look like a list of names: "1. Bar Luce - great coffee". */
 function listItems(text: string) {
-  return text.split('\n').flatMap((line) => {
-    const match = /^\s*(?:[-*•]|\d+[.)])\s*([^:–—]{3,80}?)(?:\s*(?:[:–—]|\s-\s)\s*(.+))?$/.exec(line);
+  return text.split('\n').flatMap((raw) => {
+    // one space at a time and short lines only: the pattern is slow on long runs of blanks
+    const line = raw.replace(/\s+/g, ' ').trim();
+    if (line.length > 300) return [];
+    const match = /^(?:[-*•]|\d+[.)]) ?([^:–—]{3,80}?)(?: ?(?:[:–—]| - ) ?(.+))?$/.exec(line);
     return match?.[1] ? [{ name: match[1].trim(), note: match[2]?.trim(), quote: line.trim() }] : [];
   });
+}
+
+/** Two or more capitalised words, joined or not by "da", "degli", "of" and the like. */
+const PROPER_NAME =
+  /(?<![\p{L}'’])\p{Lu}[\p{L}'’]*(?:[ ](?:(?:da|de|di|del|degli|della|delle|al|alla|la|le|il|of|the|du|des)[ ])*\p{Lu}[\p{L}'’]*)+/gu;
+
+/** Names written in a sentence: "Lunch at Trattoria Da Enzo, then Giardino degli Aranci". */
+function namesInProse(text: string) {
+  const names = [...new Set(text.match(PROPER_NAME) ?? [])].filter((name) => !findCityInText(name));
+  return names.map((name) => ({ name, note: undefined, quote: name }));
 }
 
 function extraction(ctx: MockLlmContext) {
@@ -42,7 +55,8 @@ function extraction(ctx: MockLlmContext) {
 
   let places = DEMO_PLACES.filter((p) => plain.includes(normalizeText(p.name))).map(demoEntry);
   if (places.length === 0) {
-    places = listItems(text).map(({ name, note, quote }) => ({
+    const listed = listItems(text);
+    places = (listed.length > 0 ? listed : namesInProse(text)).map(({ name, note, quote }) => ({
       name,
       note: note ?? 'From your notes.',
       category: 'culture' as const,
@@ -150,7 +164,9 @@ function booking(ctx: MockLlmContext) {
       }))
     : [];
 
-  const hotel = /\b(Hotel(?: [A-Z][\p{L}'’]+)+|(?:[A-Z][\p{L}'’]+ )+(?:Hotel|Hostel))\b/u.exec(text)?.[1];
+  const hotel = /\b(Hotel(?: [A-Z][\p{L}'’]+){1,6}|(?:[A-Z][\p{L}'’]+ ){1,6}(?:Hotel|Hostel))\b/u.exec(
+    text,
+  )?.[1];
   // either an "Address:" line, or what follows the hotel's name in its sentence if it holds a number
   const at = hotel ? text.indexOf(`${hotel}, `) : -1;
   const trailing =

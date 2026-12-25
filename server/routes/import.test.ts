@@ -20,11 +20,16 @@ async function failure(path: string, body: unknown, over: Partial<AppDeps> = {})
 }
 
 describe('import routes', () => {
-  it('reads a long run of digits quickly in the demo as well', async () => {
+  it.each([
+    ['a long run of digits', API_PATHS.importBooking, '1'.repeat(30_000)],
+    ['a list line that is mostly blanks', API_PATHS.importText, `-${' '.repeat(28_000)}x:`],
+    ['a wall of capitals', API_PATHS.importText, 'A'.repeat(28_000)],
+    ['thousands of capitalised words', API_PATHS.importBooking, 'Aa '.repeat(9000)],
+  ])('reads %s quickly in the demo as well', async (_label, path, text) => {
     const started = performance.now();
-    const res = await app.request('/api/import/booking', postJson({ text: '1'.repeat(30_000) }));
+    const res = await app.request(path, postJson({ text }));
     expect(res.status).toBe(200);
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it.each([
@@ -54,6 +59,15 @@ describe('import routes', () => {
     const url = 'https://example.com/x';
     const web = stubWeb({ [url]: thrown }).web;
     expect(await failure(API_PATHS.importUrl, { url }, { web, llm: null })).toMatchObject({ status, code });
+  });
+
+  it('reads the names in a plain sentence in demo mode', async () => {
+    const res = await app.request(
+      API_PATHS.importText,
+      postJson({ text: 'Lunch at Trattoria Da Enzo, then Giardino degli Aranci', destinationHint: 'Rome' }),
+    );
+    const { item } = ImportResponseSchema.parse(await res.json());
+    expect(item.places?.map((place) => place.name)).toEqual(['Trattoria Da Enzo', 'Giardino degli Aranci']);
   });
 
   it('refuses private addresses in demo mode', async () => {

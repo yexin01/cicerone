@@ -212,15 +212,29 @@ function search(q: PlaceTextSearch): DemoPlace[] {
   const properName = (subject.match(/(^|\s)\p{Lu}/gu)?.length ?? 0) >= 2;
   const specific = !generic && names.length > 0 && !nameFound && (categories.size === 0 || properName);
 
-  if (pool.length === 0 || specific) {
+  // a kind of place asked for around a point is never answered with "nothing there"
+  const radius = q.radiusMeters;
+  const outOfReach =
+    q.near !== undefined &&
+    radius !== undefined &&
+    categories.size > 0 &&
+    names.length === 0 &&
+    !pool.some(
+      (p) =>
+        p.types.some((t) => categories.has(t)) && haversineMeters(q.near as LatLng, p.location) <= radius,
+    );
+
+  if (pool.length === 0 || specific || outOfReach) {
     const anchor = q.near ?? city?.location ?? hashedPoint(area.trim() || q.query);
+    // degrees: wide enough to spread the pins, narrow enough to stay inside the asked radius
+    const spread = q.near && radius ? Math.min(0.02, radius / 111_000) : 0.02;
     const areaName = titleCase(area.trim() || names.join(' '));
     const label = city?.name ?? (areaName || 'Local');
     const around = (name: string): LatLng => {
       const hash = hashString(normalizeText(name));
       return {
-        lat: Math.min(90, Math.max(-90, anchor.lat + ((hash % 1000) / 1000 - 0.5) * 0.02)),
-        lng: Math.min(180, Math.max(-180, anchor.lng + (((hash >>> 10) % 1000) / 1000 - 0.5) * 0.02)),
+        lat: Math.min(90, Math.max(-90, anchor.lat + ((hash % 1000) / 1000 - 0.5) * spread)),
+        lng: Math.min(180, Math.max(-180, anchor.lng + (((hash >>> 10) % 1000) / 1000 - 0.5) * spread)),
       };
     };
     if (names.length > 0 && !generic && (categories.size === 0 || properName)) {

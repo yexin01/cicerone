@@ -635,7 +635,7 @@ function parse(ctx: MockLlmContext): Parsed {
   const named = /\b(?:in|to|visit(?:ing)?)\s+(\p{Lu}[\p{L}'-]+(?:\s\p{Lu}[\p{L}'-]+)*)/u.exec(text)?.[1];
   const destination =
     findCityInText(text)?.name ?? (named && !MONTHS.includes(named.toLowerCase()) ? named : null);
-  const people = /(\d+)\s*(?:people|persons|adults|travell?ers|of us)/i.exec(text)?.[1];
+  const people = /(?<!\d)(\d{1,3})\s*(?:people|persons|adults|travell?ers|of us)/i.exec(text)?.[1];
   const couple = /partner|wife|husband|couple|girlfriend|boyfriend/i.test(text);
   const solo = /\b(solo|alone|by myself)\b/i.test(text);
   const money = /([€$£])\s?(\d[\d,]*)/.exec(text);

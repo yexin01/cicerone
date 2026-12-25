@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { haversineMeters } from '../../shared/engine/geo.ts';
 import {
   DailyWeatherSchema,
   PlaceDetailsSchema,
@@ -30,6 +31,15 @@ describe('mock places', () => {
       expect(await deps.places.searchText({ query })).toEqual(first);
       expect(first.length).toBeGreaterThan(0);
       for (const place of first) PlaceSummarySchema.parse(place);
+    }
+  });
+
+  it('always finds a kind of place around a point, inside the radius', async () => {
+    const near = { lat: 41.9028, lng: 12.4964 };
+    for (const query of ['coffee', 'museum', 'restaurant']) {
+      const found = await deps.places.searchText({ query, near, radiusMeters: 800 });
+      expect(found.length, query).toBeGreaterThan(0);
+      for (const place of found) expect(haversineMeters(near, place.location!)).toBeLessThanOrEqual(800);
     }
   });
 
