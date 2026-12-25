@@ -250,10 +250,12 @@ export class LlmError extends Error {
   readonly code: LlmErrorCode;
   readonly retryable: boolean;
   readonly status?: number;
+  /** Wording of our own that says what went wrong and may be shown to the traveler. */
+  readonly publicMessage?: string;
   constructor(
     code: LlmErrorCode,
     message: string,
-    opts: { retryable?: boolean; status?: number; cause?: unknown } = {},
+    opts: { retryable?: boolean; status?: number; publicMessage?: string; cause?: unknown } = {},
   ) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = 'LlmError';
@@ -261,6 +263,7 @@ export class LlmError extends Error {
     this.retryable =
       opts.retryable ?? (code === 'rate_limited' || code === 'overloaded' || code === 'timeout');
     this.status = opts.status;
+    this.publicMessage = opts.publicMessage;
   }
 }
 
