@@ -23,9 +23,9 @@ import { abortedError, AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { PlaceAutocomplete, PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { abortable, isAbortError, languageTag, webUrl } from './common.ts';
+import { abortable, isAbortError, languageTag, upstreamStatus, webUrl } from './common.ts';
 import { lookupOsmHours } from './osmHours.ts';
-import { categoryForType } from './osmTypes.ts';
+import { categoryForQuery, categoryForType } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 
@@ -103,19 +103,24 @@ export const DETAILS_MASKS: Record<PlaceDetailLevel, string> = {
   full: [...PRO_FIELDS, ...ENTERPRISE_FIELDS, ...FULL_FIELDS].join(','),
 };
 
-/** Place Details Enterprise: what a search result shows, for searches with one or two results. */
-export const SUMMARY_DETAILS_MASK = [
+/** What a search result shows. */
+const SUMMARY_FIELDS = [
   ...PRO_FIELDS,
   'rating',
   'userRatingCount',
   'priceLevel',
   'currentOpeningHours.openNow',
   'photos',
-].join(',');
+];
 
-/** Text Search Enterprise: the same fields for a whole result list in one request. */
-export const SEARCH_SUMMARY_MASK = SUMMARY_DETAILS_MASK.split(',')
-  .filter((field) => field !== 'movedPlaceId')
+/**
+ * Place Details Enterprise, for searches with one or two results. It holds everything a later
+ * `planning` lookup needs (same price), so that lookup is answered from memory.
+ */
+export const SUMMARY_DETAILS_MASK = `${DETAILS_MASKS.planning},photos`;
+
+/** Text Search Enterprise: the summary fields for a whole result list in one request. */
+export const SEARCH_SUMMARY_MASK = SUMMARY_FIELDS.filter((field) => field !== 'movedPlaceId')
   .map((field) => `places.${field}`)
   .join(',');
 
@@ -138,6 +143,8 @@ const OSM_HOURS_ATTRIBUTION = 'Opening hours from OpenStreetMap (© OpenStreetMa
 const PLACE_ID = /^[A-Za-z0-9_-]{4,300}$/;
 const PHOTO_NAME = /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/;
 const SESSION_TOKEN = /^[A-Za-z0-9_-]{1,36}$/;
+/** Photo widths are rounded up to this, so that near-identical requests are billed once. */
+const PHOTO_WIDTH_STEP = 200;
 /** Longest `ref` the photo route accepts. */
 const MAX_PHOTO_NAME = 600;
 const MAX_PHOTOS = 5;
@@ -599,10 +606,18 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
       const language = body.languageCode;
       places = await lookupAll(
         ids,
-        (id) =>
-          cachedPlace(`google:summary:${language ?? ''}:${id}`, CONTENT_SECONDS, false, q.signal, () =>
-            fetchPlace(id, SUMMARY_DETAILS_MASK, { languageCode: language }, q.signal),
-          ),
+        (id) => {
+          const key = (level: string) => `google:details:${level}:${language ?? ''}:${id}`;
+          return cachedPlace(key('summary'), CONTENT_SECONDS, false, q.signal, async () => {
+            const place = await fetchPlace(id, SUMMARY_DETAILS_MASK, { languageCode: language }, q.signal);
+            // seeded only when fresh: copying a cached answer would extend its life
+            if (place) {
+              await ctx.cache.set(key('basic'), place, CONTENT_SECONDS);
+              await ctx.cache.set(key('planning'), place, CONTENT_SECONDS);
+            }
+            return place;
+          });
+        },
         q.signal,
       );
     } else {
@@ -641,7 +656,9 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
       timeZone: timeZoneAt(location) ?? undefined,
       googleMapsUri: `https://www.google.com/maps/search/?${link.toString()}`,
     };
-    if (name && (o.level === 'planning' || o.level === 'full')) {
+    // a search phrase ("food in Rome") names no place whose hours could be found
+    const phrase = /\s(in|near|around)\s/i.test(name) && categoryForQuery(name) !== undefined;
+    if (name && !phrase && (o.level === 'planning' || o.level === 'full')) {
       const found = await lookupOsmHours(ctx, { name, location, forDate: o.forDate, signal: o.signal });
       if (found) {
         details.openingHours = found.openingHours;
@@ -779,12 +796,17 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
 
   async function resolvePhoto(ref: string, maxWidthPx: number, signal?: AbortSignal): Promise<string | null> {
     if (reference || ref.length > MAX_PHOTO_NAME || !PHOTO_NAME.test(ref)) return null;
-    const width = Math.min(4800, Math.max(1, Math.round(maxWidthPx) || 640));
+    const wanted = Math.min(4800, Math.max(1, Math.round(maxWidthPx) || 640));
+    const width = Math.min(4800, Math.ceil(wanted / PHOTO_WIDTH_STEP) * PHOTO_WIDTH_STEP);
     return cachedPlace(`google:photo:${width}:${ref}`, PHOTO_SECONDS, false, signal, async () => {
       // Place Details Photos: billed per resolved image
       const data = await request(`${ref}/media?maxWidthPx=${width}&skipHttpRedirect=true`, {
         label: 'google.places.photo',
         signal,
+      }).catch((err: unknown) => {
+        // photo names expire, and Google may call an old one invalid rather than missing
+        if (upstreamStatus(err) === 400) return null;
+        throw err;
       });
       const uri = PhotoMedia.safeParse(data).data?.photoUri;
       const url = webUrl(uri);

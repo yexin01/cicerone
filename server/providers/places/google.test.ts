@@ -185,6 +185,12 @@ describe('reference mode (EEA)', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('does not look for the hours of a search phrase', async () => {
+    const { places, sent } = setup('reference');
+    await settle(places.getDetails(ID, { level: 'planning', nameHint: 'things to do in Rome' }));
+    expect(sent.map((r) => r.url.host)).toEqual(['places.googleapis.com']);
+  });
+
   it('closes a session only when Google autocomplete opened one', async () => {
     const off = setup('reference');
     await settle(off.places.getDetails(ID, { sessionToken: SESSION }));
@@ -236,10 +242,21 @@ describe('full mode search', () => {
     const found = await settle(places.searchText({ query: 'Colosseum, Rome', limit: 1 }));
     expect(masks(sent)).toEqual(['places.id', SUMMARY_DETAILS_MASK]);
     expect(sent[1]?.url.href).toBe(`https://places.googleapis.com/v1/places/${ID}`);
-    expect(SUMMARY_DETAILS_MASK).toBe(
-      'id,displayName,formattedAddress,location,types,primaryType,primaryTypeDisplayName,businessStatus,movedPlaceId,googleMapsUri,attributions,rating,userRatingCount,priceLevel,currentOpeningHours.openNow,photos',
-    );
+    expect(SUMMARY_DETAILS_MASK).toBe(`${DETAILS_MASKS.planning},photos`);
+    // Enterprise at most: nothing from the Atmosphere list
+    expect(SUMMARY_DETAILS_MASK).not.toMatch(/editorialSummary|reviewSummary|serves|goodFor/);
     expect(found).toHaveLength(1);
+  });
+
+  it('pays once to find a place and then verify it', async () => {
+    const { places, sent } = setup('full');
+    const [match] = await settle(places.searchText({ query: 'Colosseum', limit: 1 }));
+    const details = await settle(places.getDetails(match?.id ?? '', { level: 'planning' }));
+    expect(details?.openingHours?.periods).toHaveLength(7);
+    expect(sent).toHaveLength(2);
+    // a full view needs more than the summary fetched
+    await settle(places.getDetails(ID, { level: 'full' }));
+    expect(sent).toHaveLength(3);
   });
 
   it('uses one text search for a list, with exactly the summary fields', async () => {
@@ -289,6 +306,19 @@ describe('full mode search', () => {
     vi.advanceTimersByTime(11 * 60_000);
     await search();
     expect(sent).toHaveLength(2);
+  });
+
+  it('does not stretch the life of content by copying it between caches', async () => {
+    const { places, sent } = setup('full');
+    const search = () => settle(places.searchText({ query: 'Colosseum', limit: 1 }));
+    await search();
+    vi.advanceTimersByTime(9 * 60_000);
+    // the free id search is asked again, the details are still fresh
+    await search();
+    expect(sent).toHaveLength(3);
+    vi.advanceTimersByTime(2 * 60_000);
+    await settle(places.getDetails(ID, { level: 'planning' }));
+    expect(sent).toHaveLength(4);
   });
 
   it('understands an empty answer', async () => {
@@ -480,6 +510,17 @@ describe('errors', () => {
     expect(sent).toHaveLength(0);
   });
 
+  it('does not fail one caller because another one left', async () => {
+    const { places, sent } = setup('full');
+    const controller = new AbortController();
+    const first = places.getDetails(ID, { signal: controller.signal });
+    const second = places.getDetails(ID);
+    controller.abort();
+    await expect(settle(first)).rejects.toMatchObject({ code: 'aborted' });
+    await expect(settle(second)).resolves.toMatchObject({ id: ID });
+    expect(sent.length).toBeLessThanOrEqual(2);
+  });
+
   it('stops looking places up once the caller leaves', async () => {
     const controller = new AbortController();
     const many = { places: Array.from({ length: 5 }, (_, i) => ({ id: `ChIJplace${i}` })) };
@@ -568,6 +609,15 @@ describe('resolvePhoto', () => {
     expect(sent[0]?.headers['x-goog-fieldmask']).toBeUndefined();
   });
 
+  it('rounds widths up so that near-identical requests are billed once', async () => {
+    const { places, sent } = setup('full');
+    await settle(places.resolvePhoto(ref, 750));
+    await settle(places.resolvePhoto(ref, 800));
+    expect(sent).toHaveLength(1);
+    await settle(places.resolvePhoto(ref, 801));
+    expect(sent[1]?.url.searchParams.get('maxWidthPx')).toBe('1000');
+  });
+
   it('refuses anything that is not a photo name', async () => {
     const { places, sent } = setup('full');
     for (const bad of ['mock-1', `places/${ID}`, `${ref}/media`, `places/../photos/x`, `${ref}?key=1`]) {
@@ -586,8 +636,8 @@ describe('resolvePhoto', () => {
     await expect(settle(places.resolvePhoto(ref, 400))).resolves.toBeNull();
   });
 
-  it('answers null for an expired photo name', async () => {
-    const { places } = setup('full', () => new Response('{}', { status: 404 }));
+  it.each([404, 400])('answers null for an expired photo name (%i)', async (status) => {
+    const { places } = setup('full', () => Response.json({ error: { status: 'X' } }, { status }));
     await expect(settle(places.resolvePhoto(ref, 400))).resolves.toBeNull();
   });
 });

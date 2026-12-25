@@ -129,6 +129,14 @@ describe('searchText', () => {
     await expect(settle(places.searchText({ query: 'Rome', limit: 1 }))).resolves.toHaveLength(1);
   });
 
+  it('looks a single generic-sounding name up instead of listing the kind', async () => {
+    const { places, sent } = setup(
+      byHost({ 'photon.komoot.io': fx.photonAnswer(), 'nominatim.openstreetmap.org': [] }),
+    );
+    await settle(places.searchText({ query: 'The Art Cafe, Rome', near: rome, limit: 1 }));
+    expect(hosts(sent)).toEqual(['photon.komoot.io', 'nominatim.openstreetmap.org']);
+  });
+
   it('lists what is nearby through Overpass, notable places first', async () => {
     const near = fx.overpassNode(1, 41.9001, 12.4901, { name: 'Corner Museum', tourism: 'museum' });
     const notable = fx.overpassNode(2, 41.905, 12.49, {
@@ -150,6 +158,21 @@ describe('searchText', () => {
       '[out:json][timeout:10];(nwr["tourism"="museum"]["name"](around:6000,41.90000,12.49000););out center tags 80;',
     );
     expect(found.map((p) => p.name)).toEqual(['Great Museum', 'Corner Museum']);
+  });
+
+  it('widens the search when a village has few notable sights', async () => {
+    const famous = fx.overpassNode(1, 41.9, 12.49, { name: 'Tower', tourism: 'attraction', wikidata: 'Q1' });
+    const humble = fx.overpassNode(2, 41.9, 12.491, { name: 'Fountain', tourism: 'attraction' });
+    const { places, sent } = setup((request) =>
+      fx.overpassElements(...(request.body?.includes('wikidata') ? [famous] : [humble, famous])),
+    );
+    const found = await settle(
+      places.searchText({ query: 'things to do in Positano', near: rome, radiusMeters: 50_000 }),
+    );
+    expect(found.map((p) => p.name)).toEqual(['Tower', 'Fountain']);
+    expect(sent).toHaveLength(2);
+    expect(new URLSearchParams(sent[1]?.body).get('data')).not.toContain('wikidata');
+    expect(new URLSearchParams(sent[1]?.body).get('data')).toContain('(around:20000,');
   });
 
   it('searches by type alone and keeps unnamed toilets', async () => {
@@ -280,6 +303,26 @@ describe('open service etiquette', () => {
     expect(sent).toHaveLength(4);
   });
 
+  it('does not fail one caller because another one left', async () => {
+    const { places } = setup(() => fx.photonAnswer(fx.colosseum));
+    const controller = new AbortController();
+    const first = places.searchText({ query: 'Colosseum', signal: controller.signal });
+    const second = places.searchText({ query: 'Colosseum' });
+    controller.abort();
+    await expect(settle(first)).rejects.toMatchObject({ code: 'aborted' });
+    await expect(settle(second)).resolves.toHaveLength(1);
+  });
+
+  it('gives up on a long queue instead of answering too late', async () => {
+    const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
+    const work = Array.from({ length: 45 }, (_, i) =>
+      places.autocomplete({ input: `Colosseum ${i}`, kind: 'place' }),
+    );
+    const results = await settle(Promise.allSettled(work));
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(5);
+    expect(sent).toHaveLength(40);
+  });
+
   it('stops when the caller gives up, and does not remember that as a failure', async () => {
     const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
     const controller = new AbortController();
@@ -407,6 +450,14 @@ describe('getDetails', () => {
     const place = await settle(notFree.places.getDetails('osm:way/60000', { level: 'full' }));
     expect(place?.blurb).toBeTruthy();
     expect(place?.photo).toBeUndefined();
+  });
+
+  it('survives a tag that no URL can carry', async () => {
+    const broken = { ...fx.nominatimPantheon, extratags: { wikipedia: 'en:\ud800' } };
+    const { places } = setup(byHost({ 'nominatim.openstreetmap.org': [broken] }));
+    await expect(settle(places.getDetails('osm:way/60000', { level: 'full' }))).resolves.toMatchObject({
+      name: 'Pantheon',
+    });
   });
 
   it('reads attributes and refuses a script as a website', async () => {
@@ -554,6 +605,14 @@ describe('lookupOsmHours', () => {
     fx.overpassNode(2, 41.8987, 12.4768, { name: 'Pantheon', opening_hours: 'Mo-Su 09:00-19:00' }),
     fx.overpassNode(3, 41.8986, 12.4768, { name: 'Armando al Pantheon', opening_hours: 'Mo-Sa 12:00-23:00' }),
   );
+
+  it('ignores the city in our own label', async () => {
+    const { ctx } = testContext({}, () => nearby);
+    const found = await settle(
+      lookupOsmHours(ctx, { name: 'Armando al Pantheon, Rome, Italy', location: at }),
+    );
+    expect(found?.osmId).toBe('osm:node/3');
+  });
 
   it('takes the hours of the feature with the matching name', async () => {
     const { ctx, sent } = testContext({}, () => nearby);

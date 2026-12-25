@@ -9,6 +9,7 @@ import type { ProviderContext } from '../context.ts';
 import { bestSimilarity, SAME_PLACE } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData } from './openServices.ts';
+import { splitQuery } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 
 const RADIUS_METERS = 80;
@@ -24,7 +25,9 @@ export async function lookupOsmHours(
   ctx: ProviderContext,
   query: { name: string; location: LatLng; forDate?: string; signal?: AbortSignal },
 ): Promise<OsmHoursMatch | null> {
-  const { name, location, forDate, signal } = query;
+  const { location, forDate, signal } = query;
+  // our own label may read "Pantheon, Rome"; only the first part names the place
+  const { name } = splitQuery(query.name);
   const timeZone = timeZoneAt(location);
   if (!name.trim() || !timeZone) return null;
   try {

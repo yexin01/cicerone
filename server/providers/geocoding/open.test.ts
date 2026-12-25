@@ -87,6 +87,58 @@ describe('geocode', () => {
     });
   });
 
+  const hamlet = {
+    results: [
+      {
+        id: 1,
+        name: 'Bali',
+        latitude: 35.4,
+        longitude: 24.8,
+        feature_code: 'PPL',
+        country_code: 'GR',
+        population: 2900,
+      },
+    ],
+  };
+
+  it('prefers an island on the map to a village of the same name', async () => {
+    const island = fx.photonFeature(115.19, -8.41, {
+      osm_type: 'R',
+      osm_id: 1615621,
+      osm_key: 'place',
+      osm_value: 'island',
+      name: 'Bali',
+      countrycode: 'ID',
+    });
+    const { geocoding } = setup(byHost({ 'geocoding-api': hamlet, photon: fx.photonAnswer(island) }));
+    await expect(settle(geocoding.geocode({ query: 'Bali', limit: 1 }))).resolves.toMatchObject([
+      { kind: 'region', countryCode: 'ID' },
+    ]);
+  });
+
+  it('keeps the village when the map has nothing bigger', async () => {
+    const shop = fx.photonFeature(1, 2, {
+      osm_type: 'N',
+      osm_id: 3,
+      osm_key: 'shop',
+      osm_value: 'gift',
+      name: 'Bali',
+    });
+    const { geocoding, sent } = setup(byHost({ 'geocoding-api': hamlet, photon: fx.photonAnswer(shop) }));
+    await expect(settle(geocoding.geocode({ query: 'Bali' }))).resolves.toMatchObject([
+      { kind: 'city', countryCode: 'GR' },
+    ]);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('does not take a result without a country for one in the named country', async () => {
+    const stray = fx.photonFeature(1, 2, { osm_type: 'N', osm_id: 3, name: 'Colosseum', city: 'Elsewhere' });
+    const { geocoding } = setup(
+      byHost({ 'geocoding-api': {}, photon: fx.photonAnswer(stray), nominatim: [] }),
+    );
+    await expect(settle(geocoding.geocode({ query: 'Colosseum, Italy' }))).resolves.toEqual([]);
+  });
+
   it('finds a sight on the map and reads its kind', async () => {
     const { geocoding, sent } = setup(byHost({ photon: fx.photonAnswer(fx.colosseum) }));
     const [found] = await settle(geocoding.geocode({ query: 'Colosseum, Rome' }));

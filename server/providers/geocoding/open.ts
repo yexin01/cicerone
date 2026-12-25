@@ -33,6 +33,18 @@ const COUNTRY_ALIASES: Record<string, string> = {
   holland: 'NL',
 };
 const NEARBY_METERS = 500_000;
+/** Below this a namesake village is likelier than the place meant. */
+const SUBSTANTIAL_POPULATION = 50_000;
+const AREA_KINDS = new Set(['city', 'region', 'country']);
+
+function isProminent(city: City, near: LatLng | undefined): boolean {
+  const location = { lat: city.latitude, lng: city.longitude };
+  return (
+    (city.population ?? 0) >= SUBSTANTIAL_POPULATION ||
+    /^PPL[AC]$/.test(city.feature_code ?? '') ||
+    (near !== undefined && haversineMeters(near, location) <= NEARBY_METERS)
+  );
+}
 
 let countryNames: Set<string> | undefined;
 
@@ -67,7 +79,7 @@ function inContext(
   return context.every((part) => {
     const wanted = normalizeName(part);
     return (
-      COUNTRY_ALIASES[wanted] === countryCode?.toUpperCase() ||
+      (countryCode !== undefined && COUNTRY_ALIASES[wanted] === countryCode.toUpperCase()) ||
       known.some((area) => area === wanted || ` ${area} `.includes(` ${wanted} `))
     );
   });
@@ -155,6 +167,8 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
       }
     };
 
+    // a village from the city table, kept in case the map knows nothing bigger of that name
+    let minor: GeocodeResult[] = [];
     // the city table would answer "Japan" with a village of that name
     if (isCityLike(name, query) && !(context.length === 0 && isCountry(name))) {
       const params = new URLSearchParams({
@@ -166,7 +180,20 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
       const cities = (await attempt(() => data.cities(params, q.signal))).filter((city) =>
         inContext(context, city.country_code?.toUpperCase(), [city.country, city.admin1, city.admin2]),
       );
-      if (cities.length > 0) return nearFirst(cities.map(cityResult), q.near).slice(0, limit);
+      const exact = cities.filter((city) => normalizeName(city.name) === normalizeName(name));
+      const [best] = nearFirst(
+        (exact.length > 0 ? exact : cities).map((city) => ({
+          city,
+          location: { lat: city.latitude, lng: city.longitude },
+        })),
+        q.near,
+      );
+      if (best) {
+        const pool = exact.length > 0 ? exact : cities;
+        const found = nearFirst(pool.map(cityResult), q.near).slice(0, limit);
+        if (context.length > 0 || isProminent(best.city, q.near)) return found;
+        minor = found;
+      }
     }
 
     const matches = (f: OsmFeature) =>
@@ -187,7 +214,7 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
     const photon = (await attempt(() => data.photonSearch(photonParams, q.signal))).filter(matches);
     let results = photon.flatMap(osmResult);
 
-    if (results.length === 0) {
+    if (results.length === 0 && (minor.length === 0 || context.length > 0)) {
       // Nominatim reads the ", Region" part as a constraint, whatever language it is written in
       const params = new URLSearchParams({
         q: query,
@@ -201,6 +228,13 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
       results = [...found.filter(matches), ...found.filter((f) => !matches(f))].flatMap(osmResult);
     }
 
+    if (minor.length > 0) {
+      // an island or region of that name ("Bali") beats a village; a shop of that name does not
+      const areas = results.filter(
+        (r) => AREA_KINDS.has(r.kind ?? '') && normalizeName(r.name) === normalizeName(name),
+      );
+      results = areas.length > 0 ? areas : minor;
+    }
     if (!answered && failure) throw toAppError(failure);
     return nearFirst(results, q.near).slice(0, limit);
   }

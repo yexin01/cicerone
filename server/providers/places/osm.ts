@@ -25,12 +25,15 @@ import {
 } from './osmTypes.ts';
 import { boxAround, countryName, FAR_METERS, isPlausibleMatch, splitQuery } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
-import { WIKIPEDIA_ATTRIBUTION, wikipediaInfo } from './wikipedia.ts';
+import { WIKIPEDIA_ATTRIBUTION, wikipediaInfo, type WikipediaInfo } from './wikipedia.ts';
 
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 const OSM_ID = /^osm:(node|way|relation)\/([1-9]\d{0,18})$/;
 const GEONAMES_ID = /^osm:geonames\/([1-9]\d{0,11})$/;
 const MAX_QUERY = 200;
+const MAX_AROUND_METERS = 20_000;
+/** Fewer notable results than this, and a nearby search looks again without that filter. */
+const FEW = 3;
 /** Languages the public Photon server can answer in; it uses local names for the rest. */
 const PHOTON_LANGUAGES = new Set(['en', 'de', 'fr']);
 /** Features that are areas or roads: a search means them only when it names them exactly. */
@@ -70,6 +73,7 @@ const areasOf = ({ address }: OsmFeature) => [
   address.county,
   address.state,
   address.country,
+  address.countryCode,
   countryName(address.countryCode),
 ];
 
@@ -136,8 +140,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   /** Drops results that are in the wrong place or, when verifying a name, not that place. */
   function relevant(features: OsmFeature[], q: PlaceTextSearch, query: string, limit: number) {
     const { name } = splitQuery(query);
-    const byType = categoryForQuery(query) !== undefined;
-    const verifying = limit <= 2 && !byType;
+    const byType = limit > 2 && categoryForQuery(query) !== undefined;
+    const verifying = limit <= 2;
     const scored = features.flatMap((feature) => {
       if (!feature.name) return [];
       const score = byType ? 0 : bestSimilarity(name, feature.names);
@@ -155,17 +159,21 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   }
 
   async function nearby(q: PlaceTextSearch, category: PlaceCategory, near: LatLng, limit: number) {
-    const radius = Math.round(q.radiusMeters ?? category.radiusMeters);
+    // a wider circle than this makes the free server give up
+    const widest = Math.max(MAX_AROUND_METERS, category.radiusMeters);
+    const radius = Math.round(Math.min(q.radiusMeters ?? category.radiusMeters, widest));
     const around = `(around:${radius},${near.lat.toFixed(5)},${near.lng.toFixed(5)})`;
-    const required = `${category.unnamed ? '' : '["name"]'}${category.notableOnly ? '["wikidata"]' : ''}`;
-    const selectors = category.tags.map((tag) => {
-      const [key, value] = tag.split('=');
-      return `nwr["${key}"="${value}"]${required}${around};`;
-    });
-    const features = await data.overpass(
-      `[out:json][timeout:10];(${selectors.join('')});out center tags 80;`,
-      q.signal,
-    );
+    const find = (notableOnly: boolean) => {
+      const required = `${category.unnamed ? '' : '["name"]'}${notableOnly ? '["wikidata"]' : ''}`;
+      const selectors = category.tags.map((tag) => {
+        const [key, value] = tag.split('=');
+        return `nwr["${key}"="${value}"]${required}${around};`;
+      });
+      return data.overpass(`[out:json][timeout:10];(${selectors.join('')});out center tags 80;`, q.signal);
+    };
+    let features = await find(category.notableOnly ?? false);
+    // a village has few famous sights: then anything of the kind will do
+    if (category.notableOnly && features.length < FEW) features = [...features, ...(await find(false))];
     const language = primaryLanguage(q.languageCode);
     const rank = (f: OsmFeature) => (f.tags.wikidata || f.tags.wikipedia ? 0 : 1);
     const ordered = features
@@ -220,7 +228,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   async function searchText(q: PlaceTextSearch): Promise<PlaceSummary[]> {
     const query = clip(q.query.trim(), MAX_QUERY);
     const limit = Math.min(20, Math.max(1, Math.trunc(q.limit ?? 10)));
-    const fromQuery = categoryForQuery(query);
+    // asking for one or two results means looking a name up, however generic it sounds
+    const fromQuery = limit > 2 ? categoryForQuery(query) : undefined;
     const category = (q.type ? categoryForType(q.type) : undefined) ?? fromQuery;
 
     if (category && q.near && (!query || fromQuery)) return nearby(q, category, q.near, limit);
@@ -356,7 +365,14 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     if (!opts.forDate) details.openNow = isOpenNow(feature, openingHours);
 
     if (opts.level === 'full') {
-      const article = await wikipediaInfo(ctx, tags, language, opts.signal);
+      // open data can hold anything, such as text that no URL can carry
+      const article: WikipediaInfo = await wikipediaInfo(ctx, tags, language, opts.signal).catch(
+        (err: unknown) => {
+          if (isAbortError(err) || opts.signal?.aborted) throw err;
+          ctx.logger.debug('no Wikipedia data', { error: err });
+          return {};
+        },
+      );
       details.wikipediaUrl = article.url;
       details.blurb = article.blurb;
       details.editorialSummary = article.extract;

@@ -87,6 +87,7 @@ describe('proximity', () => {
     expect(splitQuery(' Uffizi Gallery, Florence, Italy ')).toEqual({
       name: 'Uffizi Gallery',
       area: 'Florence',
+      region: 'Italy',
     });
   });
 
@@ -96,11 +97,28 @@ describe('proximity', () => {
     expect(isPlausibleMatch({ location: { lat: 41.95, lng: 12.49 } }, search)).toBe(false);
   });
 
-  it('rejects a far namesake unless the query names its area', () => {
-    const far = { location: atlanta, areas: ['Atlanta', 'Georgia'] };
-    expect(isPlausibleMatch(far, { query: 'Colosseum', near: rome })).toBe(false);
-    expect(isPlausibleMatch(far, { query: 'Colosseum, Rome', near: rome })).toBe(false);
-    expect(isPlausibleMatch(far, { query: 'Colosseum, Atlanta', near: rome })).toBe(true);
+  it('rejects a far match unless the query names its area', () => {
+    const florence = { location: { lat: 43.77, lng: 11.25 }, areas: ['Florence', 'Tuscany'] };
+    expect(isPlausibleMatch(florence, { query: 'Uffizi', near: rome })).toBe(false);
+    expect(isPlausibleMatch(florence, { query: 'Uffizi, Rome', near: rome })).toBe(false);
+    expect(isPlausibleMatch(florence, { query: 'Uffizi, Florence', near: rome })).toBe(true);
+  });
+
+  it('never takes a namesake on another continent for a day trip', () => {
+    const virginia = { location: { lat: 38.9, lng: -77.26 }, areas: ['Vienna', 'Virginia'] };
+    const vienna = { lat: 48.21, lng: 16.37 };
+    expect(isPlausibleMatch(virginia, { query: 'Cafe Central, Vienna', near: vienna })).toBe(false);
+  });
+
+  it('holds a named country too', () => {
+    const virginia = {
+      location: { lat: 38.9, lng: -77.26 },
+      areas: ['Vienna', 'Virginia', 'United States'],
+    };
+    const verify = (query: string) => isPlausibleMatch(virginia, { query, verifying: true });
+    expect(verify('Cafe, Vienna, Austria')).toBe(false);
+    expect(verify('Cafe, Vienna, United States')).toBe(true);
+    expect(verify('Cafe, Vienna, VA')).toBe(true);
   });
 
   it('checks the area of a single looked-up place when there is no position', () => {

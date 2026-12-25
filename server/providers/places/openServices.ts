@@ -16,7 +16,7 @@ const DAY_SECONDS = 86_400;
 const FAILURE_SECONDS = 600;
 const COOLDOWN_MS = 60_000;
 /** Beyond this many waiting requests an answer would come too late to matter. */
-const MAX_WAITING = 100;
+const MAX_WAITING = 40;
 
 class CoolingDown extends AppError {}
 
@@ -24,8 +24,6 @@ export interface OpenService {
   /** The cached answer for `key`, or the result of `task`, run in this service's queue. */
   cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
 }
-
-type Envelope<T> = { ok: true; value: T } | { ok: false; error: AppError };
 
 function createService(
   ctx: ProviderContext,
@@ -66,22 +64,22 @@ function createService(
     async cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
       throwIfAborted(signal);
       const cacheKey = `open:${name}:${key}`;
-      let computed = false;
-      const work = ctx.cache.wrap<Envelope<T>>(cacheKey, DAY_SECONDS, async () => {
-        computed = true;
+      // under its own key: the cache never stores what throws, and this one lives shorter
+      const failedKey = `open-failed:${name}:${key}`;
+      const failed = await ctx.cache.get<AppError>(failedKey);
+      if (failed) throw failed;
+      const work = ctx.cache.wrap<T>(cacheKey, DAY_SECONDS, async () => {
         try {
-          return { ok: true, value: await enqueue(task, signal) };
+          return await enqueue(task, signal);
         } catch (err) {
-          // nothing was learned about the service, so there is nothing to remember
-          if (isAbortError(err) || signal?.aborted || err instanceof CoolingDown) throw err;
-          return { ok: false, error: toAppError(err) };
+          // an abort or our own cooldown says nothing about the request
+          if (!isAbortError(err) && !signal?.aborted && !(err instanceof CoolingDown)) {
+            await ctx.cache.set(failedKey, toAppError(err), FAILURE_SECONDS);
+          }
+          throw err;
         }
       });
-      const envelope = await abortable(work, signal);
-      if (envelope.ok) return envelope.value;
-      // only the caller that hit the failure shortens its life, or reading it would renew it
-      if (computed) await ctx.cache.set(cacheKey, envelope, FAILURE_SECONDS);
-      throw envelope.error;
+      return abortable(work, signal);
     },
   };
 }
@@ -333,6 +331,7 @@ const City = z.object({
   admin1: optionalText,
   admin2: optionalText,
   feature_code: optionalText,
+  population: z.number().optional().catch(undefined),
 });
 export type City = z.infer<typeof City>;
 const CityAnswer = z.object({ results: z.array(z.unknown()).optional() });

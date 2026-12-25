@@ -8,19 +8,21 @@ import { normalizeName } from './nameMatch.ts';
 
 /** Farther than this from `near`, a result must be in an area the query names. */
 export const FAR_METERS = 150_000;
+/** Farther than this, a matching area name is a namesake ("Vienna, Virginia"), not a day trip. */
+const MAX_METERS = 2_000_000;
 
 /** Area words too common to identify an area on their own. */
 const VAGUE = new Set(
   'san santa saint new los las north south east west old town city coast island islands lake bay'.split(' '),
 );
 
-/** "Uffizi Gallery, Florence, Italy" -> name "Uffizi Gallery", area "Florence". */
-export function splitQuery(query: string): { name: string; area?: string } {
-  const [name = '', area] = query
+/** "Uffizi Gallery, Florence, Italy" -> name "Uffizi Gallery", area "Florence", region "Italy". */
+export function splitQuery(query: string): { name: string; area?: string; region?: string } {
+  const [name = '', ...context] = query
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean);
-  return { name, area };
+  return { name, area: context[0], region: context.length > 1 ? context.at(-1) : undefined };
 }
 
 function areaMatches(area: string, areas: readonly (string | undefined)[]): boolean {
@@ -55,16 +57,19 @@ export function isPlausibleMatch(
     verifying?: boolean;
   },
 ): boolean {
-  const { area } = splitQuery(search.query);
+  const { area, region } = splitQuery(search.query);
   if (search.near) {
     const distance = haversineMeters(search.near, result.location);
     if (search.radiusMeters) return distance <= search.radiusMeters;
     if (distance <= FAR_METERS) return true;
-    if (!area) return false;
+    if (!area || distance > MAX_METERS) return false;
   } else if (!area || !search.verifying) {
     return true;
   }
-  return result.areas === undefined || areaMatches(area, result.areas);
+  if (result.areas === undefined) return true;
+  // "..., Vienna, Austria" also has to be in Austria; short forms like "OR" are not checked
+  const regionFits = !region || region.length <= 3 || areaMatches(region, result.areas);
+  return areaMatches(area, result.areas) && regionFits;
 }
 
 /** The box around a circle, clamped to valid coordinates. */
