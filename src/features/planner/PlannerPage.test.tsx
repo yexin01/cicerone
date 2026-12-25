@@ -106,7 +106,8 @@ describe('the planner form', () => {
     await ready();
     destination().focus();
     await user.keyboard('Rom');
-    await screen.findByRole('option', { name: /Rom/ });
+    // the list may also offer the text as typed; the first row is the suggestion
+    await screen.findAllByRole('option', { name: /Rom/ });
     await user.keyboard('{ArrowDown}{Enter}{Enter}');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.input.destinationPlace?.placeId).toBe('osm:node/1');
