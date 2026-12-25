@@ -1,6 +1,6 @@
 /**
- * What OSRM and Valhalla have in common. Both are public services that ask for at most about one request
- * per second, so every request goes through one queue per server, and every routed pair is cached
+ * What OSRM and Valhalla have in common. Their public servers ask for at most about one request per
+ * second, so every request goes through one queue per server, and every routed pair is cached
  * (OpenStreetMap data may be stored). Neither has public transport.
  */
 import type { LatLng, TransportOption, TravelMode } from '../../../shared/schemas.ts';
@@ -8,6 +8,7 @@ import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import type { ChainQuery, MatrixQuery, MatrixResult, RoutePoint } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
+import { paceFor } from '../pace.ts';
 import { isOutage } from '../upstream.ts';
 import {
   forEachMode,
@@ -45,9 +46,8 @@ export interface OpenBackend {
   table(points: LatLng[], mode: OpenMode, signal: AbortSignal | undefined): Promise<OpenTable | null>;
 }
 
-const MIN_INTERVAL_MS = 1_000;
 /** Beyond this backlog a caller would wait too long; it is better served by the next provider. */
-const MAX_QUEUED = 20;
+const POLITE = { concurrency: 1, minIntervalMs: 1_000, maxWaiting: 20 };
 const CACHE_SECONDS = 86_400;
 
 /** About one metre: enough to recognise the same stop again. */
@@ -56,13 +56,14 @@ const hasLocation = (point: RoutePoint) => point.location !== undefined;
 const locationsOf = (points: readonly RoutePoint[]) => points.map((p) => p.location as LatLng);
 
 export function createOpenRouter(ctx: ProviderContext, backend: OpenBackend): ChainedProvider {
-  const queue = createQueue({ concurrency: 1, minIntervalMs: MIN_INTERVAL_MS });
+  const pace = paceFor(backend.baseUrl, POLITE);
+  const queue = createQueue(pace);
   let queued = 0;
   let outages = 0;
   const namespace = `${backend.id}:${backend.baseUrl}`;
 
   async function polite<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    if (queued >= MAX_QUEUED) throw new RouterBusyError();
+    if (queued >= pace.maxWaiting) throw new RouterBusyError();
     queued++;
     const before = outages;
     try {

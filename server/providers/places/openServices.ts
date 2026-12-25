@@ -1,16 +1,17 @@
 /**
  * Access to the free open-data services, shared by the places and geocoding providers.
  *
- * Their usage policies allow about one request per second for the whole application, so every
- * service has one queue, answers are cached for a day, and a service that is down or tells us to slow
- * down is left alone for a while. Most callers have a second service to ask, so one that hangs has to
- * be given up while there is still time for that.
+ * The usage policies of the public servers allow about one request per second for the whole
+ * application, so every service has one queue, answers are cached for a day, and a service that is
+ * down or tells us to slow down is left alone for a while. Most callers have a second service to ask,
+ * so one that hangs has to be given up while there is still time for that.
  */
 import { z } from 'zod';
 import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
 import type { ProviderContext } from '../context.ts';
+import { paceFor, type Pace } from '../pace.ts';
 import { isOutage, NotAskedError, upstreamStatus } from '../upstream.ts';
 import { abortable } from './common.ts';
 
@@ -20,8 +21,6 @@ const COOLDOWN_MS = 60_000;
 /** The rest after an outage; twice as long each time the service is still down after it. */
 const REST_MS = 5_000;
 const LONGEST_REST_MS = 60_000;
-/** Beyond this many waiting requests an answer would come too late to matter. */
-const MAX_WAITING = 40;
 
 export interface OpenService {
   /** The cached answer for `key`, or the result of `task`, run in this service's queue. */
@@ -30,12 +29,8 @@ export interface OpenService {
   remember(key: string, value: unknown): Promise<void>;
 }
 
-function createService(
-  ctx: ProviderContext,
-  name: string,
-  opts: { concurrency?: number; minIntervalMs: number },
-): OpenService {
-  const queue = createQueue({ concurrency: opts.concurrency ?? 1, minIntervalMs: opts.minIntervalMs });
+function createService(ctx: ProviderContext, name: string, pace: Pace): OpenService {
+  const queue = createQueue(pace);
   /** Requests whose turn has not come. */
   const waiting = new Set<AbortController>();
   let restUntil = 0;
@@ -67,7 +62,7 @@ function createService(
   }
 
   async function enqueue<T>(task: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    if (waiting.size >= MAX_WAITING || Date.now() < restUntil || trying) throw notAsked();
+    if (waiting.size >= pace.maxWaiting || Date.now() < restUntil || trying) throw notAsked();
     const trial = outages > 0;
     trying = trial;
     const turn = new AbortController();
@@ -410,21 +405,24 @@ const base = (value: string | undefined, fallback: string, endpoint?: RegExp) =>
  */
 const TIMEOUTS = { photon: 4_000, openMeteo: 4_000, nominatim: 6_000, overpass: 15_000 };
 
+/** What the public servers of OpenStreetMap ask for. */
+const POLITE: Pace = { concurrency: 1, minIntervalMs: 1000, maxWaiting: 40 };
+
 function createOpenData(ctx: ProviderContext): OpenData {
   const { env } = ctx;
-  // still one a second, but a slow answer does not hold up the others
-  const photon = createService(ctx, 'photon', { concurrency: 3, minIntervalMs: 1000 });
-  const nominatim = createService(ctx, 'nominatim', { minIntervalMs: 1000 });
-  const overpass = createService(ctx, 'overpass', { minIntervalMs: 1000 });
-  // Open-Meteo and Wikimedia publish far higher limits
-  const openMeteo = createService(ctx, 'open-meteo', { concurrency: 3, minIntervalMs: 150 });
-  const wikimedia = createService(ctx, 'wikimedia', { concurrency: 2, minIntervalMs: 250 });
-
   const photonUrl = base(env.photonUrl, 'https://photon.komoot.io', /\/api$/);
   const nominatimUrl = base(env.nominatimUrl, 'https://nominatim.openstreetmap.org', /\/search$/);
   const overpassUrl = base(env.overpassUrl, 'https://overpass-api.de/api/interpreter');
   const meteoHost = env.openMeteoApiKey ? 'customer-geocoding-api' : 'geocoding-api';
   const meteoUrl = `https://${meteoHost}.open-meteo.com/v1`;
+
+  // still one a second, but a slow answer does not hold up the others
+  const photon = createService(ctx, 'photon', paceFor(photonUrl, { ...POLITE, concurrency: 3 }));
+  const nominatim = createService(ctx, 'nominatim', paceFor(nominatimUrl, POLITE));
+  const overpass = createService(ctx, 'overpass', paceFor(overpassUrl, POLITE));
+  // Open-Meteo and Wikimedia publish far higher limits
+  const openMeteo = createService(ctx, 'open-meteo', { concurrency: 3, minIntervalMs: 150, maxWaiting: 40 });
+  const wikimedia = createService(ctx, 'wikimedia', { concurrency: 2, minIntervalMs: 250, maxWaiting: 40 });
 
   // retries would break the spacing the queues keep
   const getJson = (url: string, init: JsonRequest) =>

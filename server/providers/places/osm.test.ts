@@ -369,6 +369,26 @@ describe('open service etiquette', () => {
     expect(times.map((t) => Math.round((t - start) / 1000))).toEqual([0, 1, 2]);
   });
 
+  it.each([
+    ['still does when the public address is written out', 'https://photon.komoot.io/api', 1, 1],
+    ["asks the owner's own server for eight at a time", 'http://photon.internal:2322', 8, 20],
+  ])('%s', async (_case, photonUrl, atOnce, inOneSecond) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const { places, sent } = setup(() => held.then(() => fx.photonAnswer(fx.colosseum)), { photonUrl });
+    const searches = Array.from({ length: 20 }, (_, i) => places.searchText({ query: `Colosseum ${i}` }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(atOnce);
+
+    answer();
+    for (let i = 0; i < 9; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(sent).toHaveLength(inOneSecond);
+    expect(await settle(Promise.all(searches))).toHaveLength(20);
+  });
+
   it('shares queue and cache between providers built from one context', async () => {
     const { ctx, sent } = testContext({}, () => fx.photonAnswer(fx.colosseum));
     await settle(createOsmPlaces(ctx).searchText({ query: 'Colosseum' }));
