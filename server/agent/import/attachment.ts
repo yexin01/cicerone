@@ -5,7 +5,8 @@
 import { AppError } from '../../lib/errors.ts';
 import type { LlmImage } from '../../types.ts';
 
-export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+/** A request body may not exceed 4 MB, and base64 adds a third. */
+export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif']);
 const PDF = 'application/pdf';
@@ -36,7 +37,7 @@ export function readAttachment(base64: string, mimeType: string, opts: { pdf: bo
   if (data.length === 0 || data.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw wrong();
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   if (Math.floor((data.length * 3) / 4) - padding > MAX_ATTACHMENT_BYTES) {
-    throw new AppError('too_large', 'That file is larger than 4 MB. Send a smaller screenshot or one page.');
+    throw new AppError('too_large', 'That file is larger than 3 MB. Send a smaller screenshot or one page.');
   }
 
   const head = Uint8Array.from(Buffer.from(data.slice(0, 32), 'base64'));
