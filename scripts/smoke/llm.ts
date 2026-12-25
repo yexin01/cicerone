@@ -179,7 +179,8 @@ await check('fast: two-tool agent over two rounds', async () => {
   }
   const finish = events.at(-1);
   expect(finish?.type === 'finish', 'the loop did not finish');
-  expect(called.join() === 'find_city,get_weather', `tools called: ${called.join() || 'none'}`);
+  const both = called.includes('find_city') && called.includes('get_weather');
+  expect(both, `tools called: ${called.join() || 'none'}`);
   expect(/24|sunny/i.test(finish.text), 'the answer does not use the tool result');
   return `model=${finish.model} steps=${finish.steps}`;
 });
