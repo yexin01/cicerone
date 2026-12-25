@@ -21,9 +21,10 @@ import {
   categoryForType,
   describeTag,
   primaryTag,
+  whereInQuery,
   type PlaceCategory,
 } from './osmTypes.ts';
-import { boxAround, countryName, FAR_METERS, isPlausibleMatch, splitQuery } from './proximity.ts';
+import { boxAround, countryName, FAR_METERS, isPlausibleMatch, MAX_METERS, splitQuery } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 import { WIKIPEDIA_ATTRIBUTION, wikipediaInfo, type WikipediaInfo } from './wikipedia.ts';
 
@@ -32,6 +33,19 @@ const OSM_ID = /^osm:(node|way|relation)\/([1-9]\d{0,18})$/;
 const GEONAMES_ID = /^osm:geonames\/([1-9]\d{0,11})$/;
 const MAX_QUERY = 200;
 const MAX_AROUND_METERS = 20_000;
+/**
+ * Overpass cuts a list by the age of its entries, not by distance or fame, and puts points before
+ * the areas that big sights are mapped as. So one question asks for several short lists, one for each
+ * type of element: of smaller circles for what is closest, of much described places for a whole city.
+ */
+const CIRCLES = [0.15, 0.4, 1];
+const SMALLEST_CIRCLE_METERS = 100;
+const PER_LIST = 50;
+const MUCH_DESCRIBED = '(if:count_tags()>25)';
+const MUCH_DESCRIBED_PER_LIST = 100;
+/** The extent of a village or a square can be tiny; its restaurants are just outside. */
+const SMALLEST_AREA_METERS = 800;
+const LARGEST_AREA_METERS = 60_000;
 /** Fewer notable results than this, and a nearby search looks again without that filter. */
 const FEW = 3;
 /** Languages the public Photon server can answer in; it uses local names for the rest. */
@@ -76,6 +90,29 @@ const areasOf = ({ address }: OsmFeature) => [
   address.countryCode,
   countryName(address.countryCode),
 ];
+
+/**
+ * How well known a sight is: nothing without an encyclopedia entry, and more the more languages have
+ * a name for it. Open data has no other measure.
+ */
+function fame({ tags }: OsmFeature): number {
+  if (!tags.wikidata && !tags.wikipedia) return 0;
+  return 1 + Object.keys(tags).filter((key) => key.startsWith('name:')).length;
+}
+
+/** The box around a circle as Photon and Nominatim want it. */
+function viewbox(center: LatLng, radiusMeters: number): string {
+  const box = boxAround(center, radiusMeters);
+  return [box.west, box.south, box.east, box.north].join(',');
+}
+
+/** Where a search for a kind of place looks. */
+interface SearchArea {
+  center: LatLng;
+  radiusMeters?: number;
+  /** The best of the whole area is wanted, not what is closest to its middle. */
+  whole?: boolean;
+}
 
 function toSummary(feature: OsmFeature, name: string): PlaceSummary {
   const kind = describe(feature);
@@ -158,29 +195,70 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     return scored.map((s) => s.feature);
   }
 
-  async function nearby(q: PlaceTextSearch, category: PlaceCategory, near: LatLng, limit: number) {
+  /** What a query such as "museums in Florence" names after the kind of place, if it can be found. */
+  async function areaIn(query: string, q: PlaceTextSearch): Promise<SearchArea | undefined> {
+    const where = whereInQuery(query);
+    if (!where) return undefined;
+    const { near, signal } = q;
+    const { name } = splitQuery(where.place);
+    // Nominatim tells every name of a place, so "Firenze" is found as well as "Florence"
+    const params = { q: where.place, limit: '5', ...(near && { viewbox: viewbox(near, FAR_METERS) }) };
+    try {
+      const found = await data.nominatimSearch(params, primaryLanguage(q.languageCode) ?? 'en', signal);
+      const area = found.find(
+        (f) =>
+          bestSimilarity(name, f.names) === 1 && (!near || haversineMeters(near, f.location) <= MAX_METERS),
+      );
+      if (!area) return undefined;
+      const { location: center, boundingBox: box } = area;
+      const reach = box ? haversineMeters(center, { lat: box.north, lng: box.east }) : 0;
+      // the middle of a region is nowhere in particular; the trip at least is somewhere
+      if (reach > LARGEST_AREA_METERS) return near ? undefined : { center };
+      const { whole } = where;
+      return { center, whole, ...(whole && { radiusMeters: Math.max(SMALLEST_AREA_METERS, reach) }) };
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+      return undefined;
+    }
+  }
+
+  async function nearby(q: PlaceTextSearch, category: PlaceCategory, area: SearchArea, limit: number) {
+    const { center } = area;
+    // the sights of a city are worth crossing it for; dinner is not
+    const best = category.sight === true && area.whole === true;
+    const reach = best ? area.radiusMeters : Math.min(area.radiusMeters ?? Infinity, category.radiusMeters);
     // a wider circle than this makes the free server give up
     const widest = Math.max(MAX_AROUND_METERS, category.radiusMeters);
-    const radius = Math.round(Math.min(q.radiusMeters ?? category.radiusMeters, widest));
-    const around = `(around:${radius},${near.lat.toFixed(5)},${near.lng.toFixed(5)})`;
-    const find = (notableOnly: boolean) => {
+    const radius = Math.round(Math.min(q.radiusMeters ?? reach ?? category.radiusMeters, widest));
+    const circles = CIRCLES.map((part) => Math.round(radius * part)).filter(
+      (r) => r === radius || r >= SMALLEST_CIRCLE_METERS,
+    );
+    const find = async (notableOnly: boolean) => {
       const required = `${category.unnamed ? '' : '["name"]'}${notableOnly ? '["wikidata"]' : ''}`;
-      const selectors = category.tags.map((tag) => {
-        const [key, value] = tag.split('=');
-        return `nwr["${key}"="${value}"]${required}${around};`;
-      });
-      return data.overpass(`[out:json][timeout:10];(${selectors.join('')});out center tags 80;`, q.signal);
+      const list = (r: number, filter = '', most = PER_LIST) =>
+        ['node', 'way', 'relation'].map((type) => {
+          const around = `(around:${r},${center.lat.toFixed(5)},${center.lng.toFixed(5)})${filter}`;
+          const selectors = category.tags.map((tag) => {
+            const [key, value] = tag.split('=');
+            return `${type}["${key}"="${value}"]${required}${around};`;
+          });
+          return `(${selectors.join('')});out center tags ${most};`;
+        });
+      const lists = best
+        ? [...list(radius, MUCH_DESCRIBED, MUCH_DESCRIBED_PER_LIST), ...list(radius)]
+        : circles.flatMap((r) => list(r));
+      const found = await data.overpass(`[out:json][timeout:10];${lists.join('')}`, q.signal);
+      return [...new Map(found.map((f) => [f.ref, f])).values()];
     };
     let features = await find(category.notableOnly ?? false);
     // a village has few famous sights: then anything of the kind will do
     if (category.notableOnly && features.length < FEW) features = [...features, ...(await find(false))];
-    const language = primaryLanguage(q.languageCode);
-    const rank = (f: OsmFeature) => (f.tags.wikidata || f.tags.wikipedia ? 0 : 1);
+    const language = primaryLanguage(q.languageCode) ?? 'en';
+    const rank = (f: OsmFeature) => (best ? fame(f) : category.sight ? Math.min(1, fame(f)) : 0);
+    const distance = (f: OsmFeature) => haversineMeters(center, f.location);
     const ordered = features
-      .map((f) => ({ ...f, name: (language && f.tags[`name:${language}`]) || f.name }))
-      .sort(
-        (a, b) => rank(a) - rank(b) || haversineMeters(near, a.location) - haversineMeters(near, b.location),
-      );
+      .map((f) => ({ ...f, name: f.tags[`name:${language}`] || f.name }))
+      .sort((a, b) => rank(b) - rank(a) || distance(a) - distance(b));
     return summaries(ordered, q, limit);
   }
 
@@ -196,10 +274,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     if (q.near) {
       params.set('lat', String(q.near.lat));
       params.set('lon', String(q.near.lng));
-      if (q.radiusMeters) {
-        const box = boxAround(q.near, q.radiusMeters);
-        params.set('bbox', [box.west, box.south, box.east, box.north].join(','));
-      }
+      if (q.radiusMeters) params.set('bbox', viewbox(q.near, q.radiusMeters));
     }
     for (const tag of category?.tags ?? []) params.append('osm_tag', tag.replace('=', ':'));
     return data.photonSearch(params, q.signal);
@@ -208,10 +283,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
   async function nominatim(q: PlaceTextSearch, query: string, limit: number) {
     const params: Record<string, string> = { q: query, limit: String(Math.min(40, limit + 4)) };
     if (q.near) {
-      const bounded = q.radiusMeters !== undefined || !splitQuery(query).area;
-      const box = boxAround(q.near, q.radiusMeters ?? FAR_METERS);
-      params.viewbox = [box.west, box.south, box.east, box.north].join(',');
-      if (bounded) params.bounded = '1';
+      params.viewbox = viewbox(q.near, q.radiusMeters ?? FAR_METERS);
+      if (q.radiusMeters !== undefined || !splitQuery(query).area) params.bounded = '1';
     }
     return data.nominatimSearch(params, primaryLanguage(q.languageCode) ?? 'en', q.signal);
   }
@@ -223,7 +296,10 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     const fromQuery = limit > 2 ? categoryForQuery(query) : undefined;
     const category = (q.type ? categoryForType(q.type) : undefined) ?? fromQuery;
 
-    if (category && q.near && (!query || fromQuery)) return nearby(q, category, q.near, limit);
+    if (category && (!query || fromQuery)) {
+      const area = (await areaIn(query, q)) ?? (q.near && { center: q.near });
+      if (area) return nearby(q, category, area, limit);
+    }
     if (!query) return [];
 
     let answered = false;

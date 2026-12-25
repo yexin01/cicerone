@@ -9,7 +9,7 @@ import { normalizeName } from './nameMatch.ts';
 /** Farther than this from `near`, a result must be in an area the query names. */
 export const FAR_METERS = 150_000;
 /** Farther than this, a matching area name is a namesake ("Vienna, Virginia"), not a day trip. */
-const MAX_METERS = 2_000_000;
+export const MAX_METERS = 2_000_000;
 
 /** Area words too common to identify an area on their own. */
 const VAGUE = new Set(

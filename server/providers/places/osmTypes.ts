@@ -7,6 +7,8 @@ export interface PlaceCategory {
   tags: readonly string[];
   /** How far a nearby search reaches when the caller gives no radius. */
   radiusMeters: number;
+  /** Worth a walk: a nearby search puts the notable ones before the closest ones. */
+  sight?: boolean;
   /** Nearby search keeps only features notable enough to have a Wikidata item. */
   notableOnly?: boolean;
   /** Features of this kind usually have no name. */
@@ -22,7 +24,8 @@ const category = (
 ): PlaceCategory => ({ type, label, tags: tags.split(' '), radiusMeters, ...extra });
 
 const CITY = 6000;
-const notable = { notableOnly: true };
+const sight = { sight: true };
+const notable = { sight: true, notableOnly: true };
 const unnamed = { unnamed: true };
 
 export const CATEGORIES: readonly PlaceCategory[] = [
@@ -32,10 +35,10 @@ export const CATEGORIES: readonly PlaceCategory[] = [
   category('fast_food', 'Fast food', 'amenity=fast_food'),
   category('bakery', 'Bakery', 'shop=bakery'),
   category('ice_cream', 'Ice cream', 'amenity=ice_cream'),
-  category('museum', 'Museum', 'tourism=museum', CITY),
-  category('gallery', 'Art gallery', 'tourism=gallery', CITY),
-  category('park', 'Park', 'leisure=park leisure=garden', 4000),
-  category('viewpoint', 'Viewpoint', 'tourism=viewpoint', CITY),
+  category('museum', 'Museum', 'tourism=museum', CITY, sight),
+  category('gallery', 'Art gallery', 'tourism=gallery', CITY, sight),
+  category('park', 'Park', 'leisure=park leisure=garden', 4000, sight),
+  category('viewpoint', 'Viewpoint', 'tourism=viewpoint', CITY, sight),
   category(
     'attraction',
     'Attraction',
@@ -44,10 +47,10 @@ export const CATEGORIES: readonly PlaceCategory[] = [
     notable,
   ),
   category('church', 'Place of worship', 'amenity=place_of_worship', CITY, notable),
-  category('castle', 'Castle', 'historic=castle', CITY),
-  category('beach', 'Beach', 'natural=beach', CITY),
-  category('zoo', 'Zoo', 'tourism=zoo', CITY),
-  category('market', 'Market', 'amenity=marketplace', 4000),
+  category('castle', 'Castle', 'historic=castle', CITY, sight),
+  category('beach', 'Beach', 'natural=beach', CITY, sight),
+  category('zoo', 'Zoo', 'tourism=zoo', CITY, sight),
+  category('market', 'Market', 'amenity=marketplace', 4000, sight),
   category('shopping', 'Shopping', 'shop=mall shop=department_store', 4000),
   category('theatre', 'Theatre', 'amenity=theatre', CITY),
   category('nightclub', 'Nightclub', 'amenity=nightclub', 4000),
@@ -127,13 +130,43 @@ const FILLER = new Set(
   ),
 );
 
+const wordsOf = (text: string) =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .filter(Boolean);
+
+/** "best food in Trastevere, Rome": "best food", then "in", then "Trastevere, Rome". */
+function splitWhere(query: string): [subject: string, relation?: string, where?: string] {
+  const [, subject, relation, where] = /^(.*?)(?:,|\s(in|near|around)\s)(.*)$/is.exec(query) ?? [];
+  return subject === undefined ? [query] : [subject, relation?.toLowerCase(), where?.trim()];
+}
+
+/** "near me", "in the old town", "in winter": what follows names no place to look up. */
+const NOWHERE = new Set(
+  'the a my our your this me us here now hotel stay accommodation apartment area neighborhood neighbourhood district city town village center centre downtown historic historical old station airport beach river sea coast day morning afternoon evening night winter spring summer autumn fall rain snow english'.split(
+    ' ',
+  ),
+);
+
+/**
+ * The place that a query for a kind of place looks in or around: "Florence, Italy" for "museums in
+ * Florence, Italy". `whole` when all of it counts, rather than what is close to its middle.
+ */
+export function whereInQuery(query: string): { place: string; whole: boolean } | undefined {
+  const [, relation, where = ''] = splitWhere(query);
+  // "in Rome in July", "near the Colosseum" (but The Hague keeps its article)
+  const place = (where.split(/\s(?:in|near|around|for|with|during)\s/i)[0] ?? '').replace(/^the /, '');
+  if (!wordsOf(place.split(',')[0] ?? '').some((word) => !NOWHERE.has(word))) return undefined;
+  return { place, whole: relation !== 'near' && relation !== 'around' };
+}
+
 /**
  * The type a query asks for when it names a kind of place rather than a place: "museums",
  * "food in Rome", "things to do near the station". Anything with another word is a name.
  */
 export function categoryForQuery(query: string): PlaceCategory | undefined {
-  const subject = (query.split(',')[0] ?? '').toLowerCase().split(/\s(?:in|near|around)\s/)[0] ?? '';
-  const words = subject.split(/[^\p{L}]+/u).filter(Boolean);
+  const words = wordsOf(splitWhere(query)[0]);
   const types = new Set<string>();
   for (const word of words) {
     const type = QUERY_WORDS.get(word);

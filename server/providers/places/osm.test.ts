@@ -25,6 +25,7 @@ const byHost =
 
 const hosts = (sent: Sent[]) => sent.map((r) => r.url.host);
 const params = (request: Sent | undefined) => [...(request?.url.searchParams ?? [])];
+const overpassQuery = (request: Sent | undefined) => new URLSearchParams(request?.body).get('data');
 
 beforeEach(fakeClock);
 
@@ -146,18 +147,86 @@ describe('searchText', () => {
       wikidata: 'Q1',
     });
     const { places, sent } = setup(byHost({ 'overpass-api.de': fx.overpassElements(near, notable) }));
-    const found = await settle(
-      places.searchText({ query: 'museums in Rome', near: rome, languageCode: 'en' }),
-    );
+    const found = await settle(places.searchText({ query: 'museums', near: rome }));
 
     expect(sent).toHaveLength(1);
     expect(sent[0]?.method).toBe('POST');
     expect(sent[0]?.url.href).toBe('https://overpass-api.de/api/interpreter');
     expect(sent[0]?.headers['content-type']).toBe('application/x-www-form-urlencoded');
-    expect(new URLSearchParams(sent[0]?.body).get('data')).toBe(
-      '[out:json][timeout:10];(nwr["tourism"="museum"]["name"](around:6000,41.90000,12.49000););out center tags 80;',
+    const query = overpassQuery(sent[0]);
+    expect(query).toMatch(
+      /^\[out:json\]\[timeout:10\];\(node\["tourism"="museum"\]\["name"\]\(around:900,41\.90000,12\.49000\);\);out center tags 50;/,
     );
+    expect(query).toContain('(relation["tourism"="museum"]["name"](around:6000,41.90000,12.49000););');
+    // in English unless another language is asked for, like every other name
     expect(found.map((p) => p.name)).toEqual(['Great Museum', 'Corner Museum']);
+  });
+
+  it('finds the closest places of a crowded street, whatever their age and shape', async () => {
+    // the service cuts each list by id, points before areas
+    const old = Array.from({ length: 300 }, (_, i) =>
+      fx.overpassNode(i + 1, 41.9 + 0.008 + i * 1e-6, 12.49, { name: `Old ${i}`, amenity: 'restaurant' }),
+    );
+    const nextDoor = fx.overpassNode(9_000_001, 41.9001, 12.49, { name: 'Next Door', amenity: 'restaurant' });
+    const famous = fx.overpassNode(1000, 41.909, 12.49, {
+      name: 'Famous',
+      amenity: 'restaurant',
+      wikidata: 'Q1',
+    });
+    const { places } = setup(({ body }) => fx.runOverpass(body, [...old, famous, nextDoor]));
+    const found = await settle(
+      places.searchText({ query: '', type: 'restaurant', near: rome, radiusMeters: 1500, limit: 3 }),
+    );
+    expect(found[0]?.name).toBe('Next Door');
+    // dinner is wanted here; only for a sight is it worth walking past others
+    expect(found.map((p) => p.name)).not.toContain('Famous');
+  });
+
+  it('looks in the area that the query names, best known first', async () => {
+    const florence = {
+      osm_type: 'relation',
+      osm_id: 42602,
+      lat: '43.7698',
+      lon: '11.2556',
+      category: 'boundary',
+      type: 'administrative',
+      namedetails: { name: 'Firenze', 'name:en': 'Florence' },
+      boundingbox: ['43.7270', '43.8333', '11.1487', '11.3323'],
+    };
+    // more of them than one list holds, all mapped before the one that everybody comes for
+    const small = Array.from({ length: 200 }, (_, i) =>
+      fx.overpassNode(i + 1, 43.7698, 11.2556, { name: `Small ${i}`, tourism: 'museum', wikidata: 'Q1' }),
+    );
+    const languages = 'en de fr es ja ru zh ko pt nl pl ar he uk sv cs hu fi tr ca da el ro sk'.split(' ');
+    const uffizi = fx.overpassNode(9_000_001, 43.7677, 11.2553, {
+      name: 'Uffizi',
+      tourism: 'museum',
+      wikidata: 'Q2',
+      ...Object.fromEntries(languages.map((language) => [`name:${language}`, 'Uffizi'])),
+    });
+    const { places, sent } = setup(({ url, body }) =>
+      url.host.startsWith('nominatim') ? [florence] : fx.runOverpass(body, [...small, uffizi]),
+    );
+    // the trip starts in Rome, but these museums are not wanted there
+    const found = await settle(places.searchText({ query: 'museums in Firenze', near: rome, limit: 3 }));
+    expect(found.map((p) => p.name)).toEqual(['Uffizi', 'Small 0', 'Small 1']);
+    expect(sent[0]?.url.searchParams.get('q')).toBe('Firenze');
+
+    // without a trip as well
+    const alone = await settle(places.searchText({ query: 'museums in Florence, Italy', limit: 3 }));
+    expect(alone).toHaveLength(3);
+  });
+
+  it.each([
+    ['nothing of that name is known', []],
+    ['the name is a region, whose middle is nowhere', [fx.nominatimTuscany]],
+    ['nobody answers', down],
+  ])('stays around the trip when %s', async (_case, answer) => {
+    const { places, sent } = setup(
+      byHost({ 'nominatim.openstreetmap.org': answer, 'overpass-api.de': fx.overpassElements() }),
+    );
+    await settle(places.searchText({ query: 'beaches in Tuscany', near: rome }));
+    expect(overpassQuery(sent.at(-1))).toContain(',41.90000,12.49000)');
   });
 
   it('widens the search when a village has few notable sights', async () => {
@@ -167,12 +236,12 @@ describe('searchText', () => {
       fx.overpassElements(...(request.body?.includes('wikidata') ? [famous] : [humble, famous])),
     );
     const found = await settle(
-      places.searchText({ query: 'things to do in Positano', near: rome, radiusMeters: 50_000 }),
+      places.searchText({ query: 'things to do', near: rome, radiusMeters: 50_000 }),
     );
     expect(found.map((p) => p.name)).toEqual(['Tower', 'Fountain']);
     expect(sent).toHaveLength(2);
-    expect(new URLSearchParams(sent[1]?.body).get('data')).not.toContain('wikidata');
-    expect(new URLSearchParams(sent[1]?.body).get('data')).toContain('(around:20000,');
+    expect(overpassQuery(sent[1])).not.toContain('wikidata');
+    expect(overpassQuery(sent[1])).toContain('(around:20000,');
   });
 
   it('searches by type alone and keeps unnamed toilets', async () => {
@@ -184,9 +253,7 @@ describe('searchText', () => {
     const found = await settle(
       places.searchText({ query: '', type: 'toilets', near: rome, radiusMeters: 300 }),
     );
-    expect(new URLSearchParams(sent[0]?.body).get('data')).toContain(
-      'nwr["amenity"="toilets"](around:300,41.90000,12.49000);',
-    );
+    expect(overpassQuery(sent[0])).toContain('node["amenity"="toilets"](around:300,41.90000,12.49000);');
     expect(found).toMatchObject([{ id: 'osm:node/9', name: 'Toilets', primaryType: 'toilets' }]);
   });
 

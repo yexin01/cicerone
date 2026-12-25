@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATEGORIES, categoryForQuery, categoryForType, describeTag } from './osmTypes.ts';
+import { CATEGORIES, categoryForQuery, categoryForType, describeTag, whereInQuery } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch, splitQuery } from './proximity.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 
@@ -64,6 +64,19 @@ describe('type mapping', () => {
     ['coffee', 'cafe'],
   ])('reads %j as a search for a kind of place', (query, type) => {
     expect(categoryForQuery(query)?.type).toBe(type);
+  });
+
+  it.each([
+    ['museums in Florence, Italy', { place: 'Florence, Italy', whole: true }],
+    ['museums, Florence', { place: 'Florence', whole: true }],
+    ['food near the Colosseum', { place: 'Colosseum', whole: false }],
+    ['things to do in The Hague in July', { place: 'The Hague', whole: true }],
+    ['museums', undefined],
+    ['coffee near me', undefined],
+    ['restaurants in the old town', undefined],
+    ['things to do in winter', undefined],
+  ])('reads where %j looks', (query, where) => {
+    expect(whereInQuery(query)).toEqual(where);
   });
 
   it.each([
