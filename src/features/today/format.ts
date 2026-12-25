@@ -1,6 +1,13 @@
-import { formatTime, MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
+import { formatDate, formatTime, MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
 import { formatDuration } from '../../../shared/format.ts';
 import type { TransportOption } from '../../../shared/schemas.ts';
+import type { TimeChange } from './replan.ts';
+
+/** What else moves on a day that receives stops, said before anything is changed. */
+export function shiftText(date: string, changes: readonly TimeChange[]): string {
+  const list = changes.map((c) => `${c.title} ${c.before} to ${c.after}`).join(', ');
+  return `To make room, this also moves on ${formatDate(date)}: ${list}.`;
+}
 
 /** `HH:MM` for a minute of a day's timeline, including the small hours after it. */
 export function clockText(minute: number): string {

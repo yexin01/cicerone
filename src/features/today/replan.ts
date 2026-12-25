@@ -89,10 +89,20 @@ export interface ReplanIssue {
   shortenTo?: number;
 }
 
+/** A stop that would be given another time. */
+export interface TimeChange {
+  activityId: string;
+  title: string;
+  before: string;
+  after: string;
+}
+
 export interface Replan {
   ops: ItineraryOp[];
   itinerary: Itinerary;
   rows: ReplanRow[];
+  /** Stops already on the next day that have to move to make room there. */
+  nextDayShifts: TimeChange[];
   issues: ReplanIssue[];
   /** Why it cannot be applied as it stands. */
   blocker: string | null;
@@ -204,10 +214,26 @@ function placeOnDay(
     roundUpMinutes(Math.min(Math.max(usual, slot.startMin), slot.endMin - activity.durationMinutes), ROUND),
   );
 
+  // The move put it at the end of the day, and a time it already has asks the reducer for nothing:
+  // it has to be set in among the others by hand. Left at the end is always worth trying too.
+  const rest = target.activities.filter((a) => a.id !== activity.id);
+  const starts = timelineStarts(rest);
+  const among = (at: number): ItineraryOp => {
+    const next = starts.findIndex((start) => (start ?? 0) > at);
+    const toIndex = next === -1 ? rest.length : next;
+    return { op: 'move_activity', activityId: activity.id, toDayNumber: dayNumber, toIndex };
+  };
+  const times = [...new Set([usual, ...free])];
+  const tries = [
+    { at: usual, order: [] as ItineraryOp[] },
+    ...times.map((at) => ({ at, order: [among(at)] })),
+  ];
+
   let best: { ops: ItineraryOp[]; score: number[] } | null = null;
-  for (const at of new Set([usual, ...free])) {
+  for (const { at, order } of tries) {
     const ops: ItineraryOp[] = [
       ...soFar,
+      ...order,
       { op: 'update_activity', activityId: activity.id, patch: { time: formatTime(at) } },
       ...holdOps(target, new Set([activity.id])),
     ];
@@ -596,6 +622,16 @@ function disturbed(
   return null;
 }
 
+/** The stops of `day` that are on it afterwards too, at another time. */
+function shiftedStops(day: DayPlan | undefined, result: Itinerary): TimeChange[] {
+  if (!day) return [];
+  const after = dayNumbered(result, day.dayNumber);
+  return day.activities.flatMap(({ id, title, time }) => {
+    const is = after?.activities.find((a) => a.id === id);
+    return is && is.time !== time ? [{ activityId: id, title, before: time, after: is.time }] : [];
+  });
+}
+
 /** `null` when there is nothing to re-time from that stop. */
 export function planReplan(request: ReplanRequest): Replan | null {
   const day = dayNumbered(request.itinerary, request.dayNumber);
@@ -625,6 +661,7 @@ export function planReplan(request: ReplanRequest): Replan | null {
       ops: [],
       itinerary: request.itinerary,
       rows: [],
+      nextDayShifts: [],
       issues: [],
       changed: false,
       blocker: `${quoted(first.activity.title)} would start after midnight, which cannot be planned here. Start from a later stop, or skip this one.`,
@@ -753,6 +790,7 @@ export function planReplan(request: ReplanRequest): Replan | null {
     ops: blocker === null ? simulation.ops : [],
     itinerary: result,
     rows,
+    nextDayShifts: shiftedStops(context.next, result),
     issues: list,
     blocker,
     changed: rows.some((r) => r.shortened || (r.fate !== 'same' && r.fate !== 'held')),
@@ -774,6 +812,10 @@ export interface WrapUp {
   itinerary: Itinerary;
   /** The day the stops go to; `undefined` on the last day, where they are removed. */
   toDayNumber: number | undefined;
+  /** When each stop that goes there would be. */
+  arrivals: Record<string, string>;
+  /** Stops already on that day that have to move to make room. */
+  nextDayShifts: TimeChange[];
   blocker: string | null;
 }
 
@@ -813,10 +855,15 @@ export function planWrapUp(request: WrapUpRequest): WrapUp | null {
     }
   }
   const itinerary = applyOps(request.itinerary, ops, { preferences }).itinerary;
+  const there = next ? dayNumbered(itinerary, next.dayNumber) : undefined;
   return {
     ops,
     itinerary,
     toDayNumber: next?.dayNumber,
+    arrivals: Object.fromEntries(
+      (there?.activities ?? []).filter((a) => leaving.has(a.id)).map((a) => [a.id, a.time]),
+    ),
+    nextDayShifts: shiftedStops(next, itinerary),
     blocker: disturbed(request, itinerary, next ? [day, next] : [day], next ? new Set() : leaving),
   };
 }
