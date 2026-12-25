@@ -102,7 +102,8 @@ export function Verification({
               places.verified === places.total ? 'text-success' : 'text-muted-foreground',
             )}
           />
-          {places.verified} of {countLabel(places.total, 'stop')} matched to a real place
+          {places.verified} of {countLabel(places.total, 'stop')} matched to a{' '}
+          {places.sample ? 'sample' : 'real'} place
         </p>
         {facts.length ? <p className="text-caption text-muted-foreground">{facts.join(' · ')}</p> : null}
         <dl className="flex flex-col gap-1.5">

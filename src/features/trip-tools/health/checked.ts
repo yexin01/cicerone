@@ -108,9 +108,9 @@ export function changesBetween(
       add(`Opening hours changed from ${was.hours} to ${now.hours}.`, 'info');
     }
     if (was.verification === 'verified' && now.verification === 'unverified') {
-      add('Can no longer be matched to a real place.', 'bad');
+      add('Can no longer be matched to a place.', 'bad');
     } else if (was.verification === 'unverified' && now.verification === 'verified') {
-      add('Now matched to a real place.', 'good');
+      add('Now matched to a place.', 'good');
     }
     if (now.weather && !was.weather) add('Bad weather is now expected for this outdoor stop.', 'info');
   }

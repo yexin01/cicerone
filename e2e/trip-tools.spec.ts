@@ -37,7 +37,7 @@ test('what was paid takes the place of the estimate', async ({ page }) => {
 test('health says what was checked, and checks again', async ({ page }) => {
   await planTrip(page);
   await openView(page, 'Health');
-  await expect(page.getByText(/\d+ of \d+ stops matched to a real place/)).toBeVisible();
+  await expect(page.getByText(/\d+ of \d+ stops matched to a sample place/)).toBeVisible();
   await page.getByRole('button', { name: 'Re-check now' }).click();
   await expect(page.getByText('Nothing changed since the previous check.')).toBeVisible();
 });

@@ -105,6 +105,8 @@ export interface Places {
   ambiguous: number;
   /** Where the matched places come from. */
   sources: string[];
+  /** All of them are the demo's made-up places, which nobody should take for real ones. */
+  sample: boolean;
 }
 
 const PROVIDER_NAMES = {
@@ -116,13 +118,13 @@ const PROVIDER_NAMES = {
 
 export function placesOf(trip: Itinerary): Places {
   const stops = placeStops(trip);
+  const providers = new Set(stops.flatMap((s) => (s.activity.place ? [s.activity.place.provider] : [])));
   return {
     total: stops.length,
     verified: stops.filter((s) => s.activity.verification === 'verified').length,
     ambiguous: stops.filter((s) => s.activity.verification === 'ambiguous').length,
-    sources: [
-      ...new Set(stops.flatMap((s) => (s.activity.place ? [PROVIDER_NAMES[s.activity.place.provider]] : []))),
-    ],
+    sources: [...providers].map((provider) => PROVIDER_NAMES[provider]),
+    sample: providers.size === 1 && providers.has('mock'),
   };
 }
 
