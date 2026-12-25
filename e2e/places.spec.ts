@@ -39,8 +39,12 @@ test('the destination box works from the keyboard and takes a Google Maps link',
   await expect(box).toHaveAccessibleDescription(/^Picked from your Google Maps link/);
 
   // the pick is offered again next time, from this device alone
+  // the planner brings its draft back, so the box has to be emptied first
   await page.reload();
-  await page.getByRole('combobox', { name: 'Destination' }).click();
+  const again = page.getByRole('combobox', { name: 'Destination' });
+  await expect(again).toHaveValue('Colosseum');
+  await again.fill('');
+  await again.click();
   await expect(page.getByRole('option', { name: /^Colosseum/ })).toBeVisible();
   await page.getByRole('option', { name: 'Clear recent searches' }).click();
   await expect(page.getByRole('listbox', { name: 'Destination suggestions' })).toBeHidden();
