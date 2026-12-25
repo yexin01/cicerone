@@ -3,6 +3,7 @@ import { useLocation } from 'wouter';
 import { Page, PageHeader } from '../../app/layout/Page.tsx';
 import { Button, Callout } from '../../components/ui/index.ts';
 import { useGeneration, useGenerationStore } from '../../lib/stores/generation.ts';
+import { loadDraft } from './draft.ts';
 import { GenerationView } from './GenerationView.tsx';
 import { PlannerForm } from './PlannerForm.tsx';
 
@@ -76,7 +77,20 @@ export function PlannerPage() {
           }
         />
       </div>
-      {planning ? <GenerationView run={run} /> : <PlannerForm notice={notice} />}
+      {planning ? (
+        <>
+          {/* filled in from the start page while this plan was being written */}
+          {run.status === 'running' && loadDraft().intake ? (
+            <Callout tone="info">
+              One plan at a time. The details you just filled in are kept and will be here when this one is
+              done.
+            </Callout>
+          ) : null}
+          <GenerationView run={run} />
+        </>
+      ) : (
+        <PlannerForm notice={notice} />
+      )}
     </Page>
   );
 }

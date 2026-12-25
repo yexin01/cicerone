@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, type InspireRequest, type ParseTripRequest } from '../../../shared/api.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -247,12 +247,36 @@ describe('what the server can do', () => {
   });
 });
 
-it('puts recent trips first for someone coming back', () => {
-  const id = useTripsStore.getState().createTrip(sampleItinerary());
+it('puts a trip under way and then the latest used first for someone coming back', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const create = (title: string, at: string, date: string) => {
+    vi.setSystemTime(new Date(at));
+    return useTripsStore.getState().createTrip(
+      sampleItinerary({
+        id: title,
+        title,
+        startDate: date,
+        durationDays: 1,
+        days: [{ date, dayNumber: 1, activities: [] }],
+      }),
+    );
+  };
+  const oldest = create('Opened again', '2026-05-01T10:00:00Z', '2026-09-01');
+  create('Today', '2026-05-02T10:00:00Z', '2026-05-06');
+  create('Middle', '2026-05-03T10:00:00Z', '2026-09-01');
+  create('Newest', '2026-05-04T10:00:00Z', '2026-09-01');
+  vi.setSystemTime(new Date('2026-05-06T10:00:00Z'));
+  useTripsStore.getState().touchOpened(oldest);
   open();
   const recent = screen.getByRole('region', { name: 'Continue planning' });
-  expect(within(recent).getByRole('link', { name: 'Two days in Florence' })).toHaveAttribute(
+  expect(
+    within(recent)
+      .getAllByRole('listitem')
+      .map((item) => within(item).getByRole('link').textContent),
+  ).toEqual(['Today', 'Opened again', 'Newest']);
+  expect(within(recent).getByRole('link', { name: 'Opened again' })).toHaveAttribute(
     'href',
-    `/trip/${id}`,
+    `/trip/${oldest}`,
   );
+  vi.useRealTimers();
 });

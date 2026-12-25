@@ -20,7 +20,7 @@ import {
   sseResponse,
   url,
 } from '../../test/msw/server.ts';
-import { PlannerPage, PlanSummary } from './index.ts';
+import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
 
 const server = setupMswServer();
 
@@ -281,6 +281,29 @@ describe('planning', () => {
     expect(await screen.findByText('Your trip is ready')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open' }));
     expect(window.location.pathname).toBe(`/trip/${useTripsStore.getState().order[0]}`);
+  });
+
+  it('keeps an idea picked while a plan is being written, and can go back', async () => {
+    const { stream } = driven();
+    const { user, unmount } = open();
+    await ask(user);
+    await requested(stream);
+    unmount();
+
+    startFromIdea(
+      { destination: 'Porto', tagline: '', why: '', bestFor: [] },
+      { days: 2, month: '', budget: '', currency: 'EUR', wanted: '' },
+    );
+    const again = open();
+    expect(screen.getByText(/One plan at a time/)).toBeInTheDocument();
+    again.unmount();
+
+    useGenerationStore.getState().cancel();
+    useGenerationStore.getState().dismiss();
+    open();
+    expect(destination()).toHaveValue('Porto');
+    await user.click(screen.getByRole('button', { name: 'Restore my earlier details' }));
+    expect(destination()).toHaveValue('Rome');
   });
 
   it('explains a failure, keeps the input and tries again', async () => {

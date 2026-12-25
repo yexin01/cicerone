@@ -11,7 +11,8 @@ import { startFromDescription } from '../planner/index.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
 const KEY = 'cicerone.landing.v1';
-const MAX = 4000;
+// as much as the planner's notes can hold, so nothing is cut off on the way there
+const MAX = 2000;
 
 /** What was typed stays through a reload or a detour until it has been turned into a form. */
 function readText(): string {
