@@ -179,7 +179,7 @@ describe('stop cards', () => {
     await open(itinerary);
     expect(titles()).toEqual(['Duomo', 'Trattoria Mario', 'Uffizi']);
     expect(inStop('Uffizi').getByRole('button', { name: /^Change time of Uffizi/ })).toHaveAccessibleName(
-      'Change time of Uffizi, 00:45 to 01:45, next day',
+      'Change time of Uffizi: 00:45–01:45 +1, next day',
     );
   });
 });
@@ -536,7 +536,7 @@ describe('matching a stop to a place', () => {
     );
     const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
     await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
-    await user.click(await screen.findByRole('button', { name: 'Use Uffizi Gallery' }));
+    await user.click(await screen.findByRole('button', { name: 'Use this place: Uffizi Gallery' }));
 
     expect(activity('uffizi')).toMatchObject({
       title: 'Uffizi',
@@ -585,7 +585,7 @@ describe('saved ideas', () => {
     );
     expect(tray.getByText('In your plan, day 1')).toBeVisible();
 
-    await user.click(tray.getByRole('button', { name: 'Add Mercato Centrale to best day' }));
+    await user.click(tray.getByRole('button', { name: 'Add to best day: Mercato Centrale' }));
     expect(trip().days[0]?.activities.map((a) => a.title)).toContain('Mercato Centrale');
     expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toContain('wishlist');
     expect(await screen.findByText('Added Mercato Centrale to day 1')).toBeVisible();
@@ -595,7 +595,7 @@ describe('saved ideas', () => {
   it('adds one to the day chosen', async () => {
     const { user } = await open(withIdeas());
     await user.click(screen.getByRole('button', { name: /^Saved ideas/ }));
-    await user.click(screen.getByRole('button', { name: 'Choose a day for Mercato Centrale' }));
+    await user.click(screen.getByRole('button', { name: 'Choose day for Mercato Centrale' }));
     await user.click(await screen.findByRole('menuitem', { name: /^Day 2/ }));
     expect(trip().days[1]?.activities.map((a) => a.title)).toContain('Mercato Centrale');
   });

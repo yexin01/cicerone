@@ -82,7 +82,7 @@ function IdeaRow({ idea, trip }: { idea: SavedIdea; trip: Itinerary }) {
               size="sm"
               variant="secondary"
               leadingIcon={<CalendarPlus aria-hidden="true" />}
-              aria-label={`Add ${idea.name} to best day`}
+              aria-label={`Add to best day: ${idea.name}`}
               onClick={() => actions.addIdea(idea)}
             >
               Add to best day
@@ -91,7 +91,7 @@ function IdeaRow({ idea, trip }: { idea: SavedIdea; trip: Itinerary }) {
               <Menu
                 label={`Add ${idea.name} to a day`}
                 trigger={
-                  <Button size="sm" variant="ghost" aria-label={`Choose a day for ${idea.name}`}>
+                  <Button size="sm" variant="ghost" aria-label={`Choose day for ${idea.name}`}>
                     Choose day
                     <ChevronDown aria-hidden="true" className="size-4" />
                   </Button>

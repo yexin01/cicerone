@@ -104,7 +104,11 @@ export default function FindPlaceDialog({ tripId, activityId, onChoose, onClose 
                   place={place}
                   compact
                   actions={
-                    <Button size="sm" aria-label={`Use ${place.name}`} onClick={() => choose(place)}>
+                    <Button
+                      size="sm"
+                      aria-label={`Use this place: ${place.name}`}
+                      onClick={() => choose(place)}
+                    >
                       Use this place
                     </Button>
                   }

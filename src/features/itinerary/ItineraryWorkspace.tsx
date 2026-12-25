@@ -1,7 +1,16 @@
 /** The itinerary timeline: the trip day by day, and every way of changing it by hand. */
 
 import { Redo2, Undo2, WandSparkles } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  createElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Button,
   Callout,
@@ -29,20 +38,13 @@ import { TripNotices } from './components/TripNotices.tsx';
 import { WishlistTray } from './components/WishlistTray.tsx';
 import type { EditField, Panel, TimelineEnv } from './context.ts';
 import type { DragKit } from './dnd/kit.ts';
-import type { DragLayerProps } from './dnd/DragLayer.tsx';
 import { pendingKit, staticKit } from './dnd/static.tsx';
+import { useDragLayer } from './dnd/useDragLayer.ts';
 import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
 import { legsSignature } from './model/lookups.ts';
 import { previewMarks } from './model/preview.ts';
 import { relativeTime } from './model/relativeTime.ts';
 import { savedIdeas } from './model/wishlist.ts';
-
-// Heavy, and of no use to someone only reading. Without it everything but dragging still works.
-const DragLayer = lazy(() => import('./dnd/DragLayer.tsx').catch(() => ({ default: WithoutDragging })));
-
-function WithoutDragging({ children }: DragLayerProps) {
-  return <>{children(staticKit)}</>;
-}
 
 export interface ItineraryWorkspaceProps {
   tripId: string;
@@ -104,6 +106,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
 
   const shown = preview?.itinerary ?? trip;
   const canEdit = !readOnly && !ephemeral;
+  const dragLayer = useDragLayer(canEdit);
   const editable = canEdit && !preview;
 
   const announce = useCallback((message: string) => {
@@ -392,31 +395,28 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
   );
 
   if (!canEdit) return timeline(staticKit);
+  // The plan shows at once, and takes input as soon as it can also be dragged.
+  if (!dragLayer) {
+    return (
+      <div inert aria-busy="true">
+        {timeline(pendingKit)}
+      </div>
+    );
+  }
 
-  return (
-    // The plan shows at once, and takes input as soon as it can also be dragged.
-    <Suspense
-      fallback={
-        <div inert aria-busy="true">
-          {timeline(pendingKit)}
-        </div>
-      }
-    >
-      <DragLayer
-        titleOf={(source) => titleOf(tripNow(tripId, trip), source)}
-        describeTarget={(source, target) => describe(tripNow(tripId, trip), source, target)}
-        onDrop={(source, target) => actions.drop(source, target)}
-        onSettled={(source) => {
-          if (source.kind !== 'stop') return;
-          // Moved to a day that is not on screen, the stop is gone: stay on the day shown.
-          const days = shown.days.map((d) => `day:${d.dayNumber}`);
-          focus([`handle:${source.activityId}`, `title:${source.activityId}`, ...days]);
-        }}
-      >
-        {timeline}
-      </DragLayer>
-    </Suspense>
-  );
+  // createElement, since the component is fetched rather than declared here
+  return createElement(dragLayer, {
+    titleOf: (source) => titleOf(tripNow(tripId, trip), source),
+    describeTarget: (source, target) => describe(tripNow(tripId, trip), source, target),
+    onDrop: (source, target) => actions.drop(source, target),
+    onSettled: (source) => {
+      if (source.kind !== 'stop') return;
+      // Moved to a day that is not on screen, the stop is gone: stay on the day shown.
+      const days = shown.days.map((d) => `day:${d.dayNumber}`);
+      focus([`handle:${source.activityId}`, `title:${source.activityId}`, ...days]);
+    },
+    children: timeline,
+  });
 }
 
 function titleOf(trip: Itinerary, source: DragSource): string {

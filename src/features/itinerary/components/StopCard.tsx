@@ -375,7 +375,8 @@ function TimeRange({
     <button
       type="button"
       className="relative rounded-md px-1 py-1 hover:bg-muted pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"
-      aria-label={`Change time of ${title}, ${range.from} to ${range.to}${nextDay ? ', next day' : ''}`}
+      // the times as printed are part of the name, so that voice control can find the button
+      aria-label={`Change time of ${title}: ${range.from}–${range.to}${nextDay ? ' +1, next day' : ''}`}
       onClick={onEdit}
     >
       {text}
