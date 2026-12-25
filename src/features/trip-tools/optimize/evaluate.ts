@@ -3,12 +3,15 @@
  * `optimizeDayOrder`; a dry run of it then shows the new times and anything it would break.
  */
 
+import { estimateLegOptions } from '../../../../shared/engine/geo.ts';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { isOrderAnchor, optimizeDayOrder } from '../../../../shared/engine/optimize.ts';
 import { getSelectedOption } from '../../../../shared/engine/transport.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ItineraryOp } from '../../../../shared/ops.ts';
 import type { DayPlan, Itinerary, TravelMode, TravelPreferences } from '../../../../shared/schemas.ts';
+import { hopKey, needsLeg } from '../../../lib/trip/itinerary.ts';
+import { applyLegFacts, type LegFact } from '../../../lib/trip/viewData.ts';
 import { staysPut, withEstimatedLegs } from '../health/fixes.ts';
 
 /** Two stops next to each other that may trade places: without them there is nothing to reorder. */
@@ -85,6 +88,23 @@ function problemsOf(trip: Itinerary, preferences: TravelPreferences) {
   );
 }
 
+/**
+ * A new order has journeys nobody has computed. The day is timed again once they are known, so the
+ * preview does the same with straight-line estimates, the way the app applies routed ones.
+ */
+function withNewJourneys(trip: Itinerary, dayNumber: number, preferences: TravelPreferences): Itinerary {
+  const facts = new Map<string, LegFact>();
+  const day = trip.days.find((d) => d.dayNumber === dayNumber);
+  day?.activities.forEach((from, i) => {
+    const to = day.activities[i + 1];
+    if (!to?.coordinates || !from.coordinates || !needsLeg(from)) return;
+    const key = hopKey(trip, from, to);
+    if (key)
+      facts.set(key, { options: estimateLegOptions(from.coordinates, to.coordinates), computedAt: '' });
+  });
+  return applyLegFacts(trip, facts, { preferences, editedDays: [dayNumber] });
+}
+
 export function evaluateOrder(
   trip: Itinerary,
   day: DayPlan,
@@ -105,14 +125,15 @@ export function evaluateOrder(
   if (!found.changed) return same;
 
   const result = applyOps(trip, [op], { preferences });
-  const next = result.itinerary.days.find((d) => d.dayNumber === day.dayNumber);
+  const timed = withNewJourneys(result.itinerary, day.dayNumber, preferences);
+  const next = timed.days.find((d) => d.dayNumber === day.dayNumber);
   if (result.errors.length > 0 || !next) return same;
 
   const movesPinned = day.activities.some(
     (a) => (staysPut(a) || a.isLocked) && next.activities.find((n) => n.id === a.id)?.time !== a.time,
   );
   const known = new Set(problemsOf(trip, preferences).map((p) => p.key));
-  const problems = problemsOf(result.itinerary, preferences)
+  const problems = problemsOf(timed, preferences)
     .filter((p) => !known.has(p.key))
     .map((p) => p.message);
 

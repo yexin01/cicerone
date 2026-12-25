@@ -94,6 +94,21 @@ describe('OptimizeDayButton', () => {
     expect(ids()).toEqual(['a', 'b', 'c', 'd']);
   });
 
+  it('times the new journeys before judging the new order', async () => {
+    measuring();
+    createDay([stop('a', '09:00', 11.25), stop('b', '10:20', 11.278), stop('c', '12:00', 11.264)]);
+    show();
+    await userEvent.click(button());
+    const dialog = await screen.findByRole('dialog', { name: 'Optimize day 1' });
+    await within(dialog).findByText(/This order saves/);
+    expect(titlesIn('Suggested')).toEqual(['A', 'C', 'B']);
+    // The walk to C is longer than the quarter hour assumed for an unknown journey.
+    const [, second] = within(screen.getByRole('list', { name: 'Suggested' })).getAllByRole('listitem');
+    expect((second?.textContent ?? '').slice(0, 5) > '10:15').toBe(true);
+    expect(within(dialog).queryByText('It would also cause problems')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Apply new order' })).toBeVisible();
+  });
+
   it('never moves a locked stop', async () => {
     measuring();
     createDay(zigzag({ b: { isLocked: true } }));
