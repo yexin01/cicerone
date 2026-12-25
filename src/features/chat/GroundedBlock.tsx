@@ -38,9 +38,11 @@ export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
           <Globe aria-hidden="true" className="size-3.5" />
           {demo ? 'Demo answer, not from the web' : 'Live from the web'}
         </p>
-        <p className="text-caption text-muted-foreground">
-          Retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
-        </p>
+        {demo ? null : (
+          <p className="text-caption text-muted-foreground">
+            Retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
+          </p>
+        )}
       </header>
       <div
         id={id}
@@ -69,7 +71,9 @@ export function GroundedBlock({ answer }: { answer: GroundedAnswer }) {
         <SandboxedHtml html={grounding.searchEntryPointHtml} title="Google Search Suggestions" />
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Live results are not saved: they are gone after a reload.
+        {demo
+          ? 'This answer is not saved: it is gone after a reload.'
+          : 'Live results are not saved: they are gone after a reload.'}
       </p>
     </section>
   );

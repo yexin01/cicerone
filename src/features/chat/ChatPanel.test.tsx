@@ -329,7 +329,7 @@ describe('live web answers', () => {
     await ask('Any strikes?');
     const block = await screen.findByRole('region', { name: 'Demo web answer' });
     expect(block).toHaveTextContent('Demo answer, not from the web');
-    expect(block).not.toHaveTextContent(/Live from the web/);
+    expect(block).not.toHaveTextContent(/Live from the web|Live results|Retrieved/);
     await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('A demo answer with sources'));
   });
 
