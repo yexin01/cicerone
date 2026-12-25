@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { asLink, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
+import { platformNote } from './platforms.ts';
+
+const kinds = (value: string) => detect(value).inputs.map((input) => input.kind);
+
+describe('asLink', () => {
+  it('accepts web addresses, with or without the scheme', () => {
+    expect(asLink(' https://blog.example/rome ')).toBe('https://blog.example/rome');
+    expect(asLink('www.blog.example')).toBe('https://www.blog.example');
+    expect(asLink('vm.tiktok.com/abc')).toBe('https://vm.tiktok.com/abc');
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,hi',
+    'file:///etc/passwd',
+    'http://user:secret@example.com/',
+    'https:example.com',
+    'Trattoria Da Enzo',
+    'e.g.',
+    `https://example.com/${'a'.repeat(2000)}`,
+  ])('refuses %s', (value) => {
+    expect(asLink(value)).toBeNull();
+  });
+});
+
+describe('detect', () => {
+  it('reads each pasted link on its own, once, and keeps the overflow', () => {
+    const links = Array.from({ length: MAX_LINKS + 2 }, (_, i) => `https://blog.example/${i}`);
+    const { inputs, rest } = detect([...links, links[0]].join('\n'));
+    expect(inputs).toHaveLength(MAX_LINKS);
+    expect(rest.split('\n')).toEqual(links.slice(MAX_LINKS));
+  });
+
+  it('reads the page when the words around a link are only sharing chatter', () => {
+    expect(detect('Look at this! https://blog.example/rome.')).toEqual({
+      inputs: [{ kind: 'link', url: 'https://blog.example/rome' }],
+      rest: '',
+    });
+  });
+
+  it('keeps a real note as text, with the link as its source', () => {
+    const note =
+      'Friend says: go to Da Enzo for carbonara, then walk up to the Orange Garden at sunset, ' +
+      'and skip the queue at the keyhole. https://blog.example/rome';
+    expect(detect(note).inputs).toEqual([
+      { kind: 'text', text: note, sourceUrl: 'https://blog.example/rome' },
+    ]);
+  });
+
+  it('keeps a caption pasted with a link to a post behind a login wall', () => {
+    expect(kinds('Da Enzo al 29, Rome https://www.instagram.com/p/abc')).toEqual(['text']);
+    expect(kinds('https://www.instagram.com/p/abc')).toEqual(['link']);
+  });
+
+  it('leaves map files and CSV exports whole, whatever links they hold', () => {
+    expect(kinds('<kml><Document><Placemark><name>A</name></Placemark></Document></kml>')).toEqual(['text']);
+    expect(detect('Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x').inputs).toEqual([
+      { kind: 'text', text: 'Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x' },
+    ]);
+  });
+});
+
+describe('platformNote', () => {
+  it.each([
+    ['https://www.instagram.com/reel/1', 'login_wall'],
+    ['https://fb.watch/x', 'login_wall'],
+    ['https://www.threads.net/@a/post/1', 'login_wall'],
+    ['https://vm.tiktok.com/x', 'partial'],
+    ['https://youtu.be/x', 'partial'],
+    ['https://www.booking.com/hotel/it/x.html', 'partial'],
+    ['https://www.google.com/maps/placelists/list/abc', 'maps_list'],
+  ])('%s is %s', (address, kind) => {
+    expect(platformNote(address)?.kind).toBe(kind);
+  });
+
+  it('says nothing about ordinary pages, and is not fooled by look-alike hosts', () => {
+    expect(platformNote('https://blog.example/instagram.com')).toBeNull();
+    expect(platformNote('https://notinstagram.com/p/1')).toBeNull();
+  });
+});
+
+describe('shared into the app', () => {
+  it('reads a link that arrives in the text field, as most apps send it', () => {
+    const shared = sharedInputs(readShareParams('?title=Video&text=https%3A%2F%2Fvm.tiktok.com%2Fx'));
+    expect(shared).toEqual({ inputs: [{ kind: 'link', url: 'https://vm.tiktok.com/x' }] });
+  });
+
+  it('does not open anything that is not a web address, and says so', () => {
+    const shared = sharedInputs(readShareParams('?url=javascript%3Aalert(1)'));
+    expect(shared.inputs).toEqual([]);
+    expect(shared.problem).toContain('javascript:alert(1)');
+    expect(sharedInputs(readShareParams(`?url=https://example.com/${'a'.repeat(3000)}`)).inputs).toEqual([]);
+  });
+
+  it('keeps the words shared next to a link', () => {
+    const shared = sharedInputs({
+      url: 'https://www.instagram.com/p/abc',
+      text: 'Three places for gelato near the Pantheon',
+    });
+    expect(shared.inputs).toEqual([
+      {
+        kind: 'text',
+        text: 'Three places for gelato near the Pantheon\nhttps://www.instagram.com/p/abc',
+        sourceUrl: 'https://www.instagram.com/p/abc',
+      },
+    ]);
+  });
+
+  it('drops control characters and caps what is read', () => {
+    expect(readShareParams('?text=a%00b%07c%0Ad')).toEqual({ text: 'abc\nd' });
+    expect(readShareParams(`?text=${'x'.repeat(250_000)}`).text).toHaveLength(200_000);
+  });
+});

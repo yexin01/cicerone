@@ -1,0 +1,82 @@
+/**
+ * What can honestly be read from a link, by where it points. Said before the traveler sends it, so
+ * that nobody expects a post behind a login wall to have been read.
+ */
+
+export interface PlatformNote {
+  platform: string;
+  /** `login_wall`: only a link preview is public, so the caption or a screenshot is what works. */
+  kind: 'login_wall' | 'partial' | 'maps_list';
+  message: string;
+}
+
+const LOGIN_WALLS: ReadonlyArray<[host: RegExp, name: string]> = [
+  [/(^|\.)instagram\.com$/, 'Instagram'],
+  [/(^|\.)(facebook\.com|fb\.com|fb\.watch)$/, 'Facebook'],
+  [/(^|\.)threads\.(net|com)$/, 'Threads'],
+  [/(^|\.)linkedin\.com$/, 'LinkedIn'],
+];
+
+const PARTIAL: ReadonlyArray<[host: RegExp, name: string, message: string]> = [
+  [
+    /(^|\.)tiktok\.com$/,
+    'TikTok',
+    'Only the caption and title of a TikTok are read, not the video. For places shown on screen, add screenshots too.',
+  ],
+  [
+    /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/,
+    'YouTube',
+    'The AI may watch the video. If it cannot, only the title and description are read.',
+  ],
+  [
+    /(^|\.)(reddit\.com|redd\.it)$/,
+    'Reddit',
+    'Reddit shares only the post title, not the comments. Paste the comments you want read.',
+  ],
+  [/(^|\.)(x\.com|twitter\.com)$/, 'X', 'Only the text of the post is read.'],
+  [/(^|\.)booking\.com$/, 'Booking.com', blockedListing('Booking.com')],
+  [/(^|\.)airbnb\.[a-z.]{2,8}$/, 'Airbnb', blockedListing('Airbnb')],
+  [/(^|\.)tripadvisor\.[a-z.]{2,8}$/, 'Tripadvisor', blockedListing('Tripadvisor')],
+  [/(^|\.)getyourguide\.[a-z.]{2,8}$/, 'GetYourGuide', blockedListing('GetYourGuide')],
+  [/(^|\.)viator\.com$/, 'Viator', blockedListing('Viator')],
+];
+
+function blockedListing(name: string): string {
+  return `${name} often blocks automated reading, so only the name in the link may be picked up.`;
+}
+
+function parse(url: string): URL | null {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+}
+
+const MAPS_LIST = /\/placelists\/|!11m\d!2s/;
+
+export function platformNote(url: string): PlatformNote | null {
+  const parsed = parse(url);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (MAPS_LIST.test(url) && /(^|\.)google\./.test(host)) {
+    return {
+      platform: 'Google Maps',
+      kind: 'maps_list',
+      message:
+        'Saved lists cannot be read from a link. Export them with Google Takeout and add the file here, or paste the names.',
+    };
+  }
+  const wall = LOGIN_WALLS.find(([pattern]) => pattern.test(host));
+  if (wall) {
+    return {
+      platform: wall[1],
+      kind: 'login_wall',
+      message: `${wall[1]} shows apps like this one only a preview of a post. For every place in it, paste the caption or add a screenshot.`,
+    };
+  }
+  const partial = PARTIAL.find(([pattern]) => pattern.test(host));
+  return partial ? { platform: partial[1], kind: 'partial', message: partial[2] } : null;
+}
+
+export const isLoginWalled = (url: string): boolean => platformNote(url)?.kind === 'login_wall';
