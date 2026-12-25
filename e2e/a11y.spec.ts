@@ -1,0 +1,110 @@
+import { AxeBuilder } from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { firstStop, openView, planTrip, shareLink, stopTitles, tabTo } from './support/app.ts';
+import { expect, test } from './support/fixtures.ts';
+
+/** Serious and critical violations of WCAG 2.2 A and AA, one line each. */
+async function violations(page: Page, where: string): Promise<string[]> {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  return results.violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => ({
+      id: v.id,
+      // A pin sits where its place is, so pins may crowd each other: the "essential" exception of
+      // WCAG 2.5.8. Every pin's action is also on the stop list.
+      nodes: v.id === 'target-size' ? v.nodes.filter((n) => !n.html.includes('trip-pin')) : v.nodes,
+    }))
+    .filter((v) => v.nodes.length > 0)
+    .map(
+      (v) =>
+        `${where}: ${v.id} ${v.nodes.map((n) => n.html.replace(/ class="[^"]*"/g, '').slice(0, 200)).join(' | ')}`,
+    );
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test.describe(`${colorScheme} theme`, () => {
+    test.use({ colorScheme, reducedMotion: 'reduce' });
+
+    test('pages without a trip have no serious violations', async ({ page }) => {
+      const found: string[] = [];
+      for (const path of ['/', '/plan', '/trips', '/profile', '/import', '/trip/none', '/s#1.broken']) {
+        await page.goto(path);
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+        found.push(...(await violations(page, path)));
+      }
+      expect(found).toEqual([]);
+    });
+
+    test('the trip and its pages have no serious violations', async ({ page, expectProblem }) => {
+      test.slow();
+      // The scanner itself tries to run inside the sandboxed frame of the live updates.
+      expectProblem(/Blocked script execution in 'about:srcdoc'/);
+      const trip = await planTrip(page);
+      const found = await violations(page, 'trip');
+      for (const view of ['Chat', 'Brief', 'Health', 'Budget', 'Explore', 'Inbox']) {
+        await openView(page, view);
+        await expect(page.getByRole('complementary', { name: view })).toBeVisible();
+        if (view === 'Brief') await expect(page.getByRole('region', { name: 'Live updates' })).toBeVisible();
+        found.push(...(await violations(page, view)));
+      }
+      const link = await shareLink(page);
+      for (const [path, where] of [
+        [link, 'shared'],
+        [`${trip}/print`, 'print'],
+        [`${trip}/today`, 'today'],
+        ['/trips', 'trips with one'],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+        found.push(...(await violations(page, where)));
+      }
+      expect(found).toEqual([]);
+    });
+  });
+}
+
+test.describe('with reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test('focus can move into a view the moment it opens', async ({ page }) => {
+    await planTrip(page);
+    const title = await firstStop(page);
+    // The chat has been opened before and is now behind another view.
+    await openView(page, 'Chat');
+    await openView(page, 'Budget');
+    await page.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Ask Cicerone' }).click();
+    await expect(page.getByRole('textbox', { name: 'Message Cicerone' })).toBeFocused();
+  });
+});
+
+test('plan, reorder and undo with the keyboard alone', async ({ page }) => {
+  await page.goto('/');
+  await tabTo(page, page.getByRole('main').getByRole('link', { name: 'Plan a trip' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Plan your trip' })).toBeFocused();
+
+  await tabTo(page, page.getByRole('combobox', { name: 'Destination' }));
+  await page.keyboard.type('Rome');
+  await expect(page.getByRole('option', { name: /Rome/ }).first()).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await tabTo(page, page.getByRole('button', { name: 'Plan my trip' }));
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/\/trip\//);
+
+  await expect(page.getByRole('list', { name: 'Day 1 stops' })).toBeVisible();
+  const before = await stopTitles(page);
+  await tabTo(page, page.getByRole('button', { name: `Move ${before[0]} down`, exact: true }));
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await stopTitles(page))[1]).toBe(before[0]);
+  // Focus stays with the stop that moved.
+  await expect(page.getByRole('button', { name: `Move ${before[0]} down`, exact: true })).toBeFocused();
+
+  // Undo sits above the plan.
+  await tabTo(page, page.getByRole('button', { name: 'Undo', exact: true }), 'Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => stopTitles(page)).toEqual(before);
+});
