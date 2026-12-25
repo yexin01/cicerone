@@ -1,0 +1,98 @@
+/**
+ * The files a trip can be turned into. Whatever leaves the app passes `sanitizeForSharing` first,
+ * so that map data with an expiry date never ends up in a file that outlives it. The backup is the
+ * traveler's own copy to restore from, and follows the rules of what the browser keeps.
+ */
+
+import { toGeoJson, toGpx, toKml, toMarkdown } from '../../../../shared/exports.ts';
+import type { GeoExport } from '../../../../shared/exports.ts';
+import { buildIcs } from '../../../../shared/ics.ts';
+import { isValidCoordinates } from '../../../../shared/links.ts';
+import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
+import type { ShareOptions } from '../../../../shared/share.ts';
+import { isGooglePlace, sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
+import { tripName } from '../../../lib/trip/labels.ts';
+import type { FileContent } from './download.ts';
+import { fileName } from './fileName.ts';
+import { shareableTrip } from './shareable.ts';
+
+export type GeoFormat = 'gpx' | 'kml' | 'geojson';
+
+const GEO: Record<GeoFormat, { build: (trip: Itinerary) => GeoExport; type: string }> = {
+  gpx: { build: toGpx, type: 'application/gpx+xml' },
+  kml: { build: toKml, type: 'application/vnd.google-earth.kml+xml' },
+  geojson: { build: toGeoJson, type: 'application/geo+json' },
+};
+
+const named = (trip: Itinerary, extension: string) => fileName(tripName(trip), extension);
+
+export function calendarFile(trip: Itinerary): FileContent {
+  return {
+    name: named(trip, 'ics'),
+    type: 'text/calendar;charset=utf-8',
+    content: buildIcs(sanitizeForSharing(trip)),
+  };
+}
+
+export function geoFile(trip: Itinerary, format: GeoFormat): FileContent & { skipped: number } {
+  const { build, type } = GEO[format];
+  const { content, skipped } = build(sanitizeForSharing(trip));
+  return { name: named(trip, format), type, content, skipped };
+}
+
+export function markdownText(trip: Itinerary, units: 'metric' | 'imperial'): string {
+  return toMarkdown(sanitizeForSharing(trip), { units });
+}
+
+export function markdownFile(trip: Itinerary, units: 'metric' | 'imperial'): FileContent {
+  return {
+    name: named(trip, 'md'),
+    type: 'text/markdown;charset=utf-8',
+    content: markdownText(trip, units),
+  };
+}
+
+const asJson = (trip: Itinerary) => `${JSON.stringify(trip, null, 2)}\n`;
+
+export function backupFile(trip: Itinerary, now: string = new Date().toISOString()): FileContent {
+  return {
+    name: named(trip, 'json'),
+    type: 'application/json',
+    content: asJson(sanitizeForStorage(trip, { now })),
+  };
+}
+
+/** A trip file for somebody else: the same choices as a link, readable by "Restore from a file". */
+export function shareableFile(trip: Itinerary, options: ShareOptions): FileContent {
+  const shared = shareableTrip(trip, options);
+  return {
+    // Named after the copy: a title can hold what the copy leaves out.
+    name: fileName(tripName(shared), 'shared.json'),
+    type: 'application/json',
+    content: asJson(shared),
+  };
+}
+
+export interface GeoAvailability {
+  stops: number;
+  /** Stops that can go into a map file. */
+  placed: number;
+  /** Stops left out: no location at all, or one that may not be saved to a file. */
+  skipped: number;
+  /** Of those, the ones whose location came from Google Maps. */
+  fromGoogle: number;
+}
+
+export const allActivities = (trip: Itinerary): Activity[] => trip.days.flatMap((day) => day.activities);
+
+export function geoAvailability(trip: Itinerary): GeoAvailability {
+  const stops = allActivities(trip);
+  const kept = allActivities(sanitizeForSharing(trip));
+  const placed = kept.filter((a) => isValidCoordinates(a.coordinates)).length;
+  return {
+    stops: stops.length,
+    placed,
+    skipped: stops.length - placed,
+    fromGoogle: stops.filter((a) => isGooglePlace(a.place)).length,
+  };
+}

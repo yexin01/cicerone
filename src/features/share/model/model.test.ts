@@ -1,0 +1,255 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeSharePayload, MAX_SHARE_PAYLOAD_LENGTH } from '../../../../shared/share.ts';
+import { sampleItinerary } from '../../../test/msw/fixtures.ts';
+import { decodeLink, googleTrip, hugeTrip, PRIVATE, privateTrip } from '../testing/trips.ts';
+import { downloadFile, REVOKE_AFTER_MS } from './download.ts';
+import {
+  backupFile,
+  calendarFile,
+  geoAvailability,
+  geoFile,
+  markdownFile,
+  shareableFile,
+} from './exportFiles.ts';
+import { fileName, fileSlug } from './fileName.ts';
+import { cachedEmergencyNumber, printableUrl } from './print.ts';
+import { buildShareLink } from './shareLink.ts';
+import { readLinkPayload, readStoredShare } from './sharedTrip.ts';
+
+const ORIGIN = 'https://app.example';
+
+function link(trip = privateTrip(), options = {}) {
+  const made = buildShareLink(trip, options, ORIGIN);
+  if (made.status !== 'ready') throw new Error('expected a link');
+  return made;
+}
+
+describe('what a link carries', () => {
+  it('leaves every private thing out unless its choice is on', () => {
+    const { url } = link();
+    const sent = JSON.stringify(decodeLink(url));
+    for (const secret of Object.values(PRIVATE)) expect(sent).not.toContain(String(secret));
+    expect(decodeLink(url)?.days.flatMap((d) => d.activities)).toHaveLength(5);
+  });
+
+  it.each<[string, ReadonlyArray<string | number>]>([
+    ['includeLogistics', [PRIVATE.stay, PRIVATE.address, PRIVATE.reference]],
+    ['includeNotes', [PRIVATE.note, PRIVATE.brief]],
+    ['includeCosts', [PRIVATE.paid, PRIVATE.budget]],
+  ])('%s adds its own things and no others', (option, expected) => {
+    const sent = JSON.stringify(decodeLink(link(privateTrip(), { [option]: true }).url));
+    for (const secret of Object.values(PRIVATE)) {
+      expect(sent.includes(String(secret)), String(secret)).toBe(expected.includes(secret));
+    }
+  });
+
+  it('is exactly what the preview shows, after the round trip through the address', () => {
+    const made = link(privateTrip(), { includeNotes: true });
+    expect(made.url.startsWith(`${ORIGIN}/s#c1.`)).toBe(true);
+    expect(decodeLink(made.url)).toEqual(made.shared);
+  });
+
+  it('never carries map data from Google', () => {
+    const sent = JSON.stringify(decodeLink(link(googleTrip(), { includeLogistics: true }).url));
+    expect(sent).not.toContain('43.7731');
+    expect(sent).not.toContain('Name from Google');
+    expect(sent).toContain('Duomo');
+  });
+
+  it('is not offered when the trip cannot fit in one', () => {
+    expect(buildShareLink(hugeTrip(), {}, ORIGIN).status).toBe('too_large');
+  });
+});
+
+describe('reading what somebody sent', () => {
+  const payload = () => encodeSharePayload(sampleItinerary());
+
+  it('accepts a whole link', () => {
+    expect(readLinkPayload(payload())).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ['cut short', () => payload().slice(0, 80)],
+    ['altered', () => `c1.${payload().slice(40)}`],
+    ['not a link at all', () => 'hello'],
+    ['empty', () => ''],
+    [
+      'two stops under one id',
+      () => {
+        const trip = sampleItinerary();
+        const [first, second] = trip.days[0]?.activities ?? [];
+        if (first && second) second.id = first.id;
+        return encodeSharePayload(trip);
+      },
+    ],
+  ])('rejects a payload that is %s', (_, make) => {
+    expect(readLinkPayload(make())).toEqual({ ok: false, problem: 'damaged' });
+  });
+
+  it('rejects one too long to decode, without trying', () => {
+    expect(readLinkPayload(`c1.${'a'.repeat(MAX_SHARE_PAYLOAD_LENGTH)}`)).toEqual({
+      ok: false,
+      problem: 'too_large',
+    });
+  });
+
+  it('rejects a trip with more days than any screen can hold', () => {
+    const trip = sampleItinerary();
+    const day = trip.days[0];
+    if (!day) throw new Error('no day');
+    const days = Array.from({ length: 101 }, (_, i) => ({ ...day, dayNumber: i + 1, activities: [] }));
+    expect(readLinkPayload(encodeSharePayload({ ...trip, days }))).toEqual({
+      ok: false,
+      problem: 'too_large',
+    });
+  });
+
+  it('checks what a short link returns in the same way', () => {
+    expect(readStoredShare(null)).toEqual({ ok: false, problem: 'not_found' });
+    expect(readStoredShare({ days: 'no' })).toEqual({ ok: false, problem: 'damaged' });
+    const read = readStoredShare(googleTrip());
+    expect(read.ok && JSON.stringify(read.itinerary)).not.toContain('Name from Google');
+  });
+});
+
+describe('file names', () => {
+  it.each([
+    ['Été à Zürich: 3 days!', 'ete-a-zurich-3-days'],
+    ['東京', '東京'],
+    ['../../etc/passwd', 'etc-passwd'],
+    ['a\\b/c*d?e"f<g>h|i', 'a-b-c-d-e-f-g-h-i'],
+    ['CON', 'trip-con'],
+    ['lpt1', 'trip-lpt1'],
+    ['   ...   ', 'trip'],
+    ['', 'trip'],
+    ['invoice\u202Efdp.exe', 'invoicefdp-exe'],
+  ])('turns %j into a name every system accepts', (title, expected) => {
+    expect(fileSlug(title)).toBe(expected);
+  });
+
+  it('stays short enough in bytes for any file system', () => {
+    expect(new TextEncoder().encode(fileName('東'.repeat(300), 'geojson')).length).toBeLessThan(200);
+  });
+});
+
+describe('export files', () => {
+  it('has the right name and type for each format', () => {
+    const trip = sampleItinerary();
+    const files = [
+      calendarFile(trip),
+      geoFile(trip, 'gpx'),
+      geoFile(trip, 'kml'),
+      geoFile(trip, 'geojson'),
+      markdownFile(trip, 'metric'),
+      backupFile(trip),
+      shareableFile(trip, {}),
+    ];
+    expect(files.map((f) => [f.name, f.type.split(';')[0]])).toEqual([
+      ['two-days-in-florence.ics', 'text/calendar'],
+      ['two-days-in-florence.gpx', 'application/gpx+xml'],
+      ['two-days-in-florence.kml', 'application/vnd.google-earth.kml+xml'],
+      ['two-days-in-florence.geojson', 'application/geo+json'],
+      ['two-days-in-florence.md', 'text/markdown'],
+      ['two-days-in-florence.json', 'application/json'],
+      ['two-days-in-florence.shared.json', 'application/json'],
+    ]);
+    expect(files[0]?.content).toContain('BEGIN:VCALENDAR');
+    expect(files[1]?.content).toContain('<gpx');
+    expect(files[2]?.content).toContain('<kml');
+    expect(JSON.parse(files[3]?.content ?? '')).toMatchObject({ type: 'FeatureCollection' });
+    expect(files[4]?.content).toContain('Duomo');
+    expect(JSON.parse(files[5]?.content ?? '')).toMatchObject({ id: 'trip-florence' });
+  });
+
+  it('keeps Google locations out of every file, and counts the stops map files lose', () => {
+    const trip = googleTrip();
+    const files = [
+      calendarFile(trip),
+      geoFile(trip, 'gpx'),
+      geoFile(trip, 'kml'),
+      geoFile(trip, 'geojson'),
+      markdownFile(trip, 'metric'),
+      backupFile(trip),
+      shareableFile(trip, { includeLogistics: true }),
+    ];
+    for (const file of files) {
+      expect(file.content, file.name).not.toContain('43.7731');
+      expect(file.content, file.name).not.toContain('Name from Google');
+    }
+    expect(geoFile(trip, 'gpx').skipped).toBe(1);
+    expect(geoAvailability(trip)).toEqual({ stops: 5, placed: 4, skipped: 1, fromGoogle: 1 });
+  });
+
+  it('gives the traveler their own notes back, and others only what was chosen', () => {
+    const trip = privateTrip();
+    expect(backupFile(trip).content).toContain(PRIVATE.note);
+    const sent = shareableFile(trip, {});
+    for (const secret of Object.values(PRIVATE)) {
+      expect(sent.content).not.toContain(String(secret));
+    }
+  });
+
+  it('does not name a file for others after something left out of it', () => {
+    const trip = privateTrip({ title: `Flight ${PRIVATE.reference}` });
+    expect(shareableFile(trip, {}).name.toLowerCase()).not.toContain(PRIVATE.reference.toLowerCase());
+  });
+});
+
+describe('downloading', () => {
+  const created: Blob[] = [];
+  const revoke = vi.fn();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => (created.push(blob), 'blob:test'),
+      revokeObjectURL: revoke,
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  it('saves under the given name and type, and lets go of the file afterwards', () => {
+    const clicked: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(`${this.download} ${this.href}`);
+    });
+    downloadFile({ name: 'a.ics', type: 'text/calendar', content: 'x' });
+    expect(clicked).toEqual(['a.ics blob:test']);
+    expect(created.at(-1)?.type).toBe('text/calendar');
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(REVOKE_AFTER_MS);
+    expect(revoke).toHaveBeenCalledWith('blob:test');
+    expect(document.querySelector('a[download]')).toBeNull();
+  });
+});
+
+describe('print helpers', () => {
+  it('shortens map links to something that can be typed back', () => {
+    expect(
+      printableUrl('https://www.google.com/maps/search/?api=1&query=43.7731%2C11.256&query_place_id=x'),
+    ).toBe('google.com/maps/search/?api=1&query=43.7731,11.256');
+    expect(printableUrl('https://www.google.com/maps/search/?api=1&query=Fish%20%26%20Chips')).toBe(
+      'google.com/maps/search/?api=1&query=Fish+%26+Chips',
+    );
+  });
+
+  it('takes the emergency number only from the briefing of this destination', () => {
+    const trip = sampleItinerary();
+    const brief = (destination: string, emergencyNumber: string) => ({
+      brief: { destination, summary: '', emergencyNumber, sources: [] },
+    });
+    expect(
+      cachedEmergencyNumber(
+        [
+          [['brief', 'Rome', 'IT'], brief('Rome', '111')],
+          [['brief', 'Florence', 'IT'], brief('Florence', '112')],
+        ],
+        trip,
+      ),
+    ).toBe('112');
+    expect(cachedEmergencyNumber([[['brief', 'Florence', 'IT'], { nonsense: true }]], trip)).toBeUndefined();
+  });
+});
