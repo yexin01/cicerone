@@ -1,0 +1,109 @@
+/**
+ * "Live updates": view-time only. The answer is shown exactly as the search returned it, with its
+ * sources and Google's Search Suggestions, and it is never written to the device.
+ */
+
+import { RefreshCw } from 'lucide-react';
+import { Button, ExternalLink, SandboxedHtml } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
+import type { GroundedAnswer } from '../../../shared/api.ts';
+import { Lines, Section } from './Section.tsx';
+
+function retrieved(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime())
+    ? iso
+    : at.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function Answer({ answer }: { answer: GroundedAnswer }) {
+  const { text, grounding, generatedAt } = answer;
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-info/35 bg-info-subtle p-3">
+      <p className="text-caption text-muted-foreground">
+        From a web search, retrieved <time dateTime={generatedAt}>{retrieved(generatedAt)}</time>
+      </p>
+      <p className="break-words whitespace-pre-wrap">{text}</p>
+      {grounding.sources.length > 0 ? (
+        <ol
+          aria-label="Sources of the live updates"
+          className="flex list-decimal flex-col gap-1.5 pl-5 text-caption"
+        >
+          {grounding.sources.map((source, i) => (
+            <li key={`${i} ${source.url}`}>
+              <ExternalLink href={source.url} showHost>
+                {source.title}
+              </ExternalLink>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {grounding.searchEntryPointHtml ? (
+        <SandboxedHtml html={grounding.searchEntryPointHtml} title="Google Search Suggestions" />
+      ) : null}
+    </div>
+  );
+}
+
+export function LiveUpdates({
+  id,
+  answer,
+  state,
+  online,
+  refreshing,
+  failed,
+  onRefresh,
+}: {
+  id: string;
+  answer: GroundedAnswer | undefined;
+  /** `checked`: the server has answered for this trip; `saved`: only the kept copy is on screen. */
+  state: 'checking' | 'checked' | 'saved';
+  online: boolean;
+  refreshing: boolean;
+  /** The last refresh did not get through. */
+  failed: boolean;
+  onRefresh: () => void;
+}) {
+  const capabilities = useCapabilities();
+  const searching = capabilities.status !== 'ready' || capabilities.webSearch;
+  const refresh =
+    state === 'checked' && searching ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        leadingIcon={<RefreshCw aria-hidden="true" />}
+        loading={refreshing}
+        aria-disabled={!online || undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        onClick={() => {
+          if (online) onRefresh();
+        }}
+      >
+        Refresh
+      </Button>
+    ) : null;
+
+  return (
+    <Section id={id} title="Live updates" aside={refresh}>
+      {state === 'checking' ? <Lines label="Checking the web" /> : null}
+      {state === 'saved' ? (
+        <p className="text-muted-foreground">
+          Live updates are not kept on this device. They show when the briefing can be fetched again.
+        </p>
+      ) : null}
+      {state === 'checked' && !answer ? (
+        <p className="text-muted-foreground">
+          {searching
+            ? 'No live check could be made this time.'
+            : 'Live web checks are not available in this configuration.'}
+        </p>
+      ) : null}
+      {failed ? (
+        <p role="status" className="text-caption text-warning">
+          Could not refresh.{answer ? ' Below is the earlier check.' : ''}
+        </p>
+      ) : null}
+      {answer ? <Answer answer={answer} /> : null}
+    </Section>
+  );
+}

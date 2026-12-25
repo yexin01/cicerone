@@ -609,6 +609,8 @@ export const DestinationBriefSchema = z.object({
   languages: z.array(z.string()).optional(),
   timeZone: z.string().optional(),
   plugTypes: z.array(z.string()).optional(),
+  /** Mains voltage, e.g. "230 V". */
+  voltage: z.string().optional(),
   drivingSide: z.enum(['left', 'right']).optional(),
   emergencyNumber: z.string().optional(),
   tipping: z.string().optional(),
