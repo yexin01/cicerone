@@ -158,7 +158,7 @@ export function detectCurrency(input: string): string | undefined {
  * "3,000", "3.000", "1.500,50", "1,500.50", "2,50", "1 500".
  */
 export function parseLocalizedNumber(raw: string): number | null {
-  let text = raw.replace(/[\s\u00a0\u202f']/g, '');
+  let text = raw.replace(/[\s\u00a0\u202f'’]/g, '');
   if (!/^\d[\d.,]*$/.test(text)) return null;
   const lastDot = text.lastIndexOf('.');
   const lastComma = text.lastIndexOf(',');
@@ -176,14 +176,14 @@ export function parseLocalizedNumber(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-const AMOUNT = /\d(?:[\d.,']|[ \u00a0\u202f](?=\d{3}(?!\d)))*(?:\s?k(?![a-z]))?/gi;
+const AMOUNT = /\d(?:[\d.,'’]|[ \u00a0\u202f](?=\d{3}(?!\d)))*(?:\s?k(?![a-z]))?/gi;
 
 /** Every amount in a text, with a trailing "k" meaning thousands. */
 export function extractAmounts(text: string): number[] {
   const amounts: number[] = [];
   for (const match of tidy(text).matchAll(AMOUNT)) {
     const thousands = /k$/i.test(match[0]);
-    const value = parseLocalizedNumber(match[0].replace(/\s?k$/i, '').replace(/[.,']+$/, ''));
+    const value = parseLocalizedNumber(match[0].replace(/\s?k$/i, '').replace(/[.,'’]+$/, ''));
     if (value !== null) amounts.push(thousands ? value * 1000 : value);
   }
   return amounts;

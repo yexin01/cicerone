@@ -254,3 +254,81 @@ describe('insertActivityAtBestSlot', () => {
     expect(times(insertActivityAtBestSlot(day([]), untimed, { dayStart: '10:30' }).day)).toEqual(['10:30']);
   });
 });
+
+describe('stops after midnight', () => {
+  const night = () => [
+    act('museum', '10:00'),
+    act('dinner', '20:00', { type: 'food' }),
+    act('bar', '00:30', { type: 'nightlife' }),
+  ];
+
+  it('does not start the whole day at the hour of a late-night stop', () => {
+    expect(retimeDay(day(night())).day.activities[0]?.time).toBe('10:00');
+    const held = retimeDay(day(night()), { notBefore: { dinner: '20:00', bar: '00:30' } });
+    expect(times(held.day)).toEqual(['10:00', '20:00', '00:30']);
+  });
+
+  it('reads a booked late-night stop as following the evening, not overlapping it', () => {
+    const [museum, dinner, bar] = night();
+    const { warnings } = retimeDay(day([museum!, dinner!, { ...bar!, isLocked: true }]));
+    expect(codes(warnings, 'bar')).toEqual(['outside_day_window']);
+  });
+
+  it('keeps a late stop that a long evening pushes back in the small hours, stably', () => {
+    const plan = day([
+      act('dinner', '23:00', { type: 'food', durationMinutes: 120 }),
+      act('bar', '00:30', { type: 'nightlife' }),
+    ]);
+    const once = retimeDay(plan, { notBefore: { bar: '00:30' } }).day;
+    expect(times(once)).toEqual(['23:00', '01:15']);
+    expect(retimeDay(once).day).toBe(once);
+  });
+
+  it('chooses a slot for an untimed stop the same way with or without a late bar', () => {
+    const item = { ...act('x', '00:00'), time: undefined };
+    for (const list of [night().slice(0, 2), night()]) {
+      expect(ids(insertActivityAtBestSlot(day(list), item).day).slice(0, 3)).toEqual([
+        'museum',
+        'x',
+        'dinner',
+      ]);
+    }
+  });
+
+  it('stays stable when a small-hours stop sits out of order', () => {
+    const lists = [
+      [act('a', '21:30', { durationMinutes: 96 }), act('b', '01:30', { type: 'blocked' }), act('c', '09:00')],
+      [act('a', '22:30'), act('b', '07:07'), act('c', '18:07'), act('d', '02:07', { isLocked: true })],
+    ];
+    for (const list of lists) {
+      const once = retimeDay(day(list)).day;
+      expect(times(retimeDay(once).day)).toEqual(times(once));
+      // The misplaced stop does not pull the day into the night.
+      expect(times(once).filter((time) => time < '05:00')).toHaveLength(1);
+    }
+  });
+
+  it('settles when closing gaps changes how a trailing small-hours stop reads', () => {
+    const once = retimeDay(
+      day([
+        act('a', '07:30'),
+        act('b', '18:55', { durationMinutes: 20 }),
+        act('c', '01:30', { type: 'blocked', durationMinutes: 300 }),
+        act('d', '04:00', { type: 'leisure' }),
+      ]),
+    ).day;
+    expect(retimeDay(once).day).toBe(once);
+  });
+
+  it('sorts, inserts and measures past-midnight stops at the end of the day', () => {
+    const plan = day(night());
+    expect(sortDayByTime(plan)).toBe(plan);
+    expect(dayEndTime(plan)).toBe('23:59');
+    const added = insertActivityAtBestSlot(
+      day(night().slice(0, 2)),
+      act('bar', '00:30', { type: 'nightlife' }),
+    );
+    expect(ids(added.day)).toEqual(['museum', 'dinner', 'bar']);
+    expect(times(added.day)).toEqual(['10:00', '20:00', '00:30']);
+  });
+});

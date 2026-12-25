@@ -9,7 +9,15 @@
 import type { Activity, ActivityWarning, DayPlan, LatLng } from '../schemas.ts';
 import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
-import { clearStaleLegs, nextActivityIds, quoted, stripLeg } from './internal.ts';
+import {
+  SMALL_HOURS_END,
+  clearStaleLegs,
+  indexByTime,
+  nextActivityIds,
+  quoted,
+  stripLeg,
+  timelineStarts,
+} from './internal.ts';
 import { LAST_MINUTE, MINUTES_PER_DAY, formatTime, roundUpMinutes, tryParseTime } from './time.ts';
 import { getSelectedOption, legMinutes } from './transport.ts';
 
@@ -59,14 +67,17 @@ export function dayEndMinutes(dayEnd: string | undefined, startMin: number): num
 
 function earliestStart(activities: ReadonlyArray<Activity>): number | null {
   let earliest: number | null = null;
-  for (const activity of activities) {
-    const start = tryParseTime(activity.time);
-    if (start !== null && (earliest === null || start < earliest)) earliest = start;
+  let underWay = false;
+  for (const start of timelineStarts(activities)) {
+    // A small-hours stop listed once the day is under way is late or misplaced, not where it begins.
+    if (start === null || (underWay && start < SMALL_HOURS_END)) continue;
+    underWay ||= start >= SMALL_HOURS_END;
+    earliest = Math.min(earliest ?? start, start);
   }
   return earliest;
 }
 
-export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult {
+function retimeOnce(day: DayPlan, opts: RetimeOptions): RetimeResult {
   const step = opts.roundToMinutes !== undefined && opts.roundToMinutes > 0 ? opts.roundToMinutes : 5;
   const defaultTravel = Math.max(0, opts.defaultTravelMinutes ?? 15);
   const dayStart = tryParseTime(opts.dayStart) ?? earliestStart(day.activities) ?? 9 * 60;
@@ -82,11 +93,13 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
   let busyUntil = 0;
   let busyWith: Activity | null = null;
   let changed = false;
+  const timeline = timelineStarts(day.activities);
 
-  const activities = day.activities.map((activity) => {
+  const activities = day.activities.map((activity, index) => {
     const travel = previous ? legMinutes(previous, defaultTravel) : 0;
     const fixed = isFixedActivity(activity) || fixedIds.has(activity.id);
-    const current = tryParseTime(activity.time);
+    const current = timeline[index] ?? null;
+    const pastMidnight = current !== null && current >= MINUTES_PER_DAY;
     let start: number;
 
     if (fixed && current !== null) {
@@ -108,10 +121,11 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
         }
       }
     } else {
-      const floor =
+      let floor =
         opts.notBefore && Object.hasOwn(opts.notBefore, activity.id)
           ? tryParseTime(opts.notBefore[activity.id])
           : null;
+      if (pastMidnight && floor !== null && floor < SMALL_HOURS_END) floor += MINUTES_PER_DAY;
       const earliest = previous ? roundUpMinutes(busyUntil + travel, step) : dayStart;
       start = Math.max(earliest, floor ?? 0);
     }
@@ -137,7 +151,13 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
       busyWith = activity;
     }
 
-    const time = formatTime(start);
+    // A late-night stop stays in the small hours (04:59 at the latest, so that it is still read as
+    // one); anything else pushed past midnight stops at 23:59.
+    const time = formatTime(
+      pastMidnight && start >= MINUTES_PER_DAY
+        ? Math.min(start - MINUTES_PER_DAY, SMALL_HOURS_END - 1)
+        : start,
+    );
     if (time === activity.time) return activity;
     changed = true;
     return { ...activity, time };
@@ -146,22 +166,38 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
   return { day: changed ? { ...day, activities } : day, warnings };
 }
 
+export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult {
+  const first = retimeOnce(day, opts);
+  if (first.day === day) return first;
+  // Closing gaps can change how a trailing small-hours stop reads, so check that the result holds.
+  const second = retimeOnce(first.day, opts);
+  return second.day === first.day ? first : second;
+}
+
 /** Orders a day by start time (stable). Legs whose next stop changes are dropped. */
 export function sortDayByTime(day: DayPlan): DayPlan {
-  const key = (a: Activity) => tryParseTime(a.time) ?? Number.MAX_SAFE_INTEGER;
-  const sorted = [...day.activities].sort((a, b) => key(a) - key(b));
+  const timeline = timelineStarts(day.activities);
+  const keys = new Map(day.activities.map((a, i) => [a, timeline[i] ?? Number.MAX_SAFE_INTEGER]));
+  const sorted = [...day.activities].sort((a, b) => keys.get(a)! - keys.get(b)!);
   if (sorted.every((activity, i) => activity === day.activities[i])) return day;
   return { ...day, activities: clearStaleLegs(nextActivityIds([day.activities]), sorted) };
 }
 
+/** Latest end on the day's timeline, over the stops that start before `startsBefore`. */
+function latestEnd(day: DayPlan, startsBefore = Number.POSITIVE_INFINITY): number | null {
+  let latest: number | null = null;
+  const timeline = timelineStarts(day.activities);
+  day.activities.forEach((activity, i) => {
+    const start = timeline[i] ?? null;
+    if (start === null || start >= startsBefore) return;
+    latest = Math.max(latest ?? 0, start + activity.durationMinutes);
+  });
+  return latest;
+}
+
 /** When the last thing on the day finishes (capped at 23:59), or `null` for an empty day. */
 export function dayEndTime(day: DayPlan): string | null {
-  let latest: number | null = null;
-  for (const activity of day.activities) {
-    const start = tryParseTime(activity.time);
-    if (start === null) continue;
-    latest = Math.max(latest ?? 0, start + activity.durationMinutes);
-  }
+  const latest = latestEnd(day);
   return latest === null ? null : formatTime(latest);
 }
 
@@ -177,9 +213,10 @@ export function findFreeSlots(
   );
   const minimum = Math.max(1, opts.minMinutes ?? 30);
 
+  const timeline = timelineStarts(day.activities);
   const busy = day.activities
     .map((activity, i) => {
-      const start = tryParseTime(activity.time);
+      const start = timeline[i] ?? null;
       if (start === null) return null;
       const travel =
         i < day.activities.length - 1 ? (getSelectedOption(activity.leg)?.durationMinutes ?? 0) : 0;
@@ -266,16 +303,18 @@ export function insertActivityAtBestSlot(
     return { ...result, index };
   };
 
-  if (wanted !== null) {
-    const later = day.activities.findIndex((a) => (tryParseTime(a.time) ?? 0) > wanted);
-    return insertAt(later === -1 ? day.activities.length : later);
-  }
+  if (wanted !== null) return insertAt(indexByTime(day.activities, item.time, item.type));
+
+  // Never after a past-midnight stop: that would turn it into an early-morning one and move it.
+  const late = timelineStarts(day.activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
+  const lastIndex = late === -1 ? day.activities.length : late;
 
   let best: { result: RetimeResult & { index: number }; score: number[] } | null = null;
-  for (let index = 0; index <= day.activities.length; index++) {
+  for (let index = 0; index <= lastIndex; index++) {
     const result = insertAt(index);
     const conflicts = Object.values(result.warnings).flat().length;
-    const finish = tryParseTime(dayEndTime(result.day) ?? '') ?? 0;
+    // A late-night stop would otherwise give every candidate the same finish.
+    const finish = latestEnd(result.day, MINUTES_PER_DAY) ?? 0;
     // Distances are compared in 100 m steps so that rounding noise cannot outweigh the finish time.
     const score = [
       conflicts,
@@ -285,7 +324,7 @@ export function insertActivityAtBestSlot(
     ];
     if (!best || lexicographicallyLess(score, best.score)) best = { result, score };
   }
-  return best?.result ?? insertAt(day.activities.length);
+  return best?.result ?? insertAt(lastIndex);
 }
 
 function lexicographicallyLess(a: number[], b: number[]): boolean {
