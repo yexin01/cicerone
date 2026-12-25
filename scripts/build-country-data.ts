@@ -64,6 +64,8 @@ const CURRENCY: Record<string, string> = {
   IM: 'GBP',
   JE: 'GBP',
   KI: 'AUD',
+  // there are balboa coins, but no notes
+  PA: 'USD',
   PS: 'ILS',
   SH: 'GBP',
   TV: 'AUD',

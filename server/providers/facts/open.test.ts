@@ -128,6 +128,7 @@ describe('bundled country data', () => {
     ['US', { currencyCode: 'USD', drivingSide: 'right', emergencyNumber: '911', callingCode: '+1' }],
     ['CH', { currencyCode: 'CHF', plugTypes: ['C', 'J'], emergencyNumber: '112' }],
     ['TH', { currencyCode: 'THB', drivingSide: 'left', timeZones: ['Asia/Bangkok'] }],
+    ['PA', { currencyCode: 'USD', drivingSide: 'right' }],
   ])('has the right facts for %s', (code, expected) => {
     expect(data.countries.find((c) => c.code === code)).toMatchObject(expected);
   });
