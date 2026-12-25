@@ -105,7 +105,7 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
               </span>
               {/* room for two lines from the start, so that nothing shifts when the weather arrives */}
               <span className="block min-h-8 max-w-40 text-xs leading-tight [&>span]:flex-nowrap [&>span]:text-xs">
-                <DayWeather tripId={tripId} dayNumber={n} compact />
+                <DayWeather tripId={tripId} dayNumber={n} compact narrow />
               </span>
             </div>
           </kit.DayTarget>

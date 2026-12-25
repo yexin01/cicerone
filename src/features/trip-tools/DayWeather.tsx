@@ -1,80 +1,129 @@
-// Walking-skeleton version: the trip-tools workstream (U1b) replaces this file and keeps the props.
-import {
-  Cloud,
-  CloudDrizzle,
-  CloudFog,
-  CloudLightning,
-  CloudRain,
-  CloudSnow,
-  CloudSun,
-  Sun,
-  Wind,
-  type LucideIcon,
-} from 'lucide-react';
-import { Skeleton } from '../../components/ui/index.ts';
-import { useWeather } from '../../lib/api/queries.ts';
+/**
+ * One day's weather: a compact chip that opens the details, a narrower one for tight places, or
+ * the full card.
+ */
+
+import { Droplets } from 'lucide-react';
+import { Button, Popover, Skeleton, cn } from '../../components/ui/index.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
-import { useDistanceUnits } from '../../lib/stores/ui.ts';
-import { locatedStops } from '../../lib/trip/selectors.ts';
-import { formatDate } from '../../../shared/engine/time.ts';
+import { useDistanceUnits, type DistanceUnits } from '../../lib/stores/ui.ts';
 import type { DailyWeather } from '../../../shared/schemas.ts';
+import { CONDITIONS, concernOf, degrees, describeWeather, rainChance } from './weather/conditions.ts';
+import { useDayWeather } from './weather/useTripWeather.ts';
+import { WeatherCard } from './weather/WeatherCard.tsx';
 
-const CONDITIONS: Record<DailyWeather['condition'], [string, LucideIcon]> = {
-  clear: ['Clear', Sun],
-  partly_cloudy: ['Partly cloudy', CloudSun],
-  cloudy: ['Cloudy', Cloud],
-  fog: ['Fog', CloudFog],
-  drizzle: ['Drizzle', CloudDrizzle],
-  rain: ['Rain', CloudRain],
-  heavy_rain: ['Heavy rain', CloudRain],
-  snow: ['Snow', CloudSnow],
-  thunderstorm: ['Thunderstorm', CloudLightning],
-  windy: ['Windy', Wind],
-  unknown: ['Unclear', Cloud],
-};
+/** A chance of rain below this is not worth the room on a chip. */
+const WORTH_SAYING = 20;
 
-const KINDS = { forecast: 'Forecast', climate: 'Typical for the date', observed: 'Recorded' } as const;
-
-export function DayWeather({
-  tripId,
-  dayNumber,
-  compact = false,
+function Summary({
+  weather,
+  units,
+  narrow,
 }: {
+  weather: DailyWeather;
+  units: DistanceUnits;
+  narrow: boolean;
+}) {
+  const { Icon } = CONDITIONS[weather.condition];
+  const rain = rainChance(weather);
+  const concern = concernOf(weather);
+  return (
+    <span aria-hidden="true" className="inline-flex flex-wrap items-center gap-x-1.5">
+      <Icon className={cn('size-4 shrink-0', concern && 'text-warning')} />
+      <span className="tabular whitespace-nowrap">
+        {degrees(weather.tempMaxC, units)}
+        {narrow ? ' ' : ' / '}
+        <span className="opacity-80">{degrees(weather.tempMinC, units)}</span>
+      </span>
+      {rain !== null && rain >= WORTH_SAYING ? (
+        <span className="tabular inline-flex items-center gap-0.5 whitespace-nowrap">
+          <Droplets className="size-3 shrink-0" />
+          {rain}%
+        </span>
+      ) : null}
+      {weather.kind === 'climate' ? <span className="whitespace-nowrap">typical</span> : null}
+    </span>
+  );
+}
+
+export interface DayWeatherProps {
   tripId: string;
   dayNumber: number;
   compact?: boolean;
-}) {
+  /** The smallest form, for the day strip: text only, nothing to press. */
+  narrow?: boolean;
+}
+
+export function DayWeather({ tripId, dayNumber, compact = false, narrow = false }: DayWeatherProps) {
   const trip = useTrip(tripId);
   const units = useDistanceUnits();
-  const date = trip?.days.find((d) => d.dayNumber === dayNumber)?.date;
-  const at = trip?.center ?? (trip ? locatedStops(trip, dayNumber)[0]?.activity.coordinates : undefined);
-  const query = useWeather(date && at ? { lat: at.lat, lng: at.lng, start: date, end: date } : null);
-  if (!date || !at) return null;
-  if (query.isPending) return <Skeleton className="h-5 w-24" aria-label="Loading weather" />;
-  const weather = query.data?.days.find((d) => d.date === date);
-  if (!weather) return <span className="text-caption text-muted-foreground">Weather unavailable</span>;
+  const { weather, attribution, status, refetch } = useDayWeather(tripId, dayNumber);
+  const day = trip?.days.find((d) => d.dayNumber === dayNumber);
+  if (!day || status === 'none') return null;
+  const small = compact || narrow;
 
-  const degrees = (celsius: number) =>
-    `${Math.round(units === 'imperial' ? (celsius * 9) / 5 + 32 : celsius)}°`;
-  const [condition, Icon] = CONDITIONS[weather.condition];
-  const rain = weather.precipProbability;
-  const description = `${KINDS[weather.kind]} for ${formatDate(date)}: ${condition}, high ${degrees(
-    weather.tempMaxC,
-  )}, low ${degrees(weather.tempMinC)}${rain === undefined ? '' : `, ${Math.round(rain)}% chance of rain`}`;
-
-  return (
-    <span
-      className="inline-flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground"
-      title={description}
-    >
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
-      <span aria-hidden="true" className="tabular">
-        {degrees(weather.tempMaxC)} / {degrees(weather.tempMinC)}
-        {rain === undefined || rain < 20 ? '' : `, ${Math.round(rain)}% rain`}
-        {weather.kind === 'climate' ? ' (typical)' : ''}
+  if (status === 'loading') {
+    return <Skeleton className={small ? 'h-4 w-20' : 'h-28 w-full'} aria-label="Loading weather" />;
+  }
+  if (!weather) {
+    const reason =
+      status === 'offline'
+        ? 'Weather needs a connection'
+        : status === 'error'
+          ? 'Weather unavailable'
+          : 'No weather for this day';
+    return (
+      <span className="inline-flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
+        {reason}
+        {status === 'error' && !narrow ? (
+          <Button size="sm" variant="link" className="h-auto p-0" onClick={refetch}>
+            Retry weather
+          </Button>
+        ) : null}
       </span>
-      {compact ? null : <span aria-hidden="true">{weather.summary ?? condition}</span>}
-      <span className="sr-only">{description}</span>
-    </span>
+    );
+  }
+
+  const description = describeWeather(weather, units);
+  if (narrow) {
+    return (
+      <span className="inline-flex text-caption text-muted-foreground" title={description}>
+        <Summary weather={weather} units={units} narrow />
+        <span className="sr-only">{description}</span>
+      </span>
+    );
+  }
+  if (!compact) {
+    return (
+      <WeatherCard tripId={tripId} day={day} weather={weather} attribution={attribution} units={units} />
+    );
+  }
+  return (
+    <Popover
+      label={`Weather for day ${dayNumber}`}
+      align="start"
+      className="w-80"
+      trigger={
+        <button
+          type="button"
+          aria-label={`Day ${dayNumber} weather. ${description}`}
+          title={description}
+          className="relative inline-flex min-h-7 items-center rounded-md text-caption text-muted-foreground hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+        >
+          <Summary weather={weather} units={units} narrow={false} />
+        </button>
+      }
+    >
+      {(close) => (
+        <WeatherCard
+          tripId={tripId}
+          day={day}
+          weather={weather}
+          attribution={attribution}
+          units={units}
+          onAsk={close}
+        />
+      )}
+    </Popover>
   );
 }
