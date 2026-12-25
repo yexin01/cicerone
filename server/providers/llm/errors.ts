@@ -77,6 +77,19 @@ export function isModelUnavailable(kind: FailureKind): boolean {
   return kind === 'model_missing' || kind === 'model_forbidden' || kind === 'quota_zero';
 }
 
+const BUSY = new Set<FailureKind>([
+  'rate_limited',
+  'quota_exhausted',
+  'overloaded',
+  'server',
+  'gateway_timeout',
+]);
+
+/** The model is open to this key but cannot serve it now. Another may: load and quotas are per model. */
+export function isModelBusy(kind: FailureKind): boolean {
+  return BUSY.has(kind);
+}
+
 /* Reading the upstream body --------------------------------------------------------------------- */
 
 interface UpstreamBody {
@@ -277,6 +290,15 @@ const PUBLIC: Record<FailureKind, [LlmErrorCode, string, boolean]> = {
   timeout: ['timeout', 'The AI model did not answer in time.', true],
   unknown: ['upstream', 'The AI service returned an error.', false],
 };
+
+/**
+ * What to report when every model failed: the failure that leaves most hope, and of equals the first.
+ * "Overloaded, try again" must not be hidden behind a fallback model that this key may never use.
+ */
+export function worthReporting(known: Failure | undefined, failure: Failure): Failure {
+  const hope = ({ kind }: Failure) => (PUBLIC[kind][2] ? 2 : Number(isModelBusy(kind)));
+  return known && hope(known) >= hope(failure) ? known : failure;
+}
 
 export function toLlmError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;

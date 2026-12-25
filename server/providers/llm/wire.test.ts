@@ -213,12 +213,22 @@ describe('on the wire', () => {
   });
 
   it('does not let the SDK retry on its own', async () => {
-    replies.push(failure(503, 'overloaded'), failure(503, 'overloaded'), failure(503, 'overloaded'));
+    replies.push(
+      ...Array.from({ length: 5 }, () => failure(503, 'overloaded')),
+      respond(200, { models: [] }),
+    );
     const { llm } = provider();
     await expect(llm.generateText({ tier: 'fast', prompt: 'x' })).rejects.toMatchObject({
       code: 'overloaded',
     });
-    expect(sent).toHaveLength(3);
+    expect(sent.map((request) => request.url.pathname)).toEqual([
+      '/v1/models/gemini-helium:generateContent',
+      '/v1/models/gemini-helium:generateContent',
+      '/v1/models/gemini-4-hydrogen:generateContent',
+      '/v1/models/gemini-4-hydrogen:generateContent',
+      '/v1/models/gemini-3.5-flash-lite:generateContent',
+      '/v1/models',
+    ]);
   });
 
   // streaming errors come as `text/event-stream`, and the SDK then wraps the JSON body as a string
@@ -235,13 +245,14 @@ describe('on the wire', () => {
       '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
       violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel', quotaValue: '50' }],
     };
-    replies.push(streamFailure(429, 'You exceeded your current quota.', [daily]));
+    const exhausted = streamFailure(429, 'You exceeded your current quota.', [daily]);
+    replies.push(exhausted, exhausted, exhausted, respond(200, { models: [] }));
     const { llm, logs } = provider();
     await expect(collect(llm.streamText({ tier: 'fast', prompt: 'x' }))).rejects.toMatchObject({
       code: 'rate_limited',
       retryable: false,
     });
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(4);
     expect(logs().at(-1)).toMatchObject({ detail: 'You exceeded your current quota.' });
   });
 

@@ -1,22 +1,33 @@
 /** Error mapping, retries, timeouts and cancellation. */
 import { BlockedReason, FinishReason, type ApiError, type GenerateContentResponse } from '@google/genai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LlmError, type LlmErrorCode, type LlmStreamEvent } from '../../types.ts';
+import {
+  LlmError,
+  type LlmErrorCode,
+  type LlmProvider,
+  type LlmStreamEvent,
+  type LlmTextResult,
+} from '../../types.ts';
 import {
   apiError,
   chunk,
   collect,
+  createFakeGemini,
   errorInfo,
   failingStream,
+  notFound,
   quotaFailure,
   reply,
   retryInfo,
   script,
   setup,
   streamApiError,
+  testContext,
   textReply,
+  zeroQuota,
   type Outcome,
 } from './__fixtures__/fakeGemini.ts';
+import { createGeminiProvider } from './gemini.ts';
 
 const ask = { tier: 'fast' as const, prompt: 'the secret plan of the traveler' };
 const ok = () => textReply('ok');
@@ -37,25 +48,26 @@ describe('error mapping', () => {
   const blocked = () => reply([], { promptFeedback: { blockReason: BlockedReason.SAFETY } });
   const finished = (finishReason: FinishReason) => () => textReply('partial', { finishReason });
 
+  // three models serve this tier: of a busy one at most two calls, and at most two retries altogether
   it.each<[string, () => Outcome, LlmErrorCode, boolean, number]>([
-    ['429', () => apiError(429, upstreamBody), 'rate_limited', true, 3],
+    ['429', () => apiError(429, upstreamBody), 'rate_limited', true, 5],
     [
       '429 with a long retry delay',
       () => apiError(429, upstreamBody, [retryInfo('47s')]),
       'rate_limited',
       true,
-      1,
+      3,
     ],
     [
       '429 daily quota',
       () => apiError(429, upstreamBody, [quotaFailure('200', 'GenerateRequestsPerDayPerProjectPerModel')]),
       'rate_limited',
       false,
-      1,
+      3,
     ],
-    ['503', () => apiError(503, 'The model is overloaded.'), 'overloaded', true, 3],
-    ['500', () => apiError(500, upstreamBody), 'upstream', true, 3],
-    ['504', () => apiError(504, upstreamBody), 'timeout', true, 3],
+    ['503', () => apiError(503, 'The model is overloaded.'), 'overloaded', true, 5],
+    ['500', () => apiError(500, upstreamBody), 'upstream', true, 5],
+    ['504', () => apiError(504, upstreamBody), 'timeout', true, 5],
     ['network', () => new TypeError('fetch failed'), 'upstream', true, 3],
     ['400', () => apiError(400, upstreamBody), 'upstream', false, 1],
     ['401', () => apiError(401, upstreamBody), 'upstream', false, 1],
@@ -102,16 +114,16 @@ describe('error mapping', () => {
   });
 
   it.each<[string, ApiError, LlmErrorCode, boolean, number]>([
-    ['a long retry delay', streamApiError(429, 'x', [retryInfo('47s')]), 'rate_limited', true, 1],
+    ['a long retry delay', streamApiError(429, 'x', [retryInfo('47s')]), 'rate_limited', true, 3],
     [
       'a daily quota',
       streamApiError(429, 'x', [quotaFailure('50', 'GenerateRequestsPerDayPerProject')]),
       'rate_limited',
       false,
-      1,
+      3,
     ],
     ['a refused key', streamApiError(400, 'x', [errorInfo('API_KEY_INVALID')]), 'upstream', false, 1],
-    ['overload', streamApiError(503, 'The model is overloaded.'), 'overloaded', true, 3],
+    ['overload', streamApiError(503, 'The model is overloaded.'), 'overloaded', true, 5],
   ])('reads %s from a streaming call too', async (_name, error, code, retryable, attempts) => {
     const { llm, requests } = setup(() => error);
     await expect(collect(llm.streamText(ask))).rejects.toMatchObject({ code, retryable });
@@ -208,6 +220,191 @@ describe('retries', () => {
     expect(result.requests).toHaveLength(1);
     expect(result.deltas).toEqual(['Hel']);
     expect(result.error).toBeInstanceOf(LlmError);
+  });
+});
+
+describe('a model that cannot serve now', () => {
+  const NEON = 'gemini-4-neon';
+  const CARBON = 'gemini-4-carbon';
+  const HELIUM = 'gemini-helium';
+  const HYDROGEN = 'gemini-4-hydrogen';
+  const smart = { tier: 'smart' as const, prompt: 'x' };
+  const START = new Date('2027-01-01T00:00:00Z');
+  const later = (seconds: number) => vi.setSystemTime(new Date(START.getTime() + seconds * 1000));
+
+  const overloaded = () => apiError(503, 'The model is overloaded. Please try again later.');
+  const usedUp = () =>
+    apiError(429, 'You exceeded your current quota.', [
+      quotaFailure('250', 'GenerateRequestsPerDayPerProjectPerModel'),
+      // sent along with a daily quota as well, where it means nothing
+      retryInfo('3s'),
+    ]);
+  const perMinute = () =>
+    apiError(429, 'You exceeded your current quota.', [
+      quotaFailure('10', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier'),
+      retryInfo('38s'),
+    ]);
+  /** Answers like the real API: what a model is told to fail with, or `ok`. */
+  const world = (failing: Record<string, () => Error>) => (request: { model: string }) =>
+    failing[request.model]?.() ?? ok();
+
+  const ways: [string, (llm: LlmProvider) => Promise<LlmTextResult>][] = [
+    ['generateText', (llm) => llm.generateText(smart)],
+    [
+      'streamText',
+      async (llm) => {
+        const last = (await collect(llm.streamText(smart))).at(-1);
+        return last?.type === 'finish' ? last.result : expect.fail('no finish event');
+      },
+    ],
+  ];
+
+  it.each(ways)('hands an overloaded model over after one retry (%s)', async (_name, call) => {
+    const { llm, models, logs } = setup(world({ [NEON]: overloaded }));
+    expect(await call(llm)).toMatchObject({ text: 'ok', model: CARBON });
+    expect(models()).toEqual([NEON, NEON, CARBON]);
+    expect(logs().filter((line) => line.msg === 'gemini: passing over a busy model')).toMatchObject([
+      { level: 'warn', tier: 'smart', model: NEON, reason: 'overloaded', status: 503 },
+    ]);
+  });
+
+  it.each(ways)('hands a used-up daily quota over at once (%s)', async (_name, call) => {
+    const { llm, models } = setup(world({ [NEON]: usedUp }));
+    expect(await call(llm)).toMatchObject({ text: 'ok', model: CARBON });
+    expect(models()).toEqual([NEON, CARBON]);
+  });
+
+  it('serves a key without billing from the models it may use, whatever each is out of', async () => {
+    const free = { [NEON]: zeroQuota, [CARBON]: zeroQuota, [HELIUM]: perMinute };
+    const { llm, models } = setup(world(free));
+    expect(await llm.generateText(smart)).toMatchObject({ model: HYDROGEN });
+    expect(models()).toEqual([NEON, CARBON, HELIUM, HYDROGEN]);
+  });
+
+  it('goes back to an overloaded model after a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START });
+    const failing: Record<string, () => Error> = { [NEON]: overloaded };
+    const { llm, models } = setup(world(failing));
+    await llm.generateText(smart);
+    later(59);
+    await llm.generateText(smart);
+    expect(models().splice(0)).toEqual([NEON, NEON, CARBON, CARBON]);
+    delete failing[NEON];
+    later(61);
+    expect(await llm.generateText(smart)).toMatchObject({ model: NEON });
+  });
+
+  it('looks at a used-up daily quota once an hour', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START });
+    const { llm, models } = setup(world({ [NEON]: usedUp }));
+    for (const minute of [0, 1, 59, 61]) {
+      later(minute * 60);
+      expect(await llm.generateText(smart)).toMatchObject({ model: CARBON });
+    }
+    expect(models()).toEqual([NEON, CARBON, CARBON, CARBON, NEON, CARBON]);
+  });
+
+  it('leaves a rate-limited model alone for as long as it asks', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START });
+    const { llm, models } = setup(world({ [NEON]: perMinute }));
+    for (const second of [0, 37, 39]) {
+      later(second);
+      await llm.generateText(smart);
+    }
+    expect(models()).toEqual([NEON, CARBON, CARBON, NEON, CARBON]);
+  });
+
+  it('reports the overload, not the fallbacks this key cannot use', async () => {
+    const { llm } = setup(
+      world({
+        [NEON]: overloaded,
+        [CARBON]: zeroQuota,
+        [HELIUM]: () => notFound(HELIUM),
+        [HYDROGEN]: usedUp,
+      }),
+    );
+    expect(await failure(llm.generateText(smart))).toMatchObject({ code: 'overloaded', retryable: true });
+  });
+
+  it('gives up within a few calls and seconds when every model is overloaded', async () => {
+    vi.useFakeTimers();
+    const context = testContext();
+    const fake = createFakeGemini(overloaded, ['gemini-3.8-flash', 'gemini-3.6-flash', HELIUM]);
+    // the real waiting times, not the shortened ones of the other tests
+    const llm = createGeminiProvider(context.ctx, { client: fake.client }) as LlmProvider;
+    const started = Date.now();
+    const result = failure(llm.generateText(smart));
+    await vi.runAllTimersAsync();
+    expect(await result).toMatchObject({ code: 'overloaded', retryable: true });
+    const extras = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+    expect(fake.models()).toEqual([NEON, NEON, CARBON, CARBON, HELIUM, HYDROGEN, ...extras]);
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it('still asks when every model rests, the one that is back first at the head', async () => {
+    const failing: Record<string, () => Error> = {
+      [NEON]: usedUp,
+      [CARBON]: perMinute,
+      [HELIUM]: usedUp,
+      [HYDROGEN]: usedUp,
+    };
+    const { llm, models } = setup(world(failing));
+    await failure(llm.generateText(smart));
+    models();
+    delete failing[CARBON];
+    expect(await llm.generateText(smart)).toMatchObject({ model: CARBON });
+    expect(models().slice(4)).toEqual([CARBON]);
+  });
+
+  it('does not pass on a request that is itself at fault', async () => {
+    const { llm, models } = setup(() => apiError(400, 'Invalid value at contents[0].'));
+    await failure(llm.generateText(smart));
+    await failure(llm.generateText(smart));
+    expect(models()).toEqual([NEON, NEON]);
+  });
+
+  it('blames a model for an internal error only once another has served the same request', async () => {
+    const internal = () => apiError(500, 'An internal error has occurred.');
+    const allFail = setup(internal);
+    await failure(allFail.llm.generateText(smart));
+    const before = allFail.models().length;
+    await failure(allFail.llm.generateText(smart));
+    expect(allFail.models()[before]).toBe(NEON);
+
+    const oneFails = setup(world({ [NEON]: internal }));
+    await oneFails.llm.generateText(smart);
+    await oneFails.llm.generateText(smart);
+    expect(oneFails.models()).toEqual([NEON, NEON, CARBON, CARBON]);
+  });
+
+  it('holds an overload during a grounded request against such requests only', async () => {
+    const outcomes = [overloaded, overloaded, ok, ok, ok];
+    const { llm, models } = setup(() => outcomes.shift()!());
+    const grounded = { ...smart, grounding: { googleSearch: true } };
+    await llm.generateText(grounded);
+    await llm.generateText(grounded);
+    await llm.generateText(smart);
+    expect(models()).toEqual([NEON, NEON, CARBON, CARBON, NEON]);
+  });
+
+  it('turns from a model the owner chose to the usual ones', async () => {
+    const env = { geminiModelSmart: 'gemini-5-flash' };
+    const { llm, models } = setup(world({ 'gemini-5-flash': overloaded }), { env });
+    expect(await llm.generateText(smart)).toMatchObject({ model: NEON });
+    expect(models()).toEqual(['gemini-5-flash', 'gemini-5-flash', NEON]);
+  });
+
+  it('stays with its model once text is out', async () => {
+    const { llm, models } = setup(() => failingStream([chunk([{ text: 'Hel' }])], overloaded()));
+    const events: LlmStreamEvent[] = [];
+    const err = await failure(
+      (async () => {
+        for await (const event of llm.streamText(smart)) events.push(event);
+      })(),
+    );
+    expect(err).toMatchObject({ code: 'overloaded' });
+    expect(events).toEqual([{ type: 'text-delta', text: 'Hel' }]);
+    expect(models()).toEqual([NEON]);
   });
 });
 

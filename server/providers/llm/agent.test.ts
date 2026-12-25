@@ -10,6 +10,7 @@ import {
   chunk,
   collect,
   notFound,
+  quotaFailure,
   reply,
   script,
   setup,
@@ -436,17 +437,31 @@ describe('failures and cancellation', () => {
     expect(requests[2]!.contents).toEqual(requests[1]!.contents);
   });
 
-  it('does not change model in the middle of a conversation', async () => {
-    const { llm, requests } = setup(script(rome(), notFound('gemini-helium'), textReply('other model')));
+  // its thought signatures go back with every step, and another model may refuse them
+  it.each([
+    ['missing', () => notFound('gemini-helium'), 'upstream', 1],
+    ['overloaded', () => apiError(503), 'overloaded', 3],
+    ['out of quota', () => apiError(429, 'x', [quotaFailure('9', 'PerDayPerModel')]), 'rate_limited', 1],
+  ])('does not change model in the middle of a conversation (%s)', async (_name, failure, code, attempts) => {
+    let calls = 0;
+    const { llm, requests } = setup(() => (calls++ === 0 ? rome() : failure()));
     const { error } = await outcome(llm, run());
-    expect(error).toMatchObject({ code: 'upstream' });
-    expect(requests.map((r) => r.model)).toEqual(['gemini-helium', 'gemini-helium']);
+    expect(error).toMatchObject({ code });
+    const models = Array.from({ length: 1 + attempts }, () => 'gemini-helium');
+    expect(requests.map((r) => r.model)).toEqual(models);
   });
 
-  it('can fall back before the first reply', async () => {
-    const { llm, requests } = setup(script(notFound('gemini-helium'), rome(), textReply('ok')));
+  it.each([
+    ['missing', [notFound('gemini-helium')]],
+    ['overloaded', [apiError(503), apiError(503)]],
+  ])('can fall back before the first reply (%s)', async (_name, failures) => {
+    const { llm, requests } = setup(script(...failures, rome(), textReply('ok')));
     await collect(llm.runAgent(run()));
-    expect(requests.map((r) => r.model)).toEqual(['gemini-helium', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+    expect(requests.map((r) => r.model)).toEqual([
+      ...failures.map(() => 'gemini-helium'),
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen',
+    ]);
   });
 
   it('declares tools in words when the API refuses their schema', async () => {
