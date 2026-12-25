@@ -1,0 +1,26 @@
+{
+  "type": "standard",
+  "title": "Rome",
+  "displaytitle": "<span class=\"mw-page-title-main\">Rome</span>",
+  "namespace": { "id": 0, "text": "" },
+  "wikibase_item": "Q220",
+  "description": "Capital and largest city of Italy",
+  "lang": "en",
+  "thumbnail": {
+    "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg/330px-Colosseum_in_Rome%2C_Italy_-_April_2007.jpg",
+    "width": 330,
+    "height": 220
+  },
+  "originalimage": {
+    "source": "https://upload.wikimedia.org/wikipedia/commons/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg",
+    "width": 2500,
+    "height": 1667
+  },
+  "coordinates": { "lat": 41.89305556, "lon": 12.48277778 },
+  "content_urls": {
+    "desktop": { "page": "https://en.wikipedia.org/wiki/Rome" },
+    "mobile": { "page": "https://en.m.wikipedia.org/wiki/Rome" }
+  },
+  "extract": "Rome is the capital city of Italy. It is also the capital of the Lazio region.\nIt is situated on the Tiber.",
+  "extract_html": "<p><b>Rome</b> is the capital city of Italy.</p>"
+}

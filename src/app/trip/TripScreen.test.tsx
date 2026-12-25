@@ -1,0 +1,139 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setViewport } from '../../components/ui/testing/environment.ts';
+import { useTripsStore } from '../../lib/stores/trips.ts';
+import { useUiStore } from '../../lib/stores/ui.ts';
+import {
+  createQueryWrapper,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+} from '../../test/msw/server.ts';
+import { LAYOUT_STORAGE_KEY } from './layoutPreferences.ts';
+import { TripScreen } from './TripScreen.tsx';
+
+// The real map needs a painted page; its behaviour is covered end to end.
+const broken = vi.hoisted(() => ({ map: false }));
+vi.mock('../../features/map/index.ts', () => ({
+  TripMap: () => {
+    if (broken.map) throw new Error('map exploded');
+    return <p>map</p>;
+  },
+}));
+
+setupMswServer();
+beforeEach(() => {
+  resetDataLayer();
+  broken.map = false;
+  setViewport(1280);
+  useTripsStore.getState().createTrip(sampleItinerary());
+  useTripsStore
+    .getState()
+    .createTrip(sampleItinerary({ id: 'trip-rome', title: 'Rome', destination: 'Rome' }));
+});
+
+const Wrapper = createQueryWrapper();
+const open = (id: string) =>
+  render(
+    <Wrapper>
+      <TripScreen key={id} tripId={id} />
+    </Wrapper>,
+  );
+const views = () => screen.getByRole('navigation', { name: 'Trip views' });
+const panelButton = (name: string) => within(views()).getByRole('button', { name: new RegExp(`^${name}`) });
+
+describe('TripScreen', () => {
+  it('says so when the trip does not exist', () => {
+    open('nope');
+    expect(screen.getByRole('heading', { level: 1, name: 'We could not find that trip' })).toBeVisible();
+  });
+
+  it('carries nothing over from another trip', async () => {
+    const first = open('trip-florence');
+    act(() => {
+      useUiStore.getState().select('duomo', { dayNumber: 2 });
+      useUiStore.getState().setPreviewPlaces({ source: 'chat', places: [] });
+    });
+    first.unmount();
+    open('trip-rome');
+    await waitFor(() => expect(useUiStore.getState().tripId).toBe('trip-rome'));
+    expect(useUiStore.getState()).toMatchObject({
+      selectedDayNumber: null,
+      selectedActivityId: null,
+      previewPlaces: null,
+      activePanel: null,
+    });
+  });
+
+  it('keeps the trip usable when one part crashes', () => {
+    broken.map = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    open('trip-florence');
+    expect(screen.getByRole('alert')).toHaveTextContent('The map could not be shown');
+    expect(screen.getByRole('listitem', { name: 'Duomo' })).toBeVisible();
+  });
+
+  it('reopens the last panel on a desktop and remembers closing it', async () => {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ activePanel: 'budget' }));
+    open('trip-florence');
+    expect(panelButton('Budget')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(panelButton('Budget'));
+    expect(JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) ?? '{}')).toMatchObject({ activePanel: null });
+    expect(useUiStore.getState().activePanel).toBeNull();
+  });
+
+  it('does not cover a phone with last time’s panel', () => {
+    setViewport(390);
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ activePanel: 'budget' }));
+    open('trip-florence');
+    expect(panelButton('Budget')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('opens a panel asked for from inside the plan and takes focus along', async () => {
+    open('trip-florence');
+    // until drag and drop has arrived (a chunk of its own) the plan takes no input
+    await waitFor(() => expect(document.querySelector('[inert][aria-busy="true"]')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Duomo' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Ask Cicerone' }));
+    const box = await screen.findByRole('textbox', { name: 'Message Cicerone' });
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(box).toHaveValue('About Duomo: ');
+  });
+
+  it('does not raise an alarm over things that are only worth knowing', () => {
+    const itinerary = sampleItinerary({ id: 'booked' });
+    const first = itinerary.days[0]?.activities[0];
+    if (first) {
+      first.warnings = [
+        { code: 'booking_recommended', severity: 'info', message: 'Booking ahead is recommended.' },
+      ];
+    }
+    useTripsStore.getState().createTrip(itinerary);
+    open('booked');
+    expect(screen.getByRole('button', { name: /^Trip health: ?1 note$/ })).toBeVisible();
+    expect(panelButton('Health')).toHaveAccessibleName('Health');
+  });
+
+  it('renames the trip as an undoable edit', async () => {
+    open('trip-florence');
+    await userEvent.click(screen.getByRole('button', { name: 'Edit title' }));
+    const field = screen.getByRole('textbox', { name: 'Trip title' });
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Spring in Florence{Enter}');
+    expect(screen.getByRole('heading', { level: 1, name: 'Spring in Florence' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit title' })).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Two days in Florence' })).toBeVisible();
+  });
+
+  it('hides everything that edits on a shared trip', () => {
+    const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary({ id: 'from-link' }));
+    open(id);
+    expect(screen.getByRole('button', { name: 'Save a copy' })).toBeVisible();
+    for (const name of ['Edit title', 'Undo', /^Remove /]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(within(views()).queryByRole('button', { name: /^Chat/ })).not.toBeInTheDocument();
+  });
+});

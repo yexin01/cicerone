@@ -1,0 +1,942 @@
+import { describe, expect, it, vi } from 'vitest';
+import { act, leg, option, random, trip } from '../__fixtures__/builders.ts';
+import type { ItineraryOp } from '../ops.ts';
+import type { Itinerary } from '../schemas.ts';
+import { ItinerarySchema } from '../schemas.ts';
+import { applyOps, describeOps, diffItineraries } from './ops.ts';
+
+const base = () =>
+  trip([
+    [
+      act('uffizi', '09:00', { title: 'Uffizi Gallery', durationMinutes: 120, leg: leg(option('walk', 10)) }),
+      act('lunch', '12:30', { title: 'Lunch at Zeb', type: 'food', leg: leg(option('walk', 15)) }),
+      act('duomo', '14:00', { title: 'Duomo', isLocked: true, leg: leg(option('walk', 5)) }),
+      act('dinner', '19:30', { title: 'Trattoria Mario', type: 'food' }),
+    ],
+    [act('boboli', '10:00', { title: 'Boboli Gardens', type: 'nature' })],
+  ]);
+
+const stops = (itinerary: Itinerary, dayIndex: number) =>
+  itinerary.days[dayIndex]!.activities.map((a) => `${a.id}@${a.time}`);
+const find = (itinerary: Itinerary, id: string) =>
+  itinerary.days.flatMap((d) => d.activities).find((a) => a.id === id);
+
+const apply = (ops: ItineraryOp[], options: Parameters<typeof applyOps>[2] = {}, source = base()) =>
+  applyOps(source, ops, options);
+
+describe('add_activity', () => {
+  const gelato = { title: 'Gelato', type: 'food' as const, durationMinutes: 30 };
+
+  it('slots a timed activity by time and keeps that time', () => {
+    const result = apply([
+      { op: 'add_activity', dayNumber: 1, activityId: 'g', activity: { ...gelato, time: '17:00' } },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(stops(result.itinerary, 0)).toEqual([
+      'uffizi@09:00',
+      'lunch@12:30',
+      'duomo@14:00',
+      'g@17:00',
+      'dinner@19:30',
+    ]);
+    expect(find(result.itinerary, 'g')).toMatchObject({
+      feedback: 'neutral',
+      verification: 'unverified',
+      isLocked: false,
+      estimatedCost: 0,
+    });
+    expect(result.changedDayNumbers).toEqual([1]);
+    expect(result.applied).toBe(1);
+  });
+
+  it('places an untimed activity after the requested stop and generates an id', () => {
+    const result = apply(
+      [{ op: 'add_activity', dayNumber: 2, afterActivityId: 'boboli', activity: gelato }],
+      {
+        newId: () => 'fresh',
+      },
+    );
+    expect(stops(result.itinerary, 1)).toEqual(['boboli@10:00', 'fresh@11:15']);
+  });
+
+  it('inserts by index and keeps meals where they were', () => {
+    const result = apply([
+      {
+        op: 'add_activity',
+        dayNumber: 1,
+        index: 0,
+        activityId: 'c',
+        activity: { ...gelato, type: 'culture' },
+      },
+    ]);
+    expect(stops(result.itinerary, 0).slice(0, 3)).toEqual(['c@09:00', 'uffizi@09:45', 'lunch@12:30']);
+  });
+
+  it('marks activities with a real place as verified', () => {
+    const result = apply([
+      {
+        op: 'add_activity',
+        dayNumber: 2,
+        activityId: 'v',
+        activity: { ...gelato, place: { provider: 'google', id: 'x' } },
+      },
+    ]);
+    expect(find(result.itinerary, 'v')?.verification).toBe('verified');
+  });
+
+  it('clears the leg that pointed at the old neighbour', () => {
+    const result = apply([{ op: 'add_activity', dayNumber: 1, afterActivityId: 'uffizi', activity: gelato }]);
+    expect(find(result.itinerary, 'uffizi')?.leg).toBeUndefined();
+    expect(find(result.itinerary, 'lunch')?.leg).toBeDefined();
+  });
+
+  it('rejects bad references and duplicate ids', () => {
+    const result = apply([
+      { op: 'add_activity', dayNumber: 9, activity: gelato },
+      { op: 'add_activity', dayNumber: 1, afterActivityId: 'boboli', activity: gelato },
+      { op: 'add_activity', dayNumber: 1, activityId: 'uffizi', activity: gelato },
+    ]);
+    expect(result.errors.map((e) => e.index)).toEqual([0, 1, 2]);
+    expect(result.applied).toBe(0);
+    expect(result.changedDayNumbers).toEqual([]);
+  });
+});
+
+describe('remove_activity', () => {
+  it('removes, clears the neighbouring leg and closes up what follows', () => {
+    const source = trip([
+      [act('a', '09:00', { leg: leg(option('walk', 5)) }), act('b', '10:15'), act('c', '15:00')],
+    ]);
+    const result = apply([{ op: 'remove_activity', activityId: 'b' }], {}, source);
+    expect(stops(result.itinerary, 0)).toEqual(['a@09:00', 'c@10:15']);
+    expect(find(result.itinerary, 'a')?.leg).toBeUndefined();
+  });
+
+  it('never drags a meal forward into the gap', () => {
+    const result = apply([{ op: 'remove_activity', activityId: 'uffizi' }]);
+    expect(stops(result.itinerary, 0)).toEqual(['lunch@12:30', 'duomo@14:00', 'dinner@19:30']);
+  });
+
+  it('keeps departures and bookings put', () => {
+    const source = trip([
+      [
+        act('a', '09:00', { durationMinutes: 120 }),
+        act('b', '11:30'),
+        act('fly', '18:00', { type: 'logistics' }),
+      ],
+    ]);
+    const result = apply([{ op: 'remove_activity', activityId: 'b' }], {}, source);
+    expect(stops(result.itinerary, 0)).toEqual(['a@09:00', 'fly@18:00']);
+  });
+
+  it('reports unknown ids without failing', () => {
+    const result = apply([{ op: 'remove_activity', activityId: 'nope' }]);
+    expect(result.errors).toEqual([{ index: 0, message: 'That activity is no longer in the trip.' }]);
+    expect(result.itinerary).toEqual(base());
+  });
+});
+
+describe('update_activity', () => {
+  const update = (
+    activityId: string,
+    patch: Extract<ItineraryOp, { op: 'update_activity' }>['patch'],
+  ): ItineraryOp => ({
+    op: 'update_activity',
+    activityId,
+    patch,
+  });
+
+  it('records notes and feedback without rescheduling the day', () => {
+    const source = trip([[act('a', '09:00', { leg: leg(option('walk', 5)) }), act('b', '15:00')]]);
+    const result = apply(
+      [update('a', { userNotes: 'bring water', feedback: 'like', actualCost: 12 })],
+      {},
+      source,
+    );
+    expect(stops(result.itinerary, 0)).toEqual(['a@09:00', 'b@15:00']);
+    expect(find(result.itinerary, 'a')).toMatchObject({
+      userNotes: 'bring water',
+      feedback: 'like',
+      actualCost: 12,
+    });
+    expect(find(result.itinerary, 'a')?.leg).toBeDefined();
+    expect(result.changedDayNumbers).toEqual([1]);
+  });
+
+  it('takes a recorded amount away again, and does nothing where there is none', () => {
+    const source = trip([[act('a', '09:00', { actualCost: 12 }), act('b', '15:00')]]);
+    const result = apply([update('a', { actualCost: null })], {}, source);
+    expect(find(result.itinerary, 'a')).not.toHaveProperty('actualCost');
+    expect(ItinerarySchema.safeParse(result.itinerary).success).toBe(true);
+    expect(apply([update('b', { actualCost: null })], {}, source).changedDayNumbers).toEqual([]);
+  });
+
+  it('lengthens a visit and pushes what follows, not what precedes', () => {
+    const source = trip([[act('a', '09:00'), act('b', '14:00'), act('c', '15:15')]]);
+    const result = apply([update('b', { durationMinutes: 180 })], {}, source);
+    expect(stops(result.itinerary, 0)).toEqual(['a@09:00', 'b@14:00', 'c@17:15']);
+  });
+
+  it('honours a new start time, reordering if needed', () => {
+    const result = apply([update('dinner', { time: '11:00' })]);
+    expect(result.itinerary.days[0]?.activities.map((a) => a.id)).toEqual([
+      'uffizi',
+      'dinner',
+      'lunch',
+      'duomo',
+    ]);
+    expect(find(result.itinerary, 'dinner')?.time).toBe('11:15');
+  });
+
+  it('delays the whole day when the first stop starts later', () => {
+    const source = trip([[act('a', '09:00'), act('b', '10:15')]]);
+    expect(stops(apply([update('a', { time: '10:00' })], {}, source).itinerary, 0)).toEqual([
+      'a@10:00',
+      'b@11:15',
+    ]);
+    expect(stops(apply([update('a', { time: '08:00' })], {}, source).itinerary, 0)).toEqual([
+      'a@08:00',
+      'b@09:15',
+    ]);
+  });
+
+  it('switches transport and reschedules the arrival', () => {
+    const source = trip([
+      [
+        act('a', '09:00', {
+          leg: { options: [option('walk', 30), option('taxi', 10)], selectedOptionId: 'walk' },
+        }),
+        act('b', '10:30'),
+      ],
+    ]);
+    const result = apply([update('a', { selectedTransportOptionId: 'taxi' })], {}, source);
+    expect(find(result.itinerary, 'a')?.leg?.selectedOptionId).toBe('taxi');
+    expect(stops(result.itinerary, 0)).toEqual(['a@09:00', 'b@10:10']);
+    const bad = apply([update('a', { selectedTransportOptionId: 'rocket' })], {}, source);
+    expect(bad.errors).toHaveLength(1);
+  });
+
+  it('drops stale place data when the place changes', () => {
+    const source = trip([
+      [
+        act('a', '09:00', { leg: leg(option('walk', 5)) }),
+        act('b', '10:15', {
+          place: { provider: 'google', id: 'old' },
+          verification: 'verified',
+          coordinates: { lat: 1, lng: 1 },
+          googleMapsUrl: 'https://maps.example/old',
+          leg: leg(option('walk', 5)),
+        }),
+        act('c', '12:00'),
+      ],
+    ]);
+    const moved = apply([update('b', { coordinates: { lat: 2, lng: 2 } })], {}, source);
+    expect(find(moved.itinerary, 'b')).toMatchObject({
+      verification: 'unverified',
+      coordinates: { lat: 2, lng: 2 },
+    });
+    expect(find(moved.itinerary, 'b')?.place).toBeUndefined();
+    expect(find(moved.itinerary, 'b')?.googleMapsUrl).toBeUndefined();
+    expect(find(moved.itinerary, 'a')?.leg).toBeUndefined();
+    expect(find(moved.itinerary, 'b')?.leg).toBeUndefined();
+    const swapped = apply([update('b', { place: { provider: 'google', id: 'new' } })], {}, source);
+    expect(find(swapped.itinerary, 'b')?.coordinates).toBeUndefined();
+    expect(find(swapped.itinerary, 'b')?.verification).toBe('verified');
+  });
+
+  it('protects locked activities from the agent but not their notes', () => {
+    const options = { respectLocks: true };
+    for (const patch of [
+      { time: '15:00' },
+      { durationMinutes: 30 },
+      { isLocked: false },
+      { title: 'Other' },
+    ]) {
+      const result = apply([update('duomo', patch)], options);
+      expect(result.errors[0]?.message).toContain('locked');
+      expect(result.itinerary).toEqual(base());
+    }
+    const notes = apply(
+      [update('duomo', { userNotes: 'meet at the door', feedback: 'like', time: '14:00' })],
+      options,
+    );
+    expect(notes.errors).toEqual([]);
+    expect(find(notes.itinerary, 'duomo')?.userNotes).toBe('meet at the door');
+    expect(apply([update('duomo', { isLocked: false })]).errors).toEqual([]);
+  });
+
+  it('counts an unchanged patch as applied without touching the day', () => {
+    const result = apply([update('uffizi', { time: '09:00' })]);
+    expect(result).toMatchObject({ applied: 1, changedDayNumbers: [], errors: [] });
+  });
+});
+
+describe('replace_activity', () => {
+  const replacement = { title: 'Accademia', type: 'culture' as const, durationMinutes: 90 };
+
+  it('keeps the slot and id, with a clean slate', () => {
+    const source = base();
+    source.days[0]!.activities[0]!.userNotes = 'tickets for the Uffizi';
+    const result = apply(
+      [{ op: 'replace_activity', activityId: 'uffizi', activity: replacement }],
+      {},
+      source,
+    );
+    const swapped = find(result.itinerary, 'uffizi');
+    expect(swapped).toMatchObject({
+      title: 'Accademia',
+      time: '09:00',
+      durationMinutes: 90,
+      verification: 'unverified',
+    });
+    expect(swapped?.userNotes).toBeUndefined();
+    expect(swapped?.leg).toBeUndefined();
+  });
+
+  it('keeps a replaced dinner at dinner time', () => {
+    const result = apply([
+      {
+        op: 'replace_activity',
+        activityId: 'dinner',
+        activity: { title: 'Buca', type: 'food', durationMinutes: 90 },
+      },
+    ]);
+    expect(find(result.itinerary, 'dinner')?.time).toBe('19:30');
+  });
+
+  it('cannot replace a locked or blocked activity under respectLocks', () => {
+    const source = trip([[act('busy', '09:00', { type: 'blocked' })]]);
+    const op: ItineraryOp = { op: 'replace_activity', activityId: 'busy', activity: replacement };
+    expect(apply([op], { respectLocks: true }, source).errors).toHaveLength(1);
+    expect(apply([op], {}, source).errors).toHaveLength(0);
+  });
+});
+
+describe('move_activity', () => {
+  it('moves to another day and reschedules both', () => {
+    const result = apply([{ op: 'move_activity', activityId: 'uffizi', toDayNumber: 2 }]);
+    expect(stops(result.itinerary, 0)).toEqual(['lunch@12:30', 'duomo@14:00', 'dinner@19:30']);
+    expect(stops(result.itinerary, 1)).toEqual(['boboli@10:00', 'uffizi@11:15']);
+    expect(result.changedDayNumbers).toEqual([1, 2]);
+    expect(find(result.itinerary, 'uffizi')?.leg).toBeUndefined();
+  });
+
+  it('keeps a moved dinner in the evening', () => {
+    const result = apply([{ op: 'move_activity', activityId: 'dinner', toDayNumber: 2 }]);
+    expect(stops(result.itinerary, 1)).toEqual(['boboli@10:00', 'dinner@19:30']);
+  });
+
+  it('reorders within a day by index', () => {
+    const result = apply([{ op: 'move_activity', activityId: 'dinner', toDayNumber: 1, toIndex: 0 }]);
+    expect(result.itinerary.days[0]?.activities.map((a) => a.id)).toEqual([
+      'dinner',
+      'uffizi',
+      'lunch',
+      'duomo',
+    ]);
+    const same = apply([{ op: 'move_activity', activityId: 'uffizi', toDayNumber: 1, toIndex: 0 }]);
+    expect(same).toMatchObject({ applied: 1, changedDayNumbers: [] });
+  });
+
+  it('refuses unknown days and locked activities', () => {
+    const result = apply(
+      [
+        { op: 'move_activity', activityId: 'uffizi', toDayNumber: 5 },
+        { op: 'move_activity', activityId: 'duomo', toDayNumber: 2 },
+      ],
+      { respectLocks: true },
+    );
+    expect(result.errors).toHaveLength(2);
+    expect(result.itinerary).toEqual(base());
+  });
+});
+
+describe('reorder_day', () => {
+  const reorder = (activityIds: string[]): ItineraryOp => ({ op: 'reorder_day', dayNumber: 1, activityIds });
+
+  it('applies the new order and reschedules from the first change', () => {
+    const source = trip([[act('a', '09:00'), act('b', '11:00', { durationMinutes: 30 }), act('c', '15:00')]]);
+    const result = apply([reorder(['b', 'a', 'c'])], {}, source);
+    expect(stops(result.itinerary, 0)).toEqual(['b@09:00', 'a@09:45', 'c@11:00']);
+  });
+
+  it('keeps lunch at lunchtime when things around it swap', () => {
+    const source = trip([[act('a', '09:00'), act('lunch', '12:30', { type: 'food' }), act('b', '14:00')]]);
+    const result = apply([reorder(['b', 'lunch', 'a'])], {}, source);
+    expect(stops(result.itinerary, 0)).toEqual(['b@09:00', 'lunch@12:30', 'a@13:45']);
+  });
+
+  it('demands a complete permutation', () => {
+    for (const ids of [
+      ['uffizi'],
+      ['uffizi', 'uffizi', 'lunch', 'duomo'],
+      ['uffizi', 'lunch', 'duomo', 'boboli'],
+    ]) {
+      expect(apply([reorder(ids)]).errors).toHaveLength(1);
+    }
+  });
+
+  it('will not swap two locked activities for the agent', () => {
+    const source = trip([
+      [act('a', '09:00', { isLocked: true }), act('b', '11:00', { isLocked: true }), act('c', '13:00')],
+    ]);
+    expect(apply([reorder(['b', 'a', 'c'])], { respectLocks: true }, source).errors).toHaveLength(1);
+    expect(apply([reorder(['c', 'a', 'b'])], { respectLocks: true }, source).errors).toHaveLength(0);
+  });
+
+  it('ignores a reorder that changes nothing', () => {
+    const result = apply([reorder(['uffizi', 'lunch', 'duomo', 'dinner'])]);
+    expect(result).toMatchObject({ applied: 1, changedDayNumbers: [] });
+    expect(result.itinerary).toEqual(base());
+  });
+
+  it('property: never throws and never loses or duplicates activities', () => {
+    const next = random(3);
+    let current = base();
+    const everyId = () => current.days.flatMap((d) => d.activities.map((a) => a.id)).sort();
+    const expected = everyId();
+    for (let run = 0; run < 300; run++) {
+      const dayNumber = next() > 0.5 ? 1 : 2;
+      const own = current.days[dayNumber - 1]!.activities.map((a) => a.id);
+      const shuffled = [...own].sort(() => next() - 0.5);
+      const any = expected[Math.floor(next() * expected.length)]!;
+      const ops: ItineraryOp[] = [
+        { op: 'reorder_day', dayNumber, activityIds: shuffled },
+        {
+          op: 'move_activity',
+          activityId: any,
+          toDayNumber: 1 + Math.floor(next() * 3),
+          toIndex: Math.floor(next() * 6),
+        },
+      ];
+      const result = applyOps(current, ops, { respectLocks: next() > 0.5 });
+      current = result.itinerary;
+      expect(everyId()).toEqual(expected);
+      expect(ItinerarySchema.safeParse(current).success).toBe(true);
+    }
+  });
+});
+
+describe('update_trip and update_day', () => {
+  it('shifts every date with the start date', () => {
+    const result = apply([{ op: 'update_trip', patch: { startDate: '2026-12-31', totalBudget: 500 } }]);
+    expect(result.itinerary.days.map((d) => d.date)).toEqual(['2026-12-31', '2027-01-01']);
+    expect(result.itinerary.startDate).toBe('2026-12-31');
+    expect(result.itinerary.totalBudget).toBe(500);
+    expect(result.changedDayNumbers).toEqual([1, 2]);
+    expect(stops(result.itinerary, 0)).toEqual(stops(base(), 0));
+  });
+
+  it('will not move a locked booking to another date for the agent', () => {
+    const op: ItineraryOp = { op: 'update_trip', patch: { startDate: '2026-06-01' } };
+    expect(apply([op], { respectLocks: true }).errors).toHaveLength(1);
+    expect(
+      apply([{ op: 'update_trip', patch: { startDate: '2026-05-04' } }], { respectLocks: true }).errors,
+    ).toEqual([]);
+    expect(apply([{ op: 'update_trip', patch: { startDate: 'next week' } }]).errors).toHaveLength(1);
+  });
+
+  it('merges preferences and updates day headings', () => {
+    const source = base();
+    source.preferences = { pace: 'relaxed', dietary: ['vegan'] };
+    const result = apply(
+      [
+        { op: 'update_trip', patch: { preferences: { pace: 'packed' } } },
+        { op: 'update_day', dayNumber: 2, patch: { title: 'Oltrarno' } },
+        { op: 'update_day', dayNumber: 7, patch: { title: 'x' } },
+      ],
+      {},
+      source,
+    );
+    expect(result.itinerary.preferences).toEqual({ pace: 'packed', dietary: ['vegan'] });
+    expect(result.itinerary.days[1]?.title).toBe('Oltrarno');
+    expect(result.changedDayNumbers).toEqual([2]);
+    expect(result.errors).toHaveLength(1);
+  });
+});
+
+describe('applyOps as a pure reducer', () => {
+  it('does not mutate its input and stays clock-free unless given a time', () => {
+    const source = base();
+    const copy = structuredClone(source);
+    const ops: ItineraryOp[] = [{ op: 'remove_activity', activityId: 'lunch' }];
+    const result = applyOps(source, ops);
+    expect(source).toEqual(copy);
+    expect(result.itinerary.updatedAt).toBeUndefined();
+    expect(applyOps(source, ops, { now: '2026-01-01T00:00:00Z' }).itinerary.updatedAt).toBe(
+      '2026-01-01T00:00:00Z',
+    );
+    expect(result.itinerary.days[1]).toBe(source.days[1]);
+    expect(applyOps(source, [])).toMatchObject({ itinerary: source, applied: 0 });
+  });
+
+  it('can leave times alone', () => {
+    const result = apply([{ op: 'remove_activity', activityId: 'uffizi' }], { retime: false });
+    expect(stops(result.itinerary, 0)).toEqual(['lunch@12:30', 'duomo@14:00', 'dinner@19:30']);
+  });
+
+  it('rejects malformed operations instead of throwing', () => {
+    const junk = [{ op: 'explode' }, null, { op: 'add_activity', dayNumber: 1, activity: { title: '' } }];
+    const result = apply(junk as unknown as ItineraryOp[]);
+    expect(result.errors.map((e) => e.index)).toEqual([0, 1, 2]);
+  });
+
+  it('lets later operations build on earlier ones', () => {
+    const result = apply([
+      {
+        op: 'add_activity',
+        dayNumber: 1,
+        activityId: 'n',
+        activity: { title: 'New', type: 'culture', durationMinutes: 30 },
+      },
+      { op: 'move_activity', activityId: 'n', toDayNumber: 2, toIndex: 0 },
+      { op: 'update_activity', activityId: 'n', patch: { durationMinutes: 60 } },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(stops(result.itinerary, 1)).toEqual(['n@10:00', 'boboli@11:15']);
+  });
+});
+
+describe('describeOps', () => {
+  it('writes one readable line per operation', () => {
+    expect(
+      describeOps(base(), [
+        { op: 'remove_activity', activityId: 'uffizi' },
+        { op: 'move_activity', activityId: 'boboli', toDayNumber: 1, toIndex: 1 },
+        {
+          op: 'add_activity',
+          dayNumber: 2,
+          activity: { title: 'Gelato', type: 'food', time: '16:00', durationMinutes: 20 },
+        },
+        { op: 'update_activity', activityId: 'dinner', patch: { time: '20:00', durationMinutes: 90 } },
+        {
+          op: 'replace_activity',
+          activityId: 'duomo',
+          activity: { title: 'Bargello', type: 'culture', durationMinutes: 60 },
+        },
+        { op: 'update_trip', patch: { totalBudget: 3000, travelers: 2 } },
+        { op: 'update_day', dayNumber: 2, patch: { title: 'Gardens' } },
+        { op: 'remove_activity', activityId: 'uffizi' },
+      ]),
+    ).toEqual([
+      'Remove "Uffizi Gallery" from Day 1',
+      'Move "Boboli Gardens" to Day 1 after "Lunch at Zeb"',
+      'Add "Gelato" to Day 2 at 16:00',
+      'Change "Trattoria Mario" on Day 1: start at 20:00, last 1 h 30 min',
+      'Replace "Duomo" with "Bargello" on Day 1',
+      'Update the trip: budget €3,000, 2 travelers',
+      'Rename Day 2 to "Gardens"',
+      'Cannot apply: That activity is no longer in the trip.',
+    ]);
+  });
+
+  it('can name activities created earlier in the same batch', () => {
+    const lines = describeOps(base(), [
+      {
+        op: 'add_activity',
+        dayNumber: 2,
+        activityId: 'n',
+        activity: { title: 'Gelato', type: 'food', durationMinutes: 20 },
+      },
+      { op: 'reorder_day', dayNumber: 2, activityIds: ['n', 'boboli'] },
+    ]);
+    expect(lines[1]).toBe('Reorder Day 2: "Gelato", "Boboli Gardens"');
+  });
+});
+
+describe('diffItineraries', () => {
+  it('reports what a change did', () => {
+    const before = base();
+    const { itinerary: after } = applyOps(before, [
+      { op: 'remove_activity', activityId: 'lunch' },
+      {
+        op: 'add_activity',
+        dayNumber: 2,
+        activityId: 'g',
+        activity: { title: 'Gelato', type: 'food', durationMinutes: 20 },
+      },
+      { op: 'move_activity', activityId: 'uffizi', toDayNumber: 2 },
+    ]);
+    const diff = diffItineraries(before, after);
+    expect(diff.added).toEqual(['g']);
+    expect(diff.removed).toEqual(['lunch']);
+    expect(diff.moved).toEqual(['uffizi']);
+    expect(diff.retimed).toEqual(['uffizi']);
+    expect(diff.titles.lunch).toBe('Lunch at Zeb');
+    expect(diff.summary).toBe(
+      'Added "Gelato"; removed "Lunch at Zeb"; moved "Uffizi Gallery" on Day 2; new times for "Uffizi Gallery".',
+    );
+  });
+
+  it('matches regenerated activities by title and notices replacements', () => {
+    const before = base();
+    const after = structuredClone(before);
+    after.days[0]!.activities[0]!.id = 'regenerated';
+    after.days[0]!.activities[3]!.title = 'Buca Lapi';
+    const diff = diffItineraries(before, after);
+    expect(diff).toMatchObject({ added: [], removed: [], moved: [], retimed: [], replaced: ['dinner'] });
+    expect(diffItineraries(before, before).summary).toBe('No changes to the schedule.');
+  });
+
+  it('reports only the activity that was reordered', () => {
+    const before = base();
+    const after = structuredClone(before);
+    const list = after.days[0]!.activities;
+    list.push(list.shift()!);
+    expect(diffItineraries(before, after).moved).toEqual(['uffizi']);
+  });
+});
+
+describe('warnings and edits', () => {
+  const stale = { code: 'closed' as const, severity: 'error' as const, message: 'closed at 09:00' };
+  const rain = { code: 'weather' as const, severity: 'info' as const, message: 'rain' };
+  const before = trip([
+    [act('a', '09:00', { warnings: [stale, rain] }), act('b', '11:00', { warnings: [stale] })],
+  ]);
+
+  it('drops feasibility warnings from activities that changed slot, keeping the others', () => {
+    const { itinerary } = applyOps(before, [
+      { op: 'update_activity', activityId: 'a', patch: { time: '10:00' } },
+    ]);
+    const [a] = itinerary.days[0]!.activities;
+    expect(a?.warnings).toEqual([rain]);
+  });
+
+  it('keeps them where nothing about the slot changed', () => {
+    const { itinerary } = applyOps(before, [
+      { op: 'update_activity', activityId: 'a', patch: { userNotes: 'hi' } },
+    ]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[stale, rain], [stale]]);
+  });
+
+  it('drops them when the whole trip moves to other dates', () => {
+    const { itinerary } = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[rain], undefined]);
+  });
+});
+
+describe('start date and protected time', () => {
+  it('does not move blocked time to other dates under respectLocks', () => {
+    const before = trip([[act('busy', '09:00', { type: 'blocked' })]]);
+    const result = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }], {
+      respectLocks: true,
+    });
+    expect(result.itinerary).toBe(before);
+    expect(result.errors).toHaveLength(1);
+  });
+
+  it('starts an empty day at the hour the trip prefers', () => {
+    const before = trip([[]], { preferences: { dayStart: '10:30' } });
+    const { itinerary } = applyOps(before, [
+      { op: 'add_activity', dayNumber: 1, activity: { title: 'x', type: 'culture', durationMinutes: 60 } },
+    ]);
+    expect(itinerary.days[0]!.activities[0]?.time).toBe('10:30');
+  });
+});
+
+describe('nights that run past midnight', () => {
+  const evening = () => [act('museum', '10:00'), act('dinner', '20:00', { type: 'food' })];
+  const withBar = () => trip([[...evening(), act('bar', '00:30', { type: 'nightlife' })]]);
+  const nightcap = { title: 'Nightcap', type: 'nightlife' as const, durationMinutes: 60 };
+
+  it('adds a midnight nightcap at the end without touching the rest of the day', () => {
+    const { itinerary } = applyOps(trip([evening()]), [
+      { op: 'add_activity', dayNumber: 1, activityId: 'n', activity: { ...nightcap, time: '00:30' } },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'n@00:30']);
+  });
+
+  it('delays a bar past midnight without moving it to the morning', () => {
+    const source = trip([[...evening(), act('bar', '23:00', { type: 'nightlife' })]]);
+    const { itinerary } = applyOps(source, [
+      { op: 'update_activity', activityId: 'bar', patch: { time: '00:30' } },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'bar@00:30']);
+  });
+
+  it('edits a day that has a late stop without dragging the day into the night', () => {
+    const removed = applyOps(withBar(), [{ op: 'remove_activity', activityId: 'museum' }]);
+    expect(stops(removed.itinerary, 0)).toEqual(['dinner@20:00', 'bar@00:30']);
+    const longer = applyOps(withBar(), [
+      { op: 'update_activity', activityId: 'museum', patch: { durationMinutes: 90 } },
+    ]);
+    expect(stops(longer.itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'bar@00:30']);
+    const later = applyOps(withBar(), [
+      { op: 'update_activity', activityId: 'dinner', patch: { time: '20:30' } },
+    ]);
+    expect(stops(later.itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:30', 'bar@00:30']);
+  });
+
+  it('leaves a late bar late when everything before it goes', () => {
+    const { itinerary } = applyOps(withBar(), [
+      { op: 'remove_activity', activityId: 'museum' },
+      { op: 'remove_activity', activityId: 'dinner' },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['bar@00:30']);
+  });
+
+  it('appends an untimed daytime stop before the late-night one', () => {
+    const { itinerary } = applyOps(withBar(), [
+      {
+        op: 'add_activity',
+        dayNumber: 1,
+        activityId: 'x',
+        activity: { title: 'Gallery', type: 'culture', durationMinutes: 30 },
+      },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'x@21:15', 'bar@00:30']);
+  });
+
+  it('does not pull the day after an early-morning stop that an edit adds', () => {
+    const { itinerary } = applyOps(trip([[act('a', '10:00'), act('b', '14:00')]]), [
+      {
+        op: 'add_activity',
+        dayNumber: 1,
+        activityId: 'taxi',
+        activity: { title: 'Taxi', type: 'logistics', time: '03:00', durationMinutes: 30 },
+      },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['taxi@03:00', 'a@10:00', 'b@14:00']);
+  });
+});
+
+describe('edits leave earlier stops alone', () => {
+  // Back to back with no legs: the scheduler's default travel time would not fit between them.
+  const tight = () => trip([[act('a', '09:00'), act('b', '10:00'), act('c', '11:00')]]);
+
+  it('when something is appended or the last stop grows', () => {
+    const appended = applyOps(tight(), [
+      {
+        op: 'add_activity',
+        dayNumber: 1,
+        activityId: 'z',
+        activity: { title: 'z', type: 'culture', durationMinutes: 30 },
+      },
+    ]);
+    expect(stops(appended.itinerary, 0)).toEqual(['a@09:00', 'b@10:00', 'c@11:00', 'z@12:15']);
+    const longer = applyOps(tight(), [
+      { op: 'update_activity', activityId: 'c', patch: { durationMinutes: 90 } },
+    ]);
+    expect(stops(longer.itinerary, 0)).toEqual(['a@09:00', 'b@10:00', 'c@11:00']);
+  });
+
+  it('when only the journey onwards changes', () => {
+    const source = trip([
+      [
+        act('p', '09:00'),
+        act('a', '10:00', { leg: { options: [option('walk', 30), option('taxi', 5)] } }),
+        act('b', '11:30'),
+      ],
+    ]);
+    const { itinerary } = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { selectedTransportOptionId: 'taxi' } },
+    ]);
+    expect(stops(itinerary, 0)).toEqual(['p@09:00', 'a@10:00', 'b@11:05']);
+  });
+});
+
+describe('requested start times', () => {
+  const source = () => trip([[act('a', '09:00'), act('b', '12:00'), act('c', '15:00')], [act('d', '10:00')]]);
+  const early: ItineraryOp = { op: 'update_activity', activityId: 'a', patch: { time: '06:00' } };
+
+  it('leave the day with the activity that is moved or removed', () => {
+    for (const then of [
+      { op: 'move_activity', activityId: 'a', toDayNumber: 2 },
+      { op: 'remove_activity', activityId: 'a' },
+    ] satisfies ItineraryOp[]) {
+      expect(stops(applyOps(source(), [early, then]).itinerary, 0)).toEqual(['b@12:00', 'c@13:15']);
+    }
+  });
+
+  it('travel with a moved activity', () => {
+    const { itinerary } = applyOps(source(), [
+      { op: 'update_activity', activityId: 'b', patch: { time: '20:00' } },
+      { op: 'move_activity', activityId: 'b', toDayNumber: 2 },
+    ]);
+    expect(stops(itinerary, 1)).toEqual(['d@10:00', 'b@20:00']);
+  });
+
+  it('are forgotten when the operation is refused', () => {
+    const { itinerary, errors } = applyOps(source(), [
+      { op: 'remove_activity', activityId: 'a' },
+      { op: 'update_activity', activityId: 'c', patch: { time: '15:00', selectedTransportOptionId: 'no' } },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(stops(itinerary, 0)).toEqual(['b@12:00', 'c@13:15']);
+  });
+
+  it('are honoured when they restate the current time', () => {
+    for (const restate of [
+      { op: 'update_activity', activityId: 'c', patch: { time: '15:00' } },
+      {
+        op: 'replace_activity',
+        activityId: 'c',
+        activity: { title: 'C', type: 'culture', durationMinutes: 60, time: '15:00' },
+      },
+    ] satisfies ItineraryOp[]) {
+      const { itinerary } = applyOps(source(), [{ op: 'remove_activity', activityId: 'a' }, restate]);
+      expect(stops(itinerary, 0)).toEqual(['b@12:00', 'c@15:00']);
+    }
+  });
+});
+
+describe('ids and places', () => {
+  const visit = { title: 'Elsewhere', type: 'culture' as const, durationMinutes: 60 };
+
+  it('treats an activity re-added under a removed id as a new one', () => {
+    const source = trip([
+      [act('a', '09:00', { leg: leg(option('walk', 5)) }), act('b', '10:15'), act('c', '12:00')],
+    ]);
+    const { itinerary } = applyOps(source, [
+      { op: 'remove_activity', activityId: 'b' },
+      { op: 'add_activity', dayNumber: 1, index: 1, activityId: 'b', activity: visit },
+    ]);
+    expect(find(itinerary, 'a')?.leg).toBeUndefined();
+    expect(itinerary.days[0]?.activities.map((a) => a.title)).toEqual(['a', 'Elsewhere', 'c']);
+  });
+
+  it('generates an id when the proposed one is blank', () => {
+    const { itinerary, errors } = applyOps(
+      trip([[]]),
+      [{ op: 'add_activity', dayNumber: 1, activityId: '', activity: visit }],
+      { newId: () => 'fresh' },
+    );
+    expect(errors).toEqual([]);
+    expect(itinerary.days[0]?.activities[0]?.id).toBe('fresh');
+    expect(ItinerarySchema.safeParse(itinerary).success).toBe(true);
+  });
+
+  it('keeps a verified place when its missing coordinates are filled in', () => {
+    const source = trip([
+      [act('a', '09:00', { place: { provider: 'google', id: 'p' }, verification: 'verified' })],
+    ]);
+    const { itinerary } = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { coordinates: { lat: 1, lng: 2 } } },
+    ]);
+    expect(find(itinerary, 'a')).toMatchObject({
+      place: { provider: 'google', id: 'p' },
+      verification: 'verified',
+      coordinates: { lat: 1, lng: 2 },
+    });
+  });
+
+  it('keeps a place that the patch restates alongside new coordinates', () => {
+    const place = { provider: 'google' as const, id: 'p' };
+    const source = trip([[act('a', '09:00', { place, coordinates: { lat: 1, lng: 1 } })]]);
+    const { itinerary } = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { place, coordinates: { lat: 2, lng: 2 } } },
+    ]);
+    expect(find(itinerary, 'a')?.place).toEqual(place);
+  });
+
+  it('sees no change in the same value with its keys in another order', () => {
+    const source = trip([[act('a', '09:00', { isLocked: true })]]);
+    // As a database that does not preserve key order would hand it back.
+    source.days[0]!.activities[0]!.place = { id: 'p', name: 'n', provider: 'google' };
+    const result = applyOps(
+      source,
+      [
+        {
+          op: 'update_activity',
+          activityId: 'a',
+          patch: { place: { provider: 'google', id: 'p', name: 'n' } },
+        },
+      ],
+      { respectLocks: true },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.changedDayNumbers).toEqual([]);
+  });
+});
+
+describe('previews agree with the edit', () => {
+  it('writes amounts and dates the same way whatever the locale of the machine', () => {
+    const RealNumber = Intl.NumberFormat;
+    const RealDate = Intl.DateTimeFormat;
+    vi.spyOn(Intl, 'NumberFormat').mockImplementation(function (locale, options) {
+      return new RealNumber(locale ?? 'de-DE', options);
+    });
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
+      return new RealDate(locale ?? 'de-DE', options);
+    });
+    expect(
+      describeOps(base(), [{ op: 'update_trip', patch: { totalBudget: 3000, startDate: '2026-06-01' } }]),
+    ).toEqual(['Update the trip: start date Mon, Jun 1, budget €3,000']);
+  });
+
+  it('reports a new venue even under the same name', () => {
+    const source = trip([[act('a', '09:00', { title: 'Lunch', place: { provider: 'google', id: 'one' } })]]);
+    const { itinerary } = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { place: { provider: 'google', id: 'two' } } },
+    ]);
+    expect(diffItineraries(source, itinerary).replaced).toEqual(['a']);
+  });
+
+  it('reports a change of dates', () => {
+    const { itinerary } = applyOps(base(), [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }]);
+    expect(diffItineraries(base(), itinerary).summary).toBe('New dates.');
+  });
+});
+
+describe('must-do stops and proposals', () => {
+  const withMustDo = () =>
+    trip([
+      [
+        act('a', '09:00', { title: 'Sagrada Familia', isMandatory: true }),
+        act('b', '12:00', { title: 'Lunch', type: 'food' }),
+      ],
+      [act('c', '10:00', { title: 'Park' })],
+    ]);
+  const cafe = { title: 'Cafe', type: 'food' as const, durationMinutes: 30 };
+
+  it('refuses a proposal that removes or replaces a must-do, or clears the flag', () => {
+    const ops: ItineraryOp[] = [
+      { op: 'remove_activity', activityId: 'a' },
+      { op: 'replace_activity', activityId: 'a', activity: cafe },
+      { op: 'update_activity', activityId: 'a', patch: { isMandatory: false } },
+    ];
+    const result = applyOps(withMustDo(), ops, { respectLocks: true });
+    expect(result.applied).toBe(0);
+    expect(result.errors.map((e) => e.index)).toEqual([0, 1, 2]);
+    expect(result.errors[0]!.message).toContain('must-do');
+    expect(find(result.itinerary, 'a')).toMatchObject({ title: 'Sagrada Familia', isMandatory: true });
+  });
+
+  it('lets a proposal reschedule a must-do and move it to another day', () => {
+    const result = applyOps(
+      withMustDo(),
+      [
+        { op: 'update_activity', activityId: 'a', patch: { time: '10:30' } },
+        { op: 'move_activity', activityId: 'a', toDayNumber: 2 },
+      ],
+      { respectLocks: true },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.itinerary.days[1]!.activities.map((x) => x.id)).toContain('a');
+    expect(find(result.itinerary, 'a')!.isMandatory).toBe(true);
+  });
+
+  it('leaves the traveler free to remove their own must-do', () => {
+    const result = applyOps(withMustDo(), [{ op: 'remove_activity', activityId: 'a' }]);
+    expect(result.errors).toEqual([]);
+    expect(find(result.itinerary, 'a')).toBeUndefined();
+  });
+});
+
+describe('the chosen travel mode', () => {
+  it('is recorded with the selection so it can outlive the options', () => {
+    const source = trip([
+      [act('a', '09:00', { leg: leg(option('walk', 20), option('taxi', 6)) }), act('b', '10:00')],
+    ]);
+    const result = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { selectedTransportOptionId: 'taxi' } },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(find(result.itinerary, 'a')!.leg).toMatchObject({
+      selectedOptionId: 'taxi',
+      preferredMode: 'taxi',
+    });
+    // the input is not touched
+    expect(source.days[0]!.activities[0]!.leg).not.toHaveProperty('preferredMode');
+  });
+});

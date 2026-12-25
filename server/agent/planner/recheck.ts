@@ -1,0 +1,225 @@
+/**
+ * Re-verifying a stored trip, without a model: places lacking an id or coordinates are resolved
+ * again, hours are fetched for the scheduled dates and the validator runs over the result.
+ */
+import type { ActivityCheck, VerifyRequest, VerifyResponse } from '../../../shared/api.ts';
+import {
+  centroid,
+  checkOpen,
+  describeHoursForDate,
+  formatDate,
+  timelineStarts,
+} from '../../../shared/engine/index.ts';
+import { activityMapsUrl } from '../../../shared/links.ts';
+import { mergePreferences } from '../../../shared/personalization.ts';
+import type { Activity, DayPlan, Itinerary, OpeningHours, PlaceDetails } from '../../../shared/schemas.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
+import { AppError } from '../../lib/errors.ts';
+import { clip } from '../../lib/prompt.ts';
+import type { AppDeps } from '../../types.ts';
+import { dayWindow, languageCode, requireRealDates } from './context.ts';
+import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
+import { judge, type Unconfirmed } from './judge.ts';
+import { CAPS, LIMITS, type Limits } from './limits.ts';
+import { CITY_RADIUS_METERS } from './research.ts';
+import { createResolver, placeRef, readStay, type Resolver } from './resolve.ts';
+
+/** Entries of the traveler's own that name no place, unless a place was picked for them. */
+const NOT_A_PLACE = new Set<Activity['type']>(['logistics', 'blocked', 'transport', 'custom']);
+
+interface Looked {
+  activity: Activity;
+  details: PlaceDetails | null;
+  unconfirmed?: Unconfirmed;
+  /** The place was looked up and answered in this run. */
+  checked: boolean;
+}
+
+async function lookAt(
+  deps: AppDeps,
+  resolver: Resolver,
+  itinerary: Itinerary,
+  day: DayPlan,
+  activity: Activity,
+): Promise<Looked> {
+  const { place } = activity;
+  const unchanged = { activity, details: null, checked: false };
+  if (!place && NOT_A_PLACE.has(activity.type)) return unchanged;
+
+  if (place && place.provider === deps.places.id) {
+    const details = await resolver.details(place.id, activity.title, day.date);
+    if (details === undefined) return unchanged;
+    if (details) {
+      // stored coordinates of Google places expire, so the fresh ones replace them
+      const coordinates =
+        place.provider === 'google' || !activity.coordinates ? details.location : activity.coordinates;
+      return {
+        activity: {
+          ...activity,
+          ...(coordinates ? { coordinates } : {}),
+          // reading the same place again says it exists, not that it is the one meant
+          verification: activity.verification === 'ambiguous' ? 'ambiguous' : 'verified',
+        },
+        details,
+        checked: true,
+      };
+    }
+  }
+
+  const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
+  const city = day.city ?? itinerary.destination;
+  // a client's title has no length limit, and this one goes into a search and its cache key
+  const title = clip(activity.title, 200);
+  const found = await resolver.resolve({
+    name: title,
+    query: `${title}, ${clip(city, 100)}`,
+    area: {
+      center: activity.coordinates ?? centroid(points) ?? itinerary.center,
+      radiusMeters: CITY_RADIUS_METERS,
+    },
+    date: day.date,
+  });
+  switch (found.status) {
+    case 'matched':
+      return {
+        activity: {
+          ...activity,
+          place: placeRef(found.place, activity.title),
+          coordinates: found.place.location,
+          verification: found.confidence === 'verified' ? 'verified' : 'ambiguous',
+        },
+        details: found.details,
+        unconfirmed: found.confidence === 'ambiguous' ? 'ambiguous' : undefined,
+        checked: true,
+      };
+    case 'failed':
+      // nothing was learnt, so nothing changes
+      return unchanged;
+    case 'closed_permanently':
+      return {
+        activity,
+        details: { ...found.place, businessStatus: 'closed_permanently' },
+        checked: false,
+      };
+    default:
+      return {
+        activity: { ...activity, verification: 'unverified' },
+        details: null,
+        unconfirmed: 'not_found',
+        checked: false,
+      };
+  }
+}
+
+export async function verifyTrip(
+  deps: AppDeps,
+  req: VerifyRequest,
+  signal: AbortSignal,
+  limits: Limits = LIMITS,
+): Promise<VerifyResponse> {
+  const { itinerary } = req;
+  requireRealDates(itinerary.days.map((d) => d.date));
+  const preferences = mergePreferences(undefined, itinerary.preferences);
+  const resolver = createResolver(deps, {
+    limits: { ...limits, verifyStageMs: limits.verifyStageMs * 2 },
+    signal,
+    languageCode: languageCode(preferences),
+  });
+
+  const stops = itinerary.days.flatMap((day) => day.activities.map((activity) => ({ day, activity })));
+  const looked = await mapLimit(
+    stops,
+    CAPS.lookupConcurrency,
+    ({ day, activity }, i) =>
+      i < CAPS.verifyActivities
+        ? lookAt(deps, resolver, itinerary, day, activity)
+        : Promise.resolve<Looked>({ activity, details: null, checked: false }),
+    signal,
+  );
+  if (resolver.failures() > 0 && !looked.some((l) => l.checked)) {
+    throw new AppError('provider_unavailable', 'Places could not be checked right now. Please try again.', {
+      retryable: true,
+    });
+  }
+
+  const byId = new Map(looked.map((l) => [l.activity.id, l]));
+  const hours: Record<string, OpeningHours> = {};
+  const unconfirmed = new Map<string, Unconfirmed>();
+  for (const { activity, details, unconfirmed: reason } of looked) {
+    if (activity.place && details?.openingHours) hours[activity.place.id] = details.openingHours;
+    if (reason) unconfirmed.set(activity.id, reason);
+  }
+
+  const refreshed: Itinerary = {
+    ...itinerary,
+    days: itinerary.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((a) => byId.get(a.id)?.activity ?? a),
+    })),
+  };
+  const judged = judge(refreshed, {
+    hours,
+    preferences,
+    window: dayWindow(preferences),
+    unconfirmed,
+    weather: await forecast(deps, itinerary, limits.researchMs, signal),
+  });
+
+  const checks = judged.itinerary.days.flatMap((day) => {
+    const starts = timelineStarts(day.activities);
+    const weekday = formatDate(day.date, 'en-US', { weekday: 'short' });
+    return day.activities.map((activity, i): ActivityCheck => {
+      const found = byId.get(activity.id);
+      const gone = found?.details?.businessStatus === 'closed_permanently';
+      const open = activity.place ? hours[activity.place.id] : undefined;
+      const start = starts[i];
+      const warnings = [...(activity.warnings ?? [])].filter((w) => !(gone && w.code === 'closed'));
+      if (gone) {
+        warnings.push({
+          code: 'closed',
+          severity: 'error',
+          message: `"${clip(activity.title, 80)}" has closed permanently.`,
+        });
+      }
+      const url = found?.checked ? activityMapsUrl(activity, judged.itinerary) : null;
+      return {
+        activityId: activity.id,
+        verification: activity.verification ?? 'unverified',
+        warnings,
+        ...(found?.checked && activity.place ? { place: activity.place } : {}),
+        ...(found?.checked && activity.coordinates ? { coordinates: activity.coordinates } : {}),
+        ...(url ? { googleMapsUrl: url } : {}),
+        ...(gone
+          ? { openAtScheduledTime: false }
+          : open && start !== null && start !== undefined
+            ? {
+                openAtScheduledTime:
+                  checkOpen(open, day.date, start, activity.durationMinutes).status === 'open',
+                hoursForDay: `${weekday} ${describeHoursForDate(open, day.date, 'en-US')}`,
+              }
+            : {}),
+      };
+    });
+  });
+
+  // only a run that looked up every place may date the trip's stored place data
+  const placed = looked.filter((l) => l.activity.place);
+  const stay = itinerary.logistics.accommodation;
+  const stayCoordinates = await readStay(deps, resolver, stay);
+  const complete =
+    placed.length > 0 &&
+    placed.every((l) => l.checked) &&
+    (stay.place?.provider !== 'google' || stayCoordinates !== undefined);
+  const checkedAt = deps.now().toISOString();
+  return {
+    checks,
+    tripWarnings: [
+      ...judged.tripWarnings,
+      ...providerWarnings(0, 0, namesUnconfirmed(deps.places.content, itinerary)),
+    ],
+    checkedAt,
+    ...(complete ? { verifiedAt: checkedAt } : {}),
+    ...(stayCoordinates ? { stayCoordinates } : {}),
+    provider: deps.places.id,
+  };
+}
