@@ -181,16 +181,16 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
         inContext(context, city.country_code?.toUpperCase(), [city.country, city.admin1, city.admin2]),
       );
       const exact = cities.filter((city) => normalizeName(city.name) === normalizeName(name));
-      const [best] = nearFirst(
+      const ordered = nearFirst(
         (exact.length > 0 ? exact : cities).map((city) => ({
           city,
           location: { lat: city.latitude, lng: city.longitude },
         })),
         q.near,
       );
+      const [best] = ordered;
       if (best) {
-        const pool = exact.length > 0 ? exact : cities;
-        const found = nearFirst(pool.map(cityResult), q.near).slice(0, limit);
+        const found = ordered.slice(0, limit).map(({ city }) => cityResult(city));
         if (context.length > 0 || isProminent(best.city, q.near)) return found;
         minor = found;
       }

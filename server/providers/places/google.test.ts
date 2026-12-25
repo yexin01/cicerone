@@ -102,6 +102,30 @@ describe('reference mode (EEA)', () => {
     expect(text).not.toMatch(/rating|Roma RM|photo|priceLevel|utcOffset|historical/i);
   });
 
+  it('keeps nothing of Google in the cache but coordinates', async () => {
+    const { places, ctx } = setup('reference', google({ search: { places: [fx.fullPlace] } }), true);
+    const stored: unknown[] = [];
+    const wrap = ctx.cache.wrap.bind(ctx.cache);
+    const set = ctx.cache.set.bind(ctx.cache);
+    ctx.cache.wrap = (key, ttl, compute) =>
+      wrap(key, ttl, async () => {
+        const value = await compute();
+        if (key.startsWith('google:')) stored.push([ttl, value]);
+        return value;
+      });
+    ctx.cache.set = (key, value, ttl) => {
+      if (key.startsWith('google:')) stored.push([ttl, value]);
+      return set(key, value, ttl);
+    };
+    await settle(places.searchText({ query: 'arena', limit: 1 }));
+    await settle(places.getDetails(fx.OTHER_ID, { level: 'full', nameHint: 'Ours' }));
+    await settle(places.getDetails(ID, { sessionToken: SESSION }));
+    expect(stored.length).toBeGreaterThan(0);
+    for (const entry of stored) {
+      expect(entry).toEqual([86_400, { lat: 41.8902102, lng: 12.4922309 }]);
+    }
+  });
+
   it('sends a radius as a rectangle and holds results to the circle', async () => {
     const { places, sent } = setup('reference');
     const found = await settle(
