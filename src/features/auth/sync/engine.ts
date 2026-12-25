@@ -233,10 +233,14 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const checkStopped = () => {
     if (signal?.aborted) throw new DOMException('Sync was stopped.', 'AbortError');
   };
+  const notSaved = () => {
+    const error = trips.getState().persistError;
+    return error && error.kind !== 'unavailable' ? new LocalStorageError(error.message) : null;
+  };
   /** After writing to this browser: what is not saved must not be remembered as synced. */
   const ensureWritable = () => {
-    const error = trips.getState().persistError;
-    if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+    const error = notSaved();
+    if (error) throw error;
   };
   const refresh = () => {
     trips.getState().syncFromStorage();
@@ -452,7 +456,12 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   function keepCopy(originalId: string, trip: Itinerary): void {
     const title = conflictTitle(trip);
     const copyId = trips.getState().createTrip({ ...trip, id: newId('trip'), title });
-    ensureWritable();
+    const error = notSaved();
+    if (error) {
+      // Each attempt would add another one to the list.
+      trips.getState().deleteTrip(copyId);
+      throw error;
+    }
     state.update((s) => {
       s.owners[copyId] = userId;
     });

@@ -846,6 +846,26 @@ describe('failures', () => {
     expect(titleIn(id)).toBe('New from the laptop');
   });
 
+  it('a full browser storage does not fill the list with copies of a conflict', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'From the laptop');
+    await laptop.sync();
+    phone.rename(id, 'From the phone');
+    const write = phone.storage.setItem.bind(phone.storage);
+    phone.storage.setItem = (key, value) => {
+      if (key === 'cicerone.trips.v2') throw new DOMException('full', 'QuotaExceededError');
+      write(key, value);
+    };
+    for (let i = 0; i < 3; i++) await expect(phone.sync()).rejects.toThrow(/storage is full/i);
+    expect(phone.titles()).toEqual(['From the phone']);
+    expect(cloud.live('user-a')).toHaveLength(1);
+
+    phone.storage.setItem = write;
+    await phone.sync();
+    expect(phone.titles().sort()).toEqual(['From the laptop (conflicted copy)', 'From the phone']);
+    expect(cloud.live('user-a')).toHaveLength(2);
+  });
+
   it('a full browser storage overwrites nothing', async () => {
     const { laptop, phone, id } = await twoDevices();
     laptop.rename(id, 'New from the laptop');
