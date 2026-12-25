@@ -769,6 +769,18 @@ describe('the traveler profile', () => {
     expect(cloud.profiles.get('user-a')?.data).toMatchObject({ displayName: 'Sam', memories: [] });
   });
 
+  it('has nothing waiting while neither side says anything about the traveler', async () => {
+    const device = createDevice(cloud, clock);
+    await device.sync();
+    device.profile.getState().completeOnboarding();
+    expect(device.pending()).toBe(0);
+    // a "delete everything" is something to send, though
+    device.profile.getState().resetProfile();
+    expect(device.pending()).toBe(1);
+    await device.sync();
+    expect(device.pending()).toBe(0);
+  });
+
   it('of one account is not left for the next one on a shared computer', async () => {
     const device = createDevice(cloud, clock);
     device.profile.getState().updateProfile({ homeCity: 'Turin' });

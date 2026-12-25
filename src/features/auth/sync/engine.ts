@@ -122,7 +122,10 @@ export function pendingChanges(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state
   if (owner === undefined || owner === deps.userId) {
     const local = deps.profile.getState().profile;
     const base = account.profile;
-    const changed = base ? profileHash(local) !== base.hash : hasSubstance(local);
+    // While the account holds no profile, only something to say or a "delete everything" counts.
+    const changed = base?.version
+      ? profileHash(local) !== base.hash
+      : hasSubstance(local) || (base !== undefined && local.wipedAt !== base.wipedAt);
     if (changed && !base?.detached) pending += 1;
   }
   return pending;
