@@ -183,6 +183,7 @@ describe('getting inspired', () => {
 
     await user.click(screen.getByRole('button', { name: 'Show me different ones' }));
     await screen.findByRole('heading', { name: 'Ghent' });
+    expect(screen.getByRole('heading', { name: 'Ideas for you' })).toHaveFocus();
     expect(sent[1]!.exclude).toEqual(['Porto']);
     // a plain http picture is not loaded
     expect(container.querySelector('img')).toBeNull();

@@ -205,7 +205,15 @@ export function TripsPage() {
         />
 
         {problem ? (
-          <Callout tone="danger" live title="Nothing was restored" onDismiss={() => setProblem(null)}>
+          <Callout
+            tone="danger"
+            live
+            title="Nothing was restored"
+            onDismiss={() => {
+              setProblem(null);
+              root.current?.querySelector<HTMLElement>('h1')?.focus();
+            }}
+          >
             {problem}
           </Callout>
         ) : null}
@@ -264,7 +272,13 @@ export function TripsPage() {
                 title="No trips match"
                 description={`Nothing is called or goes to "${query.trim()}".`}
                 action={
-                  <Button variant="outline" onClick={() => setQuery('')}>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setQuery('');
+                      root.current?.querySelector<HTMLElement>('input[type="search"]')?.focus();
+                    }}
+                  >
                     Show all trips
                   </Button>
                 }

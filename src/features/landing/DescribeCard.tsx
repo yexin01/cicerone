@@ -129,7 +129,14 @@ export function DescribeCard() {
             Fill in my trip
           </Button>
           {parse.isPending ? (
-            <Button variant="ghost" onClick={() => parse.cancel()}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                parse.cancel();
+                // the button goes away with the request
+                box.current?.focus();
+              }}
+            >
               Cancel
             </Button>
           ) : null}

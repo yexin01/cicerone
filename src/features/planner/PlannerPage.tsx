@@ -47,6 +47,12 @@ export function PlannerPage() {
     useGenerationStore.getState().dismiss();
   };
 
+  // the notice takes its close button with it
+  const dismiss = () => {
+    useGenerationStore.getState().dismiss();
+    top.current?.querySelector('h1')?.focus();
+  };
+
   const notice = finishedBefore ? (
     <Callout
       tone="success"
@@ -56,12 +62,12 @@ export function PlannerPage() {
           Open trip
         </Button>
       }
-      onDismiss={() => useGenerationStore.getState().dismiss()}
+      onDismiss={dismiss}
     >
       You can also find it under My trips.
     </Callout>
   ) : run?.status === 'cancelled' ? (
-    <Callout tone="info" live onDismiss={() => useGenerationStore.getState().dismiss()}>
+    <Callout tone="info" live onDismiss={dismiss}>
       Planning cancelled. Nothing was saved, and your details are still here.
     </Callout>
   ) : undefined;

@@ -120,6 +120,9 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     target?.querySelector<HTMLElement>('input, select')?.focus();
   };
 
+  // A note that goes away takes its button with it: the keyboard carries on at the first field.
+  const toStart = () =>
+    element.current?.querySelector<HTMLElement>('[data-field="destination"] input')?.focus();
   const replaced = draft.intake?.replaced;
   const restore = () => {
     const earlier = DraftSchema.safeParse(replaced);
@@ -169,15 +172,32 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       >
         {notice}
         {interrupted ? (
-          <Callout tone="info" title="Your last plan did not finish" onDismiss={() => setInterrupted(false)}>
+          <Callout
+            tone="info"
+            title="Your last plan did not finish"
+            onDismiss={() => {
+              setInterrupted(false);
+              toStart();
+            }}
+          >
             Your details are still here.
           </Callout>
         ) : null}
         <IntakeNote
           form={form}
           onAnswer={answer}
-          onRestore={replaced === undefined ? undefined : restore}
-          onDismiss={() => change({ intake: undefined })}
+          onRestore={
+            replaced === undefined
+              ? undefined
+              : () => {
+                  restore();
+                  toStart();
+                }
+          }
+          onDismiss={() => {
+            change({ intake: undefined });
+            toStart();
+          }}
         />
         <Group title="Where and when">
           <WhereWhen form={form} />

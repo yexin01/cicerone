@@ -1,7 +1,7 @@
 /** The destinations suggested by "Get inspired". One tap opens the planner with one of them. */
 
 import { Sun, Wallet } from 'lucide-react';
-import type { Ref } from 'react';
+import type { RefObject } from 'react';
 import { useLocation } from 'wouter';
 import {
   Badge,
@@ -102,7 +102,7 @@ function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
   );
 }
 
-export function Ideas({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
+export function Ideas({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
   const asked = useInspireStore((s) => s.asked);
   const ask = useInspireStore((s) => s.ask);
   const { data, error, isFetching, refetch } = useInspire(asked?.request ?? null);
@@ -113,11 +113,21 @@ export function Ideas({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
   const ideas = data?.ideas ?? [];
   const sources = data?.grounding?.sources.filter((source) => isSafeHttpUrl(source.url)) ?? [];
   const suggestions = data?.grounding?.searchEntryPointHtml;
+  // The button that was pressed goes away while the answer is on its way: keep the place.
+  const stay = () => headingRef.current?.focus();
   const again = () => {
     const seen = [...new Set([...excluded, ...ideas.map((idea) => idea.destination)])];
+    stay();
     ask({ form, request: { ...request, exclude: seen.slice(-EXCLUDE_LIMIT) } });
   };
-  const startOver = () => ask({ form, request: { ...request, exclude: [] } });
+  const startOver = () => {
+    stay();
+    ask({ form, request: { ...request, exclude: [] } });
+  };
+  const retry = () => {
+    stay();
+    void refetch();
+  };
 
   return (
     <section aria-labelledby="ideas-title" className="flex flex-col gap-4">
@@ -134,7 +144,7 @@ export function Ideas({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
           ))}
         </div>
       ) : error ? (
-        <ErrorState title="No ideas right now" message={error.message} onRetry={() => void refetch()} />
+        <ErrorState title="No ideas right now" message={error.message} onRetry={retry} />
       ) : ideas.length === 0 ? (
         <EmptyState
           headingLevel={3}

@@ -318,6 +318,7 @@ describe('planning', () => {
     expect(destination()).toHaveValue('Porto');
     await user.click(screen.getByRole('button', { name: 'Restore my earlier details' }));
     expect(destination()).toHaveValue('Rome');
+    expect(destination()).toHaveFocus();
   });
 
   it('explains a failure, keeps the input and tries again', async () => {
