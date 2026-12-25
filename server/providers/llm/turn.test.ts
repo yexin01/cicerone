@@ -85,6 +85,24 @@ describe('error mapping', () => {
       false,
       1,
     ],
+    // no model and no wait helps when the account itself is refused
+    ['a leaked key', () => apiError(403, 'Your API key was reported as leaked.'), 'upstream', false, 1],
+    [
+      'a project without access',
+      () => apiError(403, 'Your project has been denied access. Please contact support.'),
+      'upstream',
+      false,
+      1,
+    ],
+    ['used-up credits', () => apiError(429, 'Your prepayment credits are depleted.'), 'upstream', false, 1],
+    [
+      'a reached spending cap',
+      () => apiError(429, 'Your project has exceeded its monthly spending cap.'),
+      'upstream',
+      false,
+      1,
+    ],
+    ['499', () => apiError(499, 'The operation was cancelled.'), 'timeout', true, 5],
     ['a blocked prompt', blocked, 'safety_blocked', false, 1],
     ['SAFETY', finished(FinishReason.SAFETY), 'safety_blocked', false, 1],
     ['PROHIBITED_CONTENT', finished(FinishReason.PROHIBITED_CONTENT), 'safety_blocked', false, 1],
@@ -182,6 +200,27 @@ describe('retries', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(requests).toHaveLength(2);
     await expect(result).resolves.toMatchObject({ text: 'ok' });
+  });
+
+  // some answers name the delay in their text only
+  it.each([
+    ['Quota exceeded. Please retry in 5s.', 5000],
+    ['Quota exceeded.\nPlease retry in 4.25s.', 4250],
+    ['Please retry in 2100ms.', 2100],
+  ])('reads the delay from "%s"', async (message, ms) => {
+    vi.useFakeTimers();
+    const { llm, requests } = setup(script(apiError(429, message), ok));
+    const result = llm.generateText(ask);
+    await vi.advanceTimersByTimeAsync(ms - 100);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(result).resolves.toMatchObject({ text: 'ok' });
+  });
+
+  it('does not wait for a delay of hours', async () => {
+    const { llm, models } = setup(script(apiError(429, 'Please retry in 11h23m7.5s.'), ok));
+    await llm.generateText(ask);
+    expect(models()).toEqual(['gemini-helium', 'gemini-4-hydrogen']);
   });
 
   async function streamed(handler: () => Outcome) {

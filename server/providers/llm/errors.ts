@@ -20,6 +20,7 @@ export type FailureKind =
   | 'server'
   | 'gateway_timeout'
   | 'network'
+  /** The key or its billing account is refused: neither a wait nor another model helps. */
   | 'auth'
   | 'bad_request'
   | 'schema_rejected'
@@ -122,6 +123,16 @@ function parseError(raw: string): Node | undefined {
   }
 }
 
+/** "Please retry in 41.5s", also "1h2m3s" and "900ms": some answers name the delay in their text only. */
+function delayInText(message: string): number | undefined {
+  const found = /retry in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s))?/i.exec(message);
+  if (!found) return undefined;
+  const [, hours = 0, minutes = 0, amount = 0, unit] = found;
+  const ms =
+    Number(hours) * 3_600_000 + Number(minutes) * 60_000 + Number(amount) * (unit === 'ms' ? 1 : 1000);
+  return ms > 0 ? ms : undefined;
+}
+
 /**
  * `ApiError.message` is the JSON error body, sometimes after a `got status: ...` prefix. Streaming calls
  * get their error without a JSON content type, so the SDK wraps the body once more, as text.
@@ -149,6 +160,7 @@ function readBody(raw: string): UpstreamBody {
       if (Number.isFinite(seconds)) body.retryDelayMs = seconds * 1000;
     }
   }
+  body.retryDelayMs ??= delayInText(body.message);
   return body;
 }
 
@@ -172,7 +184,9 @@ const KEY_REASONS = new Set([
   'CONSUMER_SUSPENDED',
   'CONSUMER_INVALID',
 ]);
-const KEY_WORDS = /api key (not valid|expired)|reported as leaked|unregistered callers|has been suspended/i;
+/** The key or the account behind it is refused, whatever the status: 403, or 429 for unpaid bills. */
+const ACCOUNT_WORDS =
+  /api key (not valid|expired)|reported as leaked|unregistered callers|has been (suspended|denied access)|credits? (is|are|have been) depleted|spend(ing)? cap/i;
 
 const TOPICS: Record<Topic, RegExp> = {
   googleMaps: /google[ _]?maps|maps grounding/i,
@@ -191,7 +205,7 @@ const topicsOf = (message: string) =>
 
 function fromStatus(status: number, body: UpstreamBody): FailureKind {
   const { message, statusName, reasons, quotaValues, quotaIds } = body;
-  if (reasons.some((r) => KEY_REASONS.has(r)) || KEY_WORDS.test(message)) return 'auth';
+  if (reasons.some((r) => KEY_REASONS.has(r)) || ACCOUNT_WORDS.test(message)) return 'auth';
   if (status === 401 || status === 402) return 'auth';
   if (status === 403) return 'model_forbidden';
   if (status === 404) return 'model_missing';
@@ -199,7 +213,8 @@ function fromStatus(status: number, body: UpstreamBody): FailureKind {
     if (quotaValues.includes('0') || /\blimit:\s*0(?![.\d])/.test(message)) return 'quota_zero';
     return quotaIds.some((id) => /per_?day/i.test(id)) ? 'quota_exhausted' : 'rate_limited';
   }
-  if (status === 408 || status === 504) return 'gateway_timeout';
+  // 499: cancelled on their side, not by us
+  if (status === 408 || status === 499 || status === 504) return 'gateway_timeout';
   if (status === 503 || statusName === 'UNAVAILABLE' || /overloaded/i.test(message)) return 'overloaded';
   if (status >= 500) return 'server';
   return 'bad_request';
