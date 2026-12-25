@@ -1,10 +1,11 @@
 /** Error mapping, retries, timeouts and cancellation. */
-import { BlockedReason, FinishReason, type GenerateContentResponse } from '@google/genai';
+import { BlockedReason, FinishReason, type ApiError, type GenerateContentResponse } from '@google/genai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LlmError, type LlmErrorCode, type LlmStreamEvent } from '../../types.ts';
 import {
   apiError,
   chunk,
+  collect,
   errorInfo,
   failingStream,
   quotaFailure,
@@ -12,6 +13,7 @@ import {
   retryInfo,
   script,
   setup,
+  streamApiError,
   textReply,
   type Outcome,
 } from './__fixtures__/fakeGemini.ts';
@@ -97,6 +99,23 @@ describe('error mapping', () => {
     expect(exposed).not.toContain('test-gemini-key');
     expect(exposed).not.toContain('secret plan');
     expect(`${err.message} ${String(err.cause)}`).not.toContain('UPSTREAM-BODY');
+  });
+
+  it.each<[string, ApiError, LlmErrorCode, boolean, number]>([
+    ['a long retry delay', streamApiError(429, 'x', [retryInfo('47s')]), 'rate_limited', true, 1],
+    [
+      'a daily quota',
+      streamApiError(429, 'x', [quotaFailure('50', 'GenerateRequestsPerDayPerProject')]),
+      'rate_limited',
+      false,
+      1,
+    ],
+    ['a refused key', streamApiError(400, 'x', [errorInfo('API_KEY_INVALID')]), 'upstream', false, 1],
+    ['overload', streamApiError(503, 'The model is overloaded.'), 'overloaded', true, 3],
+  ])('reads %s from a streaming call too', async (_name, error, code, retryable, attempts) => {
+    const { llm, requests } = setup(() => error);
+    await expect(collect(llm.streamText(ask))).rejects.toMatchObject({ code, retryable });
+    expect(requests).toHaveLength(attempts);
   });
 
   it('logs one line per call with timing and tokens, and no content', async () => {

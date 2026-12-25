@@ -77,6 +77,22 @@ export function apiError(
   });
 }
 
+/**
+ * The same error as the SDK reports it for a streaming call: the API answers without a JSON content type,
+ * so the whole body arrives as the text of a second envelope.
+ */
+export function streamApiError(
+  status: number,
+  message?: string,
+  details?: Record<string, unknown>[],
+): ApiError {
+  const body = JSON.stringify(JSON.parse(apiError(status, message, details).message), null, 2);
+  return new ApiError({
+    status,
+    message: JSON.stringify({ error: { message: `${body}\n`, code: status, status: 'Bad Request' } }),
+  });
+}
+
 export const quotaFailure = (quotaValue: string, quotaId: string) => ({
   '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
   violations: [

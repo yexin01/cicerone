@@ -221,6 +221,30 @@ describe('on the wire', () => {
     expect(sent).toHaveLength(3);
   });
 
+  // streaming errors come as `text/event-stream`, and the SDK then wraps the JSON body as a string
+  const streamFailure =
+    (code: number, message: string, details: unknown[] = []) =>
+    () =>
+      new Response(JSON.stringify({ error: { code, message, status: 'X', details } }, null, 2), {
+        status: code,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+
+  it('reads the details of an error that a streaming call returns', async () => {
+    const daily = {
+      '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+      violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel', quotaValue: '50' }],
+    };
+    replies.push(streamFailure(429, 'You exceeded your current quota.', [daily]));
+    const { llm, logs } = provider();
+    await expect(collect(llm.streamText({ tier: 'fast', prompt: 'x' }))).rejects.toMatchObject({
+      code: 'rate_limited',
+      retryable: false,
+    });
+    expect(sent).toHaveLength(1);
+    expect(logs().at(-1)).toMatchObject({ detail: 'You exceeded your current quota.' });
+  });
+
   it('treats an error inside a stream like any other', async () => {
     const chunkText = JSON.stringify(answer([{ text: 'Hel' }], { finishReason: undefined }));
     const errorText = JSON.stringify({ error: { code: 503, message: 'overloaded', status: 'UNAVAILABLE' } });

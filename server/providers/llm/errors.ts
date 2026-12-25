@@ -95,17 +95,26 @@ const asList = (value: unknown): Node[] => (Array.isArray(value) ? value.map(asN
 const asText = (value: unknown): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 
-/** `ApiError.message` is the JSON error body, sometimes after a `got status: ...` prefix. */
+function parseError(raw: string): Node | undefined {
+  const start = raw.indexOf('{');
+  if (start < 0) return undefined;
+  try {
+    const { error } = asNode(JSON.parse(raw.slice(start)));
+    return error === undefined ? undefined : asNode(error);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `ApiError.message` is the JSON error body, sometimes after a `got status: ...` prefix. Streaming calls
+ * get their error without a JSON content type, so the SDK wraps the body once more, as text.
+ */
 function readBody(raw: string): UpstreamBody {
   const body: UpstreamBody = { message: raw, reasons: [], quotaValues: [], quotaIds: [] };
-  const start = raw.indexOf('{');
-  if (start < 0) return body;
-  let error: Node;
-  try {
-    error = asNode(asNode(JSON.parse(raw.slice(start))).error);
-  } catch {
-    return body;
-  }
+  let error = parseError(raw);
+  if (!error) return body;
+  error = parseError(asText(error.message) ?? '') ?? error;
   body.message = asText(error.message) ?? raw;
   body.statusName = asText(error.status);
   for (const detail of asList(error.details)) {
