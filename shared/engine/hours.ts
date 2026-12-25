@@ -4,6 +4,7 @@
  * A missing `OpeningHours` object means "unknown"; an empty `periods` array means "never open".
  */
 
+import { dateTimeFormat } from '../intl.ts';
 import type { OpeningHours } from '../schemas.ts';
 import { MINUTES_PER_DAY, addDays, dayOfWeek, formatTime, isValidDate } from './time.ts';
 
@@ -113,7 +114,7 @@ function clockLabel(minutes: number, locale: string | undefined): string {
   const wrapped = minutes % MINUTES_PER_DAY;
   if (!locale) return formatTime(wrapped);
   try {
-    return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
+    return dateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
       new Date(wrapped * 60_000),
     );
   } catch {

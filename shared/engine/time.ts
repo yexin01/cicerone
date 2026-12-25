@@ -6,6 +6,8 @@
  * zone in `todayInTimeZone` / `nowTimeInTimeZone`.
  */
 
+import { dateTimeFormat } from '../intl.ts';
+
 export const MINUTES_PER_DAY = 1440;
 /** Largest minute of day that `HH:MM` can express (23:59). */
 export const LAST_MINUTE = MINUTES_PER_DAY - 1;
@@ -143,9 +145,9 @@ export function formatDate(date: string, locale?: string, opts?: Intl.DateTimeFo
   };
   let formatter: Intl.DateTimeFormat;
   try {
-    formatter = new Intl.DateTimeFormat(locale, options);
+    formatter = dateTimeFormat(locale, options);
   } catch {
-    formatter = new Intl.DateTimeFormat(undefined, options);
+    formatter = dateTimeFormat(undefined, options);
   }
   return formatter.format(new Date(millis));
 }

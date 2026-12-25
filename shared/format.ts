@@ -1,13 +1,14 @@
 /** Display formatting shared by the server (messages) and the browser (UI). */
 
 import { currencyFromSymbol } from './currency.ts';
+import { numberFormat } from './intl.ts';
 
-function numberFormat(locale: string | undefined, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+function formatterFor(locale: string | undefined, options: Intl.NumberFormatOptions): Intl.NumberFormat {
   try {
-    return new Intl.NumberFormat(locale, options);
+    return numberFormat(locale, options);
   } catch (error) {
     if (locale === undefined) throw error;
-    return new Intl.NumberFormat(undefined, options);
+    return numberFormat(undefined, options);
   }
 }
 
@@ -24,9 +25,9 @@ export function formatMoney(amount: number, currency: string, locale?: string): 
     : {};
   const code = currencyFromSymbol(currency) ?? currency.trim().toUpperCase();
   try {
-    return numberFormat(locale, { style: 'currency', currency: code, ...digits }).format(value);
+    return formatterFor(locale, { style: 'currency', currency: code, ...digits }).format(value);
   } catch {
-    const plain = numberFormat(locale, { maximumFractionDigits: whole ? 0 : 2 }).format(value);
+    const plain = formatterFor(locale, { maximumFractionDigits: whole ? 0 : 2 }).format(value);
     return currency.trim() ? `${plain} ${currency.trim()}` : plain;
   }
 }
