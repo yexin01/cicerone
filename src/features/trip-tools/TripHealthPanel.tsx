@@ -1,146 +1,249 @@
-// Walking-skeleton version: the trip-tools workstream (U1b) replaces this file and keeps the props.
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react';
-import { Button, Callout, EmptyState } from '../../components/ui/index.ts';
-import { useTrip, useTripMeta, useTripWarnings } from '../../lib/stores/trips.ts';
-import { useUiStore } from '../../lib/stores/ui.ts';
-import { hydrateTrip, useHydrationStore } from '../../lib/trip/hydrate.ts';
-import { countLabel, warningCounts } from '../../lib/trip/labels.ts';
-import { allStops } from '../../lib/trip/selectors.ts';
+/**
+ * The trust centre: what is wrong with the plan and how to fix it, what has been verified and
+ * when, and which checks ran.
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Collapsible, EmptyState } from '../../components/ui/index.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
-import { formatDate, todayInTimeZone } from '../../../shared/engine/time.ts';
-import type { ActivityWarning } from '../../../shared/schemas.ts';
+import { useCapabilities } from '../../lib/config.ts';
+import { useNow } from '../../lib/hooks/useNow.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { useTrip, useTripMeta, useTripWarnings } from '../../lib/stores/trips.ts';
+import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
+import { useHydrationStore } from '../../lib/trip/hydrate.ts';
+import { effectivePreferences } from '../../lib/trip/itinerary.ts';
+import { countLabel } from '../../lib/trip/labels.ts';
+import { allStops, type Stop } from '../../lib/trip/selectors.ts';
+import type { Itinerary } from '../../../shared/schemas.ts';
+import { AlternativesDialog } from './AlternativesDialog.tsx';
+import { RefineDialog } from './RefineDialog.tsx';
+import { Cautions } from './health/Cautions.tsx';
+import { ChecksList } from './health/ChecksList.tsx';
+import { useCheckedStore, useRecheckStore } from './health/checked.ts';
+import { Findings, type FindingActions } from './health/Findings.tsx';
+import { fixesFor, type Fix } from './health/fixes.ts';
+import { HealthSummary } from './health/HealthSummary.tsx';
+import {
+  checksOf,
+  findingsOf,
+  groupByDay,
+  hoursState,
+  needsAttention,
+  placesOf,
+  travelState,
+  verdictOf,
+  type Item,
+} from './health/report.ts';
+import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextData.ts';
+import { roughDays } from './weather/conditions.ts';
+import { Verification } from './health/Verification.tsx';
+import { focusIsLost } from './shared/focus.ts';
+import { editWithUndo } from './shared/undo.ts';
+import { useTripWeather } from './weather/useTripWeather.ts';
 
-const ICONS = { error: CircleAlert, warn: TriangleAlert, info: Info } as const;
-const TONES = { error: 'text-danger', warn: 'text-warning', info: 'text-info' } as const;
-const SEVERITY = { error: 'Problem', warn: 'Warning', info: 'Note' } as const;
-
-function Warning({ warning }: { warning: ActivityWarning }) {
-  const Icon = ICONS[warning.severity];
-  return (
-    <span className="flex items-start gap-2">
-      <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${TONES[warning.severity]}`} />
-      <span>
-        <span className="sr-only">{SEVERITY[warning.severity]}: </span>
-        {warning.message}
-      </span>
-    </span>
-  );
-}
+type Opened =
+  | { kind: 'alternatives'; activityId: string; hint: string | undefined }
+  | { kind: 'replan'; dayNumber: number | undefined; instruction: string };
 
 export function TripHealthPanel({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
+  return trip ? <Health tripId={tripId} trip={trip} /> : null;
+}
+
+function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const readOnly = useTripMeta(tripId)?.ephemeral === true;
   const warnings = useTripWarnings(tripId);
+  const profile = useProfileStore((s) => s.profile.preferences);
   const hydration = useHydrationStore((s) => s.byTrip[tripId]);
+  const checkedSlots = useCheckedStore((s) => s.byTrip[tripId]);
+  const result = useRecheckStore((s) => s.byTrip[tripId]);
+  const weather = useTripWeather(tripId);
+  const holidays = useCachedHolidays(trip);
+  const hours = useHoursOfStopsToMove(trip, warnings);
+  const units = useDistanceUnits();
   const workspace = useTripWorkspace();
-  if (!trip) return null;
-  const { attention, notes } = warningCounts(warnings);
+  const { status, canPlan } = useCapabilities();
+  const now = useNow(60_000);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [notesOpen, setNotesOpen] = useState<boolean | null>(null);
+  const summary = useRef<HTMLElement>(null);
+  // A fix or a swap takes its own button with it; the keyboard is then put on the new verdict.
+  const [acted, setActed] = useState(0);
+  useEffect(() => {
+    if (acted && focusIsLost()) summary.current?.focus();
+  }, [acted]);
 
-  const stops = allStops(trip).filter((s) => !['logistics', 'blocked'].includes(s.activity.type));
-  const verified = stops.filter((s) => s.activity.verification === 'verified').length;
-  const flagged = allStops(trip).filter((s) => warnings.byActivity[s.activity.id]?.length);
-  const checkedAt = hydration?.checkedAt ?? trip.verifiedAt;
-  const checking = hydration?.status === 'checking';
+  // While the configuration is loading nothing is known to be missing.
+  const suggest = canPlan || status === 'loading';
+  const preferences = useMemo(() => effectivePreferences(trip, profile), [trip, profile]);
+  const items = useMemo(() => findingsOf(trip, warnings), [trip, warnings]);
+  const fixes = useMemo(() => {
+    const found = new Map<string, Fix[]>();
+    if (readOnly) return found;
+    for (const item of items) {
+      found.set(
+        item.key,
+        fixesFor(
+          { warning: item.warning, ...(item.stop ? { activityId: item.stop.activity.id } : {}) },
+          { trip, preferences, hours, canPlan: suggest },
+        ),
+      );
+    }
+    return found;
+  }, [items, trip, preferences, hours, suggest, readOnly]);
 
-  const show = (activityId: string) => {
-    useUiStore.getState().focusOnMap(activityId);
-    if (workspace?.mode === 'phone') workspace.showPlan();
-  };
-
-  return (
-    <div className="flex flex-col gap-5 p-4 text-sm">
-      <section aria-label="Summary" className="flex flex-col gap-1">
-        <p className="text-title tabular">
-          {warnings.score}
-          <span className="text-subheading text-muted-foreground"> / 100</span>
-        </p>
-        <p className="text-muted-foreground">
-          {attention === 0
-            ? 'No problems found in times, hours or travel.'
-            : `${countLabel(attention, 'thing')} to look at.`}
-          {notes > 0 ? ` ${countLabel(notes, 'note')} below.` : ''}
-        </p>
-      </section>
-
-      <section aria-label="Verification" className="flex flex-col gap-2 rounded-lg bg-muted p-3">
-        <p className="flex items-center gap-2 font-semibold">
-          <CircleCheck aria-hidden="true" className="size-4 text-success" />
-          {verified} of {countLabel(stops.length, 'stop')} matched to a real place
-        </p>
-        <p className="text-caption text-muted-foreground">
-          {checkedAt
-            ? `Last checked ${formatDate(todayInTimeZone(trip.timeZone, new Date(checkedAt)))}.`
-            : 'Not checked yet.'}
-        </p>
-        {hydration?.status === 'error' ? (
-          <Callout tone="warning" live>
-            Could not check the places. {hydration.error?.message}
-          </Callout>
-        ) : null}
-        {readOnly ? null : (
-          <Button
-            size="sm"
-            variant="outline"
-            className="self-start"
-            loading={checking}
-            onClick={() => void hydrateTrip(tripId, { force: true })}
-          >
-            Check again
-          </Button>
-        )}
-      </section>
-
-      {warnings.count === 0 ? (
+  const stops = allStops(trip);
+  if (stops.length === 0) {
+    return (
+      <div className="p-4">
         <EmptyState
           compact
           headingLevel={3}
-          title="Looking good"
-          description="Opening hours, travel times, the day window and your budget were checked."
+          title="Nothing to check yet"
+          description="Add a stop to your plan and it is checked here."
+        />
+      </div>
+    );
+  }
+
+  const places = placesOf(trip);
+  const rough = roughDays(trip, weather.days);
+  const kinds = { forecast: 0, climate: 0, observed: 0 };
+  for (const day of weather.days.values()) kinds[day.kind] += 1;
+  const checks = checksOf({
+    trip,
+    items,
+    preferences,
+    places,
+    hours: hoursState(trip, hydration?.checks ?? {}, checkedSlots, now.getTime()),
+    travel: travelState(trip),
+    weather: { days: weather.days.size, kinds, concerns: rough.length },
+    holidays: holidays?.length,
+  });
+  const verdict = verdictOf(items, checks);
+  const attention = items.filter(needsAttention);
+  const notes = items.filter((item) => !needsAttention(item));
+
+  const show = (stop: Stop) => {
+    const ui = useUiStore.getState();
+    // A list filtered to another day would not contain the stop.
+    if (ui.selectedDayNumber !== null && ui.selectedDayNumber !== stop.dayNumber) {
+      ui.selectDay(stop.dayNumber);
+    }
+    useUiStore.getState().focusOnMap(stop.activity.id);
+    if (workspace?.mode === 'phone') workspace.showPlan();
+    else if (workspace?.mode === 'tablet') workspace.closePanel();
+  };
+
+  const apply = (fix: Fix, item: Item) => {
+    switch (fix.kind) {
+      case 'apply':
+        editWithUndo(tripId, fix.ops, {
+          label: fix.label,
+          title: fix.label,
+          description: fix.alsoMoves.length ? `Also moved ${fix.alsoMoves.join(', ')}.` : undefined,
+        });
+        setActed((n) => n + 1);
+        return;
+      case 'alternatives':
+        setOpened({ kind: 'alternatives', activityId: fix.activityId, hint: fix.hint });
+        return;
+      case 'replan':
+        setOpened({ kind: 'replan', dayNumber: fix.dayNumber, instruction: fix.instruction });
+        return;
+      case 'details':
+        useUiStore
+          .getState()
+          .openDetails({ activityId: fix.activityId, name: item.stop?.activity.title ?? '' });
+        return;
+      case 'budget':
+        workspace?.openPanel('budget');
+    }
+  };
+
+  const actions: FindingActions = {
+    fixesFor: (item) =>
+      (fixes.get(item.key) ?? []).filter((fix) => fix.kind !== 'budget' || workspace !== null),
+    apply,
+    show,
+  };
+
+  const openBrief = workspace ? () => workspace.openPanel('brief') : undefined;
+  const closeOpened = (open: boolean) => {
+    if (open) return;
+    setOpened(null);
+    setActed((n) => n + 1);
+  };
+
+  return (
+    <div className="flex flex-col gap-6 p-4 text-sm">
+      <HealthSummary ref={summary} score={warnings.score} verdict={verdict} />
+
+      {attention.length ? (
+        <section aria-labelledby={`${tripId}-attention`} className="flex flex-col gap-3">
+          <h3 id={`${tripId}-attention`} className="text-subheading">
+            To fix and check
+          </h3>
+          <Findings groups={groupByDay(trip, attention)} actions={actions} />
+        </section>
+      ) : null}
+
+      <Verification
+        tripId={tripId}
+        readOnly={readOnly}
+        places={places}
+        lines={checks}
+        hydration={hydration}
+        result={result}
+        checkedAt={hydration?.checkedAt ?? trip.verifiedAt}
+        now={now}
+      />
+
+      <Cautions
+        days={rough}
+        holidays={holidays ?? []}
+        attributions={weather.attributions}
+        units={units}
+        canAsk={suggest && !readOnly}
+      />
+
+      {notes.length ? (
+        <Collapsible
+          headingLevel={3}
+          title={<span className="text-subheading">{countLabel(notes.length, 'note')}</span>}
+          open={notesOpen ?? attention.length === 0}
+          onOpenChange={setNotesOpen}
+        >
+          <Findings groups={groupByDay(trip, notes)} actions={actions} />
+        </Collapsible>
+      ) : null}
+
+      <Collapsible
+        headingLevel={3}
+        title={<span className="text-subheading">What was checked</span>}
+        defaultOpen={attention.length === 0}
+      >
+        <ChecksList lines={checks} onOpenBrief={openBrief} />
+      </Collapsible>
+
+      {opened?.kind === 'alternatives' ? (
+        <AlternativesDialog
+          tripId={tripId}
+          activityId={opened.activityId}
+          initialHint={opened.hint}
+          open
+          onOpenChange={closeOpened}
         />
       ) : null}
-
-      {warnings.trip.length > 0 ? (
-        <section aria-labelledby={`${tripId}-trip-warnings`} className="flex flex-col gap-2">
-          <h3 id={`${tripId}-trip-warnings`} className="text-subheading">
-            The whole trip
-          </h3>
-          <ul className="flex flex-col gap-2">
-            {warnings.trip.map((warning) => (
-              <li key={`${warning.code}|${warning.message}`}>
-                <Warning warning={warning} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {flagged.length > 0 ? (
-        <section aria-labelledby={`${tripId}-stop-warnings`} className="flex flex-col gap-2">
-          <h3 id={`${tripId}-stop-warnings`} className="text-subheading">
-            Stops
-          </h3>
-          <ul className="flex flex-col gap-3">
-            {flagged.map(({ activity, dayNumber }) => (
-              <li key={activity.id} className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
-                <p className="font-semibold">
-                  Day {dayNumber}, <span className="tabular">{activity.time}</span>: {activity.title}
-                </p>
-                {warnings.byActivity[activity.id]?.map((warning) => (
-                  <Warning key={`${warning.code}|${warning.message}`} warning={warning} />
-                ))}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="self-start"
-                  aria-label={`Show in plan: ${activity.title}`}
-                  onClick={() => show(activity.id)}
-                >
-                  Show in plan
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {opened?.kind === 'replan' ? (
+        <RefineDialog
+          tripId={tripId}
+          dayNumber={opened.dayNumber}
+          initialInstruction={opened.instruction}
+          open
+          onOpenChange={closeOpened}
+        />
       ) : null}
     </div>
   );
