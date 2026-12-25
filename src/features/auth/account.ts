@@ -16,7 +16,7 @@ export const signOut = signOutHere;
 
 /**
  * Removes this account's trips and profile from the cloud, then signs out everywhere. The trips in
- * this browser stay. Throws (and changes nothing here) when the cloud could not be cleared.
+ * this browser stay. Throws, staying signed in, when the cloud could not be cleared.
  */
 export async function deleteCloudData(): Promise<void> {
   const controller = getSyncController();

@@ -251,8 +251,8 @@ function CodeStep({ email, sentAt }: { email: string; sentAt: number }) {
       <div className="flex gap-3 text-sm" role="status">
         <MailCheck aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
         <p className="min-w-0 break-words">
-          We sent an email to <strong>{email}</strong>. Open the link in it in this browser, or type its code
-          here.
+          We sent an email to <strong>{email}</strong>. Open the link in it in this browser. If the email
+          shows a code, you can type it here instead.
         </p>
       </div>
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate>

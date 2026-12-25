@@ -91,7 +91,7 @@ function Content({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
         </Field>
         {error ? (
           <Callout tone="danger" live>
-            Nothing was changed. {error}
+            Deleting did not finish. {error} You are still signed in, so you can try again.
           </Callout>
         ) : null}
       </form>

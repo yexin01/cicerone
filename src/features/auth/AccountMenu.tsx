@@ -252,7 +252,7 @@ function SignedIn({
         </p>
       ) : null}
       {sync.localOnly > 0 || sync.profileLocal ? (
-        <div className="flex flex-col items-start gap-1.5 rounded-md bg-surface-sunken p-2.5">
+        <div className="flex flex-col items-start gap-1.5 rounded-md bg-muted p-2.5">
           <p className="text-caption">
             {sync.localOnly === 0
               ? 'Your travel profile is'

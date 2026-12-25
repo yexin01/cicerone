@@ -45,7 +45,7 @@ export function createFakeSupabase() {
       return ok();
     }),
     signInWithOAuth: vi.fn((_options: unknown): Promise<{ error: unknown }> => ok()),
-    signOut: vi.fn((_options: unknown) => {
+    signOut: vi.fn((_options: unknown): Promise<{ error: unknown }> => {
       emit('SIGNED_OUT', null);
       return ok();
     }),

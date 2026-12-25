@@ -43,13 +43,14 @@ export function CloudRuntime() {
     for (const conflict of report.conflicts) {
       toast.info('Kept both versions', {
         id: `conflict-${conflict.copyId}`,
-        description: `A trip changed in two places. The older version is “${conflict.title}”.`,
+        description: 'It changed in two places. The older one is now a copy.',
         duration: 15_000,
         action: { label: 'Open copy', onClick: () => navigate(`/trip/${conflict.copyId}`) },
       });
     }
     for (const removed of report.removed) {
-      toast.info(`“${removed.title}” was deleted on another device`, {
+      toast.info('Deleted on another device', {
+        description: `“${removed.title}”`,
         action: { label: 'Keep it', onClick: removed.restore },
       });
     }

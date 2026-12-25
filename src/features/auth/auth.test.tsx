@@ -265,6 +265,19 @@ describe('signed in', () => {
     expect(localStorage.getItem('cicerone.sync.v1')).toContain('"active":null');
   });
 
+  it('signs out without a connection, though the server could not be told', async () => {
+    supabase.auth.signOut.mockImplementation(() => {
+      supabase.emit('SIGNED_OUT', null);
+      return Promise.resolve({ data: {}, error: { name: 'AuthRetryableFetchError', status: 0 } });
+    });
+    const user = renderApp();
+    await signedIn();
+    const menu = await openMenu(user);
+    await user.click(within(menu).getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByText('Your trips stay in this browser.')).toBeInTheDocument();
+    expect(screen.queryByText('Could not sign out')).not.toBeInTheDocument();
+  });
+
   it('warns before signing out with changes that could not be sent', async () => {
     const user = renderApp();
     await signedIn();
@@ -320,7 +333,7 @@ describe('signed in', () => {
     await user.click(within(menu).getByRole('button', { name: 'Delete cloud data…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete cloud data?' });
     await user.type(within(dialog).getByRole('textbox'), 'delete{Enter}');
-    expect(await within(dialog).findByText(/Nothing was changed/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Deleting did not finish/)).toBeInTheDocument();
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 });

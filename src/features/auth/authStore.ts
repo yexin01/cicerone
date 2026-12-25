@@ -173,8 +173,10 @@ export function signInWithProvider(provider: OAuthProvider['id']): Promise<Outco
 }
 
 export async function signOutHere(): Promise<Outcome> {
-  // `local` ends this browser's session only, and works without a connection.
-  const outcome = await attempt((client) => client.auth.signOut({ scope: 'local' }));
+  // `local` ends this browser's session only, and works without a connection: the library forgets
+  // the session first, so failing to tell the server about it is not a failure here.
+  let outcome = await attempt((client) => client.auth.signOut({ scope: 'local' }));
+  if (outcome && !(await accessToken().catch(() => null))) outcome = null;
   forgetActiveAccount();
   applySession(null);
   return outcome;
