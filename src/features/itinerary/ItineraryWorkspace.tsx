@@ -1,25 +1,43 @@
-// Walking-skeleton version: the itinerary workstream (U1a) replaces this file and keeps the props.
+/** The itinerary timeline: the trip day by day, and every way of changing it by hand. */
+
 import { Redo2, Undo2, WandSparkles } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
+  Callout,
   EmptyState,
   IconButton,
-  ToggleChip,
-  VisuallyHidden,
-  dayColor,
+  LoadingBlock,
+  cn,
   toast,
+  useHotkeys,
+  useReducedMotion,
 } from '../../components/ui/index.ts';
-import { useLegSyncStore } from '../../lib/trip/legSync.ts';
-import { useTrip, useTripHistory, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
+import { syncLegs, useLegSyncStore } from '../../lib/trip/legSync.ts';
+import { acceptProposalWithSignals } from '../../lib/trip/signals.ts';
+import { useProposals, useTrip, useTripHistory, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
-import { editTrip } from '../../lib/trip/signals.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
-import { AlternativesDialog, DayWeather, OptimizeDayButton, RefineDialog } from '../trip-tools/index.ts';
-import { formatDate } from '../../../shared/engine/time.ts';
-import type { ItineraryOp } from '../../../shared/ops.ts';
-import type { Activity, DayPlan } from '../../../shared/schemas.ts';
-import { StopCard, type StopActions } from './StopCard.tsx';
+import type { Itinerary } from '../../../shared/schemas.ts';
+import { createActions, toastWithUndo } from './actions.ts';
+import { DaySection } from './components/DaySection.tsx';
+import { DayStrip } from './components/DayStrip.tsx';
+import { Panels } from './components/Panels.tsx';
+import { ProposalBar } from './components/ProposalBar.tsx';
+import { TimelineProvider } from './components/TimelineProvider.tsx';
+import { TripNotices } from './components/TripNotices.tsx';
+import { WishlistTray } from './components/WishlistTray.tsx';
+import type { EditField, Panel, TimelineEnv } from './context.ts';
+import type { DragKit } from './dnd/kit.ts';
+import { staticKit } from './dnd/static.tsx';
+import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
+import { legsSignature } from './model/lookups.ts';
+import { previewMarks } from './model/preview.ts';
+import { relativeTime } from './model/relativeTime.ts';
+import { savedIdeas } from './model/wishlist.ts';
+
+// Heavy, and of no use to someone only reading.
+const DragLayer = lazy(() => import('./dnd/DragLayer.tsx'));
 
 export interface ItineraryWorkspaceProps {
   tripId: string;
@@ -28,35 +46,81 @@ export interface ItineraryWorkspaceProps {
 
 export function ItineraryWorkspace({ tripId, readOnly = false }: ItineraryWorkspaceProps) {
   const trip = useTrip(tripId);
+  if (!trip) return null;
+  // Keyed, so that nothing half-done (a preview, a dialog) carries over to another trip.
+  return <Plan key={tripId} tripId={tripId} trip={trip} readOnly={readOnly} />;
+}
+
+const tripNow = (tripId: string, fallback: Itinerary): Itinerary =>
+  useTripsStore.getState().trips[tripId] ?? fallback;
+
+/** Brings the top of the timeline into view when the traveler has scrolled past it. */
+function rewind(element: HTMLElement | null) {
+  if (!element) return;
+  let scroller = element.parentElement;
+  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
+    scroller = scroller.parentElement;
+  }
+  const top = element.getBoundingClientRect().top;
+  const limit = scroller ? scroller.getBoundingClientRect().top : 0;
+  if (top < limit) element.scrollIntoView({ block: 'start' });
+}
+
+function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; readOnly: boolean }) {
   const ephemeral = useTripMeta(tripId)?.ephemeral === true;
   const history = useTripHistory(tripId);
   const workspace = useTripWorkspace();
   const units = useDistanceUnits();
+  const reducedMotion = useReducedMotion();
   const selectedDay = useUiStore((s) => s.selectedDayNumber);
   const selectedId = useUiStore((s) => s.selectedActivityId);
-  const legStatus = useLegSyncStore((s) => s.byTrip[tripId]?.status);
-  const [announcement, setAnnouncement] = useState('');
-  const [alternativesFor, setAlternativesFor] = useState<string | null>(null);
-  /** `null` = closed, `0` = the whole trip, else a day number. */
-  const [refine, setRefine] = useState<number | null>(null);
-  const [focusTarget, setFocusTarget] = useState<{ keys: string[] } | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  const editable = !readOnly && !ephemeral;
-  // On a desktop or tablet workspace the trip header already has undo and redo.
-  const ownHistoryButtons = editable && (workspace === null || workspace.mode === 'phone');
+  const travel = useLegSyncStore((s) => s.byTrip[tripId]);
+  const proposals = useProposals(tripId);
 
-  // Editing moves or removes the stop that had focus: put it back on the closest thing left.
+  const [announcement, setAnnouncement] = useState('');
+  const [focusRequest, setFocusRequest] = useState<{ keys: string[] } | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [editing, setEditing] = useState<{ activityId: string; field: EditField } | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef(workspace);
+
+  const pending = useMemo(() => proposals.filter((p) => p.status === 'pending'), [proposals]);
+  const previewed = readOnly ? undefined : pending.find((p) => p.id === previewId);
+  const preview = useMemo(() => {
+    if (!previewed) return null;
+    const result = useTripsStore.getState().previewProposal(tripId, previewed.id);
+    if (!result) return null;
+    return { ...result, id: previewed.id, marks: previewMarks(trip, result.itinerary, result.diff) };
+  }, [tripId, previewed, trip]);
+
+  const shown = preview?.itinerary ?? trip;
+  const canEdit = !readOnly && !ephemeral;
+  const editable = canEdit && !preview;
+
+  const announce = useCallback((message: string) => {
+    // The same sentence twice is still two announcements.
+    setAnnouncement((previous) => (previous === message ? `${message}\u00a0` : message));
+  }, []);
+  const focus = useCallback((keys: string[]) => setFocusRequest({ keys }), []);
+  const actions = useMemo(() => createActions(tripId, { focus, announce }), [tripId, focus, announce]);
+
+  // Editing moves or removes what had focus: put it back on the closest thing left.
   useLayoutEffect(() => {
-    if (!focusTarget) return;
+    if (!focusRequest) return;
     const candidates = [...(root.current?.querySelectorAll<HTMLElement>('[data-focus]') ?? [])];
-    for (const key of focusTarget.keys) {
+    for (const key of focusRequest.keys) {
       const element = candidates.find((c) => c.dataset.focus === key && !c.matches(':disabled'));
       if (element) {
         element.focus();
         return;
       }
     }
-  }, [focusTarget, trip]);
+  }, [focusRequest]);
+
+  useLayoutEffect(() => {
+    workspaceRef.current = workspace;
+  }, [workspace]);
 
   // A stop picked on the map (or in a panel) scrolls into view in the list.
   useLayoutEffect(() => {
@@ -64,239 +128,276 @@ export function ItineraryWorkspace({ tripId, readOnly = false }: ItineraryWorksp
     const stop = [...(root.current?.querySelectorAll<HTMLElement>('[data-stop]') ?? [])].find(
       (c) => c.dataset.stop === selectedId,
     );
-    stop?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId]);
+    stop?.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' });
+  }, [selectedId, reducedMotion]);
 
-  if (!trip) return null;
-  const days = selectedDay === null ? trip.days : trip.days.filter((d) => d.dayNumber === selectedDay);
-  const shownDays = days.length > 0 ? days : trip.days;
+  // Travel times arrive in the background: say so, without moving anything or taking focus.
+  useEffect(() => {
+    const signature = () => {
+      const current = useTripsStore.getState().trips[tripId];
+      return current ? legsSignature(current) : '';
+    };
+    let heard = signature();
+    return useLegSyncStore.subscribe((state, previous) => {
+      const at = state.byTrip[tripId]?.syncedAt;
+      if (!at || at === previous.byTrip[tripId]?.syncedAt) return;
+      const next = signature();
+      if (next === heard) return;
+      heard = next;
+      announce('Travel times updated.');
+    });
+  }, [tripId, announce]);
 
-  const edit = (ops: ItineraryOp[], label: string): boolean => {
-    const result = editTrip(tripId, ops, { label });
-    if (!result?.applied) {
-      toast.error(result?.errors[0]?.message ?? 'That change could not be made.');
-      return false;
-    }
-    setAnnouncement(label);
-    return true;
-  };
+  useHotkeys(
+    {
+      'mod+z': () => actions.history('undo'),
+      'mod+shift+z': () => actions.history('redo'),
+      'mod+y': () => actions.history('redo'),
+    },
+    { enabled: editable },
+  );
 
-  const actionsFor = (day: DayPlan): StopActions => ({
-    move: (activity, step) => {
-      const ids = day.activities.map((a) => a.id);
-      const from = ids.indexOf(activity.id);
-      const to = from + step;
-      if (from < 0 || to < 0 || to >= ids.length) return;
-      ids.splice(from, 1);
-      ids.splice(to, 0, activity.id);
-      if (
-        edit([{ op: 'reorder_day', dayNumber: day.dayNumber, activityIds: ids }], `Move ${activity.title}`)
-      ) {
-        setAnnouncement(`Moved ${activity.title} to position ${to + 1} of ${ids.length}.`);
-        const keys = [`up:${activity.id}`, `down:${activity.id}`];
-        setFocusTarget({ keys: step < 0 ? keys : keys.reverse() });
-      }
+  const edit = useCallback((activityId: string, field: EditField) => setEditing({ activityId, field }), []);
+  const closeEdit = useCallback(
+    (activityId: string) => {
+      setEditing((current) => (current?.activityId === activityId ? null : current));
+      focus([`edit:${activityId}`, `title:${activityId}`]);
     },
-    moveToDay: (activity, toDayNumber) => {
-      if (
-        edit(
-          [{ op: 'move_activity', activityId: activity.id, toDayNumber }],
-          `Move ${activity.title} to day ${toDayNumber}`,
-        )
-      ) {
-        setFocusTarget({ keys: [`title:${activity.id}`, `day:${day.dayNumber}`] });
-      }
-    },
-    remove: (activity) => {
-      const index = day.activities.findIndex((a) => a.id === activity.id);
-      const neighbour = day.activities[index + 1] ?? day.activities[index - 1];
-      const label = `Remove ${activity.title}`;
-      if (!edit([{ op: 'remove_activity', activityId: activity.id }], label)) return;
-      setFocusTarget({ keys: [`title:${neighbour?.id ?? ''}`, `day:${day.dayNumber}`] });
-      toast.success(`Removed ${activity.title}`, {
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            const trips = useTripsStore.getState();
-            // Only while it is still the last change: undo never takes back something newer.
-            if (trips.lastUndoLabel(tripId) === label) trips.undo(tripId);
-          },
-        },
-      });
-    },
-    update: (activity: Activity, patch, label) =>
-      void edit([{ op: 'update_activity', activityId: activity.id, patch }], label),
-    open: (activity) => {
-      const ui = useUiStore.getState();
-      ui.select(activity.id);
-      ui.openDetails({
-        activityId: activity.id,
-        name: activity.title,
-        forDate: day.date,
-        ...(activity.place ? { place: activity.place } : {}),
-      });
-    },
-    showOnMap: (activity) => {
-      useUiStore.getState().focusOnMap(activity.id);
-      workspace?.showMap();
-    },
-    alternatives: (activity) => setAlternativesFor(activity.id),
-    ask: (activity) =>
-      useUiStore.getState().askAssistant({
-        activityId: activity.id,
-        dayNumber: day.dayNumber,
-        text: `About ${activity.title}: `,
-      }),
+    [focus],
+  );
+  const showOnMap = useCallback((activityId: string) => {
+    useUiStore.getState().focusOnMap(activityId);
+    workspaceRef.current?.showMap();
+  }, []);
+  const getTrip = useCallback(() => tripNow(tripId, trip), [tripId, trip]);
+
+  const env = (kit: DragKit): TimelineEnv => ({
+    tripId,
+    editable,
+    units,
+    actions,
+    kit,
+    getTrip,
+    open: setPanel,
+    edit,
+    closeEdit,
+    showOnMap,
   });
 
-  const stepHistory = (direction: 'undo' | 'redo') => {
-    const label = useTripsStore.getState()[direction](tripId);
-    if (label) setAnnouncement(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`);
+  const timeline = (kit: DragKit) => (
+    <TimelineProvider env={env(preview || !canEdit ? staticKit : kit)}>{body}</TimelineProvider>
+  );
+
+  const shownDay = shown.days.some((d) => d.dayNumber === selectedDay) ? selectedDay : null;
+  const days = shownDay === null ? shown.days : shown.days.filter((d) => d.dayNumber === shownDay);
+  const checked = relativeTime(trip.verifiedAt);
+  const stopCount = shown.days.reduce((sum, d) => sum + d.activities.length, 0);
+  // On a desktop or tablet workspace the trip header already has undo and redo.
+  const ownHistory = canEdit && (workspace === null || workspace.mode === 'phone');
+
+  const selectDay = (dayNumber: number | null) => {
+    useUiStore.getState().selectDay(dayNumber);
+    rewind(root.current);
+  };
+  const apply = (proposalId: string) => {
+    const result = acceptProposalWithSignals(tripId, proposalId);
+    setPreviewId(null);
+    if (!result?.applied) {
+      toast.error(result?.errors[0]?.message ?? 'The suggestion could not be applied.');
+      return;
+    }
+    const missed = result.errors.length;
+    toastWithUndo(
+      tripId,
+      'Applied the suggestion',
+      missed > 0 ? `${missed} ${missed === 1 ? 'change' : 'changes'} could not be made.` : undefined,
+    );
+    focus(shown.days.map((d) => `day:${d.dayNumber}`));
+  };
+  const dismiss = (proposalId: string) => {
+    useTripsStore.getState().rejectProposal(tripId, proposalId);
+    setPreviewId(null);
+    announce('Suggestion dismissed.');
+    focus(shown.days.map((d) => `day:${d.dayNumber}`));
   };
 
-  return (
-    <div ref={root} className="flex flex-col gap-4 p-3 sm:p-4">
-      <div role="status" className="sr-only">
+  const body = (
+    <div ref={root} className={cn('flex min-w-0 flex-col', workspace ? '' : 'scroll-mt-(--header-height)')}>
+      <p role="status" aria-live="polite" className="sr-only">
         {announcement}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {trip.days.length > 1 ? (
-          <div role="group" aria-label="Days shown" className="flex flex-wrap gap-2">
-            <ToggleChip
-              selected={selectedDay === null}
-              onSelectedChange={() => useUiStore.getState().selectDay(null)}
-              className="whitespace-nowrap"
-            >
-              All days
-            </ToggleChip>
-            {trip.days.map((day) => (
-              <ToggleChip
-                key={day.dayNumber}
-                selected={selectedDay === day.dayNumber}
-                onSelectedChange={(on) => useUiStore.getState().selectDay(on ? day.dayNumber : null)}
-                className="whitespace-nowrap"
-              >
-                Day {day.dayNumber}
-              </ToggleChip>
-            ))}
+      </p>
+
+      {shown.days.length > 1 || ownHistory ? (
+        <div
+          className={cn(
+            'sticky z-(--z-raised) flex items-stretch border-b border-border bg-background',
+            workspace ? 'top-0' : 'top-(--header-height)',
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            {shown.days.length > 1 ? (
+              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} />
+            ) : null}
           </div>
-        ) : null}
-        <div className="ml-auto flex items-center gap-1">
-          {ownHistoryButtons ? (
-            <>
-              <IconButton label="Undo" disabled={!history.canUndo} onClick={() => stepHistory('undo')}>
+          {ownHistory ? (
+            <div
+              className={cn(
+                'flex shrink-0 items-center justify-center gap-1 px-1',
+                shown.days.length > 1 ? 'flex-col border-l border-border' : 'py-1',
+              )}
+            >
+              <IconButton
+                label="Undo"
+                size="sm"
+                disabled={!history.canUndo || !editable}
+                aria-describedby="itinerary-last-change"
+                onClick={() => actions.history('undo')}
+              >
                 <Undo2 aria-hidden="true" />
               </IconButton>
-              <IconButton label="Redo" disabled={!history.canRedo} onClick={() => stepHistory('redo')}>
+              <IconButton
+                label="Redo"
+                size="sm"
+                disabled={!history.canRedo || !editable}
+                onClick={() => actions.history('redo')}
+              >
                 <Redo2 aria-hidden="true" />
               </IconButton>
-            </>
+            </div>
           ) : null}
-          {editable ? (
+        </div>
+      ) : null}
+
+      <div className={cn('flex flex-col gap-5 py-3', workspace && 'px-3 pb-8 sm:px-4')}>
+        {editable && shown.days.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p
+              id="itinerary-last-change"
+              className="min-w-0 flex-1 truncate text-caption text-muted-foreground"
+            >
+              {history.undoLabel
+                ? `Last change: ${history.undoLabel}`
+                : `${shown.days.length} ${shown.days.length === 1 ? 'day' : 'days'}, ${stopCount} ${stopCount === 1 ? 'stop' : 'stops'}`}
+            </p>
             <Button
               size="sm"
               variant="outline"
-              leadingIcon={<WandSparkles aria-hidden="true" className="size-4" />}
-              onClick={() => setRefine(0)}
+              leadingIcon={<WandSparkles aria-hidden="true" />}
+              onClick={() => setPanel({ kind: 'refine' })}
             >
               Re-plan trip
             </Button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
+
+        {canEdit ? (
+          <ProposalBar
+            pending={pending}
+            preview={
+              preview ? { id: preview.id, errors: preview.errors, days: preview.marks.changedDays } : null
+            }
+            shownDay={shownDay}
+            onPreview={(id) => {
+              setEditing(null);
+              setPreviewId(id);
+            }}
+            onShowDay={selectDay}
+            onApply={apply}
+            onDismiss={dismiss}
+          />
+        ) : null}
+
+        <TripNotices tripId={tripId} />
+
+        {travel?.status === 'error' && canEdit ? (
+          <Callout
+            tone="warning"
+            title="Travel times could not be updated"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void syncLegs(tripId)}>
+                Try again
+              </Button>
+            }
+          >
+            The plan is saved. Some travel times may be missing or out of date.
+          </Callout>
+        ) : null}
+
+        {canEdit ? <WishlistTray trip={shown} /> : null}
+
+        {shown.days.length === 0 ? (
+          <EmptyState
+            title="No days in this trip yet"
+            description={editable ? 'Ask Cicerone to plan them.' : 'There is nothing to show.'}
+            action={
+              editable ? (
+                <Button onClick={() => setPanel({ kind: 'refine' })}>Plan the days</Button>
+              ) : undefined
+            }
+          />
+        ) : null}
+
+        {days.map((day) => {
+          const here = editing && day.activities.some((a) => a.id === editing.activityId) ? editing : null;
+          return (
+            <DaySection
+              key={day.dayNumber}
+              day={day}
+              currency={shown.currency}
+              city={day.city ?? shown.destination}
+              checked={checked}
+              editingId={here?.activityId ?? null}
+              editingField={here?.field ?? null}
+              travelPending={travel?.status === 'syncing'}
+              preview={preview?.marks ?? null}
+            />
+          );
+        })}
+
+        {travel?.attribution ? (
+          <p className="text-xs text-muted-foreground">Travel times: {travel.attribution}</p>
+        ) : null}
       </div>
 
-      {trip.days.length === 0 ? (
-        <EmptyState title="No days yet" description="This trip has no plan." />
-      ) : null}
-
-      {shownDays.map((day) => {
-        const color = dayColor(day.dayNumber);
-        const headingId = `day-${tripId}-${day.dayNumber}`;
-        const actions = actionsFor(day);
-        return (
-          <section key={day.dayNumber} aria-labelledby={headingId} className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span
-                aria-hidden="true"
-                className="flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold"
-                style={{ backgroundColor: color.bg, color: color.fg }}
-              >
-                {day.dayNumber}
-              </span>
-              <div className="min-w-0 flex-1 basis-44">
-                <h2
-                  id={headingId}
-                  data-focus={`day:${day.dayNumber}`}
-                  tabIndex={-1}
-                  className="text-subheading"
-                >
-                  <VisuallyHidden>Day {day.dayNumber}, </VisuallyHidden>
-                  {formatDate(day.date)}
-                </h2>
-                {day.title ? <p className="text-caption text-muted-foreground">{day.title}</p> : null}
-              </div>
-              <DayWeather tripId={tripId} dayNumber={day.dayNumber} compact />
-              {editable ? (
-                <div className="flex gap-1">
-                  <OptimizeDayButton tripId={tripId} dayNumber={day.dayNumber} />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Re-plan day ${day.dayNumber}`}
-                    onClick={() => setRefine(day.dayNumber)}
-                  >
-                    Re-plan
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-            {day.activities.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border-strong p-4 text-sm text-muted-foreground">
-                Nothing planned yet.
-              </p>
-            ) : (
-              <ol aria-label={`Day ${day.dayNumber} stops`} className="flex flex-col gap-2">
-                {day.activities.map((activity, index) => (
-                  <StopCard
-                    key={activity.id}
-                    activity={activity}
-                    index={index}
-                    count={day.activities.length}
-                    currency={trip.currency}
-                    units={units}
-                    editable={editable}
-                    selected={activity.id === selectedId}
-                    travelPending={legStatus === 'syncing'}
-                    otherDays={trip.days.map((d) => d.dayNumber).filter((n) => n !== day.dayNumber)}
-                    actions={actions}
-                  />
-                ))}
-              </ol>
-            )}
-          </section>
-        );
-      })}
-
-      {alternativesFor ? (
-        <AlternativesDialog
-          tripId={tripId}
-          activityId={alternativesFor}
-          open
-          onOpenChange={(open) => {
-            if (!open) setAlternativesFor(null);
-          }}
-        />
-      ) : null}
-      {refine !== null ? (
-        <RefineDialog
-          tripId={tripId}
-          {...(refine > 0 ? { dayNumber: refine } : {})}
-          open
-          onOpenChange={(open) => {
-            if (!open) setRefine(null);
-          }}
-        />
-      ) : null}
+      <Suspense fallback={null}>
+        {editable && panel ? (
+          <Panels
+            tripId={tripId}
+            trip={trip}
+            panel={panel}
+            actions={actions}
+            announce={announce}
+            focus={focus}
+            onClose={() => setPanel(null)}
+          />
+        ) : null}
+      </Suspense>
     </div>
   );
+
+  if (!canEdit) return timeline(staticKit);
+
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading the plan" />}>
+      <DragLayer
+        titleOf={(source) => titleOf(tripNow(tripId, trip), source)}
+        describeTarget={(source, target) => describe(tripNow(tripId, trip), source, target)}
+        onDrop={(source, target) => actions.drop(source, target)}
+        onSettled={(source) => {
+          if (source.kind === 'stop') focus([`handle:${source.activityId}`, `title:${source.activityId}`]);
+        }}
+      >
+        {timeline}
+      </DragLayer>
+    </Suspense>
+  );
+}
+
+function titleOf(trip: Itinerary, source: DragSource): string {
+  if (source.kind === 'stop') return locate(trip, source.activityId)?.activity.title ?? 'stop';
+  return savedIdeas(trip.wishlist).find((i) => i.key === source.key)?.name ?? 'saved place';
+}
+
+function describe(trip: Itinerary, source: DragSource, target: DropTarget): string {
+  return describeTarget(trip, target, source.kind === 'stop' ? source.activityId : undefined);
 }

@@ -1,82 +1,681 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
+import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { Toaster, toast } from '../../components/ui/index.ts';
+import { API_PATHS } from '../../../shared/api.ts';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
+import { syncLegs } from '../../lib/trip/legSync.ts';
 import {
   createQueryWrapper,
+  placeSummary,
   resetDataLayer,
   sampleItinerary,
   setupMswServer,
+  transportOptions,
+  url,
 } from '../../test/msw/server.ts';
 import { ItineraryWorkspace } from './index.ts';
 
-setupMswServer();
-beforeEach(resetDataLayer);
+const server = setupMswServer();
+beforeEach(() => {
+  resetDataLayer();
+  toast.dismiss();
+});
 
-const ids = (day = 0) =>
-  useTripsStore.getState().trips['trip-florence']?.days[day]?.activities.map((a) => a.id);
+const ID = 'trip-florence';
+const trip = (): Itinerary => useTripsStore.getState().trips[ID]!;
+const ids = (day = 1) => trip().days[day - 1]?.activities.map((a) => a.id);
+const activity = (id: string): Activity =>
+  trip()
+    .days.flatMap((d) => d.activities)
+    .find((a) => a.id === id)!;
+const depth = () => useTripsStore.getState().history[ID]?.past.length ?? 0;
+
 const stop = (title: string) => screen.getByRole('listitem', { name: title });
+const inStop = (title: string) => within(stop(title));
+const titles = (day = 1) =>
+  within(screen.getByRole('list', { name: `Day ${day} stops` }))
+    .queryAllByRole('heading', { level: 3 })
+    .map((h) => h.textContent);
+const announced = () => screen.getAllByRole('status').map((s) => s.textContent);
 
-function open(props: { readOnly?: boolean } = {}) {
-  useTripsStore.getState().createTrip(sampleItinerary());
-  useUiStore.getState().resetForTrip('trip-florence');
-  return render(<ItineraryWorkspace tripId="trip-florence" {...props} />, { wrapper: createQueryWrapper() });
+/** The sample trip with some stops changed. */
+function variant(changes: Record<string, Partial<Activity>>, overrides: Partial<Itinerary> = {}): Itinerary {
+  const base = sampleItinerary(overrides);
+  for (const day of base.days) {
+    day.activities = day.activities.map((a) => ({ ...a, ...changes[a.id] }));
+  }
+  return base;
 }
 
-describe('ItineraryWorkspace', () => {
-  it('reorders through the store, keeps focus on the moved stop and can undo', async () => {
-    open();
-    const user = userEvent.setup();
+async function open(itinerary: Itinerary = sampleItinerary(), props: { readOnly?: boolean } = {}) {
+  useTripsStore.getState().createTrip(itinerary);
+  useUiStore.getState().resetForTrip(itinerary.id);
+  const view = render(
+    <>
+      <ItineraryWorkspace tripId={itinerary.id} {...props} />
+      <Toaster />
+    </>,
+    { wrapper: createQueryWrapper() },
+  );
+  // The drag layer is loaded on demand.
+  await screen.findByRole('list', { name: /^Day 1 stops/ });
+  return { ...view, user: userEvent.setup() };
+}
 
-    await user.click(within(stop('Duomo')).getByRole('button', { name: 'Move Duomo down' }));
+async function fromMenu(user: ReturnType<typeof userEvent.setup>, title: string, item: string | RegExp) {
+  await user.click(screen.getByRole('button', { name: `More actions for ${title}` }));
+  await user.click(await screen.findByRole('menuitem', { name: item }));
+}
+
+describe('stop cards', () => {
+  it('say how sure we are about each place, and when it was looked up', async () => {
+    const itinerary = variant(
+      {
+        duomo: { verification: 'verified' },
+        lunch: { verification: 'ambiguous' },
+        uffizi: { verification: 'unverified' },
+      },
+      { verifiedAt: new Date(Date.now() - 3 * 3600_000).toISOString() },
+    );
+    await open(itinerary);
+
+    expect(inStop('Duomo').getByText(/Verified/)).toHaveTextContent('Verified, checked 3 hours ago');
+    expect(inStop('Trattoria Mario').getByText('Located, check the name')).toBeVisible();
+    expect(inStop('Uffizi').getByText('Not verified')).toBeVisible();
+    expect(inStop('Uffizi').getByRole('button', { name: 'Find this place: Uffizi' })).toBeVisible();
+    expect(inStop('Duomo').queryByRole('button', { name: /^Find this place/ })).not.toBeInTheDocument();
+    // Never checked: nothing is claimed either way.
+    expect(inStop('Boboli Gardens').queryByText('Verified')).not.toBeInTheDocument();
+  });
+
+  it('tell estimates from what was paid, and say nothing where nothing is known', async () => {
+    await open(
+      variant({
+        lunch: { actualCost: 61.5 },
+        uffizi: { estimatedCost: 0 },
+        duomo: { estimatedCost: 0, priceDetail: { category: 'free' } },
+      }),
+    );
+    expect(inStop('Trattoria Mario').getByRole('button', { name: /^Change cost/ })).toHaveTextContent(
+      '€61.50 paid',
+    );
+    expect(inStop('Boboli Gardens').getByRole('button', { name: /^Change cost/ })).toHaveTextContent(
+      '€10 est.',
+    );
+    expect(inStop('Duomo').getByRole('button', { name: /^Change cost/ })).toHaveTextContent('Free');
+    expect(inStop('Uffizi').queryByRole('button', { name: /^Change cost/ })).not.toBeInTheDocument();
+  });
+
+  it('link only to safe addresses that the data or our own code provides', async () => {
+    const { user } = await open(
+      variant({
+        uffizi: {
+          bookingRequired: true,
+          why: 'You like painting.',
+          links: [
+            { kind: 'tickets', label: 'Tickets', url: 'https://tickets.example/uffizi' },
+            { kind: 'official', label: 'Bad link', url: 'javascript:alert(1)' },
+          ],
+          sources: [{ title: 'Also bad', domain: 'x', url: 'data:text/html,hi' }],
+        },
+        duomo: { bookingRequired: true },
+      }),
+    );
+    expect(inStop('Uffizi').getByRole('link', { name: /^Tickets/ })).toHaveAttribute(
+      'href',
+      'https://tickets.example/uffizi',
+    );
+    // Nothing offered: a search built here, and called a search.
+    expect(inStop('Duomo').getByRole('link', { name: /^Search for tickets/ })).toBeVisible();
+
+    await user.click(inStop('Uffizi').getByRole('button', { name: 'Why this: Uffizi' }));
+    expect(inStop('Uffizi').getByText('You like painting.')).toBeVisible();
+    expect(screen.queryByText('Bad link')).not.toBeInTheDocument();
+    expect(screen.queryByText('Also bad')).not.toBeInTheDocument();
+    for (const link of screen.getAllByRole('link')) {
+      expect(link.getAttribute('href')).toMatch(/^https?:/);
+    }
+  });
+
+  it('keep locked and blocked stops where they are', async () => {
+    const { user } = await open(
+      variant({ duomo: { isLocked: true }, lunch: { type: 'blocked', title: 'Nap' } }),
+    );
+    for (const title of ['Duomo', 'Nap']) {
+      expect(inStop(title).getByRole('button', { name: `Move ${title} down` })).toBeDisabled();
+      expect(
+        inStop(title).queryByRole('button', { name: `Drag ${title} to reorder` }),
+      ).not.toBeInTheDocument();
+    }
+    expect(inStop('Duomo').getByText('Locked')).toBeVisible();
+    expect(inStop('Nap').queryByText('Not verified')).not.toBeInTheDocument();
+
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Edit Duomo' }));
+    const form = screen.getByRole('form', { name: 'Edit Duomo' });
+    expect(within(form).getByLabelText('Starts')).toBeDisabled();
+    expect(within(form).getByLabelText('Length')).toBeDisabled();
+    expect(within(form).getByLabelText('Name')).toBeEnabled();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'More actions for Duomo' }));
+    expect(await screen.findByRole('menuitem', { name: /^Move to/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByRole('menuitem', { name: /^Find alternatives/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('show stops in the stored order, past midnight included', async () => {
+    const itinerary = variant({ lunch: { time: '23:30' }, uffizi: { time: '00:45' } });
+    await open(itinerary);
+    expect(titles()).toEqual(['Duomo', 'Trattoria Mario', 'Uffizi']);
+    expect(inStop('Uffizi').getByRole('button', { name: /^Change time of Uffizi/ })).toHaveAccessibleName(
+      'Change time of Uffizi, 00:45 to 01:45, next day',
+    );
+  });
+});
+
+describe('editing', () => {
+  it('reorders through the store, keeps focus on the moved stop and can undo', async () => {
+    const { user } = await open();
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Move Duomo down' }));
     expect(ids()).toEqual(['lunch', 'duomo', 'uffizi']);
-    expect(within(stop('Duomo')).getByRole('button', { name: 'Move Duomo down' })).toHaveFocus();
-    expect(screen.getByRole('status')).toHaveTextContent('Moved Duomo to position 2 of 3.');
+    expect(inStop('Duomo').getByRole('button', { name: 'Move Duomo down' })).toHaveFocus();
+    expect(announced()).toContainEqual(expect.stringContaining('Moved Duomo to position 2 of 3.'));
 
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
   });
 
-  it('removes a stop, offers to undo it and moves focus to the next one', async () => {
-    open();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
-    expect(ids()).toEqual(['duomo', 'uffizi']);
-    expect(screen.getByRole('button', { name: /^Uffizi/ })).toHaveFocus();
-    expect(useTripsStore.getState().lastUndoLabel('trip-florence')).toBe('Remove Trattoria Mario');
+  it('moves a stop to another day without dragging', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Uffizi', /^Move to/);
+    const dialog = await screen.findByRole('dialog', { name: 'Move Uffizi' });
+    await user.selectOptions(within(dialog).getByLabelText('Day'), '2');
+    await user.selectOptions(within(dialog).getByLabelText('Position'), '1');
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+
+    expect(ids(2)).toEqual(['boboli', 'uffizi', 'gelato']);
+    expect(ids(1)).toEqual(['duomo', 'lunch']);
+    expect(useTripsStore.getState().lastUndoLabel(ID)).toBe('Move Uffizi to day 2');
   });
 
-  it('records locks and reactions on the trip', async () => {
-    open();
-    const user = userEvent.setup();
+  it('saves what changed in the form as one step', async () => {
+    const { user } = await open();
+    await user.click(inStop('Uffizi').getByRole('button', { name: 'Edit Uffizi' }));
+    const form = within(screen.getByRole('form', { name: 'Edit Uffizi' }));
+    expect(form.getByLabelText('Name')).toHaveFocus();
+
+    await user.clear(form.getByLabelText('Name'));
+    await user.type(form.getByLabelText('Name'), 'Uffizi Gallery');
+    await user.selectOptions(form.getByLabelText('Length'), '120');
+    await user.type(form.getByLabelText('Paid (EUR)'), '50,00');
+    await user.type(form.getByLabelText('Your notes'), 'Booked online');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    expect(activity('uffizi')).toMatchObject({
+      title: 'Uffizi Gallery',
+      durationMinutes: 120,
+      actualCost: 50,
+      estimatedCost: 10,
+      userNotes: 'Booked online',
+    });
+    expect(depth()).toBe(1);
+    expect(inStop('Uffizi Gallery').getByRole('button', { name: 'Edit Uffizi Gallery' })).toHaveFocus();
+  });
+
+  it('refuses amounts and names that are not', async () => {
+    const { user } = await open(variant({ duomo: { actualCost: 8 } }));
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Edit Duomo' }));
+    const form = within(screen.getByRole('form', { name: 'Edit Duomo' }));
+
+    await user.clear(form.getByLabelText('Estimate (EUR)'));
+    await user.type(form.getByLabelText('Estimate (EUR)'), 'ten');
+    await user.clear(form.getByLabelText('Paid (EUR)'));
+    await user.clear(form.getByLabelText('Name'));
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    expect(form.getByText('Enter a number such as 12 or 12.50.')).toBeVisible();
+    expect(form.getByText(/Enter 0 if you paid nothing/)).toBeVisible();
+    expect(form.getByText('Give the stop a name.')).toBeVisible();
+    expect(depth()).toBe(0);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+
+  it('says so when a stop cannot start at the time asked for', async () => {
+    const { user } = await open();
+    await user.click(inStop('Trattoria Mario').getByRole('button', { name: /^Change time/ }));
+    const starts = screen.getByLabelText('Starts');
+    expect(starts).toHaveFocus();
+    await user.clear(starts);
+    await user.type(starts, '09:30');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    const actual = activity('lunch').time;
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+    expect(actual).not.toBe('09:30');
+    expect(await screen.findByText(`Trattoria Mario starts at ${actual}, not 09:30`)).toBeVisible();
+  });
+
+  it('records locks, must-dos and reactions, and learns from the reaction', async () => {
+    const { user } = await open();
     await user.click(screen.getByRole('button', { name: 'Lock Duomo' }));
     await user.click(screen.getByRole('button', { name: 'Like Duomo' }));
-    const duomo = useTripsStore.getState().trips['trip-florence']?.days[0]?.activities[0];
-    expect(duomo).toMatchObject({ isLocked: true, feedback: 'like' });
+    await fromMenu(user, 'Uffizi', 'Mark as must-do');
+    expect(activity('duomo')).toMatchObject({ isLocked: true, feedback: 'like' });
+    expect(activity('uffizi').isMandatory).toBe(true);
     expect(screen.getByRole('button', { name: 'Unlock Duomo' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Like Duomo' })).toHaveAttribute('aria-pressed', 'true');
+    expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toContain('like');
+
+    await user.click(screen.getByRole('button', { name: 'Like Duomo' }));
+    expect(activity('duomo').feedback).toBe('neutral');
   });
 
+  it('duplicates a stop right after it', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Duomo', 'Duplicate');
+    expect(titles()).toEqual(['Duomo', 'Duomo', 'Trattoria Mario', 'Uffizi']);
+    expect(depth()).toBe(1);
+  });
+
+  it('removes a stop, offers to undo it and moves focus to the next one', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    expect(ids()).toEqual(['duomo', 'uffizi']);
+    expect(screen.getByRole('button', { name: 'Uffizi' })).toHaveFocus();
+
+    const note = await screen.findByText('Removed Trattoria Mario');
+    expect(note).toBeVisible();
+    await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+  });
+
+  it('does not take back something else when the toast is out of date', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    const offer = () => screen.getAllByRole('button', { name: 'Undo' }).at(-1)!;
+    await user.click(screen.getByRole('button', { name: 'Lock Duomo' }));
+    await user.click(offer());
+    expect(ids()).toEqual(['duomo', 'uffizi']);
+    expect(activity('duomo').isLocked).toBe(true);
+    expect(await screen.findByText(/The plan has changed since/)).toBeVisible();
+  });
+
+  it('clears a day but keeps what was pinned down', async () => {
+    const { user } = await open(variant({ uffizi: { isLocked: true } }));
+    await user.click(screen.getByRole('button', { name: 'Day 1 actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Clear day' }));
+    expect(ids()).toEqual(['uffizi']);
+    expect(await screen.findByText('1 locked or must-do stop stayed.')).toBeVisible();
+  });
+
+  it('renames a day', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Day 1 actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit title and summary' }));
+    const form = within(screen.getByRole('form', { name: 'Edit day 1' }));
+    await user.clear(form.getByLabelText('Day title'));
+    await user.type(form.getByLabelText('Day title'), 'Cathedral and art');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    expect(trip().days[0]?.title).toBe('Cathedral and art');
+    expect(screen.getByText('Cathedral and art')).toBeVisible();
+  });
+});
+
+describe('undo and redo keys', () => {
+  it('step back and forth, but not while typing', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Lock Duomo' }));
+
+    await user.keyboard('{Control>}z{/Control}');
+    expect(activity('duomo').isLocked).toBe(false);
+    expect(await screen.findByText('Undone: Lock Duomo')).toBeVisible();
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(activity('duomo').isLocked).toBe(true);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(activity('duomo').isLocked).toBe(false);
+    await user.keyboard('{Control>}y{/Control}');
+    expect(activity('duomo').isLocked).toBe(true);
+
+    await user.click(inStop('Uffizi').getByRole('button', { name: 'Edit Uffizi' }));
+    await user.keyboard('{Control>}z{/Control}');
+    expect(activity('duomo').isLocked).toBe(true);
+  });
+});
+
+describe('warnings', () => {
+  it('offer the way out next to the message', async () => {
+    const { user } = await open(
+      variant({
+        duomo: {
+          warnings: [
+            {
+              code: 'closed',
+              severity: 'error',
+              message: '"Duomo" is closed at 09:00 on Monday; it opens at 10:00.',
+            },
+          ],
+        },
+      }),
+    );
+    expect(inStop('Duomo').getByText(/is closed at 09:00/)).toBeVisible();
+    expect(screen.getByText('1 to check')).toBeVisible();
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Move to 10:00, when it is open' }));
+    expect(activity('duomo').time).toBe('10:00');
+    expect(depth()).toBe(1);
+  });
+
+  it('show trip-wide notes once', async () => {
+    await open();
+    act(() =>
+      useTripsStore
+        .getState()
+        .setServerWarnings(ID, [{ code: 'over_budget', severity: 'warn', message: 'Over budget.' }]),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /notes? about this trip/ }));
+    expect(screen.getAllByText('Over budget.')).toHaveLength(1);
+  });
+});
+
+describe('travel between stops', () => {
+  const withLeg = (source: 'osrm' | 'estimate') => {
+    const options = transportOptions().map((o) => ({ ...o, source, distanceMeters: 900 }));
+    return variant({
+      duomo: { leg: { options, selectedOptionId: 'walk' } },
+    });
+  };
+
+  it('shows the chosen way and lets the traveler pick another', async () => {
+    const { user } = await open(withLeg('osrm'));
+    const chip = screen.getByRole('button', { name: /^Travel from Duomo to Trattoria Mario/ });
+    expect(chip).toHaveTextContent('12 min · 900 m');
+    expect(chip).not.toHaveTextContent('estimate');
+    const directions = screen.getByRole('link', { name: /^Directions from Duomo to Trattoria Mario/ });
+    expect(directions.getAttribute('href')).toContain('google.com/maps/dir');
+
+    await user.click(chip);
+    await user.click(await screen.findByRole('menuitemradio', { name: /Bus/ }));
+    expect(activity('duomo').leg?.selectedOptionId).toBe('transit');
+    expect(chip).toHaveFocus();
+  });
+
+  it('labels a guess as one', async () => {
+    await open(withLeg('estimate'));
+    expect(screen.getByRole('button', { name: /^Travel from Duomo/ })).toHaveTextContent(
+      'about 12 min · 900 mestimate',
+    );
+  });
+
+  it('announces new travel times without moving focus', async () => {
+    await open();
+    const lock = screen.getByRole('button', { name: 'Lock Duomo' });
+    lock.focus();
+    await act(() => syncLegs(ID));
+    await waitFor(() => expect(announced()).toContain('Travel times updated.'));
+    expect(lock).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Travel from Duomo to Trattoria Mario/ })).toBeVisible();
+  });
+
+  it('says when travel times could not be fetched, and retries', async () => {
+    server.use(http.post(url(API_PATHS.routesLegs), () => new HttpResponse(null, { status: 500 })));
+    const { user } = await open();
+    await act(() => syncLegs(ID));
+    expect(await screen.findByText('Travel times could not be updated')).toBeVisible();
+    server.resetHandlers();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Travel times could not be updated')).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe('adding a stop', () => {
+  it('adds something typed, after the stop where "+" was pressed', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop after Duomo' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Call home');
+    await user.keyboard('{Escape}');
+    expect(dialog.getByLabelText('Type')).toHaveValue('blocked');
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+
+    expect(titles()).toEqual(['Duomo', 'Call home', 'Trattoria Mario', 'Uffizi']);
+    const added = trip().days[0]!.activities[1]!;
+    expect(added).toMatchObject({ type: 'blocked', durationMinutes: 60 });
+    expect(added.verification).not.toBe('verified');
+    expect(screen.getByRole('button', { name: 'Call home' })).toHaveFocus();
+  });
+
+  it('adds a place picked from the search, checked and located', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop to day 2' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Mercato');
+    await user.click(await screen.findByRole('option', { name: /Mercato/ }));
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+
+    const added = trip().days[1]!.activities.find((a) => a.title === 'Mercato')!;
+    expect(added.place).toEqual({ provider: 'osm', id: 'osm:node/1' });
+    expect(added.verification).toBe('verified');
+    await waitFor(() => expect(added.coordinates).toBeDefined());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('asks for a name before adding', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop to day 1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent('Say what you want to add.');
+    expect(depth()).toBe(0);
+  });
+});
+
+describe('matching a stop to a place', () => {
+  it('searches and applies the chosen place', async () => {
+    server.use(
+      http.get(url(API_PATHS.placesSearch), () =>
+        HttpResponse.json({ places: [placeSummary({ name: 'Uffizi Gallery' })], provider: 'osm' }),
+      ),
+    );
+    const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
+    await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
+    await user.click(await screen.findByRole('button', { name: 'Use Uffizi Gallery' }));
+
+    expect(activity('uffizi')).toMatchObject({
+      title: 'Uffizi',
+      place: { provider: 'osm', id: 'osm:node/1' },
+      verification: 'verified',
+      location: 'Piazza del Mercato Centrale',
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says when the search fails and offers to try again', async () => {
+    server.use(http.get(url(API_PATHS.placesSearch), () => new HttpResponse(null, { status: 500 })));
+    const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
+    await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Find this place' }));
+    expect(await dialog.findByText('The search did not work')).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(depth()).toBe(0);
+  });
+});
+
+describe('saved ideas', () => {
+  const withIdeas = () =>
+    sampleItinerary({
+      wishlist: [
+        {
+          id: 'w1',
+          content: 'https://blog.example/florence',
+          type: 'url',
+          source: { title: 'Eating in Florence', url: 'https://blog.example/florence' },
+          places: [
+            { name: 'Mercato Centrale', category: 'food', location: { lat: 43.7765, lng: 11.2531 } },
+            { name: 'Uffizi' },
+          ],
+        },
+      ],
+    });
+
+  it('adds one to the nearest day, credits the source and remembers the taste', async () => {
+    const { user } = await open(withIdeas());
+    await user.click(screen.getByRole('button', { name: /^Saved ideas \(2\)/ }));
+    const tray = within(screen.getByRole('region', { name: 'Saved ideas' }));
+    expect(tray.getAllByRole('link', { name: /Eating in Florence/ })[0]).toHaveAttribute(
+      'href',
+      'https://blog.example/florence',
+    );
+    expect(tray.getByText('In your plan, day 1')).toBeVisible();
+
+    await user.click(tray.getByRole('button', { name: 'Add Mercato Centrale to best day' }));
+    expect(trip().days[0]?.activities.map((a) => a.title)).toContain('Mercato Centrale');
+    expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toContain('wishlist');
+    expect(await screen.findByText('Added Mercato Centrale to day 1')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Mercato Centrale' })).toHaveFocus();
+  });
+
+  it('adds one to the day chosen', async () => {
+    const { user } = await open(withIdeas());
+    await user.click(screen.getByRole('button', { name: /^Saved ideas/ }));
+    await user.click(screen.getByRole('button', { name: 'Choose a day for Mercato Centrale' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Day 2/ }));
+    expect(trip().days[1]?.activities.map((a) => a.title)).toContain('Mercato Centrale');
+  });
+});
+
+describe('suggested changes', () => {
+  const propose = () =>
+    act(() => {
+      useTripsStore.getState().addProposal(ID, {
+        id: 'change-1',
+        summary: 'Swap lunch for gelato',
+        ops: [
+          { op: 'remove_activity', activityId: 'lunch' },
+          {
+            op: 'add_activity',
+            dayNumber: 1,
+            activity: { title: 'Gelato', type: 'food', durationMinutes: 30 },
+          },
+        ],
+      });
+    });
+
+  it('can be previewed without changing anything, then applied', async () => {
+    const { user } = await open();
+    propose();
+    const bar = within(screen.getByRole('region', { name: 'Suggested change' }));
+    expect(bar.getByText('Swap lunch for gelato')).toBeInTheDocument();
+
+    await user.click(bar.getByRole('button', { name: 'Preview' }));
+    expect(screen.getByRole('listitem', { name: 'Removed: Trattoria Mario' })).toBeInTheDocument();
+    expect(inStop('Gelato').getByText('Added')).toBeVisible();
+    // While comparing, nothing can be edited.
+    for (const name of [/^Move /, /^Remove /, /^Lock /, /^Add a stop/]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+    expect(bar.getByRole('button', { name: 'Close preview' })).toHaveFocus();
+
+    await user.click(bar.getByRole('button', { name: 'Apply the suggestion' }));
+    expect(titles()).toContain('Gelato');
+    expect(titles()).not.toContain('Trattoria Mario');
+    expect(screen.queryByRole('region', { name: 'Suggested change' })).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+  });
+
+  it('can be dismissed', async () => {
+    const { user } = await open();
+    propose();
+    await user.click(screen.getByRole('button', { name: 'Dismiss the suggestion' }));
+    expect(screen.queryByRole('region', { name: 'Suggested change' })).not.toBeInTheDocument();
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+    expect(useTripsStore.getState().proposalsFor(ID)[0]?.status).toBe('rejected');
+  });
+});
+
+describe('days', () => {
   it('shows one day at a time when asked', async () => {
-    open();
-    await userEvent.click(screen.getByRole('button', { name: 'Day 2' }));
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Day 2' }));
     expect(screen.queryByRole('listitem', { name: 'Duomo' })).not.toBeInTheDocument();
     expect(stop('Boboli Gardens')).toBeVisible();
+    expect(useUiStore.getState().selectedDayNumber).toBe(2);
+    await user.click(screen.getByRole('button', { name: 'All days' }));
+    expect(stop('Duomo')).toBeVisible();
   });
 
+  it('says when a day is empty and when there are no days at all', async () => {
+    const empty = sampleItinerary();
+    empty.days[1]!.activities = [];
+    await open(empty);
+    expect(screen.getByText(/Nothing planned yet/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add a stop to day 2' })).toBeVisible();
+
+    act(() => {
+      useTripsStore.getState().replaceTrip(ID, { ...trip(), days: [] });
+    });
+    expect(screen.getByText('No days in this trip yet')).toBeVisible();
+  });
+
+  it('copes with a long trip and a crowded day', async () => {
+    const long = sampleItinerary();
+    long.days = Array.from({ length: 14 }, (_, d) => ({
+      dayNumber: d + 1,
+      date: `2026-05-${String(d + 4).padStart(2, '0')}`,
+      activities: Array.from({ length: 15 }, (_, i) => ({
+        ...long.days[0]!.activities[0]!,
+        id: `s${d}-${i}`,
+        title: `Stop ${d + 1}.${i + 1}`,
+        time: `${String(8 + i).padStart(2, '0')}:00`,
+      })),
+    }));
+    await open(long);
+    expect(screen.getByRole('list', { name: 'Day 14 stops' }).children).toHaveLength(15);
+  }, 30_000);
+});
+
+describe('read-only', () => {
   it.each(['asked to be read-only', 'showing someone else’s shared trip'])(
     'offers no edits when %s',
-    (why) => {
-      if (why === 'asked to be read-only') open({ readOnly: true });
+    async (why) => {
+      if (why === 'asked to be read-only') await open(sampleItinerary(), { readOnly: true });
       else {
         const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
         render(<ItineraryWorkspace tripId={id} />, { wrapper: createQueryWrapper() });
       }
       expect(stop('Duomo')).toBeVisible();
-      for (const name of [/^Move /, /^Remove /, /^Lock /, /^Like /, /^Optimize /, /^Re-plan/, 'Undo']) {
+      for (const name of [
+        /^Move /,
+        /^Remove /,
+        /^Lock /,
+        /^Like /,
+        /^Edit /,
+        /^Change /,
+        /^Drag /,
+        /^More actions/,
+        /^Add a stop/,
+        /^Optimize /,
+        /^Re-plan/,
+        'Undo',
+      ]) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
+      await userEvent.keyboard('{Control>}z{/Control}');
+      expect(screen.getByRole('button', { name: 'Duomo' })).toBeVisible();
     },
   );
 });
