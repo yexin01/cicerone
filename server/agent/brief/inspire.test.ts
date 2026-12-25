@@ -152,6 +152,12 @@ describe('inspire', () => {
     expect(names(await run(deps))).toEqual(['Porto']);
   });
 
+  it('does not take a street of that name for the place', async () => {
+    const { geocoding } = geocoder({ Shangrila: [{ ...at('Shangrila', 51, 0), kind: 'street' }] });
+    const { deps } = setup([idea('Shangrila'), idea('Porto')], { geocoding });
+    expect(names(await run(deps))).toEqual(['Porto']);
+  });
+
   it('says so when the map service is down, rather than finding nothing', async () => {
     const { geocoding } = geocoder({ Atlantis: 'fail', Narnia: 'fail' });
     const { deps } = setup([idea('Atlantis'), idea('Narnia')], { geocoding });

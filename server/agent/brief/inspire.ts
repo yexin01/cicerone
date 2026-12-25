@@ -117,7 +117,9 @@ async function geocodeIdea(deps: AppDeps, idea: Candidate, signal: AbortSignal) 
   return attempt(deps.logger, 'geocoding', GEOCODE_MS, signal, async (s) => {
     for (const query of new Set([full, destination])) {
       const results = await deps.geocoding.geocode({ query, limit: 5, signal: s });
-      const found = pickGeocode(byQualifiers(results, qualifiersOf(full)), facts?.code);
+      // a street or a house that happens to carry the name is not a destination
+      const areas = results.filter((r) => r.kind !== 'street' && r.kind !== 'address');
+      const found = pickGeocode(byQualifiers(areas, qualifiersOf(full)), facts?.code);
       const location = LatLngSchema.safeParse(found?.location);
       if (found && location.success) return { name: found.name, location: location.data };
       throwIfAborted(s);
