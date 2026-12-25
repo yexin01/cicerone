@@ -75,3 +75,23 @@ test('what is ticked off is still ticked after a reload, and the day reads offli
   await expect(page.getByRole('region', { name: 'Next' })).toBeVisible();
   await expect(todaysPlan(page).getByText(titles[1]!).first()).toBeVisible();
 });
+
+test.describe('installed', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('Today opens from the device alone, with no connection at all', async ({ page, expectProblem }) => {
+    const { titles } = await tripStartingThisMorning(page);
+    const today = page.url();
+    await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+    // The first visit is not yet controlled by the worker.
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Next' })).toBeVisible();
+
+    expectProblem(/ERR_INTERNET_DISCONNECTED/);
+    await page.context().setOffline(true);
+    await page.goto(today);
+    await expect(page.getByText(/^Offline: your plan/)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Next' })).toBeVisible();
+    for (const title of titles) await expect(todaysPlan(page).getByText(title).first()).toBeVisible();
+  });
+});
