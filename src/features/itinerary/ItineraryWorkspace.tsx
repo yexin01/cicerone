@@ -7,7 +7,6 @@ import {
   Callout,
   EmptyState,
   IconButton,
-  LoadingBlock,
   cn,
   toast,
   useHotkeys,
@@ -31,7 +30,7 @@ import { WishlistTray } from './components/WishlistTray.tsx';
 import type { EditField, Panel, TimelineEnv } from './context.ts';
 import type { DragKit } from './dnd/kit.ts';
 import type { DragLayerProps } from './dnd/DragLayer.tsx';
-import { staticKit } from './dnd/static.tsx';
+import { pendingKit, staticKit } from './dnd/static.tsx';
 import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
 import { legsSignature } from './model/lookups.ts';
 import { previewMarks } from './model/preview.ts';
@@ -395,7 +394,14 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
   if (!canEdit) return timeline(staticKit);
 
   return (
-    <Suspense fallback={<LoadingBlock label="Loading the plan" />}>
+    // The plan shows at once, and takes input as soon as it can also be dragged.
+    <Suspense
+      fallback={
+        <div inert aria-busy="true">
+          {timeline(pendingKit)}
+        </div>
+      }
+    >
       <DragLayer
         titleOf={(source) => titleOf(tripNow(tripId, trip), source)}
         describeTarget={(source, target) => describe(tripNow(tripId, trip), source, target)}

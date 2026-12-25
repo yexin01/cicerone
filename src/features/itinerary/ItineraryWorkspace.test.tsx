@@ -63,8 +63,8 @@ async function open(itinerary: Itinerary = sampleItinerary(), props: { readOnly?
     </>,
     { wrapper: createQueryWrapper() },
   );
-  // The drag layer is loaded on demand.
-  await screen.findByRole('list', { name: /^Day 1 stops/ });
+  // The drag layer is loaded on demand; until then the plan is there but takes no input.
+  await waitFor(() => expect(view.container.querySelector('[inert]')).toBeNull());
   return { ...view, user: userEvent.setup() };
 }
 
