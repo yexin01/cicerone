@@ -223,7 +223,9 @@ function placeOnDay(
     const toIndex = next === -1 ? rest.length : next;
     return { op: 'move_activity', activityId: activity.id, toDayNumber: dayNumber, toIndex };
   };
-  const times = [...new Set([usual, ...free])];
+  // A stop after midnight belongs at the end of that day's night: set in by its time it would head
+  // the list and be read as the morning, which is the night the traveler is still in.
+  const times = wanted < MINUTES_PER_DAY ? [...new Set([usual, ...free])] : [];
   const tries = [
     { at: usual, order: [] as ItineraryOp[] },
     ...times.map((at) => ({ at, order: [among(at)] })),

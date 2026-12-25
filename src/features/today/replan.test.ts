@@ -588,6 +588,16 @@ describe('done for today', () => {
     expect(timesOf(result.itinerary, 2)).toEqual(['boboli 10:00', 'lunch 12:30', 'gelato 17:00']);
   });
 
+  it('keeps a stop after midnight at the end of the next night, not at the start of its morning', () => {
+    const itinerary = withStops(1, (list) => [
+      ...list,
+      sampleActivity({ id: 'dinner', time: '21:00', title: 'Dinner', type: 'food', durationMinutes: 150 }),
+      sampleActivity({ id: 'bar', time: '00:30', title: 'Bar', type: 'nightlife' }),
+    ]);
+    const result = wrap({ itinerary, ids: new Set(['bar']) });
+    expect(timesOf(result.itinerary, 2)).toEqual(['boboli 10:00', 'gelato 13:00', 'bar 00:30']);
+  });
+
   it('leaves booked and locked stops where they are', () => {
     const result = wrap({ itinerary: patched(1, 'uffizi', { bookingRequired: true }) });
     expect(result.itinerary.days[0]!.activities.map((a) => `${a.id} ${a.time}`)).toEqual([
