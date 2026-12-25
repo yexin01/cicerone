@@ -9,8 +9,10 @@ import {
   normalizeTime,
   parseTime,
   roundUpMinutes,
+  MINUTES_PER_DAY,
+  SMALL_HOURS_END,
+  timelineStarts,
 } from '../../../shared/engine/index.ts';
-import { indexByTime } from '../../../shared/engine/internal.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
@@ -72,12 +74,14 @@ const locate = (itinerary: Itinerary, id: string) => {
 };
 
 /** Where a stop starting at `time` belongs; a day may run past midnight, so not by the clock string. */
-const timeIndex = (day: DayPlan, time: string, type: Activity['type'], skip?: string) =>
-  indexByTime(
-    day.activities.filter((a) => a.id !== skip),
-    time,
-    type,
-  );
+function timeIndex(day: DayPlan, time: string, type: Activity['type'], skip?: string): number {
+  const others = day.activities.filter((a) => a.id !== skip);
+  let minutes = parseTime(time);
+  // a bar or a late bite in the small hours ends the evening; it does not start the morning
+  if (minutes < SMALL_HOURS_END && (type === 'nightlife' || type === 'food')) minutes += MINUTES_PER_DAY;
+  const later = timelineStarts(others).findIndex((start) => (start ?? 0) > minutes);
+  return later === -1 ? others.length : later;
+}
 
 /**
  * Why this stop may not be touched in this way, or `undefined` when it may. A must-visit is never

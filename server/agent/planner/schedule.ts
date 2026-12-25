@@ -12,9 +12,9 @@ import {
   retimeDay,
   roundUpMinutes,
   type RetimeResult,
+  SMALL_HOURS_END,
+  timelineStarts,
 } from '../../../shared/engine/index.ts';
-// the engine's reading of a day that runs past midnight; re-implementing it here would let them drift
-import { SMALL_HOURS_END, timelineStarts } from '../../../shared/engine/internal.ts';
 import type { Activity, ActivityType, DayPlan, OpeningHours } from '../../../shared/schemas.ts';
 import type { DayWindow } from './context.ts';
 

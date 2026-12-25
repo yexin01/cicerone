@@ -3,8 +3,7 @@
  * that time and not already in the trip are offered.
  */
 import type { AlternativesRequest, AlternativesResponse } from '../../../shared/api.ts';
-import { centroid, checkOpen } from '../../../shared/engine/index.ts';
-import { timelineStarts } from '../../../shared/engine/internal.ts';
+import { centroid, checkOpen, timelineStarts } from '../../../shared/engine/index.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
 import type { NewActivity, ProposedChange } from '../../../shared/ops.ts';
 import { mergePreferences } from '../../../shared/personalization.ts';

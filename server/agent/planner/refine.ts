@@ -9,8 +9,8 @@ import {
   parseTime,
   todayInTimeZone,
   tryParseTime,
+  timelineStarts,
 } from '../../../shared/engine/index.ts';
-import { timelineStarts } from '../../../shared/engine/internal.ts';
 import { mergePreferences, paceSettings } from '../../../shared/personalization.ts';
 import { knownTimeZone } from '../../../shared/storage.ts';
 import type { Activity, DayPlan, Itinerary, OpeningHours } from '../../../shared/schemas.ts';

@@ -3,13 +3,19 @@
  * again, hours are fetched for the scheduled dates and the validator runs over the result.
  */
 import type { ActivityCheck, VerifyRequest, VerifyResponse } from '../../../shared/api.ts';
-import { centroid, checkOpen, describeHoursForDate, formatDate } from '../../../shared/engine/index.ts';
-import { quoted, timelineStarts } from '../../../shared/engine/internal.ts';
+import {
+  centroid,
+  checkOpen,
+  describeHoursForDate,
+  formatDate,
+  timelineStarts,
+} from '../../../shared/engine/index.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
 import { mergePreferences } from '../../../shared/personalization.ts';
 import type { Activity, DayPlan, Itinerary, OpeningHours, PlaceDetails } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
+import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { dayWindow, languageCode } from './context.ts';
 import { forecast } from './finish.ts';
@@ -164,7 +170,7 @@ export async function verifyTrip(
         warnings.push({
           code: 'closed',
           severity: 'error',
-          message: `${quoted(activity.title)} has closed permanently.`,
+          message: `"${clip(activity.title, 80)}" has closed permanently.`,
         });
       }
       const url = found?.checked ? activityMapsUrl(activity, judged.itinerary) : null;

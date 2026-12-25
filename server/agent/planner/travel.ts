@@ -6,8 +6,8 @@ import {
   MINUTES_PER_DAY,
   pickDefaultOption,
   zonedDateTimeToUtc,
+  timelineStarts,
 } from '../../../shared/engine/index.ts';
-import { timelineStarts } from '../../../shared/engine/internal.ts';
 import {
   TransportOptionSchema,
   type Activity,
