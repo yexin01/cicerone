@@ -1,0 +1,10 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      { "ns": 0, "title": "Rome, Italy", "missing": true },
+      { "ns": 0, "title": "Rome (Italy)", "missing": true },
+      { "pageid": 36185, "ns": 0, "title": "Rome" }
+    ]
+  }
+}
