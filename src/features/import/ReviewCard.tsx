@@ -207,7 +207,8 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
         ) : (
           <>
             <Selection rows={rows} chosen={chosen} onChoose={(which, on) => choose(job.id, which, on)} />
-            <ul className="flex flex-col divide-y divide-border">
+            {/* what takes focus must not stop behind the pinned actions below */}
+            <ul className="flex flex-col divide-y divide-border [&_:is(a,button,input)]:scroll-mb-52">
               {rows.map((row) => (
                 <PlaceRow
                   key={`${row.row}-${row.extracted.name}`}

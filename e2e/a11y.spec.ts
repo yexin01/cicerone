@@ -91,6 +91,33 @@ test('on a phone, what takes focus is not left behind the tab bar', async ({ pag
   expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
 });
 
+test('in an import review, what takes focus is not left behind the pinned actions', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/import');
+  const names = Array.from({ length: 8 }, (_, i) => `- Trattoria ${i + 1}: lunch`);
+  await page.getByRole('textbox', { name: 'Paste a link or some notes' }).fill(names.join('\n'));
+  await page.getByRole('button', { name: 'Read it' }).click();
+  const review = page.getByRole('region', { name: /^What was found/ });
+  await review.getByRole('button', { name: 'Dismiss' }).focus();
+
+  let checked = 0;
+  for (let press = 0; press < 30; press += 1) {
+    await page.keyboard.press('Tab');
+    // an expression, not a function: the end-to-end files are typed without the browser's globals
+    const gap = await page.evaluate<number | null>(`(() => {
+      const element = document.activeElement;
+      const card = element.closest('ul')?.closest('section');
+      if (!card) return null;
+      const actions = [...card.children].find((c) => getComputedStyle(c).position === 'sticky');
+      return actions.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+    })()`);
+    if (gap === null) continue;
+    checked += 1;
+    expect(gap).toBeGreaterThanOrEqual(-1);
+  }
+  expect(checked).toBeGreaterThan(10);
+});
+
 test.describe('with reduced motion', () => {
   test.use({ reducedMotion: 'reduce' });
 
