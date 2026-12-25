@@ -246,15 +246,35 @@ describe('importing files', () => {
       signal,
     );
     expect(result.item.places?.map((p) => p.name)).toEqual(['Pantheon', 'Colosseum']);
-    expect(result.notices[0]).toBe('1 entry had no name or spot that could be read and were left out.');
+    expect(result.notices[0]).toBe('1 entry had no name or spot that could be read and was left out.');
   });
 
   it('follows at most ten short links', async () => {
     const web = stubWeb({});
     const deps = createTestDeps({ web: web.web, llm: null });
     const text = Array.from({ length: 30 }, (_, i) => `https://maps.app.goo.gl/x${i}`).join('\n');
-    await importFromText(deps, { text }, signal);
+    const result = await importFromText(deps, { text }, signal);
     expect(web.requested).toHaveLength(10);
+    expect(result.notices[0]).toMatch(/^30 entries .* were left out/);
+  });
+
+  it('keeps the names the file gave to the links it does not request', async () => {
+    const web = stubWeb({});
+    const deps = createTestDeps({ web: web.web, llm: null });
+    const text = Array.from({ length: 12 }, (_, i) => `Stop ${i} https://maps.app.goo.gl/x${i}`).join('\n');
+    const result = await importFromText(deps, { text }, signal);
+    expect(web.requested).toHaveLength(10);
+    expect(result.item.places).toHaveLength(12);
+  });
+
+  it('returns what the file names when time runs out while following links', async () => {
+    const web = stubWeb({});
+    web.web.fetchPage = (_url, limit) =>
+      new Promise((_resolve, reject) => limit?.addEventListener('abort', () => reject(new Error('slow'))));
+    const deps = createTestDeps({ web: web.web, llm: null });
+    const text = 'Pantheon https://maps.app.goo.gl/a\nColosseum https://maps.app.goo.gl/b';
+    const result = await importFromText(deps, { text }, signal, { totalMs: 40 });
+    expect(result.item.places?.map((p) => p.name)).toEqual(['Pantheon', 'Colosseum']);
   });
 
   it('adds the places named by maps links to what the model reads in prose', async () => {

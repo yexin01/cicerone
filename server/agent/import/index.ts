@@ -13,7 +13,7 @@ import { newId } from '../../../shared/id.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
-import { AppError } from '../../lib/errors.ts';
+import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { MAX_PAGE_TEXT } from '../../providers/web/extract.ts';
 import { mapsPage, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
@@ -334,45 +334,52 @@ async function fromUrl(run: Run, req: ImportUrlRequest): Promise<ImportResponse>
 
 /* Text and files -------------------------------------------------------------------------------- */
 
-/** Follows short maps links so each one names its place. */
-async function followLinks(run: Run, links: readonly ShortLink[]): Promise<Seed[]> {
+/**
+ * Follows short maps links so each one names its place. Only the first few are requested; the name
+ * the traveler's own file gave the others (or a link that fails) is kept. `lost` counts the entries
+ * that leave nothing to keep.
+ */
+async function followLinks(run: Run, links: readonly ShortLink[]): Promise<{ seeds: Seed[]; lost: number }> {
   const found = await mapLimit(
     links,
     2,
-    async ({ url, name, note }): Promise<Seed[]> => {
-      checkRun(run);
-      try {
-        const page = await run.deps.web.fetchPage(url, run.signal);
-        if (page.via === 'maps_url') {
-          const seeds = seedsFromMapsUrl(page.url, { name, note });
-          if (seeds.length > 0) return seeds;
+    async ({ url, name, note }, index): Promise<Seed[]> => {
+      throwIfAborted(run.caller);
+      // out of time: the rest of the list is still returned
+      if (index < MAX_SHORT_LINKS && !run.signal.aborted) {
+        try {
+          const page = await run.deps.web.fetchPage(url, run.signal);
+          if (page.via === 'maps_url') {
+            const seeds = seedsFromMapsUrl(page.url, { name, note });
+            if (seeds.length > 0) return seeds;
+          }
+        } catch (err) {
+          if (run.caller.aborted) throw err;
+          run.deps.logger.debug('import: a maps link could not be followed');
         }
-      } catch (err) {
-        if (run.caller.aborted) throw err;
-        run.deps.logger.debug('import: a maps link could not be followed');
       }
-      // the name the traveler's own file gave it is still worth keeping
       return name ? [{ name, note }] : [];
     },
     run.caller,
   );
-  return found.flat();
+  return { seeds: found.flat(), lost: found.filter((seeds) => seeds.length === 0).length };
 }
 
 async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Promise<ImportResponse> {
-  const links = file.shortLinks.slice(0, MAX_SHORT_LINKS);
-  const followed = await followLinks(run, links);
-  const seeds = [...file.seeds, ...followed].slice(0, MAX_ENTRIES);
+  const followed = await followLinks(run, file.shortLinks);
+  const all = [...file.seeds, ...followed.seeds];
+  const seeds = all.slice(0, MAX_ENTRIES);
 
   const notices: string[] = [];
-  const unfollowed = file.shortLinks.length - links.length;
-  const lost = file.skipped + unfollowed + links.length - Math.min(links.length, followed.length);
+  const lost = file.skipped + followed.lost;
   if (lost > 0) {
     notices.push(
-      `${count(lost, 'entry', 'entries')} had no name or spot that could be read and were left out.`,
+      `${count(lost, 'entry', 'entries')} had no name or spot that could be read and ${lost === 1 ? 'was' : 'were'} left out.`,
     );
   }
-  if (file.truncated) notices.push(`Only the first ${MAX_ENTRIES} entries were read.`);
+  if (file.truncated || all.length > MAX_ENTRIES) {
+    notices.push(`Only the first ${MAX_ENTRIES} entries were read.`);
+  }
 
   return finish(run, req, {
     type: 'text',
@@ -416,8 +423,7 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
   const found = checkExtraction(answer.object, text);
   // the model is not shown to keep links, so places they name are added here
   const extra = linked.filter((l) => !found.seeds.some((s) => nameSimilarity(s.name, l.name) >= 0.8));
-  const seen = new Set<string>();
-  const added = extra.filter((seed) => !seen.has(squash(seed.name)) && seen.add(squash(seed.name)));
+  const added = [...new Map(extra.map((seed) => [squash(seed.name), seed])).values()];
   return finish(run, req, {
     type: 'text',
     content: req.text,
