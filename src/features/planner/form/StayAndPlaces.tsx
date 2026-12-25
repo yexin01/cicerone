@@ -23,12 +23,13 @@ export function Stay({ form }: { form: FormApi }) {
             {...(destination.location ? { near: destination.location } : {})}
             value={stay.name}
             onSelect={({ name, location, ref }) =>
-              // A new name is a new place: the old position and address no longer apply.
+              // A new name is a new place: the old position no longer applies. The address is the
+              // traveler's own text and stays for them to see and change.
               change({
                 stay: {
                   booked: true,
                   name,
-                  address: ref ? stay.address : '',
+                  address: stay.address,
                   ...(location ? { coordinates: location } : {}),
                   ...(ref ? { place: ref } : {}),
                 },

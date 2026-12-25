@@ -169,6 +169,20 @@ describe('the planner form', () => {
     expect(sent).toEqual([]);
   });
 
+  it('does not wipe the address when the hotel name is typed after it', async () => {
+    const sent = planning();
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: /Where you are staying/ }));
+    await user.type(screen.getByRole('textbox', { name: /Address/ }), 'Via Roma 1');
+    await user.type(screen.getByRole('combobox', { name: 'Hotel or place you are staying' }), 'Casa Bella');
+    await ask(user);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input.logistics.accommodation).toMatchObject({
+      name: 'Casa Bella',
+      address: 'Via Roma 1',
+    });
+  });
+
   it('fills flights from a pasted booking', async () => {
     const sent = planning();
     const { user } = open();
