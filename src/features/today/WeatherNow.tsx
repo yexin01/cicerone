@@ -86,13 +86,23 @@ export function WeatherNow({
           <Icon aria-hidden="true" className="size-9 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-col">
             <p className="tabular text-heading">
-              {current ? degrees(current.tempC) : `${degrees(today.tempMaxC)} / ${degrees(today.tempMinC)}`}
+              {current ? (
+                degrees(current.tempC)
+              ) : (
+                <>
+                  <span className="sr-only">High </span>
+                  {degrees(today.tempMaxC)} / <span className="sr-only">low </span>
+                  {degrees(today.tempMinC)}
+                </>
+              )}
               <span className="ml-2 text-base font-normal">{condition}</span>
             </p>
-            <p className="text-caption text-muted-foreground">
-              {forecast ? '' : 'Typical for the date, not a forecast. '}
-              High {degrees(today.tempMaxC)}, low {degrees(today.tempMinC)}
-            </p>
+            {current || !forecast ? (
+              <p className="text-caption text-muted-foreground">
+                {forecast ? '' : 'Typical for the date, not a forecast. '}
+                {current ? `High ${degrees(today.tempMaxC)}, low ${degrees(today.tempMinC)}` : ''}
+              </p>
+            ) : null}
           </div>
         </div>
         {forecast && wet ? (
