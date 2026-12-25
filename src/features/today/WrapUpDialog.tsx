@@ -6,7 +6,7 @@ import { formatDate } from '../../../shared/engine/time.ts';
 import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 import { applyChange, type Change } from './actions.ts';
 import { followingDay, type DayStop } from './dayModel.ts';
-import { clockText } from './format.ts';
+import { clockText, shiftText } from './format.ts';
 import { planWrapUp } from './replan.ts';
 
 export function WrapUpDialog({
@@ -99,7 +99,13 @@ export function WrapUpDialog({
             <li key={stop.activity.id}>
               <Checkbox
                 label={`${clockText(stop.start)} ${stop.activity.title}`}
-                description={stop.fixed ? 'Stays: it is booked or locked.' : undefined}
+                description={
+                  stop.fixed
+                    ? 'Stays: it is booked or locked.'
+                    : next && plan?.arrivals[stop.activity.id]
+                      ? `Goes to ${plan.arrivals[stop.activity.id]} on ${formatDate(next.date)}.`
+                      : undefined
+                }
                 disabled={Boolean(stop.fixed)}
                 checked={!stop.fixed && chosen.has(stop.activity.id)}
                 onCheckedChange={(on) =>
@@ -114,6 +120,9 @@ export function WrapUpDialog({
             </li>
           ))}
         </ul>
+        <p aria-live="polite" className="text-sm empty:sr-only">
+          {next && plan && plan.nextDayShifts.length > 0 ? shiftText(next.date, plan.nextDayShifts) : null}
+        </p>
         <p aria-live="polite" className="text-sm font-semibold text-danger">
           {plan?.blocker}
         </p>

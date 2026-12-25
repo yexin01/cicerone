@@ -7,6 +7,7 @@
  */
 
 import { newId } from '../../../../shared/id.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
 import { TravelPreferencesSchema, SCHEMA_VERSION } from '../../../../shared/schemas.ts';
 import type { Itinerary, TravelPreferences } from '../../../../shared/schemas.ts';
 import type { TravelerProfile } from '../../../../shared/profile.ts';
@@ -121,7 +122,10 @@ export function pendingChanges(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state
   if (owner === undefined || owner === deps.userId) {
     const local = deps.profile.getState().profile;
     const base = account.profile;
-    const changed = base ? profileHash(local) !== base.hash : hasSubstance(local);
+    // While the account holds no profile, only something to say or a "delete everything" counts.
+    const changed = base?.version
+      ? profileHash(local) !== base.hash
+      : hasSubstance(local) || (base !== undefined && local.wipedAt !== base.wipedAt);
     if (changed && !base?.detached) pending += 1;
   }
   return pending;
@@ -683,8 +687,26 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
         account.profile = { ...stored, version: '', detached: true };
       });
     }
-    // A profile another account filled in is not copied into this one.
-    if (!stored && !foreign && hasSubstance(local)) await send(local, null);
+    // A profile another account filled in is neither copied into this one nor left in front of it:
+    // this account starts with an empty one of its own, which is sent once it says something.
+    if (foreign) {
+      const fresh = replace(createDefaultProfile(), true);
+      state.updateAccount(userId, (account, s) => {
+        account.profile ??= profileBase(fresh, '');
+        s.profileOwner = userId;
+      });
+    } else if (!stored?.version && !stored?.detached) {
+      // "Delete everything" since this device met the account is passed on, with nothing else to say.
+      const wiped = stored !== undefined && local.wipedAt !== stored.wipedAt;
+      if (hasSubstance(local) || wiped) await send(local, null);
+      // Nothing on either side is an agreement too: a later "delete everything" here then also
+      // reaches what another device has put in the account meanwhile.
+      else {
+        state.updateAccount(userId, (account) => {
+          account.profile = profileBase(local, '');
+        });
+      }
+    }
     return;
   }
   const cloud = readRemoteProfile(row.data);
@@ -703,5 +725,8 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     merged.wipedAt !== undefined && merged.wipedAt !== local.wipedAt && merged.wipedAt !== base?.wipedAt;
   const agreed = profileHash(merged) === profileHash(local) ? local : replace(merged, heardOfWipe);
   if (profileHash(agreed) === profileHash(cloud)) return remember(row.version, agreed);
+  // This copy now holds what the account held. Should the write lose a race, or never go out, the
+  // next merge has to know that: what another device removes meanwhile would otherwise return.
+  remember(row.version, cloud);
   return send(agreed, row.version);
 }

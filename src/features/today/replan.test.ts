@@ -294,6 +294,18 @@ describe('start from now', () => {
     expect(timesOf(plan.itinerary)).toEqual(['duomo 12:00', 'lunch 13:15', 'uffizi 14:30']);
   });
 
+  it('never pulls a stop into the past, even when the start is a booking that stays', () => {
+    const itinerary = dayOf('s0 09:00 60 culture | s1 12:00 60 culture B | s2 16:00 60 shopping');
+    const from = (nowMin: number) =>
+      planReplan(
+        request({ itinerary, startId: 's1', doneIds: new Set(['s0']), nowMin, mode: { kind: 'now' } }),
+      )!;
+    // still to come: no earlier than now
+    expect(timesOf(from(at(14, 0)).itinerary)).toEqual(['s0 09:00', 's1 12:00', 's2 14:00']);
+    // already under way: it keeps the time it began
+    expect(timesOf(from(at(16, 40)).itinerary)).toEqual(['s0 09:00', 's1 12:00', 's2 16:00']);
+  });
+
   it('waits for the doors rather than arriving before a place opens', () => {
     const opensAtNoon: OpeningHours = {
       periods: Array.from({ length: 7 }, (_, i) => ({
@@ -541,6 +553,49 @@ describe('done for today', () => {
     expect(tomorrow).toContain('boboli 10:00');
     expect(tomorrow).toContain('gelato 13:00');
     expect(applyOps(sampleItinerary(), result.ops).itinerary.days).toEqual(result.itinerary.days);
+  });
+
+  it('says when the moved stops will be, and what has to make way for them', () => {
+    expect(Object.keys(wrap().arrivals).sort()).toEqual(['lunch', 'uffizi']);
+    expect(wrap().nextDayShifts).toEqual([]);
+
+    // the next day runs to midnight, so the lunch cannot simply go at the end of it
+    const stop = (id: string, time: string, durationMinutes: number) =>
+      sampleActivity({ id, time, title: id, type: 'culture', durationMinutes });
+    const base = sampleItinerary();
+    const full = {
+      ...base,
+      days: [
+        base.days[0]!,
+        {
+          ...base.days[1]!,
+          activities: [stop('a', '09:00', 180), stop('b', '13:00', 300), stop('c', '18:15', 345)],
+        },
+      ],
+    };
+    const result = wrap({ itinerary: full, ids: new Set(['lunch']) });
+    expect(result.arrivals.lunch).toBeDefined();
+    // nothing changes on that day that the traveler is not told about
+    const before = timesOf(full, 2);
+    const moved = timesOf(result.itinerary, 2).filter((t) => !before.includes(t) && !t.startsWith('lunch'));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(result.nextDayShifts.map((c) => `${c.activityId} ${c.after}`)).toEqual(moved);
+  });
+
+  it('gives a moved stop its usual hour when the next day has it free', () => {
+    const itinerary = patched(2, 'gelato', { time: '17:00' });
+    const result = wrap({ itinerary, ids: new Set(['lunch']) });
+    expect(timesOf(result.itinerary, 2)).toEqual(['boboli 10:00', 'lunch 12:30', 'gelato 17:00']);
+  });
+
+  it('keeps a stop after midnight at the end of the next night, not at the start of its morning', () => {
+    const itinerary = withStops(1, (list) => [
+      ...list,
+      sampleActivity({ id: 'dinner', time: '21:00', title: 'Dinner', type: 'food', durationMinutes: 150 }),
+      sampleActivity({ id: 'bar', time: '00:30', title: 'Bar', type: 'nightlife' }),
+    ]);
+    const result = wrap({ itinerary, ids: new Set(['bar']) });
+    expect(timesOf(result.itinerary, 2)).toEqual(['boboli 10:00', 'gelato 13:00', 'bar 00:30']);
   });
 
   it('leaves booked and locked stops where they are', () => {

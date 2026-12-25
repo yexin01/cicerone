@@ -21,8 +21,8 @@ import {
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 import { applyChange, type Change } from './actions.ts';
-import type { DayStop } from './dayModel.ts';
-import { clockText } from './format.ts';
+import { followingDay, type DayStop } from './dayModel.ts';
+import { clockText, shiftText } from './format.ts';
 import { planReplan, type Choice, type ReplanIssue, type ReplanRow } from './replan.ts';
 import { MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
 import { useOpeningHours } from './useOpeningHours.ts';
@@ -158,7 +158,8 @@ export function RetimeSheet({
   const startId = open.some((s) => s.activity.id === picked) ? picked! : defaultStart(stops, kind, nowMin);
   const startStop = open.find((s) => s.activity.id === startId);
   const { hours, loading, unknown } = useOpeningHours(open, date);
-  const lastDay = !trip.days.some((d) => d.dayNumber > dayNumber);
+  const next = followingDay(trip, dayNumber);
+  const lastDay = !next;
 
   const plan = useMemo(
     () =>
@@ -277,6 +278,9 @@ export function RetimeSheet({
         ) : null}
 
         {plan && plan.rows.length > 0 ? <Preview rows={plan.rows} /> : null}
+        {next && plan && plan.nextDayShifts.length > 0 ? (
+          <p className="text-sm">{shiftText(next.date, plan.nextDayShifts)}</p>
+        ) : null}
 
         {plan?.issues.map((issue) => (
           <div key={issue.activityId} className="flex flex-col gap-2 rounded-lg bg-warning-subtle p-3">
