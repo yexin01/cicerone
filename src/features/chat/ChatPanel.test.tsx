@@ -729,6 +729,35 @@ describe('a reply in progress', () => {
     expect(box()).toHaveFocus();
   });
 
+  it('only stops when stopped: what is being typed is not sent', async () => {
+    const stream = controlledStream();
+    let requests = 0;
+    server.use(
+      http.post(url(API_PATHS.chat), () => {
+        requests += 1;
+        return stream.response();
+      }),
+    );
+    open();
+    await ask('First');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    await userEvent.type(box(), 'a follow-up, not yet');
+    await userEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+    expect(box()).toHaveValue('a follow-up, not yet');
+    expect(screen.getAllByRole('listitem', { name: 'You' })).toHaveLength(1);
+    expect(requests).toBe(1);
+  });
+
+  it('is not stopped by the second click of a double click on send', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response()));
+    open();
+    await userEvent.type(box(), 'Hello');
+    await userEvent.dblClick(sendButton());
+    expect(screen.getByRole('button', { name: 'Stop reply' })).toBeVisible();
+    expect(screen.queryByText('Stopped.')).not.toBeInTheDocument();
+  });
+
   it('keeps the partial answer and the error when it breaks off, and asks again', async () => {
     server.use(
       http.post(

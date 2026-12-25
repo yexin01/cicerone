@@ -69,6 +69,22 @@ test('a locked stop is left alone, and the traveler is told why', async ({ page 
   expect(await stopTitles(page)).toEqual(before);
 });
 
+test('stopping a reply does not send what is being typed', async ({ page }) => {
+  await planTrip(page);
+  let requests = 0;
+  // never answered, so the reply stays on its way
+  await page.route('**/api/chat', () => {
+    requests += 1;
+  });
+  await ask(page, 'Tell me about Rome');
+  await box(page).fill('and then');
+  await page.getByRole('button', { name: 'Stop reply' }).click();
+  await expect(lastReply(page)).toContainText('Stopped.');
+  await expect(box(page)).toHaveValue('and then');
+  await expect(page.getByRole('listitem', { name: 'You' })).toHaveCount(1);
+  expect(requests).toBe(1);
+});
+
 test('a stop can be handed to the assistant; only the words are kept', async ({ page }) => {
   await planTrip(page);
   const title = await firstStop(page);
@@ -140,13 +156,13 @@ test.describe('on a phone', () => {
       .getByRole('button', { name: /^Dismiss/ })
       .click();
     // nothing around the conversation may scroll, or focusing a card would push the box away
-    const scrollers = await page.getByRole('region', { name: 'Conversation' }).evaluate((region) => {
+    const scrollers = await page.evaluate<number>(`(() => {
       let count = 0;
-      for (let el = region.parentElement; el; el = el.parentElement) {
+      for (let el = document.querySelector('[aria-label="Conversation"]').parentElement; el; el = el.parentElement) {
         if (el.scrollHeight > el.clientHeight + 1) count += 1;
       }
       return count;
-    });
+    })()`);
     expect(scrollers).toBe(0);
     const tabs = await page.getByRole('navigation', { name: 'Trip views' }).boundingBox();
     const field = await box(page).boundingBox();

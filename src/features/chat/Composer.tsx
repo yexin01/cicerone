@@ -150,7 +150,12 @@ export function Composer(props: ComposerProps) {
             label="Stop reply"
             variant="secondary"
             className="pointer-coarse:size-11"
-            onClick={onStop}
+            onClick={(event) => {
+              // The same button is about to become "Send": without this, the browser would submit.
+              event.preventDefault();
+              // nor is the second click of a double click on "Send" meant for "Stop"
+              if (event.detail <= 1) onStop();
+            }}
           >
             <Square aria-hidden="true" className="fill-current" />
           </IconButton>
