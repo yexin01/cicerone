@@ -45,6 +45,9 @@ export interface TripWorkspaceLayoutProps {
   activePanel?: string | null;
   defaultActivePanel?: string | null;
   onActivePanelChange?: (id: string | null) => void;
+  /** Controlled map visibility (larger screens). Omit to let the layout manage and remember it. */
+  mapHidden?: boolean;
+  onMapHiddenChange?: (hidden: boolean) => void;
   /** Phones: which of plan and map shows while no panel is open. */
   mobileView?: 'plan' | 'map';
   defaultMobileView?: 'plan' | 'map';
@@ -75,6 +78,8 @@ export function TripWorkspaceLayout({
   activePanel,
   defaultActivePanel,
   onActivePanelChange,
+  mapHidden: controlledMapHidden,
+  onMapHiddenChange,
   mobileView,
   defaultMobileView = 'plan',
   onMobileViewChange,
@@ -92,7 +97,8 @@ export function TripWorkspaceLayout({
 
   const [stored] = useState(readLayout);
   const [width, setWidth] = useState(stored.itineraryWidth);
-  const [mapHidden, setMapHidden] = useState(stored.mapHidden);
+  const [ownMapHidden, setOwnMapHidden] = useState(stored.mapHidden);
+  const mapHidden = controlledMapHidden ?? ownMapHidden;
   // only a desktop has room to reopen last time's panel without covering the trip
   const [ownPanel, setOwnPanel] = useState(
     defaultActivePanel !== undefined ? defaultActivePanel : mode === 'desktop' ? stored.activePanel : null,
@@ -140,9 +146,30 @@ export function TripWorkspaceLayout({
     element?.focus({ preventScroll: true });
   }, [focusRequest]);
 
+  // A panel can also be opened or closed from outside (a card's "Ask about this" sets the
+  // controlled prop). Focus goes along, so a keyboard user is never left behind a covered view.
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const shownPanel = useRef(currentId);
+  useLayoutEffect(() => {
+    const previous = shownPanel.current;
+    if (previous === currentId) return;
+    shownPanel.current = currentId;
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement) || focused === document.body) return;
+    const inPanel = panelRef.current?.contains(focused) === true;
+    if (currentId) {
+      const elsewhere = !inPanel && !navRef.current?.contains(focused) && !focused.matches('h1');
+      if (elsewhere && workspaceRef.current?.contains(focused)) {
+        panelRef.current?.focus({ preventScroll: true });
+      }
+    } else if (previous && inPanel) {
+      navRef.current?.querySelector<HTMLElement>(`[data-view="${CSS.escape(previous)}"]`)?.focus();
+    }
+  }, [currentId]);
+
   const setPanel = (next: string | null) => {
     setOwnPanel(next);
-    if (!phone) writeLayout({ activePanel: next });
+    if (!phone && activePanel === undefined) writeLayout({ activePanel: next });
     if (next !== currentId) onActivePanelChange?.(next);
   };
   const setView = (view: 'plan' | 'map') => {
@@ -150,8 +177,9 @@ export function TripWorkspaceLayout({
     if (view !== baseView) onMobileViewChange?.(view);
   };
   const setHidden = (hidden: boolean) => {
-    setMapHidden(hidden);
-    writeLayout({ mapHidden: hidden });
+    setOwnMapHidden(hidden);
+    if (controlledMapHidden === undefined) writeLayout({ mapHidden: hidden });
+    if (hidden !== mapHidden) onMapHiddenChange?.(hidden);
   };
 
   const closePanel = () => {
@@ -210,7 +238,12 @@ export function TripWorkspaceLayout({
 
   return (
     <WorkspaceContext value={api}>
-      <div data-workspace={mode} data-print-flow="" className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={workspaceRef}
+        data-workspace={mode}
+        data-print-flow=""
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border bg-background px-2 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] sm:px-4">
           {phone ? (
             <Link

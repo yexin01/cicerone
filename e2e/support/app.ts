@@ -1,0 +1,94 @@
+/** The steps most tests share, by role and accessible name only. */
+
+import { expect, type Locator, type Page } from '@playwright/test';
+
+/** Plans a demo trip through the form and waits for it to be on screen. */
+export async function planTrip(
+  page: Page,
+  options: { destination?: string; startDate?: string } = {},
+): Promise<string> {
+  const { destination = 'Rome', startDate } = options;
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill(destination);
+  await page
+    .getByRole('option', { name: new RegExp(destination) })
+    .first()
+    .click();
+  if (startDate) await page.getByLabel('Start date').fill(startDate);
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await page.waitForURL(/\/trip\/[^/]+$/);
+  await expect(stopList(page, 1)).toBeVisible();
+  return page.url();
+}
+
+export const stopList = (page: Page, day: number): Locator =>
+  page.getByRole('list', { name: `Day ${day} stops` });
+
+/** The titles of one day's stops, in order. */
+export const stopTitles = (page: Page, day = 1): Promise<string[]> =>
+  stopList(page, day).getByRole('heading', { level: 3 }).allInnerTexts();
+
+export async function firstStop(page: Page): Promise<string> {
+  const [title] = await stopTitles(page);
+  expect(title).toBeTruthy();
+  return title ?? '';
+}
+
+/**
+ * The stop behind a day's first enabled button of a kind ("Move … down", "Lock …"). A plan may
+ * start with an arrival or a locked stop, so tests pick a stop that allows what they need.
+ */
+export async function stopWith(page: Page, verb: 'Move' | 'Lock', day = 1): Promise<string> {
+  const [before, after] = verb === 'Move' ? ['Move ', ' down'] : ['Lock ', ''];
+  const button = stopList(page, day)
+    .getByRole('button', { name: new RegExp(`^${before}.+${after}$`), disabled: false })
+    .first();
+  const label = (await button.getAttribute('aria-label')) ?? '';
+  expect(label).toMatch(new RegExp(`^${before}.`));
+  return label.slice(before.length, label.length - after.length);
+}
+
+/** The order after moving one stop down by one place. */
+export function movedDown(titles: string[], title: string): string[] {
+  const at = titles.indexOf(title);
+  const next = [...titles];
+  next.splice(at, 2, titles[at + 1] ?? '', title);
+  return next;
+}
+
+/** A view of the trip screen: a side panel on larger screens, one of the bottom tabs on phones. */
+export async function openView(page: Page, name: string): Promise<void> {
+  const button = page
+    .getByRole('navigation', { name: 'Trip views' })
+    .getByRole('button', { name: new RegExp(`^${name}`) });
+  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
+export async function ask(page: Page, text: string): Promise<void> {
+  await openView(page, 'Chat');
+  await page.getByRole('textbox', { name: 'Message Cicerone' }).fill(text);
+  await page.getByRole('button', { name: 'Send message' }).click();
+}
+
+export const proposal = (page: Page): Locator => page.getByRole('article', { name: /^Suggested change:/ });
+
+export async function shareLink(page: Page): Promise<string> {
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Share this trip' });
+  const link = await dialog.getByRole('textbox', { name: 'Share link' }).inputValue();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  return link;
+}
+
+/** Presses Tab (or Shift+Tab) until `target` has focus: proves it needs no pointer. */
+export async function tabTo(page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Tab'): Promise<void> {
+  const limit = 80;
+  await expect(target).toBeVisible();
+  const focused = target.and(page.locator(':focus'));
+  for (let presses = 0; presses < limit; presses += 1) {
+    await page.keyboard.press(key);
+    if ((await focused.count()) > 0) return;
+  }
+  throw new Error(`Not reachable with ${key} within ${limit} presses`);
+}

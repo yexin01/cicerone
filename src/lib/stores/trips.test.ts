@@ -963,3 +963,34 @@ describe('a trip deleted in another tab', () => {
     expect(a.getState().serverWarnings).toEqual({});
   });
 });
+
+describe('saved places', () => {
+  const idea = { id: 'w1', content: 'Go to the market', type: 'text' as const };
+
+  it('changes the wishlist as one undoable step and keeps server warnings', () => {
+    const storage = createMemoryStorage();
+    const store = open(storage);
+    const id = store.getState().createTrip(sampleItinerary());
+    store.getState().setServerWarnings(id, [{ code: 'weather', message: 'Rain likely.', severity: 'info' }]);
+
+    expect(store.getState().setWishlist(id, (list) => [...list, idea], { label: 'Save 1 place' })).toBe(true);
+    expect(tripIn(store, id).wishlist).toEqual([idea]);
+    expect(stored(storage).trips[id]?.itinerary.wishlist).toEqual([idea]);
+    expect(store.getState().serverWarnings[id]).toHaveLength(1);
+    expect(store.getState().lastUndoLabel(id)).toBe('Save 1 place');
+
+    store.getState().undo(id);
+    expect(tripIn(store, id).wishlist).toEqual([]);
+  });
+
+  it('records nothing when nothing changes, and refuses missing or read-only trips', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    expect(store.getState().setWishlist(id, (list) => [...list])).toBe(true);
+    expect(store.getState().canUndo(id)).toBe(false);
+
+    const shared = store.getState().openEphemeralTrip(sampleItinerary());
+    expect(store.getState().setWishlist(shared, (list) => [...list, idea])).toBe(false);
+    expect(store.getState().setWishlist('missing', (list) => [...list, idea])).toBe(false);
+  });
+});

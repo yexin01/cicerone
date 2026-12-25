@@ -221,10 +221,22 @@ export function useAlternatives(target: AlternativesTarget | null) {
 
 /* Mutations ----------------------------------------------------------- */
 
+export interface MutationOptions {
+  /**
+   * The caller shows this mutation's errors itself, so the app must not also raise a toast for
+   * them (see `src/app/queryClient.ts`).
+   */
+  handlesErrors?: boolean;
+}
+
 /** A mutation with `cancel()`, which aborts the request and clears the mutation state. */
-function useAbortableMutation<V, D>(run: (variables: V, options: CallOptions) => Promise<D>) {
+function useAbortableMutation<V, D>(
+  run: (variables: V, options: CallOptions) => Promise<D>,
+  { handlesErrors = false }: MutationOptions = {},
+) {
   const controllers = useRef(new Set<AbortController>());
   const mutation = useMutation<D, ApiError, V>({
+    meta: { handlesErrors },
     mutationFn: async (variables) => {
       const controller = new AbortController();
       controllers.current.add(controller);
@@ -244,13 +256,18 @@ function useAbortableMutation<V, D>(run: (variables: V, options: CallOptions) =>
   return { ...mutation, cancel };
 }
 
-export const useImportUrl = () => useAbortableMutation(importUrl);
-export const useImportText = () => useAbortableMutation(importText);
-export const useImportImage = () => useAbortableMutation(importImage);
-export const useImportBooking = () => useAbortableMutation(importBooking);
-export const useParseTrip = () => useAbortableMutation(parseTrip);
-export const useVerifyTrip = () => useAbortableMutation(verifyTrip);
+export const useImportUrl = (options?: MutationOptions) => useAbortableMutation(importUrl, options);
+export const useImportText = (options?: MutationOptions) => useAbortableMutation(importText, options);
+export const useImportImage = (options?: MutationOptions) => useAbortableMutation(importImage, options);
+export const useImportBooking = (options?: MutationOptions) => useAbortableMutation(importBooking, options);
+export const useParseTrip = (options?: MutationOptions) => useAbortableMutation(parseTrip, options);
+export const useVerifyTrip = (options?: MutationOptions) => useAbortableMutation(verifyTrip, options);
 
-/** Sends the queued preference signals; suggestions appear in the profile store. */
+/**
+ * Sends the queued preference signals; suggestions appear in the profile store. Background work:
+ * a failure stays quiet and the signals are sent again later.
+ */
 export const useProfileLearn = () =>
-  useAbortableMutation((_: void, options: CallOptions) => learnFromSignals(options));
+  useAbortableMutation((_: void, options: CallOptions) => learnFromSignals(options), {
+    handlesErrors: true,
+  });

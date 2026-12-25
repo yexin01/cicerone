@@ -24,6 +24,8 @@ const routes: RouteEntry[] = [
   { path: '/trips', title: 'My trips', page: page(() => import('./pages/TripsPage.tsx'), 'TripsPage') },
   { path: '/trip/:id', title: 'Trip', page: page(() => import('./pages/TripPage.tsx'), 'TripPage') },
   { path: '/trip/:id/today', title: 'Today', page: page(() => import('./pages/TodayPage.tsx'), 'TodayPage') },
+  { path: '/trip/:id/print', title: 'Print', page: page(() => import('./pages/PrintPage.tsx'), 'PrintPage') },
+  { path: '/import', title: 'Import', page: page(() => import('./pages/ImportPage.tsx'), 'ImportPage') },
   { path: '/profile', title: 'Profile', page: page(() => import('./pages/ProfilePage.tsx'), 'ProfilePage') },
   {
     path: '/shared/:token',

@@ -470,7 +470,11 @@
   ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Zero, not "almost": every element can transition every property by default, so any duration
+       makes a panel that appears stay hidden for a few frames, one level of the tree at a time, and
+       focus cannot move into it. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
   /* progress indicators must keep moving, or work looks stuck; just slow them down */
