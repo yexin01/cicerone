@@ -99,6 +99,20 @@ describe('TripScreen', () => {
     expect(box).toHaveValue('About Duomo: ');
   });
 
+  it('does not raise an alarm over things that are only worth knowing', () => {
+    const itinerary = sampleItinerary({ id: 'booked' });
+    const first = itinerary.days[0]?.activities[0];
+    if (first) {
+      first.warnings = [
+        { code: 'booking_recommended', severity: 'info', message: 'Booking ahead is recommended.' },
+      ];
+    }
+    useTripsStore.getState().createTrip(itinerary);
+    open('booked');
+    expect(screen.getByRole('button', { name: /^Trip health: ?1 note$/ })).toBeVisible();
+    expect(panelButton('Health')).toHaveAccessibleName('Health');
+  });
+
   it('renames the trip as an undoable edit', async () => {
     open('trip-florence');
     await userEvent.click(screen.getByRole('button', { name: 'Edit title' }));

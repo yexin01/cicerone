@@ -2,6 +2,7 @@
 
 import { formatDate } from '../../../shared/engine/time.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
+import type { TripWarnings } from '../stores/trips.ts';
 import { tripDateRange } from './selectors.ts';
 
 export const tripName = (trip: Itinerary): string =>
@@ -17,6 +18,16 @@ export function formatTripDates(trip: Itinerary, locale?: string): string | null
   if (start === end) return formatDate(start, locale, full);
   const sameYear = start.slice(0, 4) === end.slice(0, 4);
   return `${formatDate(start, locale, sameYear ? short : full)} – ${formatDate(end, locale, full)}`;
+}
+
+/**
+ * How many findings need the traveler (problems and warnings), and how many are only worth knowing
+ * ("book ahead"): the second kind should not look like something is wrong.
+ */
+export function warningCounts({ trip, byActivity }: TripWarnings): { attention: number; notes: number } {
+  const all = [...trip, ...Object.values(byActivity).flat()];
+  const notes = all.filter((warning) => warning.severity === 'info').length;
+  return { attention: all.length - notes, notes };
 }
 
 /** "1 traveler", "3 travelers". */

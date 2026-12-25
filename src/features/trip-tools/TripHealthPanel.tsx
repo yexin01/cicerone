@@ -4,7 +4,7 @@ import { Button, Callout, EmptyState } from '../../components/ui/index.ts';
 import { useTrip, useTripMeta, useTripWarnings } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { hydrateTrip, useHydrationStore } from '../../lib/trip/hydrate.ts';
-import { countLabel } from '../../lib/trip/labels.ts';
+import { countLabel, warningCounts } from '../../lib/trip/labels.ts';
 import { allStops } from '../../lib/trip/selectors.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { formatDate, todayInTimeZone } from '../../../shared/engine/time.ts';
@@ -34,6 +34,7 @@ export function TripHealthPanel({ tripId }: { tripId: string }) {
   const hydration = useHydrationStore((s) => s.byTrip[tripId]);
   const workspace = useTripWorkspace();
   if (!trip) return null;
+  const { attention, notes } = warningCounts(warnings);
 
   const stops = allStops(trip).filter((s) => !['logistics', 'blocked'].includes(s.activity.type));
   const verified = stops.filter((s) => s.activity.verification === 'verified').length;
@@ -54,9 +55,10 @@ export function TripHealthPanel({ tripId }: { tripId: string }) {
           <span className="text-subheading text-muted-foreground"> / 100</span>
         </p>
         <p className="text-muted-foreground">
-          {warnings.count === 0
+          {attention === 0
             ? 'No problems found in times, hours or travel.'
-            : `${countLabel(warnings.count, 'thing')} to look at.`}
+            : `${countLabel(attention, 'thing')} to look at.`}
+          {notes > 0 ? ` ${countLabel(notes, 'note')} below.` : ''}
         </p>
       </section>
 

@@ -17,7 +17,7 @@ import {
 } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { useTripHydration } from '../../lib/trip/hydrate.ts';
-import { tripName } from '../../lib/trip/labels.ts';
+import { tripName, warningCounts } from '../../lib/trip/labels.ts';
 import { useLegSync } from '../../lib/trip/legSync.ts';
 import { readLayout, writeLayout } from './layoutPreferences.ts';
 import { RegionBoundary } from './RegionBoundary.tsx';
@@ -51,7 +51,7 @@ function Workspace({ tripId }: { tripId: string }) {
   const readOnly = useTripMeta(tripId)?.ephemeral === true;
   const activePanel = useUiStore((s) => s.activePanel);
   const mapVisible = useUiStore((s) => s.mapVisible);
-  const warnings = useTripWarnings(tripId).count;
+  const warnings = warningCounts(useTripWarnings(tripId)).attention;
   const pending = useProposals(tripId).filter((p) => p.status === 'pending').length;
 
   useLegSync(tripId);

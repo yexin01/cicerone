@@ -1,4 +1,15 @@
-import { Check, LoaderCircle, Pencil, Redo2, Share2, ShieldAlert, Sun, Undo2, Wallet } from 'lucide-react';
+import {
+  Check,
+  Info,
+  LoaderCircle,
+  Pencil,
+  Redo2,
+  Share2,
+  ShieldAlert,
+  Sun,
+  Undo2,
+  Wallet,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { Badge } from '../../components/ui/Badge.tsx';
@@ -18,7 +29,7 @@ import {
   useTripWarnings,
 } from '../../lib/stores/trips.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
-import { countLabel, formatTripDates, tripName } from '../../lib/trip/labels.ts';
+import { countLabel, formatTripDates, tripName, warningCounts } from '../../lib/trip/labels.ts';
 import { useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { isTripHappeningToday } from '../../lib/trip/selectors.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
@@ -73,7 +84,7 @@ function HealthChip({ tripId }: { tripId: string }) {
   const workspace = useTripWorkspace();
   const hydration = useHydrationStore((s) => s.byTrip[tripId]?.status);
   const routing = useLegSyncStore((s) => s.byTrip[tripId]?.status);
-  const { count } = useTripWarnings(tripId);
+  const { attention, notes } = warningCounts(useTripWarnings(tripId));
 
   let text = 'No problems found';
   let icon: ReactNode = <Check aria-hidden="true" className="text-success" />;
@@ -83,9 +94,12 @@ function HealthChip({ tripId }: { tripId: string }) {
   } else if (hydration === 'error') {
     text = 'Places not checked';
     icon = <ShieldAlert aria-hidden="true" className="text-warning" />;
-  } else if (count > 0) {
-    text = `${count} to review`;
+  } else if (attention > 0) {
+    text = `${attention} to review`;
     icon = <ShieldAlert aria-hidden="true" className="text-warning" />;
+  } else if (notes > 0) {
+    text = countLabel(notes, 'note');
+    icon = <Info aria-hidden="true" className="text-info" />;
   }
 
   return (
