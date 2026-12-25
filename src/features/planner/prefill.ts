@@ -2,6 +2,7 @@
 
 import type { ParseTripResponse } from '../../../shared/api.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { isMonth, monthOf } from './dates.ts';
 import { loadDraft, saveDraft, storableDraft } from './draft.ts';
@@ -19,6 +20,9 @@ function replaceDraft(
   next: PlannerDraft,
   intake: Omit<NonNullable<PlannerDraft['intake']>, 'replaced'>,
 ): void {
+  // a plan that came to nothing was about the details that are replaced here
+  const { generation, dismiss } = useGenerationStore.getState();
+  if (generation?.status === 'failed' || generation?.status === 'cancelled') dismiss();
   const previous = loadDraft();
   saveDraft({
     ...next,

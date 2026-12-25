@@ -497,12 +497,68 @@ describe('planning', () => {
     expect(useTripsStore.getState().order).toHaveLength(2);
   });
 
-  it('goes back to the details after a failure', async () => {
+  const failing = () =>
     planning(() => sseResponse([{ type: 'error', code: 'internal', message: 'Oh.', retryable: true }]));
+
+  it('goes back to the details after a failure', async () => {
+    failing();
     const { user } = open();
     await ask(user);
     await user.click(await screen.findByRole('button', { name: 'Change the details' }));
     expect(destination()).toHaveValue('Rome');
+    // it did finish, and the traveler has just read how
+    expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
+  });
+
+  it('says so when a plan was cut off, also when it was a second try', async () => {
+    failing();
+    const first = open();
+    await ask(first.user);
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    const { stream } = driven();
+    await first.user.click(again);
+    await requested(stream);
+    first.unmount();
+
+    // a reload: the run is gone with the page, the draft is not
+    useGenerationStore.setState({ generation: null });
+    open();
+    expect(screen.getByText('Your last plan did not finish')).toBeInTheDocument();
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  it('opens an idea picked after a failure, not the failure', async () => {
+    failing();
+    const first = open();
+    await ask(first.user);
+    await screen.findByRole('alert');
+    first.unmount();
+
+    startFromIdea(
+      { destination: 'Porto', tagline: '', why: '', bestFor: [] },
+      { days: 2, month: '', budget: '', currency: 'EUR', wanted: '' },
+    );
+    const { user } = open();
+    expect(destination()).toHaveValue('Porto');
+    await user.click(screen.getByRole('button', { name: 'Restore my earlier details' }));
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  it('forgets a finished plan whose trip was deleted before it was opened', async () => {
+    const { stream } = driven();
+    const first = open();
+    await ask(first.user);
+    await requested(stream);
+    first.unmount();
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    stream.end();
+    await waitFor(() => expect(useGenerationStore.getState().generation?.status).toBe('succeeded'));
+    const [id] = useTripsStore.getState().order;
+    const removed = useTripsStore.getState().deleteTrip(id!);
+    open();
+    expect(screen.queryByText('Your last plan is ready')).not.toBeInTheDocument();
+    act(() => removed.restore());
+    expect(screen.getByText('Your last plan is ready')).toBeInTheDocument();
   });
 
   const refusal =

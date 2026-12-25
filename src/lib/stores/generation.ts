@@ -294,6 +294,15 @@ export function resetGenerationStore(): void {
 
 export const useGeneration = () => useGenerationStore((s) => s.generation);
 
+/** The trip of a finished plan that has not been opened yet, if it is still there. */
+export function useUnopenedTrip(): string | null {
+  const tripId = useGenerationStore((s) =>
+    s.generation?.status === 'succeeded' ? s.generation.tripId : null,
+  );
+  const exists = useTripsStore((s) => tripId !== null && Object.hasOwn(s.trips, tripId));
+  return exists ? tripId : null;
+}
+
 export function useRefinement(tripId: string | null | undefined) {
   return useGenerationStore((s) =>
     tripId && Object.hasOwn(s.refinements, tripId) ? s.refinements[tripId] : undefined,
