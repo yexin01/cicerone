@@ -50,6 +50,7 @@ export function SharePreview({ trip, stayHidden }: { trip: Itinerary; stayHidden
         <h3 className="text-subheading">{tripName(trip)}</h3>
         <p className="text-caption text-muted-foreground">{facts.join(' · ')}</p>
       </div>
+      {trip.totalBudget > 0 ? <p>Budget: {formatMoney(trip.totalBudget, trip.currency)}</p> : null}
       {trip.summary ? <p>{trip.summary}</p> : null}
       {trip.notes ? <p className="italic">Trip brief: {trip.notes}</p> : null}
       {logistics.length > 0 ? (

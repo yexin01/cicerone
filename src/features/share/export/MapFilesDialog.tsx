@@ -1,7 +1,8 @@
 /** The stops as files for other map apps and devices. */
 
 import { Download } from 'lucide-react';
-import { Button, Callout, Dialog, toast } from '../../../components/ui/index.ts';
+import { useState } from 'react';
+import { Button, Callout, Dialog } from '../../../components/ui/index.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { downloadFile } from '../model/download.ts';
@@ -16,14 +17,14 @@ const FORMATS: Array<[GeoFormat, string, string]> = [
 export function MapFilesDialog({ trip, onClose }: { trip: Itinerary; onClose: () => void }) {
   const { stops, skipped, fromGoogle } = geoAvailability(trip);
 
+  // Said in the dialog: a toast would lie over the next button on a phone.
+  const [done, setDone] = useState('');
+
   const download = (format: GeoFormat) => {
     const file = geoFile(trip, format);
     downloadFile(file);
-    toast.success(`Downloaded ${file.name}`, {
-      ...(file.skipped > 0
-        ? { description: `${countLabel(file.skipped, 'stop')} without a location skipped.` }
-        : {}),
-    });
+    const left = file.skipped > 0 ? ` ${countLabel(file.skipped, 'stop')} without a location skipped.` : '';
+    setDone(`Downloaded ${file.name}.${left}`);
   };
 
   return (
@@ -62,6 +63,10 @@ export function MapFilesDialog({ trip, onClose }: { trip: Itinerary; onClose: ()
             </li>
           ))}
         </ul>
+        {/* Stays mounted, so that the change is announced. */}
+        <p role="status" className="text-caption font-medium text-success empty:hidden">
+          {done}
+        </p>
       </div>
     </Dialog>
   );

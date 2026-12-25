@@ -34,12 +34,16 @@ function Banner({ tripId, via }: { tripId: string; via: SharedBy }) {
     >
       <Users aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 text-info" />
       <div className="flex min-w-0 flex-col gap-1">
-        <p className="font-semibold">Shared with you, to look at</p>
+        <p className="font-semibold">
+          {via === 'link'
+            ? 'Anyone with this link can read it'
+            : 'Anyone with the link can read it, until the sender turns it off'}
+        </p>
         <p>
           {via === 'link'
-            ? 'Anyone with this link can read the plan. It travels inside the link, so changes the sender makes later do not appear here.'
-            : 'Anyone with this link can read the plan until the sender switches it off. It changes only when they update the link.'}{' '}
-          Nothing is kept on this device unless you save a copy.
+            ? 'The plan travels inside the link, so later changes by the sender do not show.'
+            : 'It changes only when the sender updates the link.'}{' '}
+          Nothing is saved on this device unless you save a copy.
         </p>
         {included.length > 0 ? <p>The sender included {list(included)}.</p> : null}
       </div>
@@ -65,7 +69,7 @@ function Header({ tripId }: { tripId: string }) {
   };
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
       <div className="min-w-0 flex-1 basis-40 md:basis-52">
         <div className="flex min-w-0 items-center gap-2">
           <h1 tabIndex={-1} className="truncate text-heading">
@@ -75,7 +79,8 @@ function Header({ tripId }: { tripId: string }) {
         </div>
         <p className="truncate text-caption text-muted-foreground">{facts.filter(Boolean).join(' · ')}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 max-md:basis-full max-md:pb-1">
+      {/* On phones these take their own row, and the export button stays beside the name. */}
+      <div className="flex flex-wrap items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
         {saved ? (
           <LinkButton to={`/trip/${saved}`} size="sm">
             Open your copy
@@ -88,8 +93,8 @@ function Header({ tripId }: { tripId: string }) {
         <LinkButton to="/plan" size="sm" variant="outline">
           Plan my own
         </LinkButton>
-        <ExportMenu tripId={tripId} />
       </div>
+      <ExportMenu tripId={tripId} />
     </div>
   );
 }

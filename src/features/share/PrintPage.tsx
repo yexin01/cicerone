@@ -40,7 +40,7 @@ function usePrintWhenAsked(tripId: string) {
 
 function Stop({ row }: { row: PrintRow }) {
   return (
-    <li className="print-stop grid grid-cols-1 gap-x-4 gap-y-0.5 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)] print:grid-cols-[30mm_minmax(0,1fr)]">
+    <li className="print-stop grid grid-cols-1 gap-x-4 gap-y-0.5 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)] print:grid-cols-[30mm_minmax(0,1fr)] print:py-1.5">
       <p className="tabular text-[0.9375em] font-bold">{row.time}</p>
       <div className="flex min-w-0 flex-col gap-0.5 break-words">
         <h3 className="text-[1.0625em] leading-snug font-semibold">{row.title}</h3>
@@ -57,12 +57,16 @@ function Stop({ row }: { row: PrintRow }) {
             Check: {warning}
           </p>
         ))}
-        {row.cost ? (
-          <p>
-            {row.costIsEstimate ? 'About ' : ''}
-            {row.cost}
-          </p>
-        ) : null}
+        {/* Side by side where there is room: a day of six stops should fit one sheet. */}
+        <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[0.875em]">
+          {row.cost ? (
+            <p className="font-semibold">
+              {row.costIsEstimate ? 'About ' : ''}
+              {row.cost}
+            </p>
+          ) : null}
+          {row.travelToNext ? <p>Then: {row.travelToNext}</p> : null}
+        </div>
         {row.mapsUrl && isSafeHttpUrl(row.mapsUrl) ? (
           <p className="text-[0.8125em] break-all text-muted-foreground">
             Map:{' '}
@@ -70,9 +74,6 @@ function Stop({ row }: { row: PrintRow }) {
               {printableUrl(row.mapsUrl)}
             </a>
           </p>
-        ) : null}
-        {row.travelToNext ? (
-          <p className="mt-1 text-[0.875em] text-muted-foreground">Then: {row.travelToNext}</p>
         ) : null}
       </div>
     </li>

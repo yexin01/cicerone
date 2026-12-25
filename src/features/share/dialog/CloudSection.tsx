@@ -16,10 +16,11 @@ import { useCapabilities } from '../../../lib/config.ts';
 import { useTripMeta } from '../../../lib/stores/trips.ts';
 import { tripName } from '../../../lib/trip/labels.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
-import { toShareable, type ShareOptions } from '../../../../shared/share.ts';
+import type { ShareOptions } from '../../../../shared/share.ts';
 import { AuthDialog, useSession } from '../../auth/index.ts';
 import { canShareNatively, copyText, shareNatively } from '../model/clipboard.ts';
 import { forgetLink, recallLink, rememberLink, sameChoices } from '../model/madeLinks.ts';
+import { shareableTrip } from '../model/shareable.ts';
 import { useShareBackend, type ShareBackend } from '../shareBackend.ts';
 
 interface Props {
@@ -116,7 +117,7 @@ function Links({
 
   const publish = (task: 'create' | 'update') =>
     run(task, async () => {
-      const result = await backend.create(tripId, toShareable(trip, options));
+      const result = await backend.create(tripId, shareableTrip(trip, options));
       const link = { ...result, options };
       rememberLink(userId, tripId, link);
       setMade(link);

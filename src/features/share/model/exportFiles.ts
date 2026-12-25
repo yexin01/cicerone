@@ -9,11 +9,12 @@ import type { GeoExport } from '../../../../shared/exports.ts';
 import { buildIcs } from '../../../../shared/ics.ts';
 import { isValidCoordinates } from '../../../../shared/links.ts';
 import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
-import { toShareable, type ShareOptions } from '../../../../shared/share.ts';
+import type { ShareOptions } from '../../../../shared/share.ts';
 import { isGooglePlace, sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
 import { tripName } from '../../../lib/trip/labels.ts';
 import type { FileContent } from './download.ts';
 import { fileName } from './fileName.ts';
+import { shareableTrip } from './shareable.ts';
 
 export type GeoFormat = 'gpx' | 'kml' | 'geojson';
 
@@ -63,7 +64,7 @@ export function backupFile(trip: Itinerary, now: string = new Date().toISOString
 
 /** A trip file for somebody else: the same choices as a link, readable by "Restore from a file". */
 export function shareableFile(trip: Itinerary, options: ShareOptions): FileContent {
-  const shared = toShareable(trip, options);
+  const shared = shareableTrip(trip, options);
   return {
     // Named after the copy: a title can hold what the copy leaves out.
     name: fileName(tripName(shared), 'shared.json'),

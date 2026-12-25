@@ -106,13 +106,10 @@ export function LinkSection({
         {copied !== null && copied !== url ? 'The link has changed since you copied it. Copy it again.' : ''}
       </p>
       {url.length > LONG_LINK_LENGTH ? (
-        <Callout
-          tone="info"
-          title="This is a long link"
-          action={<DownloadCopy trip={trip} options={options} />}
-        >
-          Some chat and mail apps cut long links short. If it does not open for them, send a file instead.
-        </Callout>
+        <div className="flex flex-col items-start gap-1.5 text-caption text-muted-foreground">
+          <p>This is a long link, and some chat apps cut those short. If so, send a file instead.</p>
+          <DownloadCopy trip={trip} options={options} />
+        </div>
       ) : null}
     </div>
   );

@@ -14,7 +14,7 @@ export function PrivacyChoices({
   const choices: Array<[keyof ShareOptions, string, string]> = [
     ['includeLogistics', 'Booking details and where you stay', bookingSummary(found)],
     ['includeNotes', 'Your notes', notesSummary(found)],
-    ['includeCosts', 'What you paid', paidSummary(found)],
+    ['includeCosts', 'What you paid and your budget', paidSummary(found)],
   ];
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
