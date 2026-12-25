@@ -111,6 +111,8 @@ export const PlaceSummarySchema = z.object({
   businessStatus: z.enum(['operational', 'closed_temporarily', 'closed_permanently']).optional(),
   /** One-line description (editorial or Wikipedia extract). */
   blurb: z.string().optional(),
+  /** Attribution strings that must be shown next to this content (e.g. "Powered by Google"). */
+  attributions: z.array(z.string()).optional(),
 });
 export type PlaceSummary = z.infer<typeof PlaceSummarySchema>;
 
@@ -124,6 +126,8 @@ export const PlaceDetailsSchema = PlaceSummarySchema.extend({
   editorialSummary: z.string().optional(),
   /** AI/provider generated digest of reviews, when the provider offers one. */
   reviewSummary: z.string().optional(),
+  /** Where the reader reports a problem with `reviewSummary`; show it next to the text. */
+  reviewSummaryFlagUri: z.string().optional(),
   photos: z.array(PlacePhotoSchema).optional(),
   accessibility: z
     .object({
@@ -136,8 +140,6 @@ export const PlaceDetailsSchema = PlaceSummarySchema.extend({
   /** Boolean attributes such as servesVegetarianFood, goodForChildren, reservable, outdoorSeating. */
   attributes: z.record(z.string(), z.boolean()).optional(),
   wikipediaUrl: z.string().optional(),
-  /** Attribution strings that must be shown next to this content (e.g. "Powered by Google"). */
-  attributions: z.array(z.string()).optional(),
 });
 export type PlaceDetails = z.infer<typeof PlaceDetailsSchema>;
 
