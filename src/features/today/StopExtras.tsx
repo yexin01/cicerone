@@ -168,8 +168,8 @@ export function StopExtras({
         </ul>
       ) : null}
       {address ? (
-        <div className="flex items-start justify-between gap-2">
-          <p className="min-w-0 pt-1.5 break-words text-muted-foreground">{address}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 break-words text-muted-foreground">{address}</p>
           <Button
             variant="ghost"
             size="sm"
