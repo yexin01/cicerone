@@ -24,6 +24,12 @@ import { getSelectedOption, legMinutes } from './transport.ts';
 export const DEFAULT_DAY_START = '09:00';
 export const DEFAULT_DAY_END = '22:00';
 
+/**
+ * A day may run past midnight: `timelineStarts(activities)` gives each stop's start in minutes on the
+ * day's timeline (a 00:30 bar after dinner is 24:30), which is what "earlier" and "later" mean here.
+ */
+export { SMALL_HOURS_END, timelineStarts };
+
 export interface RetimeOptions {
   /** Start of the first activity. Default: the earliest time already on the day, else 09:00. */
   dayStart?: string;

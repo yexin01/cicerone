@@ -18,7 +18,7 @@ export function chatRoutes(deps: AppDeps): Hono {
   app.post('/chat', jsonBody(ChatBodySchema), (c) => {
     requireLlm(deps);
     const body = c.req.valid('json');
-    return sse<ChatStreamEvent>(
+    const res = sse<ChatStreamEvent>(
       c,
       async (send, signal) => {
         await runChat(deps, body, send, signal);
@@ -26,6 +26,9 @@ export function chatRoutes(deps: AppDeps): Hono {
       },
       { logger: deps.logger },
     );
+    // the stream can carry grounded answers and place content, which no cache may keep
+    res.headers.set('Cache-Control', 'no-store');
+    return res;
   });
 
   return app;
