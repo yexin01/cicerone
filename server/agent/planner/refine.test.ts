@@ -74,6 +74,44 @@ const withFlags = (title: string, flags: { isLocked?: boolean; isMandatory?: boo
   })),
 });
 
+describe('refineTrip: more stops than a trip can have', () => {
+  // Re-timing a day takes time by the square of its stops and each leg of it is billed, and a request
+  // may put any number of stops on a day.
+  const first = () => {
+    const { leg: _leg, ...plain } = trip.days[0]!.activities[0]!;
+    return plain;
+  };
+  const crowded = (days: number, stops: number): Itinerary => ({
+    ...trip,
+    days: Array.from({ length: days }, (_, d) => ({
+      ...trip.days[0]!,
+      dayNumber: d + 1,
+      activities: Array.from({ length: stops }, (_, i) => ({
+        ...first(),
+        id: `s${d}-${i}`,
+        title: `Stop ${i}`,
+      })),
+    })),
+  });
+
+  it.each([
+    ['one day', 1, 101],
+    ['the whole trip', 13, 50],
+  ])('refuses %s that is too full, before asking anyone', async (_, days, stops) => {
+    const { deps, calls } = editing([edit('remove', 's0-5')]);
+    await expect(
+      refine({ itinerary: crowded(days, stops), instruction: 'Remove stop 5' }, { deps }),
+    ).rejects.toMatchObject({ code: 'too_large' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('still changes a very full day', async () => {
+    const { deps } = editing([edit('remove', 's0-5')]);
+    const result = await refine({ itinerary: crowded(1, 100), instruction: 'Remove stop 5' }, { deps });
+    expect(result.itinerary.days[0]?.activities).toHaveLength(99);
+  });
+});
+
 describe('refineTrip: locks and must-sees', () => {
   it.each(['remove', 'move', 'retime'] as const)('does not %s a locked stop nobody named', async (action) => {
     const itinerary = withFlags('Trevi Fountain', { isLocked: true });

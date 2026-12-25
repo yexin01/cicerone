@@ -221,6 +221,14 @@ export async function refineTrip(
   const llm = requireLlm(deps);
   const original = req.itinerary;
   requireRealDates([...original.days.map((d) => d.date), ...(req.now ? [req.now.date] : [])]);
+  // re-timing a day takes time by the square of its stops, and each leg of it is billed
+  const stops = original.days.map((d) => d.activities.length);
+  if (stops.some((n) => n > CAPS.dayStops) || stops.reduce((a, b) => a + b, 0) > CAPS.tripStops) {
+    throw new AppError(
+      'too_large',
+      `This trip has too many stops to change this way: at most ${CAPS.dayStops} on a day and ${CAPS.tripStops} in all.`,
+    );
+  }
   if (req.dayNumber !== undefined && !original.days.some((d) => d.dayNumber === req.dayNumber)) {
     throw new AppError('bad_request', 'That day is not part of the trip.');
   }

@@ -65,6 +65,9 @@ export const CAPS = {
   wishlistPlaces: 20,
   /** Edits accepted from one model answer. */
   edits: 30,
+  /** Stops of one day, and of a whole trip, that a change can be worked out for. */
+  dayStops: 100,
+  tripStops: 600,
   /** Activities re-checked by one verify request. */
   verifyActivities: 250,
   alternatives: 3,
