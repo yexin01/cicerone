@@ -99,11 +99,6 @@ const gets: Case[] = [
     `${API_PATHS.placesDetails}?id=osm%3Anode%2F1&provider=osm&name=Duomo&forDate=2026-05-04`,
   ],
   [
-    'getPlaceDetails with a title too long for the server',
-    () => api.getPlaceDetails({ id: 'osm:node/1', name: 'a'.repeat(250) }),
-    `${API_PATHS.placesDetails}?id=osm%3Anode%2F1&name=${'a'.repeat(200)}`,
-  ],
-  [
     'getWeather',
     () => api.getWeather({ lat: 43.7, lng: 11.2, start: '2026-05-04', end: '2026-05-05' }),
     `${API_PATHS.weather}?lat=43.7&lng=11.2&start=2026-05-04&end=2026-05-05`,
@@ -131,6 +126,12 @@ describe('endpoints', () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     await expect(call()).resolves.toBeDefined();
     expect(sent(fetch)).toEqual({ url: path, method: 'GET', body: undefined });
+  });
+
+  it('cuts a place name the server would refuse as too long', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    await expect(api.getPlaceDetails({ id: 'osm:node/1', name: 'a'.repeat(250) })).resolves.toBeDefined();
+    expect(sent(fetch).url).toBe(`${API_PATHS.placesDetails}?id=osm%3Anode%2F1&name=${'a'.repeat(200)}`);
   });
 
   it('covers every API route', () => {
