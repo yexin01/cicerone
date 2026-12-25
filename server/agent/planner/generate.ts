@@ -64,6 +64,12 @@ function penalty(itinerary: Itinerary, rules: Rules, givenBudget: boolean, uncon
   return issues + over + 30 * emptyDays(itinerary, rules).length + 60 * unconfirmed;
 }
 
+const stopSet = (day: DayPlan) =>
+  `${day.dayNumber}:${day.activities
+    .map((a) => a.id)
+    .sort()
+    .join('|')}`;
+
 const signature = (day: DayPlan) => day.activities.map((a) => `${a.id}:${a.place?.id ?? ''}`).join('|');
 
 /** Routes the days whose stops or order changed since they were last routed. */
@@ -197,7 +203,12 @@ export async function generateTrip(
     for (let round = 0; round < 2; round++) {
       const repaired = repairDays(next, rules, legs);
       notes.push(...repaired.notes);
-      next = (await route(repaired.days)).map((day) => settle(day, rules, legs));
+      // a day that gained or lost a stop may now have a shorter way round
+      const had = new Set(next.map(stopSet));
+      const ordered = repaired.days.map((day) =>
+        had.has(stopSet(day)) ? day : orderDay(day, rules, legs, anchor),
+      );
+      next = (await route(ordered)).map((day) => settle(day, rules, legs));
       if (next.every((day) => issuesOf(day, rules).every((i) => i.kind !== 'late'))) break;
     }
     return next;
