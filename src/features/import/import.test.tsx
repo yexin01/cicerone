@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode, type ReactNode } from 'react';
@@ -381,6 +381,16 @@ describe('files', () => {
     expect(await review('Your picture')).toHaveTextContent('Read from rome.png');
     expect(sent.text).toEqual({ text: '<kml><Placemark><name>A</name></Placemark></kml>' });
     expect(sent.image).toMatchObject({ mimeType: 'image/png', fileName: 'rome.png' });
+  });
+
+  it('takes files that are dropped on it or pasted into the box', async () => {
+    server.use(http.post(url(API_PATHS.importText), () => answer()));
+    show(<ImportInbox />);
+    const file = (name: string) => new File([`<kml><Placemark><name>${name}</name></Placemark></kml>`], name);
+    fireEvent.drop(box(), { dataTransfer: { types: ['Files'], files: [file('dropped.kml')] } });
+    fireEvent.paste(box(), { clipboardData: { files: [file('pasted.kml')], getData: () => '' } });
+    expect(await review('dropped.kml')).toBeVisible();
+    expect(await review('pasted.kml')).toBeVisible();
   });
 
   it('explains what cannot be read instead of sending it', async () => {
