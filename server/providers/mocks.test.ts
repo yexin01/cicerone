@@ -153,7 +153,7 @@ describe('other mock providers', () => {
 
   it('has knowledge for demo cities and a generic answer otherwise', async () => {
     const rome = await deps.knowledge.travelGuide('Rome, Italy');
-    expect(rome?.sections['Get around']).toContain('metro');
+    expect(rome?.sections.get_around).toContain('metro');
     await expect(deps.knowledge.travelGuide('Gdansk')).resolves.toMatchObject({ title: 'Gdansk' });
     await expect(deps.knowledge.summary('Pantheon')).resolves.toMatchObject({ title: 'Pantheon' });
     await expect(deps.knowledge.search({ query: 'roman', near: ROME })).resolves.toHaveLength(1);

@@ -28,11 +28,24 @@ const HEADINGS: Record<string, string> = {
   connect: 'wifi internet phone sim',
 };
 
+/** A section key as the words of its heading: `get_around` and "Get around" are both "get around". */
+const headingWords = (name: string) => name.replaceAll('_', ' ').trim().toLowerCase();
+
+/** The heading a reader sees: "Get around". */
+function headingLabel(name: string): string {
+  const text = headingWords(name);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The sections that answer the topic, under readable headings. */
 export function pickSections(sections: Record<string, string>, topic: string): [string, string][] {
   const wanted = new Set(words(topic));
-  const entries = Object.entries(sections);
+  const entries = Object.entries(sections).map(([name, text]): [string, string] => [
+    headingLabel(name),
+    text,
+  ]);
   const byHeading = entries.filter(([name]) => {
-    const aliases = words(`${name} ${HEADINGS[name.toLowerCase()] ?? ''}`);
+    const aliases = words(`${name} ${HEADINGS[headingWords(name)] ?? ''}`);
     return aliases.some((alias) => alias.length > 2 && wanted.has(alias));
   });
   if (byHeading.length > 0) return byHeading.slice(0, 3);
@@ -43,7 +56,7 @@ export function pickSections(sections: Record<string, string>, topic: string): [
   });
   if (byText.length > 0) return byText.slice(0, 2);
 
-  const overview = entries.filter(([name]) => name.toLowerCase() === 'understand');
+  const overview = entries.filter(([name]) => headingWords(name) === 'understand');
   return overview.length > 0 ? overview : entries.slice(0, 1);
 }
 

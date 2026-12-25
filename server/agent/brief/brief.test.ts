@@ -572,7 +572,7 @@ describe('caching', () => {
     expect((await brief(deps)).brief.packing).toEqual(['Snacks']);
   });
 
-  it('does not remember a failed model call', async () => {
+  it('does not remember a failed model call, and says when the written advice is missing', async () => {
     let calls = 0;
     const { deps } = setup(
       {},
@@ -583,8 +583,12 @@ describe('caching', () => {
         },
       },
     );
-    expect((await brief(deps)).brief.summary).toContain('capital of Italy');
-    expect((await brief(deps)).brief.summary).toBe('Now it works.');
+    const failed = await brief(deps);
+    expect(failed.brief.summary).toContain('capital of Italy');
+    expect(failed.advice).toBe('unavailable');
+    const retried = await brief(deps);
+    expect(retried.brief.summary).toBe('Now it works.');
+    expect(retried.advice).toBe('written');
   });
 
   it('does not remember a search that failed', async () => {
@@ -607,8 +611,9 @@ describe('without a model', () => {
     const getDaily = vi.fn(reject);
     const { search, queries } = recordingSearch();
     const deps = createTestDeps({ llm: null, search, weather: { id: 'x', getDaily, attribution: () => '' } });
-    const { brief: result, live } = await brief(deps);
+    const { brief: result, live, advice } = await brief(deps);
     expect(live).toBeUndefined();
+    expect(advice).toBe('unavailable');
     expect(result).toMatchObject({
       summary: 'Rome is the capital of Italy, with almost three thousand years of art and architecture.',
       countryName: 'Italy',

@@ -21,6 +21,7 @@ import {
   staySearchUrl,
   trainSearchUrl,
   webSearchUrl,
+  wikimediaImageCredit,
 } from './links.ts';
 import type { MapPoint } from './links.ts';
 
@@ -109,6 +110,52 @@ describe('isValidCoordinates', () => {
     [undefined, false],
   ])('%o -> %s', (value, expected) => {
     expect(isValidCoordinates(value)).toBe(expected);
+  });
+});
+
+describe('wikimediaImageCredit', () => {
+  const page = 'https://commons.wikimedia.org/wiki/File:Colosseo_2020.jpg';
+
+  it('links an original or a thumbnail to its file page', () => {
+    const original = 'https://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg';
+    const thumb =
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/640px-Colosseo_2020.jpg';
+    expect(wikimediaImageCredit(original)).toEqual({ name: 'Wikimedia Commons', url: page });
+    expect(wikimediaImageCredit(thumb)).toEqual({ name: 'Wikimedia Commons', url: page });
+    // a rendered thumbnail of a vector file keeps the file's own name
+    expect(
+      wikimediaImageCredit(
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Map.svg/320px-Map.svg.png',
+      )?.url,
+    ).toBe('https://commons.wikimedia.org/wiki/File:Map.svg');
+  });
+
+  it('keeps the file name encoded exactly as served', () => {
+    const credit = wikimediaImageCredit(
+      'https://upload.wikimedia.org/wikipedia/commons/0/0b/Caf%C3%A9_%22A%22%2C_Lisbon%3F.jpg',
+    );
+    expect(credit?.url).toBe('https://commons.wikimedia.org/wiki/File:Caf%C3%A9_%22A%22%2C_Lisbon%3F.jpg');
+    expect(isSafeHttpUrl(credit?.url)).toBe(true);
+  });
+
+  it('gives no credit for anything else', () => {
+    for (const url of [
+      undefined,
+      '',
+      'not a url',
+      '/demo/city.svg',
+      'https://example.com/wikipedia/commons/d/de/Colosseo_2020.jpg',
+      'http://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg',
+      'https://upload.wikimedia.org.evil.example/wikipedia/commons/d/de/Colosseo_2020.jpg',
+      // a file that one Wikipedia hosts itself is often not free to reuse
+      'https://upload.wikimedia.org/wikipedia/en/d/de/Logo.png',
+      'https://upload.wikimedia.org/wikipedia/commons/d/zz/Colosseo_2020.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/archive/d/de/2020_Colosseo.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/d/de/',
+      'https://upload.wikimedia.org/wikipedia/commons/',
+    ]) {
+      expect(wikimediaImageCredit(url)).toBeUndefined();
+    }
   });
 });
 

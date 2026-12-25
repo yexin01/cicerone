@@ -269,5 +269,5 @@ export async function buildBrief(
     generatedAt: deps.now().toISOString(),
   });
 
-  return { brief, ...(answer ? { live: answer } : {}) };
+  return { brief, advice: composed ? 'written' : 'unavailable', ...(answer ? { live: answer } : {}) };
 }
