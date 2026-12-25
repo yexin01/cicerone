@@ -116,6 +116,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       await keep.click();
       await expect(page.getByRole('region', { name: 'Saved for later' })).toBeVisible();
+      // at the end of the page: elsewhere the last link can lie behind the tab bar, which the
+      // scanner counts as a target too small to touch
+      await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
       all.push(...(await violations(page, 'saved')));
 
       await page.getByRole('button', { name: 'Add a booking' }).click();

@@ -76,6 +76,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+test('on a phone, what takes focus is not left behind the tab bar', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/profile');
+  // the footer is there before the page itself, which then pushes it down
+  await expect(page.getByRole('heading', { level: 2, name: 'Data sources' })).toBeVisible();
+  const link = page.getByRole('contentinfo').getByRole('link', { name: 'Data sources' });
+  // where the bar covers it: a browser counts that as on screen and would not scroll to it
+  await page.evaluate(`window.scrollBy(0,
+    document.querySelector('footer a').getBoundingClientRect().top - (window.innerHeight - 40))`);
+  await link.focus();
+  const bar = (await page.getByRole('navigation', { name: 'Primary' }).boundingBox())!;
+  const box = (await link.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
+});
+
 test.describe('with reduced motion', () => {
   test.use({ reducedMotion: 'reduce' });
 
