@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
@@ -381,6 +381,23 @@ describe('planning', () => {
     await ask(user);
     expect(await screen.findByRole('alert')).toHaveTextContent('You can try again in 30 seconds.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  it('explains a lost connection and waits for it to come back', async () => {
+    planning(() => HttpResponse.error());
+    const { user } = open();
+    await ask(user);
+    await screen.findByRole('button', { name: 'Try again' });
+
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event('offline')));
+    expect(screen.getByRole('alert')).toHaveTextContent('You are offline');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+
+    connection.mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event('online')));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    connection.mockRestore();
   });
 
   it('does not offer to retry without a language model', async () => {

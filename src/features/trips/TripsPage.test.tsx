@@ -134,6 +134,14 @@ describe('a trip', () => {
   });
 });
 
+it('says when the browser cannot keep the trips, and offers a copy', () => {
+  add({ title: 'Florence' });
+  useTripsStore.setState({ persistError: { kind: 'quota', message: 'This browser is out of space.' } });
+  open();
+  expect(screen.getByText('These trips are not safely saved')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Download a backup now' })).toBeVisible();
+});
+
 describe('backups', () => {
   const file = (content: unknown, name = 'trips.json') =>
     new File([typeof content === 'string' ? content : JSON.stringify(content)], name, {
