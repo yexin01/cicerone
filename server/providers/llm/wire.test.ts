@@ -70,7 +70,10 @@ describe('on the wire', () => {
   });
 
   it('sends the response schema, and moves to v1beta to add Search', async () => {
-    replies.push(respond(200, answer([{ text: '{"a":"b"}' }])), respond(200, answer([{ text: '{"a":"b"}' }])));
+    replies.push(
+      respond(200, answer([{ text: '{"a":"b"}' }])),
+      respond(200, answer([{ text: '{"a":"b"}' }])),
+    );
     const { llm } = provider();
     const request = { tier: 'fast' as const, prompt: 'x', schema: z.object({ a: z.string() }) };
 
@@ -85,6 +88,56 @@ describe('on the wire', () => {
     expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:generateContent');
     expect(sent[1]!.url.pathname).toBe('/v1beta/models/gemini-helium:generateContent');
     expect(sent[1]!.body.tools).toEqual([{ googleSearch: {} }]);
+  });
+
+  it('sends attachments and grounding tools, and reads the grounding back', async () => {
+    const maps = { placeId: 'places/ChIJ1', title: 'Pantheon', uri: 'https://maps.google.com/?cid=1' };
+    replies.push(
+      respond(
+        200,
+        answer([{ text: 'The Pantheon.' }], {
+          groundingMetadata: {
+            groundingChunks: [{ maps }],
+            searchEntryPoint: { renderedContent: '<div></div>' },
+          },
+          urlContextMetadata: {
+            urlMetadata: [
+              { retrievedUrl: 'https://rome.example', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+            ],
+          },
+        }),
+      ),
+    );
+    const { llm } = provider({ geminiMapsGrounding: true });
+
+    const result = await llm.generateText({
+      tier: 'fast',
+      prompt: 'What is this?',
+      images: [{ mimeType: 'image/png', dataBase64: 'aGVsbG8=' }],
+      media: [{ fileUri: 'https://www.youtube.com/watch?v=abc' }],
+      grounding: { googleMaps: { near: { lat: 41.9, lng: 12.5 } }, urlContext: true, languageCode: 'en' },
+      maxOutputTokens: 900,
+    });
+
+    expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:generateContent');
+    expect(sent[0]!.body).toMatchObject({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType: 'image/png', data: 'aGVsbG8=' } },
+            { fileData: { fileUri: 'https://www.youtube.com/watch?v=abc' } },
+            { text: 'What is this?' },
+          ],
+        },
+      ],
+      tools: [{ googleMaps: {} }, { urlContext: {} }],
+      toolConfig: { retrievalConfig: { latLng: { latitude: 41.9, longitude: 12.5 }, languageCode: 'en' } },
+      generationConfig: { maxOutputTokens: 900 },
+    });
+    expect(result.places).toEqual([{ placeId: 'ChIJ1', title: 'Pantheon', uri: maps.uri }]);
+    expect(result.sources.map((s) => s.url)).toEqual(['https://rome.example']);
+    expect(result.searchEntryPointHtml).toBe('<div></div>');
   });
 
   it('streams a tool round and sends signatures and results back', async () => {

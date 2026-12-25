@@ -225,6 +225,7 @@ export async function* agentLoop(
       contents.push({ role: 'user', parts: responses });
 
       if (last) {
+        if (req.signal?.aborted) throw new Failure('aborted');
         yield finish(turn.text, 'max-steps');
         return;
       }

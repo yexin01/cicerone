@@ -390,6 +390,22 @@ describe('failures and cancellation', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it('does not report success to a caller that left during the last tool round', async () => {
+    const controller = new AbortController();
+    const { llm } = setup(script(rome()));
+    const seen: string[] = [];
+    await expect(
+      (async () => {
+        const request = run({ signal: controller.signal, maxSteps: 1 });
+        for await (const event of llm.runAgent(request)) {
+          seen.push(event.type);
+          if (event.type === 'tool-result') controller.abort();
+        }
+      })(),
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(seen).not.toContain('finish');
+  });
+
   it('starts nothing when the consumer stops reading', async () => {
     const execute = vi.fn();
     const { llm, requests, logs } = setup(script(rome()));

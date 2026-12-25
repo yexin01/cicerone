@@ -70,7 +70,9 @@ async function check<T>(text: string, schema: z.ZodType<T>): Promise<Checked<T>>
     ok: false,
     problem: z.prettifyError(result.error),
     // paths and codes only: the values are the traveler's content and stay out of the log
-    issues: result.error.issues.slice(0, 8).map((issue) => `${issue.path.join('.')}: ${issue.code}`),
+    issues: result.error.issues
+      .slice(0, 8)
+      .map((issue) => `${clip(issue.path.join('.'), 80)}: ${issue.code}`),
   };
 }
 
