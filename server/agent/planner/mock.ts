@@ -604,6 +604,7 @@ function startDate(text: string, today: string): string | null {
   return `${year}-${String(month).padStart(2, '0')}-10`;
 }
 
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const PARTY = ['two', 'three', 'four', 'five', 'six'];
 
 /** "for two", "for 4": a party size that is not followed by a length of stay. */
@@ -616,13 +617,24 @@ function partyOf(text: string): number | null {
   return word >= 0 ? word + 2 : Number(said);
 }
 
+/** "5 days", "five nights", "a week", "two weeks", "a weekend". */
+function daysOf(text: string): number | null {
+  const counted =
+    /\b(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]*(day|night|week)s?\b/i.exec(text);
+  if (counted?.[1] && counted[2]) {
+    const word = counted[1].toLowerCase();
+    const count = word === 'a' ? 1 : NUMBERS.indexOf(word) + 1 || Number(word);
+    return counted[2].toLowerCase() === 'week' ? count * 7 : count;
+  }
+  return /\bweekend\b/i.test(text) ? 3 : null;
+}
+
 function parse(ctx: MockLlmContext): Parsed {
   const { today = '2027-03-01' } = readPayload<{ today: string }>(ctx);
   const text = fenced<{ text: string }>(ctx).text ?? '';
   const named = /\b(?:in|to|visit(?:ing)?)\s+(\p{Lu}[\p{L}'-]+(?:\s\p{Lu}[\p{L}'-]+)*)/u.exec(text)?.[1];
   const destination =
     findCityInText(text)?.name ?? (named && !MONTHS.includes(named.toLowerCase()) ? named : null);
-  const days = /(\d+)[\s-]*(?:day|night)/i.exec(text)?.[1];
   const people = /(\d+)\s*(?:people|persons|adults|travell?ers|of us)/i.exec(text)?.[1];
   const couple = /partner|wife|husband|couple|girlfriend|boyfriend/i.test(text);
   const solo = /\b(solo|alone|by myself)\b/i.test(text);
@@ -633,7 +645,7 @@ function parse(ctx: MockLlmContext): Parsed {
     destination,
     startDate: startDate(text, today),
     endDate: null,
-    durationDays: days ? Number(days) : /\bweekend\b/i.test(text) ? 3 : /\ba week\b/i.test(text) ? 7 : null,
+    durationDays: daysOf(text),
     travelers: people ? Number(people) : (partyOf(text) ?? (couple ? 2 : solo ? 1 : null)),
     budgetAmount: money?.[2] ? Number(money[2].replaceAll(',', '')) : null,
     currency: money?.[1] ? (symbols[money[1]] ?? null) : null,

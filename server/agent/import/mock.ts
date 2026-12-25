@@ -96,9 +96,24 @@ const AIRPORTS: Record<string, string> = {
   JFK: 'New York',
 };
 
+/** The words that follow a keyword, up to the next clause: "Check-in 5 March, check-out …". */
+function after(text: string, keyword: RegExp): string {
+  const match = keyword.exec(text);
+  if (!match) return '';
+  const rest = text.slice(match.index + match[0].length, match.index + match[0].length + 60);
+  return rest.split(/[\n;]|,(?=\s*(?:check|arriv|depart))|\.\s/i)[0] ?? '';
+}
+
+/** The date written in one clause. A date without a year takes the year the document mentions. */
+function dateAfter(text: string, keyword: RegExp): string | undefined {
+  const years = text.match(/(?<!\d)20\d{2}(?!\d)/g) ?? [];
+  const [date] = datesIn(`${after(text, keyword)}\n${years.join(' ')}`);
+  return date;
+}
+
 function booking(ctx: MockLlmContext) {
   const text = fencedText(ctx);
-  const isFlight = /\bflight\b|\bboarding\b|\bairport\b/i.test(text);
+  const isFlight = /\bflight\b|\bboarding\b|\bairport\b|\bairways\b|\bairlines\b/i.test(text);
   const isTrain = !isFlight && /\btrain\b|\brail\b/i.test(text);
   const isBus = !isFlight && !isTrain && /\bbus\b|\bcoach\b/i.test(text);
   const mode = isFlight ? 'flight' : isTrain ? 'train' : isBus ? 'bus' : undefined;
@@ -112,7 +127,14 @@ function booking(ctx: MockLlmContext) {
   ]);
   // confirmations often name each airport on its own line, as in "Rome (FCO)"
   const codes = [...text.matchAll(/\(([A-Z]{3})\)/g)].map((m) => m[1]);
-  const routes = written.length > 0 || codes.length < 2 ? written : [[codes[0], codes[1]]];
+  // "departs JFK 2027-03-04 18:00, arrives FCO 2027-03-05 08:05"
+  const departing = /\b[Dd]epart(?:s|ing|ure)?(?: from)?:? ([A-Z]{3})\b/.exec(text)?.[1];
+  const arriving = /\b[Aa]rriv(?:es|ing|al)?(?: at| in)?:? ([A-Z]{3})\b/.exec(text)?.[1];
+  const named = departing && arriving ? [[departing, arriving]] : [];
+  const bracketed = codes.length < 2 ? [] : [[codes[0], codes[1]]];
+  const routes = written.length > 0 ? written : bracketed.length > 0 ? bracketed : named;
+  const depart = /\bdepart(?:s|ing|ure)?\b:?/i;
+  const arrive = /\barriv(?:es|ing|al)?\b:?/i;
   const segments = mode
     ? (routes.length > 0 ? routes : [undefined]).map((route, i) => ({
         mode,
@@ -121,16 +143,18 @@ function booking(ctx: MockLlmContext) {
         fromCity: AIRPORTS[route?.[0] ?? ''],
         toCode: route?.[1],
         toCity: AIRPORTS[route?.[1] ?? ''],
-        departDate: i === 0 ? dates[0] : dates.at(-1),
+        departDate: (i === 0 ? dateAfter(text, depart) : undefined) ?? (i === 0 ? dates[0] : dates.at(-1)),
         departTime: times[i * 2],
+        arriveDate: i === 0 ? dateAfter(text, arrive) : undefined,
         arriveTime: times[i * 2 + 1],
       }))
     : [];
 
   const hotel = /\b(Hotel(?: [A-Z][\p{L}'’]+)+|(?:[A-Z][\p{L}'’]+ )+(?:Hotel|Hostel))\b/u.exec(text)?.[1];
-  // either an "Address:" line, or what follows the hotel's name on its line if it holds a number
-  const after = hotel && text.split('\n').find((line) => line.startsWith(`${hotel}, `));
-  const trailing = after ? after.slice((hotel ?? '').length + 2).trim() : '';
+  // either an "Address:" line, or what follows the hotel's name in its sentence if it holds a number
+  const at = hotel ? text.indexOf(`${hotel}, `) : -1;
+  const trailing =
+    at < 0 ? '' : (text.slice(at + (hotel ?? '').length + 2).split(/\n|\.\s|\.$/)[0] ?? '').trim();
   const address = /address:\s*(.+)/i.exec(text)?.[1]?.trim() ?? (/\d/.test(trailing) ? trailing : undefined);
   const stays =
     hotel || address
@@ -139,8 +163,9 @@ function booking(ctx: MockLlmContext) {
             name: hotel,
             address,
             city: findCityInText(text)?.name,
-            checkInDate: dates[0],
-            checkOutDate: dates.length > 1 ? dates.at(-1) : undefined,
+            checkInDate: dateAfter(text, /\bcheck[- ]?in\b:?/i) ?? dates[0],
+            checkOutDate:
+              dateAfter(text, /\bcheck[- ]?out\b:?/i) ?? (dates.length > 1 ? dates.at(-1) : undefined),
           },
         ]
       : [];

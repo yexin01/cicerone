@@ -103,6 +103,16 @@ describe('parseTripText', () => {
     expect(response.missing).toEqual([]);
   });
 
+  it.each([
+    ['Five days in Kyoto in April for two', 5],
+    ['A week in Lisbon next May', 7],
+    ['two weeks in Tokyo in April', 14],
+    ['A 3-night weekend in Rome in May', 3],
+  ])('reads the length from “%s” in demo mode', async (text, days) => {
+    const response = await parseTripText(testDeps(), { text }, live());
+    expect(response.draft.durationDays).toBe(days);
+  });
+
   it('reports a failing model as something the traveler can act on', async () => {
     const llm = scriptedModel({
       'planner.parse': () => {
