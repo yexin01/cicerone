@@ -37,6 +37,8 @@ export interface ChangePreview {
   lines: ChangeLine[];
   /** Operations that would apply. */
   applicable: number;
+  /** They would, but the plan already is what they would make it. */
+  unchanged: boolean;
   counts: { added: number; removed: number; moved: number; retimed: number };
   /** The days that would look different. */
   days: PreviewDay[];
@@ -121,11 +123,14 @@ export function changeLines(
   errors: readonly OpFailure[],
   names: Itinerary | undefined = trip,
 ): ChangeLine[] {
-  const described = trip ? describeOps(trip, ops) : [];
+  const refusals = new Map(errors.map((e) => [e.index, e.message]));
+  // a refused operation does not run, so what follows it must not be described as if it had
+  const running = ops.filter((_, index) => !refusals.has(index));
+  const described = trip ? describeOps(trip, running) : [];
   return ops.map((op, index) => {
-    const line = described[index];
+    const line = refusals.has(index) ? undefined : described[running.indexOf(op)];
     const cannot = line?.startsWith('Cannot apply: ') ? line.slice('Cannot apply: '.length) : undefined;
-    const refusal = errors.find((e) => e.index === index)?.message ?? cannot;
+    const refusal = refusals.get(index) ?? cannot;
     return {
       index,
       kind: kindOf(op),
@@ -208,6 +213,7 @@ export function previewChange(
   return {
     lines,
     applicable: lines.filter((line) => !line.refusal).length,
+    unchanged: preview.itinerary === trip,
     counts: {
       added: added.length,
       removed: removed.length,

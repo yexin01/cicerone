@@ -74,10 +74,11 @@ const propose = (summary: string, ...ops: ItineraryOp[]): ChatStreamEvent => ({
   type: 'proposal',
   change: { id: `chg-${summary}`, summary, rationale: 'You asked for it.', ops },
 });
+const gelato = { title: 'Gelato', type: 'food', durationMinutes: 30 } as const;
 const addGelato: ItineraryOp = {
   op: 'add_activity',
   dayNumber: 1,
-  activity: { title: 'Gelato', type: 'food', time: '17:00', durationMinutes: 30 },
+  activity: { ...gelato, time: '17:00' },
 };
 
 describe('proposals', () => {
@@ -145,6 +146,51 @@ describe('proposals', () => {
     expect(titles()).toContain('Gelato');
     expect(suggestion).toHaveTextContent(`Not applied: "${lunch}" is locked`);
     expect(within(suggestion).getByRole('status')).toHaveTextContent('Applied 1 of 2 changes.');
+  });
+
+  it('describes the rest as it will be, without what is refused', async () => {
+    edit({ op: 'update_activity', activityId: 'uffizi', patch: { isLocked: true } });
+    answer(
+      propose(
+        'A break after the museum',
+        { op: 'update_activity', activityId: 'uffizi', patch: { title: 'Uffizi highlights' } },
+        { op: 'add_activity', dayNumber: 1, afterActivityId: 'uffizi', activity: gelato },
+      ),
+    );
+    open();
+    await ask('Add a break');
+    const changes = within(await card()).getByRole('list', { name: 'Changes' });
+    expect(changes).toHaveTextContent('"Uffizi" is locked, so only its notes and feedback can change.');
+    expect(changes).toHaveTextContent('Add "Gelato" to Day 1 after "Uffizi"');
+  });
+
+  it('still names what was refused after it was undone and redone', async () => {
+    edit({ op: 'update_activity', activityId: 'lunch', patch: { isLocked: true } });
+    answer(propose('Free the afternoon', { op: 'remove_activity', activityId: 'lunch' }, addGelato));
+    open();
+    await ask('Lighten day 1');
+    const suggestion = await card();
+    await userEvent.click(within(suggestion).getByRole('button', { name: /^Apply 1 of 2/ }));
+    await userEvent.click(within(suggestion).getByRole('button', { name: /^Undo/ }));
+    act(() => void useTripsStore.getState().redo(TRIP));
+    expect(suggestion).toHaveTextContent('Applied');
+    expect(suggestion).toHaveTextContent('Not applied: ');
+  });
+
+  it('says so when the plan has the change already', async () => {
+    const longer: ItineraryOp = {
+      op: 'update_activity',
+      activityId: 'duomo',
+      patch: { durationMinutes: 200 },
+    };
+    answer(propose('More time at the Duomo', longer));
+    open();
+    await ask('More time');
+    const suggestion = await card();
+    edit(longer);
+    expect(suggestion).toHaveTextContent('Your plan already has this change.');
+    expect(within(suggestion).getByRole('button', { name: /^Apply/ })).toBeDisabled();
+    expect(within(suggestion).getByRole('button', { name: /^Dismiss/ })).toBeEnabled();
   });
 
   it('cannot be applied when everything in it is refused', async () => {

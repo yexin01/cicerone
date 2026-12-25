@@ -308,17 +308,16 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   if (keys.length === 0) return holdRestatedTime();
 
   if (state.options.respectLocks && isProtected(activity)) {
-    const forbidden = keys.filter((key) => !HARMLESS_ON_LOCKED.has(key));
-    if (forbidden.length > 0) {
-      throw new OpError(
-        `${quoted(activity.title)} is locked; only notes and feedback can change (not ${forbidden.join(', ')}).`,
-      );
+    if (keys.some((key) => !HARMLESS_ON_LOCKED.has(key))) {
+      throw new OpError(`${quoted(activity.title)} is locked, so only its notes and feedback can change.`);
     }
   }
 
   if (state.options.respectLocks && activity.isMandatory && changes.isMandatory === false) {
     // Otherwise a proposal could drop the flag and then the stop.
-    throw new OpError(`${quoted(activity.title)} is marked as a must-do; only the traveler can change that.`);
+    throw new OpError(
+      `${quoted(activity.title)} is marked as a must-do, and a suggestion cannot change that.`,
+    );
   }
 
   const { selectedTransportOptionId, time, actualCost, ...fields } = changes;
