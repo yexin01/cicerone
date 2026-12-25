@@ -419,8 +419,11 @@ describe('around the routes', () => {
   });
 
   it('asks for sign-in on billed lookups when required and Google Maps Platform is in use', async () => {
+    const rate = { base: 'EUR', quote: 'JPY', rate: 160, date: '2027-01-01', provider: 'mock' };
     const guarded = createApp(
       createTestDeps({
+        // out of demo mode the rate would be fetched for real
+        facts: { ...createTestDeps().facts, fx: () => Promise.resolve(rate) },
         env: {
           mock: false,
           authRequired: true,
@@ -443,7 +446,7 @@ describe('around the routes', () => {
     expect((await guarded.request(API_PATHS.routesLegs, postJson({}))).status).toBe(401);
     // an <img> cannot send a token, and exchange rates are free
     expect((await guarded.request(`${API_PATHS.placesPhoto}?name=x`)).status).not.toBe(401);
-    expect((await guarded.request(`${API_PATHS.fx}?base=EUR&quote=JPY`)).status).not.toBe(401);
+    expect((await guarded.request(`${API_PATHS.fx}?base=EUR&quote=JPY`)).status).toBe(200);
   });
 
   it('keeps paid routes shut when sign-in is required but cannot be checked', async () => {
