@@ -244,6 +244,55 @@ describe('migrateItinerary with messy data', () => {
   });
 });
 
+describe('migrateItinerary with damaged or unusual data', () => {
+  const one = (activity: object) =>
+    migrateItinerary({ destination: 'x', days: [{ activities: [{ title: 't', ...activity }] }] })!.days[0]!
+      .activities[0]!;
+
+  it('keeps imported places and proxied photos of a v2 trip that has one bad field', () => {
+    const source = migrateItinerary(v1Trip)!;
+    source.coverImageUrl = '/api/places/photo?ref=cover';
+    source.days[0]!.activities[0]!.imageUrl = '/api/places/photo?ref=stop';
+    source.wishlist[0]!.places = [{ name: 'Giardino degli Aranci', note: 'Sunset' }];
+    source.wishlist[0]!.source = { title: 'Post', url: 'https://example.com/p' };
+    const damaged = structuredClone(source);
+    damaged.days[0]!.activities[1]!.time = '2:30 PM';
+
+    const trip = migrateItinerary(damaged)!;
+    expect(trip.days[0]?.activities[1]?.time).toBe('14:30');
+    expect(trip.coverImageUrl).toBe(source.coverImageUrl);
+    expect(trip.days[0]?.activities[0]?.imageUrl).toBe('/api/places/photo?ref=stop');
+    expect(trip.wishlist[0]).toMatchObject({
+      places: source.wishlist[0]!.places,
+      source: source.wishlist[0]!.source,
+    });
+  });
+
+  it('gives duplicate ids in a v2 trip replacements', () => {
+    const source = migrateItinerary(v1Trip)!;
+    source.days[0]!.activities[1]!.id = 'a1';
+    source.days[1]!.activities[0]!.id = 'a1';
+    const ids = migrateItinerary(source)!.days.flatMap((d) => d.activities.map((a) => a.id));
+    expect(ids).toEqual(['a1', 'a1-2', 'a1-3']);
+  });
+
+  it('reads a written duration under either field name', () => {
+    expect(one({ duration: '2 hours' }).durationMinutes).toBe(120);
+    expect(one({ duration: '1h 30m' }).durationMinutes).toBe(90);
+    expect(one({ duration: 45 }).durationMinutes).toBe(45);
+  });
+
+  it('reads the time out of a date and time separated by a space', () => {
+    expect(one({ time: '2026-05-01 14:30' }).time).toBe('14:30');
+  });
+
+  it('drops an absurd count instead of losing the trip', () => {
+    const trip = migrateItinerary({ destination: 'x', travelers: 1e300, durationDays: '9'.repeat(30) });
+    expect(trip?.destination).toBe('x');
+    expect(trip).not.toHaveProperty('travelers');
+  });
+});
+
 describe('migrateSavedPlans', () => {
   it('reads the localStorage list, skipping junk and duplicates', () => {
     const plans = migrateSavedPlans(
@@ -268,6 +317,8 @@ describe('budget and currency parsing', () => {
     ['¥200,000', 200000, 'JPY'],
     ['1200 pounds', 1200, 'GBP'],
     ['US$ 900', 900, 'USD'],
+    ['CHF 2’000.50', 2000.5, 'CHF'],
+    ['1’500 CHF', 1500, 'CHF'],
   ])('reads %s', (text, amount, currency) => {
     expect(parseLegacyBudget(text)).toEqual({ amount, currency });
   });
