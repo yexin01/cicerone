@@ -1,2 +1,2 @@
 export { TripsPage } from './TripsPage.tsx';
-export { TripCover } from './TripCover.tsx';
+export { CoverCredit, TripCover } from './TripCover.tsx';

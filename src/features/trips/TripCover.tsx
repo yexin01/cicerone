@@ -1,6 +1,24 @@
 import { useState } from 'react';
-import { cn, dayColor } from '../../components/ui/index.ts';
+import { cn, dayColor, ExternalLink } from '../../components/ui/index.ts';
+import { wikimediaImageCredit } from '../../../shared/links.ts';
 import { coverInitials, coverNumber, safeImageUrl } from './cover.ts';
+
+/**
+ * The credit a picture from Wikimedia Commons is used under: its page names the author and the
+ * licence. It stands outside the picture, which is hidden from assistive technology.
+ */
+export function CoverCredit({ imageUrl, className }: { imageUrl?: string | undefined; className?: string }) {
+  const credit = wikimediaImageCredit(imageUrl);
+  if (!credit) return null;
+  return (
+    <p className={cn('text-xs text-muted-foreground', className)}>
+      Image:{' '}
+      <ExternalLink href={credit.url} showHost={false}>
+        {credit.name}
+      </ExternalLink>
+    </p>
+  );
+}
 
 /** The picture at the top of a trip card: the trip's own image, else a colour for its destination. */
 export function TripCover({

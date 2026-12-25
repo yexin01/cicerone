@@ -52,6 +52,28 @@ it('invites planning or restoring when there is nothing', () => {
   expect(screen.getByRole('button', { name: 'Restore a backup' })).toBeVisible();
 });
 
+describe('covers', () => {
+  const COMMONS = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Rome.jpg/800px-Rome.jpg';
+
+  it('credit the picture from Wikimedia Commons with a link to its page', () => {
+    add({ title: 'Rome', coverImageUrl: COMMONS });
+    const { container } = open();
+    expect(container.querySelector('img')).toHaveAttribute('src', COMMONS);
+    expect(screen.getByRole('link', { name: /Wikimedia Commons/ })).toHaveAttribute(
+      'href',
+      'https://commons.wikimedia.org/wiki/File:Rome.jpg',
+    );
+  });
+
+  // a trip file or a shared link can name any address, and loading it tells that server who asked
+  it('do not load a picture from anywhere else', () => {
+    add({ title: 'Rome', coverImageUrl: 'https://tracker.example/pixel.png' });
+    const { container } = open();
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Wikimedia/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('the list', () => {
   it('groups by the date at each destination', () => {
     // late on 5 May in UTC: the 6th in Auckland, still the 5th in New York

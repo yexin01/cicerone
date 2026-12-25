@@ -6,7 +6,7 @@ import { useNow } from '../../lib/hooks/useNow.ts';
 import { useTripList, type TripListEntry } from '../../lib/stores/trips.ts';
 import { formatTripDates, tripName } from '../../lib/trip/labels.ts';
 import { isTripHappeningToday } from '../../lib/trip/selectors.ts';
-import { TripCover } from '../trips/index.ts';
+import { CoverCredit, TripCover } from '../trips/index.ts';
 
 /** When the traveler last had something to do with a trip. */
 const lastUsed = ({ trip, meta }: TripListEntry): string => {
@@ -62,6 +62,10 @@ export function ContinuePlanning() {
                     Happening now
                   </Badge>
                 ) : null}
+                <CoverCredit
+                  imageUrl={trip.coverImageUrl}
+                  className="relative z-10 mt-auto self-start pt-1"
+                />
               </div>
             </Card>
           </li>
