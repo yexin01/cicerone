@@ -274,6 +274,15 @@ describe('toShareable redaction judgement', () => {
     expect(shareStop({ title: 'Drive the A1', type: 'transport' }).title).toBe('Drive the A1');
   });
 
+  it.each([
+    ['Booking number 4455-6677-88, keep it', 'keep it'],
+    ['Confirmation: 123456789 at the desk', 'at the desk'],
+    ['Reservation: 2026-05-04 at 20:00', 'Reservation: 2026-05-04 at 20:00'],
+    ['Ticket: 1000-1500 yen', 'Ticket: 1000-1500 yen'],
+  ])('reads a numeric code in %j', (text, expected) => {
+    expect(shareStop({ description: text }).description).toBe(expected);
+  });
+
   it('does not treat an airport check-in as the accommodation', () => {
     const stop = shareStop({
       title: 'Check-in for your flight',

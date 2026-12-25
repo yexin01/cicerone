@@ -45,8 +45,11 @@ const GENERIC_STAY =
 const STREET_WORDS =
   /\b(via|viale|piazza|street|road|avenue|lane|rue|boulevard|calle|avenida|carrer|rua|platz)\b|stra(ß|ss)e|gasse\b/i;
 
-/** Letters and digits, or six digits: shorter runs of digits are prices and times ("10-15"). */
-const CODE = String.raw`(?:(?=[A-Z0-9-]*\d)(?=[0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{4,}|\d{6,})`;
+/**
+ * Letters and digits, six digits, or three or more hyphenated groups (not an ISO date). Anything
+ * shorter is a price or a time ("10-15").
+ */
+const CODE = String.raw`(?:(?=[A-Z0-9-]*\d)(?=[0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{4,}|\d{6,}|(?!\d{4}-\d\d-\d\d(?!\d))\d{2,}(?:-\d{2,}){2,})`;
 const BOOKING_WORD = String.raw`\b(?:booking|confirmation|reservation|ticket|order|voucher|pnr|record locator)\b`;
 /**
  * "Booking ref ABC123", "Confirmation #: 4455667", "PNR: XK9Q2L". Each run of separators is one
