@@ -99,6 +99,11 @@ export interface Env {
   version: string;
 }
 
+/** What the sign-in middleware leaves on a request for the handlers after it. */
+export interface AuthEnv {
+  Variables: { userId: string; accessToken: string };
+}
+
 /* ------------------------------------------------------------------ */
 /* LLM                                                                 */
 /* ------------------------------------------------------------------ */

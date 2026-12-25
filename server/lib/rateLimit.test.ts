@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import type { AuthEnv } from '../auth.ts';
+import type { AuthEnv } from '../types.ts';
 import { rateLimit } from './rateLimit.ts';
 
 function setup(perMinute: number, maxKeys?: number) {

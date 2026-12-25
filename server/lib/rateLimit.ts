@@ -7,7 +7,7 @@
 import { isIP } from 'node:net';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import type { AuthEnv } from '../auth.ts';
+import type { AuthEnv } from '../types.ts';
 import { AppError, errorResponse } from './errors.ts';
 
 const WINDOW_MS = 60_000;

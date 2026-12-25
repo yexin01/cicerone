@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createMiddleware } from 'hono/factory';
 import { secureHeaders } from 'hono/secure-headers';
-import { createAuth, type AuthEnv } from './auth.ts';
+import { createAuth } from './auth.ts';
 import { buildDeps, publicConfig } from './deps.ts';
 import { isGoogleMode, loadEnv } from './env.ts';
 import { AppError, errorResponse, toAppError } from './lib/errors.ts';
@@ -20,7 +20,7 @@ import { profileRoutes } from './routes/profile.ts';
 import { routesRoutes } from './routes/routes.ts';
 import { tripsRoutes } from './routes/trips.ts';
 import { weatherRoutes } from './routes/weather.ts';
-import type { AppDeps } from './types.ts';
+import type { AppDeps, AuthEnv } from './types.ts';
 
 // Vercel rejects request bodies over 4.5 MB before the function runs; stay below it.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
