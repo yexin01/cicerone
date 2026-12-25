@@ -184,6 +184,25 @@ describe('stop cards', () => {
   });
 });
 
+describe('with the map', () => {
+  it('follows the pointer, and shows a pressed stop', async () => {
+    const { user } = await open();
+    await user.hover(screen.getByRole('article', { name: 'Uffizi' }));
+    expect(useUiStore.getState().hoveredActivityId).toBe('uffizi');
+    await user.click(screen.getByRole('article', { name: 'Uffizi' }));
+    expect(useUiStore.getState().focusRequest?.activityId).toBe('uffizi');
+  });
+
+  it('selects a stop picked elsewhere, and opens its details from the title', async () => {
+    const { user } = await open();
+    act(() => useUiStore.getState().select('uffizi'));
+    expect(screen.getByRole('article', { name: 'Uffizi' })).toHaveAttribute('data-selected', 'true');
+    await user.click(screen.getByRole('button', { name: 'Duomo' }));
+    expect(useUiStore.getState().selectedActivityId).toBe('duomo');
+    expect(useUiStore.getState().detailsTarget).toMatchObject({ activityId: 'duomo', name: 'Duomo' });
+  });
+});
+
 describe('editing', () => {
   it('reorders through the store, keeps focus on the moved stop and can undo', async () => {
     const { user } = await open();
