@@ -53,13 +53,15 @@ function droppedFrom(reply: ReplyEntry): DroppedKind[] {
   return (['places', 'web', 'change'] as const).filter((kind) => kinds.has(kind));
 }
 
-function storedMessage(entry: Entry): StoredMessage | null {
+function storedMessage(entry: Entry, keepPlaceAnswers = true): StoredMessage | null {
   if (entry.role === 'user') {
     const { id, role, createdAt } = entry;
     return { id, role, createdAt, text: entry.text.slice(0, MAX_MESSAGE_CHARS) };
   }
-  const text = replyText(entry).slice(0, MAX_MESSAGE_CHARS);
   const dropped = droppedFrom(entry);
+  // Words written from a place search may name what it found, which some providers do not let us keep.
+  const text =
+    !keepPlaceAnswers && dropped.includes('places') ? '' : replyText(entry).slice(0, MAX_MESSAGE_CHARS);
   // A reply that never said or showed anything is not worth keeping.
   if (!text && dropped.length === 0) return null;
   return {
@@ -167,10 +169,15 @@ export function readConversation(tripId: string): StoredMessage[] | null {
  * Keeps a conversation's words. An emptied one stays as an empty entry, so that other tabs learn it
  * was cleared. Nothing here throws: a conversation that cannot be saved lives as long as the tab.
  */
-export function writeConversation(tripId: string, entries: readonly Entry[], now = new Date()): void {
+export function writeConversation(
+  tripId: string,
+  entries: readonly Entry[],
+  now = new Date(),
+  keepPlaceAnswers = true,
+): void {
   const { conversations, writable } = readFile();
   if (!writable) return;
-  const messages = capped(entries.flatMap((entry) => storedMessage(entry) ?? []));
+  const messages = capped(entries.flatMap((entry) => storedMessage(entry, keepPlaceAnswers) ?? []));
   if (messages.length === 0 && !Object.hasOwn(conversations, tripId)) return;
   const mine: Conversation = { updatedAt: now.toISOString(), messages };
   const others = Object.entries(conversations)

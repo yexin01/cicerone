@@ -56,6 +56,8 @@ interface ChatState {
   pinned: Record<string, PinnedContext>;
   /** Time (epoch ms) before which the server does not want another message. */
   waitUntil: number;
+  /** False where the place provider's terms do not allow keeping words written from its results. */
+  keepPlaceAnswers: boolean;
   load: (tripId: string) => void;
   setDraft: (tripId: string, text: string) => void;
   pin: (tripId: string, context: PinnedContext) => void;
@@ -106,7 +108,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     set((s) => ({ threads: { ...s.threads, [tripId]: entries.slice(-MAX_STORED_MESSAGES) } }));
 
   const persist = (tripId: string) => {
-    writeConversation(tripId, entriesOf(tripId));
+    writeConversation(tripId, entriesOf(tripId), new Date(), get().keepPlaceAnswers);
     lastRaw = readRaw();
   };
 
@@ -213,6 +215,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     drafts: {},
     pinned: {},
     waitUntil: 0,
+    keepPlaceAnswers: true,
 
     load: (tripId) => {
       sync();
