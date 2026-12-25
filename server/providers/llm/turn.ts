@@ -25,8 +25,10 @@ import { addUsage, createTurnCollector, type Turn } from './response.ts';
 /** Per turn, covering retries and model fallback. */
 export const TIMEOUT_MS: Record<LlmTier, number> = { smart: 120_000, fast: 60_000 };
 const MAX_RETRIES = 2;
-/** A 429 that asks to wait longer than this is left to the caller. */
+/** A model that asks to wait longer than this is passed over, or left to the caller. */
 const MAX_RETRY_DELAY_MS = 10_000;
+/** A conversation is tied to its model: it sits out a limit per minute, or all its steps were in vain. */
+const MAX_TIED_RETRY_DELAY_MS = 65_000;
 const DEFAULT_RETRY_BASE_MS = 1000;
 const GROUNDING_OFF_TTL_S = 600;
 /** How long a busy model is passed over when it does not say so itself. */
@@ -162,9 +164,9 @@ export function createTurnRunner(deps: {
     }
   }
 
-  function retryDelay(failure: Failure, retries: number): number | undefined {
+  function retryDelay(failure: Failure, retries: number, longest: number): number | undefined {
     if (!TRANSIENT.has(failure.kind) && !ONCE.has(failure.kind)) return undefined;
-    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > MAX_RETRY_DELAY_MS) return undefined;
+    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > longest) return undefined;
     const backoff = retryBaseMs * 2 ** retries * (0.5 + Math.random() / 2);
     return Math.max(backoff, failure.retryDelayMs ?? 0);
   }
@@ -238,11 +240,11 @@ export function createTurnRunner(deps: {
             });
             stats.detail = failure.detail;
             if (!progress.emitted) {
-              const elsewhere =
-                !spec.model && (isModelUnavailable(failure.kind) || isModelBusy(failure.kind));
-              const delay = retryDelay(failure, retries);
+              const elsewhere = isModelUnavailable(failure.kind) || isModelBusy(failure.kind);
+              const tied = spec.model !== undefined;
+              const delay = retryDelay(failure, retries, tied ? MAX_TIED_RETRY_DELAY_MS : MAX_RETRY_DELAY_MS);
               // with another model to turn to, one second chance is enough
-              const spent = elsewhere ? retriedHere : ONCE.has(failure.kind) && retriedOddReply;
+              const spent = elsewhere && !tied ? retriedHere : ONCE.has(failure.kind) && retriedOddReply;
               if (delay !== undefined && !spent && delay < deadline.remaining()) {
                 retriedOddReply ||= ONCE.has(failure.kind);
                 retriedHere = true;
@@ -253,7 +255,9 @@ export function createTurnRunner(deps: {
               }
               if (elsewhere) {
                 passOver(model, failure);
-                break;
+                if (!tied) break;
+                // the day is over for this model only: asked again, another one starts the conversation
+                if (failure.kind === 'quota_exhausted') throw new Failure('rate_limited', failure);
               }
             }
             if (failure.kind === 'grounding') await rememberRefusal(failure, tier);

@@ -51,7 +51,7 @@ export interface FailureInit {
   retryDelayMs?: number;
   /** Clipped, value-free summary of the upstream message, for the log only. */
   detail?: string;
-  topics?: Topic[];
+  topics?: readonly Topic[];
   /** For `grounding`: the tools the API objected to. */
   tools?: GroundingTool[];
 }
@@ -269,7 +269,7 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
   const refused = unpaid || (isModelUnavailable(kind) && kind !== 'model_missing');
   const rejected = kind === 'bad_request';
   const as = (next: FailureKind, tools?: GroundingTool[]) =>
-    new Failure(next, { status, detail, topics: [...topics], tools });
+    new Failure(next, { status, detail, topics, tools });
 
   if (traits.grounding.length > 0) {
     const named = traits.grounding.filter((tool) => topics.includes(tool));

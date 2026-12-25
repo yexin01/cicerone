@@ -12,6 +12,7 @@ import {
   notFound,
   quotaFailure,
   reply,
+  retryInfo,
   script,
   setup,
   textReply,
@@ -449,6 +450,39 @@ describe('failures and cancellation', () => {
     expect(error).toMatchObject({ code });
     const models = Array.from({ length: 1 + attempts }, () => 'gemini-helium');
     expect(requests.map((r) => r.model)).toEqual(models);
+  });
+
+  const quota = (id: string, delay: string) => apiError(429, 'x', [quotaFailure('5', id), retryInfo(delay)]);
+
+  it('sits out a limit per minute in the middle of a conversation', async () => {
+    vi.useFakeTimers();
+    const limit = quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '41s');
+    const { llm, requests } = setup(script(rome(), limit, textReply('ok')));
+    const result = collect(llm.runAgent(run({ tier: 'smart' })));
+    await vi.advanceTimersByTimeAsync(40_900);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', steps: 2 });
+    expect(new Set(requests.map((r) => r.model)).size).toBe(1);
+  });
+
+  it('does not start a wait that cannot end in time', async () => {
+    const { llm, requests } = setup(script(rome(), quota('PerMinute', '300s')));
+    const { error } = await outcome(llm, run({ tier: 'smart' }));
+    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
+    expect(requests).toHaveLength(2);
+  });
+
+  it('invites another try when only the model of this conversation is out for the day', async () => {
+    const usedUp = quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '20s');
+    const { llm, requests } = setup(script(rome(), usedUp, rome(), textReply('ok')));
+    const { error } = await outcome(llm, run());
+    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
+    await collect(llm.runAgent(run()));
+    const [first, second, third, fourth] = requests.map((r) => r.model);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+    expect(fourth).toBe(third);
   });
 
   it.each([
