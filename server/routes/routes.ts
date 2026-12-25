@@ -28,6 +28,19 @@ function toInstant(date: string, time: string, timeZone: string): string {
   }
 }
 
+// The shared schemas leave these strings open, and they travel to the provider and into cache keys.
+const short = (w: Waypoint) => (w.placeId?.length ?? 0) <= 300 && (w.address?.length ?? 0) <= 500;
+const TOO_LONG = 'A place id, address or other text in this request is too long.';
+
+const LegsSchema = LegsRequestSchema.refine(
+  (r) =>
+    (r.timeZone?.length ?? 0) <= 64 &&
+    (r.currency?.length ?? 0) <= 10 &&
+    r.legs.every((leg) => leg.id.length <= 200 && short(leg.origin) && short(leg.destination)),
+  TOO_LONG,
+);
+const MatrixSchema = MatrixRequestSchema.refine((r) => r.points.every(short), TOO_LONG);
+
 const sameWaypoint = (a: Waypoint, b: Waypoint) =>
   a.placeId === b.placeId &&
   a.address === b.address &&
@@ -89,7 +102,7 @@ export function routesRoutes(deps: AppDeps): Hono {
     c.header('Cache-Control', 'no-store');
   });
 
-  app.post('/routes/legs', jsonBody(LegsRequestSchema), async (c) => {
+  app.post('/routes/legs', jsonBody(LegsSchema), async (c) => {
     const body = c.req.valid('json');
     const options = await requestedLegs(deps, body, c.req.raw.signal);
     // a service's name or credit line over nothing but estimates would pass them off as its figures
@@ -102,7 +115,7 @@ export function routesRoutes(deps: AppDeps): Hono {
     });
   });
 
-  app.post('/routes/matrix', jsonBody(MatrixRequestSchema), async (c) => {
+  app.post('/routes/matrix', jsonBody(MatrixSchema), async (c) => {
     const { points, mode } = c.req.valid('json');
     const matrix = await deps.routing.computeMatrix({ points, mode, signal: c.req.raw.signal });
     // estimates must not go out under the name of a service that measures
