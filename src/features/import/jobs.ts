@@ -66,6 +66,14 @@ const signature = (source: JobSource): string =>
       ? `text:${source.text}`
       : `${source.kind}:${source.file.name}:${source.file.size}:${source.file.lastModified}`;
 
+/** Whether each of these is already being read, or waits for review. */
+export function allQueued(jobs: readonly ImportJob[], scope: string, sources: readonly JobSource[]): boolean {
+  const known = new Set(
+    jobs.filter((job) => job.scope === scope && job.status !== 'failed').map((job) => signature(job.source)),
+  );
+  return sources.every((source) => known.has(signature(source)));
+}
+
 /** A picture to show back. Only a nicety: where the browser will not make one, there is none. */
 function previewOf(file: File): { preview?: string } {
   try {

@@ -49,6 +49,7 @@ test('a link is reviewed, a place matched by hand and put on a day', async ({ pa
 
 test('what is shared waits on the device until it is moved into a trip', async ({ page }) => {
   await page.goto(`/import?title=Rome&url=${encodeURIComponent(GUIDE)}`);
+  await page.getByRole('button', { name: 'Find the places' }).click();
   await expect(found(page)).toBeVisible();
   await page.getByRole('button', { name: 'Keep for later' }).click();
   const later = page.getByRole('region', { name: 'Saved for later' });

@@ -426,7 +426,7 @@ describe('/import as the share target', () => {
     );
   };
 
-  it('shows what was shared, reads it once, and saves nothing by itself', async () => {
+  it('shows what was shared, sends it only on request, and saves nothing by itself', async () => {
     addTrip();
     let calls = 0;
     server.use(
@@ -437,8 +437,13 @@ describe('/import as the share target', () => {
     );
     open('?title=Note&text=Dinner%20at%20Da%20Enzo');
     expect(screen.getByText('Shared with Cicerone')).toBeVisible();
+    expect(useImportJobs.getState().jobs).toEqual([]);
+    expect(calls).toBe(0);
+
+    await user().click(screen.getByRole('button', { name: 'Find the places' }));
     const card = await review();
     expect(calls).toBe(1);
+    expect(screen.queryByRole('button', { name: 'Find the places' })).not.toBeInTheDocument();
     expect(trip()?.wishlist).toEqual([]);
     expect(useInboxStore.getState().items).toEqual([]);
     expect(within(card).getByRole('combobox', { name: 'Save to' })).toHaveValue('later');
