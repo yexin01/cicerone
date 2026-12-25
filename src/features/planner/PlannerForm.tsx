@@ -125,6 +125,15 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    // "9:--" is on screen but is not a time, and would be left out of the plan without a word: the
+    // browser itself says what is missing
+    const unfinished = [...(element.current?.querySelectorAll('input') ?? [])].find(
+      (input) => input.validity.badInput,
+    );
+    if (unfinished) {
+      unfinished.reportValidity();
+      return;
+    }
     const current = latest.current;
     const found = validate(current, effective(current, profile, today), today);
     setAttempted(true);

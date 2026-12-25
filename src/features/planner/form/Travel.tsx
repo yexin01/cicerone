@@ -1,5 +1,5 @@
 import { Ticket } from 'lucide-react';
-import { Button, Callout, Field, Input, Select } from '../../../components/ui/index.ts';
+import { Button, Callout, Field, Input, Select, TimeInput } from '../../../components/ui/index.ts';
 import type { TransferType } from '../../../../shared/schemas.ts';
 import type { DraftTransfer } from '../model.ts';
 import { TRANSFER_OPTIONS } from '../options.ts';
@@ -31,7 +31,7 @@ function Transfer({
           />
         </Field>
         <Field label={`${noun} time`} optional className="w-40">
-          <Input type="time" value={value.time} onChange={(e) => set({ time: e.target.value })} />
+          <TimeInput value={value.time} onValueChange={(time) => set({ time })} />
         </Field>
         <Field label={`${noun} airport or station`} optional className="min-w-48 flex-1">
           <Input

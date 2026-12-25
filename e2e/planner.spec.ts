@@ -48,6 +48,39 @@ test('keeps what was typed through a reload', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Budget for everyone' })).toHaveValue('1,200');
 });
 
+test('a start date can be typed', async ({ page }) => {
+  await page.goto('/plan');
+  const date = page.getByLabel('Start date');
+  await date.focus();
+  // month, day, year: with a leading zero each part is briefly no date at all
+  await page.keyboard.type('06022027', { delay: 20 });
+  await expect(date).toHaveValue('2027-06-02');
+  await expect(page.getByText(/Jun 2 – .*Jun 4, 2027/).first()).toBeVisible();
+
+  // changing only the month leaves the rest as it was
+  await date.blur();
+  await date.focus();
+  await page.keyboard.type('09', { delay: 20 });
+  await expect(date).toHaveValue('2027-09-02');
+});
+
+test('a time that is only half typed is not left out in silence', async ({ page }) => {
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Rome');
+  await page.getByRole('button', { name: /Getting there and away/ }).click();
+  const time = page.getByLabel('Arrival time');
+  await time.focus();
+  await page.keyboard.type('9');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await expect(time).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Plan your trip' })).toBeVisible();
+
+  await page.keyboard.type('0905A');
+  await expect(time).toHaveValue('09:05');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await page.waitForURL(/\/trip\//);
+});
+
 test('planning can be cancelled without losing anything', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));

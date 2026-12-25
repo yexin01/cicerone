@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -130,5 +130,51 @@ describe('DateInput', () => {
     await userEvent.type(input, '2027-05-01');
     expect(onValueChange.mock.calls).toEqual([[''], ['2027-05-01']]);
     expect(input).toHaveValue('2027-05-01');
+  });
+
+  it('leaves a date alone while a part of it is missing', () => {
+    // the field has a value to fall back on, so a cleared one is filled in at once
+    const onValueChange = vi.fn();
+    function Box() {
+      const [value, setValue] = useState('2027-04-12');
+      return (
+        <DateInput
+          aria-label="Start date"
+          value={value || '2027-01-01'}
+          onValueChange={(next) => {
+            setValue(next);
+            onValueChange(next);
+          }}
+        />
+      );
+    }
+    render(<Box />);
+    const input = screen.getByLabelText<HTMLInputElement>('Start date');
+    const badInput = vi.spyOn(input.validity, 'badInput', 'get');
+
+    // "0" typed over the month: the browser has "00/12/2027" on screen and says ""
+    badInput.mockReturnValue(true);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input).toHaveValue('');
+    expect(onValueChange).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(input).toHaveValue('');
+
+    badInput.mockReturnValue(false);
+    fireEvent.change(input, { target: { value: '2027-06-12' } });
+    expect(onValueChange.mock.calls).toEqual([['2027-06-12']]);
+
+    // half a year typed and left: back to the date that counts
+    fireEvent.change(input, { target: { value: '0020-06-12' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue('2027-06-12');
+
+    // emptied part by part: browsers say so only once the last part is gone, and not with an event
+    badInput.mockReturnValue(true);
+    fireEvent.change(input, { target: { value: '' } });
+    badInput.mockReturnValue(false);
+    fireEvent.blur(input);
+    expect(onValueChange).toHaveBeenLastCalledWith('');
+    expect(input).toHaveValue('2027-01-01');
   });
 });

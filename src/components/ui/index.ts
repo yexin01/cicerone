@@ -32,6 +32,7 @@ export { Slider, type SliderProps } from './Slider.tsx';
 export { Stepper, type StepperProps } from './Stepper.tsx';
 export { Chip, ToggleChip, type ChipProps, type ToggleChipProps } from './Chip.tsx';
 export { DateInput, type DateInputProps } from './DateInput.tsx';
+export { TimeInput, type TimeInputProps } from './TimeInput.tsx';
 export { Combobox, type ComboboxProps } from './Combobox.tsx';
 
 // display
