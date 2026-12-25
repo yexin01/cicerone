@@ -4,7 +4,8 @@
  * How edited days are rescheduled (when `retime` is on): an edit never moves anything that comes
  * before it; a time the operation asked for is honoured as the earliest start; meals, nights out,
  * transfers and logistics are never pulled earlier than they were; everything else after the edit
- * starts as early as `retimeDay` allows.
+ * starts as early as `retimeDay` allows. A day that begins in the small hours keeps its gaps, so
+ * that the daytime is not pulled into the night.
  */
 
 import { ItineraryOpSchema } from '../ops.ts';
@@ -14,9 +15,24 @@ import { formatDuration, formatMoney } from '../format.ts';
 import { newId } from '../id.ts';
 import { mergePreferences } from '../personalization.ts';
 import { haversineMeters } from './geo.ts';
-import { clearStaleLegs, nextActivityIds, quoted } from './internal.ts';
+import {
+  SMALL_HOURS_END,
+  clearStaleLegs,
+  indexByTime,
+  nextActivityIds,
+  quoted,
+  timelineStarts,
+} from './internal.ts';
 import { retimeDay } from './schedule.ts';
-import { addDays, formatDate, formatTime, isValidDate, roundUpMinutes, tryParseTime } from './time.ts';
+import {
+  MINUTES_PER_DAY,
+  addDays,
+  formatDate,
+  formatTime,
+  isValidDate,
+  roundUpMinutes,
+  tryParseTime,
+} from './time.ts';
 import { legMinutes } from './transport.ts';
 import { ENGINE_WARNING_CODES } from './validate.ts';
 
@@ -77,10 +93,18 @@ interface DayState {
   altered: Set<string>;
 }
 
+/** An activity as it was before the batch, with its place on that day's timeline. */
+interface Original {
+  activity: Activity;
+  start: number;
+}
+
 interface State {
   trip: Itinerary;
   days: DayState[];
   relocated: Set<string>;
+  /** Created by this batch, even where the id is one that an earlier operation removed. */
+  added: Set<string>;
   tripChanged: boolean;
   options: ApplyOpsOptions;
 }
@@ -144,12 +168,18 @@ function dropStaleWarnings(
   return next;
 }
 
-/** Index at which an activity starting at `time` keeps the list in time order. */
-function indexByTime(activities: Activity[], time: string): number {
-  const minutes = tryParseTime(time) ?? 0;
-  const later = activities.findIndex((a) => timeOf(a) > minutes);
-  return later === -1 ? activities.length : later;
+/**
+ * Where a stop goes when the operation names no position: at the end, but ahead of any
+ * past-midnight stops unless it is itself a late one.
+ */
+function appendIndex(activities: Activity[], late: boolean): number {
+  if (late) return activities.length;
+  const tail = timelineStarts(activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
+  return tail === -1 ? activities.length : tail;
 }
+
+const isLate = (type: ActivityType, time: string | undefined) =>
+  time === undefined ? type === 'nightlife' : (tryParseTime(time) ?? 0) < SMALL_HOURS_END;
 
 function buildActivity(data: NewActivity, id: string, time: string): Activity {
   return {
@@ -175,11 +205,13 @@ function provisionalTime(state: State, activities: Activity[], index: number): s
 
 function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity' }>): void {
   const day = findDay(state, op.dayNumber);
-  if (op.activityId !== undefined && idExists(state, op.activityId)) {
-    throw new OpError(`An activity with id ${op.activityId} already exists.`);
+  // A blank id would make the whole itinerary invalid; models do send them.
+  const proposed = op.activityId?.trim() ? op.activityId : undefined;
+  if (proposed !== undefined && idExists(state, proposed)) {
+    throw new OpError(`An activity with id ${proposed} already exists.`);
   }
   const list = day.activities;
-  let index = list.length;
+  let index = appendIndex(list, isLate(op.activity.type, op.activity.time));
   if (op.afterActivityId !== undefined) {
     const after = list.findIndex((a) => a.id === op.afterActivityId);
     if (after === -1) throw new OpError(`The activity to insert after is not on day ${op.dayNumber}.`);
@@ -187,18 +219,19 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
   } else if (op.index !== undefined) {
     index = Math.min(op.index, list.length);
   } else if (op.activity.time !== undefined) {
-    index = indexByTime(list, op.activity.time);
+    index = indexByTime(list, op.activity.time, op.activity.type);
   }
 
   const generate = state.options.newId ?? (() => newId('act'));
-  let id = op.activityId ?? generate();
-  for (let attempt = 0; op.activityId === undefined && idExists(state, id) && attempt < 5; attempt++)
+  let id = proposed ?? generate();
+  for (let attempt = 0; proposed === undefined && idExists(state, id) && attempt < 5; attempt++)
     id = generate();
   if (idExists(state, id)) throw new OpError('Could not create a unique id for the new activity.');
 
   const activity = buildActivity(op.activity, id, op.activity.time ?? provisionalTime(state, list, index));
   day.activities = [...list.slice(0, index), activity, ...list.slice(index)];
   day.displaced.add(id);
+  state.added.add(id);
   if (op.activity.time !== undefined) day.requested.set(id, op.activity.time);
   touch(day);
 }
@@ -207,22 +240,38 @@ function removeActivity(state: State, op: Extract<ItineraryOp, { op: 'remove_act
   const { day, activity } = findActivity(state, op.activityId);
   requireUnlocked(state, activity, 'removed');
   day.activities = day.activities.filter((a) => a !== activity);
+  day.requested.delete(activity.id);
+  // Should the id come back, a leg into it must not survive.
+  state.relocated.add(activity.id);
   touch(day);
 }
 
-const sameValue = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** Structural equality: stored JSON does not keep its key order. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => sameValue(left[key], right[key]));
+}
 
 /** Changes the requested start time, moving the activity if its position no longer fits. */
 function retimeRequest(day: DayState, id: string, time: string): void {
   const index = day.activities.findIndex((a) => a.id === id);
   const activity = day.activities[index];
   if (!activity) return;
-  const minutes = tryParseTime(time) ?? 0;
-  const previous = day.activities[index - 1];
-  const next = day.activities[index + 1];
-  if ((previous && timeOf(previous) > minutes) || (next && timeOf(next) < minutes)) {
-    const others = day.activities.filter((a) => a.id !== id);
-    others.splice(indexByTime(others, time), 0, activity);
+  const others = day.activities.filter((a) => a.id !== id);
+  const starts = timelineStarts(day.activities);
+  const minutes = starts[index] ?? 0;
+  // A late stop belongs after the evening even where the start of the list would not contradict it.
+  const lateNight =
+    activity.type === 'nightlife' &&
+    minutes < SMALL_HOURS_END &&
+    indexByTime(others, time, 'nightlife') > index;
+  if (lateNight || (starts[index - 1] ?? 0) > minutes || (starts[index + 1] ?? Infinity) < minutes) {
+    others.splice(indexByTime(others, time, activity.type), 0, activity);
     day.activities = others;
     day.displaced.add(id);
   }
@@ -241,7 +290,13 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     }),
   ) as ActivityPatch;
   const keys = Object.keys(changes);
-  if (keys.length === 0) return;
+  // A restated start time is still a request: rescheduling must not pull the stop earlier.
+  const holdRestatedTime = () => {
+    if (op.patch.time !== undefined && changes.time === undefined) {
+      day.requested.set(activity.id, activity.time);
+    }
+  };
+  if (keys.length === 0) return holdRestatedTime();
 
   if (state.options.respectLocks && isProtected(activity)) {
     const forbidden = keys.filter((key) => !HARMLESS_ON_LOCKED.has(key));
@@ -264,10 +319,13 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   }
 
   const newPlace = changes.place !== undefined && changes.place.id !== activity.place?.id;
+  // Filling in the missing coordinates of a known place is not a move.
   const newPosition =
     changes.coordinates !== undefined &&
-    (!activity.coordinates || haversineMeters(activity.coordinates, changes.coordinates) > SAME_PLACE_METERS);
-  if (newPlace || (newPosition && changes.place === undefined)) {
+    (activity.coordinates
+      ? haversineMeters(activity.coordinates, changes.coordinates) > SAME_PLACE_METERS
+      : !activity.place);
+  if (newPlace || (newPosition && op.patch.place === undefined)) {
     // Everything derived from the old place is now wrong.
     if (newPlace && changes.coordinates === undefined) delete updated.coordinates;
     if (changes.googleMapsUrl === undefined) delete updated.googleMapsUrl;
@@ -281,6 +339,7 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   }
 
   day.activities = day.activities.map((a) => (a === activity ? updated : a));
+  holdRestatedTime();
 
   let reschedule = false;
   if (newPlace || newPosition) {
@@ -308,8 +367,9 @@ function replaceActivity(state: State, op: Extract<ItineraryOp, { op: 'replace_a
   day.activities = day.activities.map((a) => (a === activity ? replacement : a));
   state.relocated.add(activity.id);
   day.altered.add(activity.id);
-  if (op.activity.time !== undefined && op.activity.time !== activity.time) {
-    retimeRequest(day, activity.id, op.activity.time);
+  if (op.activity.time !== undefined) {
+    if (op.activity.time !== activity.time) retimeRequest(day, activity.id, op.activity.time);
+    else day.requested.set(activity.id, op.activity.time);
   }
   touch(day);
 }
@@ -320,8 +380,15 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
   requireUnlocked(state, activity, 'moved');
   const remaining = source.activities.filter((a) => a !== activity);
   const list = source === target ? remaining : target.activities;
-  const index = Math.min(op.toIndex ?? list.length, list.length);
+  const fallback = source === target ? list.length : appendIndex(list, isLate(activity.type, activity.time));
+  const index = Math.min(op.toIndex ?? fallback, list.length);
   if (source === target && index === from) return;
+
+  const requested = source.requested.get(activity.id);
+  if (source !== target && requested !== undefined) {
+    source.requested.delete(activity.id);
+    target.requested.set(activity.id, requested);
+  }
 
   source.activities = remaining;
   target.activities = [...list.slice(0, index), activity, ...list.slice(index)];
@@ -436,42 +503,63 @@ function applyOne(state: State, op: ItineraryOp): void {
 }
 
 /** Reschedules one edited day following the rules described at the top of this file. */
-function reschedule(state: State, day: DayState, originals: Map<string, Activity>): DayPlan {
+function reschedule(state: State, day: DayState, originals: Map<string, Original>): DayPlan {
   const list = day.activities;
   const plan: DayPlan = { ...day.plan, activities: list };
   const wasHere = new Set(day.source.activities.map((a) => a.id));
+  const timeline = timelineStarts(list);
 
-  const firstMoved = list.findIndex((a, i) => day.source.activities[i]?.id !== a.id);
+  const firstMoved = list.findIndex((a, i) => day.source.activities[i]?.id !== a.id || state.added.has(a.id));
   const firstAltered = list.findIndex((a) => day.altered.has(a.id));
   const movedAt = firstMoved === -1 ? list.length : firstMoved;
   const untouched = firstAltered !== -1 && firstAltered < movedAt ? firstAltered + 1 : movedAt;
 
   const notBefore: Record<string, string> = {};
   const fixedIds: string[] = [];
-  const starts: string[] = [...day.requested.values()];
+  /** Timeline positions from which the day's start is taken. */
+  const starts: number[] = [];
+  const originalOf = (id: string) => (state.added.has(id) ? undefined : originals.get(id));
 
   list.forEach((activity, i) => {
-    const original = originals.get(activity.id);
+    const original = originalOf(activity.id);
     const requested = day.requested.get(activity.id);
     if (requested !== undefined) {
       notBefore[activity.id] = requested;
-      return;
+      starts.push(timeline[i] ?? 0);
     }
     if (!original) return;
     const stayed = wasHere.has(activity.id) && !day.displaced.has(activity.id);
-    if (wasHere.has(activity.id)) starts.push(original.time);
-    if (i < untouched) notBefore[activity.id] = original.time;
-    else if (TIME_BOUND.has(activity.type)) {
-      // A stop placed ahead of something that used to be earlier is meant to happen earlier too.
-      const next = list[i + 1];
-      if (stayed || !next || timeOf(next) >= timeOf(original)) notBefore[activity.id] = original.time;
-    }
+    if (requested === undefined) {
+      if (wasHere.has(activity.id)) starts.push(original.start);
+      if (i < untouched) notBefore[activity.id] = original.activity.time;
+      else if (TIME_BOUND.has(activity.type)) {
+        // A stop placed ahead of something that used to be earlier is meant to happen earlier too.
+        const next = timeline[i + 1];
+        if (stayed || next === undefined || (next ?? 0) >= original.start) {
+          notBefore[activity.id] = original.activity.time;
+        }
+      }
+    } else if (requested !== original.activity.time) return;
+    // What comes before the edit stays exactly where it was, tight connections and all.
+    if (i < untouched && !state.relocated.has(activity.id)) fixedIds.push(activity.id);
     // Arrivals, departures and check-ins do not move unless the edit moved them.
     if (stayed && activity.type === 'logistics') fixedIds.push(activity.id);
   });
 
-  const dayStart =
-    starts.sort()[0] ?? preferredDayStart(state) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00';
+  // Late-night stops say when the evening ends, not when the day begins.
+  const sameDay = starts.filter((start) => start < MINUTES_PER_DAY);
+  const earliest = sameDay.length > 0 ? Math.min(...sameDay) : Math.min(...starts) - MINUTES_PER_DAY;
+  const dayStart = Number.isFinite(earliest)
+    ? formatTime(earliest)
+    : (preferredDayStart(state) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00');
+
+  // Closing gaps on a day that begins in the small hours would pull the daytime into the night.
+  if ((tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {
+    for (const activity of list) {
+      const original = originalOf(activity.id);
+      if (original) notBefore[activity.id] ??= original.activity.time;
+    }
+  }
   return retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
 }
 
@@ -493,6 +581,7 @@ export function applyOps(
       altered: new Set(),
     })),
     relocated: new Set(),
+    added: new Set(),
     tripChanged: false,
     options: opts,
   };
@@ -524,7 +613,12 @@ export function applyOps(
     return { itinerary, changedDayNumbers: [], applied, errors };
 
   const originalDays = itinerary.days.map((d) => d.activities);
-  const originals = new Map(originalDays.flat().map((a) => [a.id, a]));
+  const originals = new Map<string, Original>(
+    originalDays.flatMap((activities) => {
+      const starts = timelineStarts(activities);
+      return activities.map((activity, i) => [activity.id, { activity, start: starts[i] ?? 0 }]);
+    }),
+  );
   const previousNext = nextActivityIds(originalDays);
 
   const slots = new Map(
@@ -573,6 +667,9 @@ function locate(
   return null;
 }
 
+/** Previews are English sentences and must read the same on the server and in the browser. */
+const PREVIEW_LOCALE = 'en-US';
+
 function describeUpdate(patch: ActivityPatch, name: string, day: number, currency: string): string {
   const changes: string[] = [];
   if (patch.title !== undefined) changes.push(`rename to ${quoted(patch.title)}`);
@@ -582,8 +679,9 @@ function describeUpdate(patch: ActivityPatch, name: string, day: number, currenc
     changes.push('change the location');
   }
   if (patch.estimatedCost !== undefined)
-    changes.push(`estimated cost ${formatMoney(patch.estimatedCost, currency)}`);
-  if (patch.actualCost !== undefined) changes.push(`actual cost ${formatMoney(patch.actualCost, currency)}`);
+    changes.push(`estimated cost ${formatMoney(patch.estimatedCost, currency, PREVIEW_LOCALE)}`);
+  if (patch.actualCost !== undefined)
+    changes.push(`actual cost ${formatMoney(patch.actualCost, currency, PREVIEW_LOCALE)}`);
   if (patch.userNotes !== undefined) changes.push('update the note');
   if (patch.feedback !== undefined)
     changes.push(patch.feedback === 'neutral' ? 'clear feedback' : `mark as ${patch.feedback}d`);
@@ -598,9 +696,10 @@ function describeTrip(patch: Extract<ItineraryOp, { op: 'update_trip' }>['patch'
   const changes: string[] = [];
   if (patch.title !== undefined) changes.push(`title ${quoted(patch.title)}`);
   if (patch.summary !== undefined) changes.push('summary');
-  if (patch.startDate !== undefined) changes.push(`start date ${formatDate(patch.startDate)}`);
+  if (patch.startDate !== undefined)
+    changes.push(`start date ${formatDate(patch.startDate, PREVIEW_LOCALE)}`);
   if (patch.totalBudget !== undefined)
-    changes.push(`budget ${formatMoney(patch.totalBudget, patch.currency ?? currency)}`);
+    changes.push(`budget ${formatMoney(patch.totalBudget, patch.currency ?? currency, PREVIEW_LOCALE)}`);
   if (patch.currency !== undefined) changes.push(`currency ${patch.currency}`);
   if (patch.travelers !== undefined)
     changes.push(`${patch.travelers} traveler${patch.travelers === 1 ? '' : 's'}`);
@@ -754,19 +853,27 @@ export function diffItineraries(before: Itinerary, after: Itinerary): ItineraryD
       if (old.time !== activity.time || old.durationMinutes !== activity.durationMinutes)
         note(diff.retimed, activity);
       const samePlace = old.place !== undefined && old.place.id === activity.place?.id;
-      if (titleKey(old.title) !== titleKey(activity.title) && !samePlace) note(diff.replaced, activity);
+      // Another id from the same provider is another venue, whatever it is called.
+      const newVenue =
+        old.place !== undefined && old.place.provider === activity.place?.provider && !samePlace;
+      if (newVenue || (titleKey(old.title) !== titleKey(activity.title) && !samePlace))
+        note(diff.replaced, activity);
     }
   }
   for (const { activity } of unmatched.values()) note(diff.removed, activity);
 
-  diff.summary = summarize(diff, current);
+  const newDates = after.days.some((day) =>
+    before.days.some((old) => old.dayNumber === day.dayNumber && old.date !== day.date),
+  );
+  diff.summary = summarize(diff, current, newDates);
   return diff;
 }
 
-function summarize(diff: ItineraryDiff, after: Placed[]): string {
+function summarize(diff: ItineraryDiff, after: Placed[], newDates: boolean): string {
   const names = (ids: string[]) =>
     ids.length <= 3 ? ids.map((id) => quoted(diff.titles[id] ?? '')).join(', ') : `${ids.length} stops`;
   const parts: string[] = [];
+  if (newDates) parts.push('new dates');
   if (diff.added.length > 0) parts.push(`added ${names(diff.added)}`);
   if (diff.removed.length > 0) parts.push(`removed ${names(diff.removed)}`);
   if (diff.replaced.length > 0) parts.push(`changed ${names(diff.replaced)}`);
