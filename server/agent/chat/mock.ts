@@ -2,7 +2,7 @@
  * The scripted chat agent of demo mode. Trigger words pick the same tools a model would call, with
  * the trip read from the system prompt, so every kind of chat event can be tried without a key.
  */
-import { addDays, dayOfWeek } from '../../../shared/engine/time.ts';
+import { addDays, dayOfWeek, formatDate } from '../../../shared/engine/time.ts';
 import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts';
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
@@ -115,7 +115,7 @@ async function weather(scene: Scene): Promise<string> {
   }[];
   if (!first) return 'I could not get the weather for that.';
   const typical = first.kind === 'climate' ? 'Typically' : 'The forecast says';
-  return `${typical} ${first.condition.replaceAll('_', ' ')} and about ${first.tempMaxC}°C on ${first.date}.`;
+  return `${typical} ${first.condition.replaceAll('_', ' ')} and about ${first.tempMaxC}°C on ${said(first.date)}.`;
 }
 
 /** An argument for `travel_time`: a stop, the hotel, or whatever a lookup finds. */
@@ -146,6 +146,10 @@ async function travelTime(scene: Scene): Promise<string> {
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/** "Saturday, March 6": how a date is said, not how it is stored. */
+const said = (date: string): string =>
+  formatDate(date, 'en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
 /** The date a weekday name, "today" or "tomorrow" means: a day of the trip first, else the next one. */
 function saidDate(scene: Scene): string | undefined {
@@ -188,7 +192,7 @@ async function opening(scene: Scene): Promise<string> {
   if (result.open === 'unknown')
     return `I do not have opening hours for ${name}, so please check before you go.`;
   const hours = typeof result.hoursForDay === 'string' ? ` Hours that day: ${result.hoursForDay}.` : '';
-  return `${name} is ${result.open ? 'open' : 'closed'} on ${String(result.weekday)} ${date}.${hours}`;
+  return `${name} is ${result.open ? 'open' : 'closed'} on ${said(date)}.${hours}`;
 }
 
 async function guide(scene: Scene): Promise<string> {

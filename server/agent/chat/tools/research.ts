@@ -135,6 +135,8 @@ async function searched(turn: Turn, question: string, run: ToolRun): Promise<Too
 }
 
 export function webResearchTool(turn: Turn): ChatTool {
+  // the demo looks nothing up, so its step must not say that it does
+  const step = turn.deps.env.mock ? 'Preparing a demo answer' : 'Checking the web';
   return defineTool({
     name: 'web_research',
     description:
@@ -142,8 +144,8 @@ export function webResearchTool(turn: Turn): ChatTool {
     parameters: Parameters,
     maxCalls: 2,
     timeoutMs: 45_000,
-    fallbackLabel: 'Checking the web',
-    label: ({ question }) => `Checking the web: ${oneLine(question, 60)}`,
+    fallbackLabel: step,
+    label: ({ question }) => `${step}: ${oneLine(question, 60)}`,
     run: async ({ question }, run) =>
       (await grounded(turn, question, run)) ?? (await searched(turn, question, run)),
     summarize: (result) => {

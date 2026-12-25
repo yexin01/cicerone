@@ -84,7 +84,7 @@ describe('the demo agent', () => {
 
   it('answers for the weekday that was asked about', async () => {
     const turn = await ask('Is the Colosseum open on Saturday?');
-    expect(turn.said).toContain('on Saturday 2027-03-06');
+    expect(turn.said).toContain('on Saturday, March 6');
   });
 
   it('does not say it checked the web: nothing is looked up in the demo', async () => {
