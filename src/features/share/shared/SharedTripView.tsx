@@ -28,7 +28,7 @@ function Banner({ tripId, via }: { tripId: string; via: SharedBy }) {
   if (!trip) return null;
   const included = includedPrivately(trip);
   return (
-    <aside
+    <section
       aria-label="About this shared trip"
       className="mx-3 mt-3 flex gap-3 rounded-xl border border-info/30 bg-info-subtle p-3.5 text-sm sm:mx-4 sm:mt-4"
     >
@@ -47,7 +47,7 @@ function Banner({ tripId, via }: { tripId: string; via: SharedBy }) {
         </p>
         {included.length > 0 ? <p>The sender included {list(included)}.</p> : null}
       </div>
-    </aside>
+    </section>
   );
 }
 

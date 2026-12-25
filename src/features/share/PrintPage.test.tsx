@@ -81,6 +81,12 @@ describe('the printed plan', () => {
     expect(screen.getByText(/no stops yet/)).toBeInTheDocument();
   });
 
+  it('does not call a shared plan the reader’s own', () => {
+    show(useTripsStore.getState().openEphemeralTrip(sampleItinerary()));
+    expect(screen.getByText(/This prints what the sender shared/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to the plan' })).toBeInTheDocument();
+  });
+
   it('says when there is no such trip', () => {
     show('nope');
     expect(screen.getByRole('heading', { name: 'We could not find that trip' })).toBeInTheDocument();

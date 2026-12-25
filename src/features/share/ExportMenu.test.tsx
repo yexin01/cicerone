@@ -162,6 +162,14 @@ it('offers no calendar or map export for a trip without stops', async () => {
   expect(screen.getByRole('menuitem', { name: 'Trip file (.json)' })).not.toHaveAttribute('aria-disabled');
 });
 
+it('does not call a shared plan the reader’s own', async () => {
+  const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
+  const user = userEvent.setup();
+  render(<ExportMenu tripId={id} />, { wrapper: createQueryWrapper() });
+  await user.click(screen.getByRole('button', { name: 'Export' }));
+  expect(screen.getByText('Files and printouts hold what the sender shared.')).toBeInTheDocument();
+});
+
 it('opens the print page and asks it to print', async () => {
   const { id, pick } = setUp();
   await pick('Print or save as PDF');

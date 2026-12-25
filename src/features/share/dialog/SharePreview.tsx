@@ -23,6 +23,9 @@ function Stop({ stop, currency }: { stop: Activity; currency: string }) {
         <p className="font-semibold">{stop.title || 'Untitled stop'}</p>
         {stop.location ? <p className="text-muted-foreground">{stop.location}</p> : null}
         {cost.length > 0 ? <p className="text-muted-foreground">{cost.join(' · ')}</p> : null}
+        {stop.priceDetail?.description ? (
+          <p className="text-muted-foreground">{stop.priceDetail.description}</p>
+        ) : null}
         {stop.description ? <p>{stop.description}</p> : null}
         {stop.tips?.map((tip, i) => (
           <p key={i}>Tip: {tip}</p>
@@ -52,6 +55,7 @@ export function SharePreview({ trip, stayHidden }: { trip: Itinerary; stayHidden
       </div>
       {trip.totalBudget > 0 ? <p>Budget: {formatMoney(trip.totalBudget, trip.currency)}</p> : null}
       {trip.summary ? <p>{trip.summary}</p> : null}
+      {trip.interests && trip.interests.length > 0 ? <p>Interests: {trip.interests.join(', ')}</p> : null}
       {trip.notes ? <p className="italic">Trip brief: {trip.notes}</p> : null}
       {logistics.length > 0 ? (
         <dl className="flex flex-col gap-1">
@@ -74,6 +78,7 @@ export function SharePreview({ trip, stayHidden }: { trip: Itinerary; stayHidden
             Day {day.dayNumber} · {formatDate(day.date)}
             {day.title ? ` · ${day.title}` : ''}
           </h4>
+          {day.city ? <p className="pt-1 font-medium">{day.city}</p> : null}
           {day.summary ? <p className="pt-1 text-muted-foreground">{day.summary}</p> : null}
           {day.activities.length > 0 ? (
             <ul className="flex flex-col divide-y divide-border">

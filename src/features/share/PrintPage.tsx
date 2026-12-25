@@ -188,7 +188,7 @@ export function PrintPage({ tripId }: { tripId: string }) {
         <p className="basis-full text-caption text-muted-foreground">
           {stops === 0
             ? 'This trip has no stops yet, so there is little to print.'
-            : 'Each day starts on a new page. Your notes and bookings are included.'}
+            : `Each day starts on a new page. ${shared ? 'This prints what the sender shared.' : 'Your notes and bookings are included.'}`}
         </p>
       </div>
 
