@@ -21,6 +21,10 @@ const DEFAULT_MODES: TravelMode[] = ['walk', 'transit', 'drive'];
 
 type Resolved = { point: RoutePoint; name: string } | { error: string };
 
+/** Routers read `placeId` as a Google place id; an OpenStreetMap or demo id would break the query. */
+const googleId = (ref: { provider: string; id: string } | undefined) =>
+  ref?.provider === 'google' ? ref.id : undefined;
+
 function resolve(turn: Turn, endpoint: z.infer<typeof Endpoint>): Resolved {
   if (typeof endpoint !== 'string') return { point: { location: endpoint }, name: 'the given point' };
   const { itinerary, context } = turn.req;
@@ -43,14 +47,15 @@ function resolve(turn: Turn, endpoint: z.infer<typeof Endpoint>): Resolved {
   }
 
   const known = turn.handles.get(endpoint);
-  if (known) return { point: { location: known.location, placeId: known.id }, name: known.label };
+  if (known) return { point: { location: known.location, placeId: googleId(known) }, name: known.label };
 
   const stop = findStop(itinerary, endpoint)?.activity;
   if (stop) {
+    const placeId = googleId(stop.place);
     const point: RoutePoint = {
       location: stop.coordinates,
-      placeId: stop.place?.id,
-      ...(stop.coordinates || stop.place
+      placeId,
+      ...(stop.coordinates || placeId
         ? {}
         : { address: `${stop.location || stop.title}, ${itinerary?.destination ?? ''}` }),
     };

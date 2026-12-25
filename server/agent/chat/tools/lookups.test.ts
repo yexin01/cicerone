@@ -147,11 +147,21 @@ describe('travel_time', () => {
     expect(JSON.stringify(result)).not.toContain('abc');
     expect(h.computeLeg.mock.calls[0]?.[0]).toMatchObject({
       origin: { address: 'Hotel Uno, Via Uno 1' },
-      destination: { placeId: 'mock:colosseum' },
+      destination: { location: { lat: 41.8902, lng: 12.4922 } },
       modes: ['walk', 'transit', 'drive'],
       currency: 'EUR',
       travelers: 2,
     });
+  });
+
+  it('passes only Google place ids to the router', async () => {
+    const h = setup();
+    await h.call('travel_time', { from: 'colosseum', to: 'walk' });
+    expect(h.computeLeg.mock.calls[0]?.[0].origin.placeId).toBeUndefined();
+    const stop = h.turn.req.itinerary?.days[0]?.activities[0];
+    if (stop) stop.place = { provider: 'google', id: 'ChIJ1' };
+    await h.call('travel_time', { from: 'colosseum', to: 'dinner' });
+    expect(h.computeLeg.mock.calls[1]?.[0].origin.placeId).toBe('ChIJ1');
   });
 
   it('accepts coordinates and the requested modes', async () => {
