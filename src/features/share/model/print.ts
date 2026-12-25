@@ -1,5 +1,6 @@
 /** What the print page adds to the shared print model. */
 
+import { claimsAPlace } from '../../itinerary/model/lookups.ts';
 import { BriefResponseSchema } from '../../../../shared/api.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 
@@ -33,6 +34,16 @@ export function cachedEmergencyNumber(
     if (number) return number;
   }
   return undefined;
+}
+
+/** Ids of the stops that name a place which could not be confirmed: paper must say so too. */
+export function unverifiedStops(trip: Itinerary): ReadonlySet<string> {
+  return new Set(
+    trip.days
+      .flatMap((day) => day.activities)
+      .filter((a) => claimsAPlace(a.type) && a.verification !== 'verified' && a.verification !== 'ambiguous')
+      .map((a) => a.id),
+  );
 }
 
 /** Whether anything printed comes from OpenStreetMap, which asks to be credited. */

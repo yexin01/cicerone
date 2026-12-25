@@ -11,7 +11,7 @@ import { tripName } from '../../lib/trip/labels.ts';
 import { toPrintModel, type PrintDay, type PrintModel, type PrintRow } from '../../../shared/exports.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import { sanitizeForSharing } from '../../../shared/storage.ts';
-import { cachedEmergencyNumber, printableUrl, usesOpenStreetMap } from './model/print.ts';
+import { cachedEmergencyNumber, printableUrl, unverifiedStops, usesOpenStreetMap } from './model/print.ts';
 import { printRequested, printStarted } from './model/printRequest.ts';
 import './print.css';
 
@@ -38,13 +38,14 @@ function usePrintWhenAsked(tripId: string) {
   }, [tripId]);
 }
 
-function Stop({ row }: { row: PrintRow }) {
+function Stop({ row, unverified }: { row: PrintRow; unverified: boolean }) {
   return (
     <li className="print-stop grid grid-cols-1 gap-x-4 gap-y-0.5 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)] print:grid-cols-[30mm_minmax(0,1fr)] print:py-1.5">
       <p className="tabular text-[0.9375em] font-bold">{row.time}</p>
       <div className="flex min-w-0 flex-col gap-0.5 break-words">
         <h3 className="text-[1.0625em] leading-snug font-semibold">{row.title}</h3>
         {row.location ? <p className="font-medium">{row.location}</p> : null}
+        {unverified ? <p className="font-semibold">Not verified: check that this place exists.</p> : null}
         {row.description ? <p className="text-muted-foreground">{row.description}</p> : null}
         {row.tips.map((tip, i) => (
           <p key={i} className="text-muted-foreground">
@@ -80,7 +81,7 @@ function Stop({ row }: { row: PrintRow }) {
   );
 }
 
-function Day({ day }: { day: PrintDay }) {
+function Day({ day, unverified }: { day: PrintDay; unverified: ReadonlySet<string> }) {
   return (
     <section aria-label={`Day ${day.dayNumber}`} className="print-day mt-8">
       <div className="print-day-head border-b-2 border-foreground pb-2">
@@ -98,7 +99,7 @@ function Day({ day }: { day: PrintDay }) {
         <>
           <ol className="divide-y divide-border">
             {day.rows.map((row) => (
-              <Stop key={row.id} row={row} />
+              <Stop key={row.id} row={row} unverified={unverified.has(row.id)} />
             ))}
           </ol>
           <p className="border-t border-border pt-1.5 text-right text-[0.875em] font-semibold">
@@ -162,6 +163,7 @@ export function PrintPage({ tripId }: { tripId: string }) {
       </Page>
     );
   }
+  const unverified = unverifiedStops(printable);
   const emergency = cachedEmergencyNumber(queryClient.getQueriesData({ queryKey: ['brief'] }), trip);
   const stops = model.days.reduce((n, day) => n + day.rows.length, 0);
   const backIcon = <ArrowLeft aria-hidden="true" className="size-4" />;
@@ -202,7 +204,7 @@ export function PrintPage({ tripId }: { tripId: string }) {
         </header>
         <Facts model={model} emergency={emergency} />
         {model.days.map((day) => (
-          <Day key={day.dayNumber} day={day} />
+          <Day key={day.dayNumber} day={day} unverified={unverified} />
         ))}
         <footer className="mt-8 border-t border-border pt-2 text-caption text-muted-foreground">
           <p>
