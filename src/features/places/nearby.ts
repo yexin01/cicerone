@@ -46,6 +46,13 @@ export interface Anchor {
   radius: number;
 }
 
+/** What a result is called where its own name may not be shown: our words and its place in line. */
+export const resultName = (words: string, index: number): string =>
+  `${words.charAt(0).toUpperCase()}${words.slice(1)}, result ${index + 1}`;
+
+/** The traveler's words again, from a name made by `resultName`. */
+export const wordsOfResult = (name: string): string => name.replace(/, result \d+$/, '');
+
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**

@@ -18,6 +18,7 @@ import { MatchPlace } from './MatchPlace.tsx';
 import { PlaceActions } from './PlaceActions.tsx';
 import { PlanContext } from './PlanContext.tsx';
 import { activityFromPlace } from './activityFromPlace.ts';
+import { wordsOfResult } from './nearby.ts';
 import { addToDay, editWithUndo } from './planActions.ts';
 
 /** Stops of these kinds need no place: a free afternoon is not a lookup that failed. */
@@ -128,7 +129,7 @@ function Details({
           onPick: (dayNumber: number) => {
             const summary = details ?? { ...ref, name: target.name ?? '' };
             // In full mode a Google name may be what we were handed: it is not copied into a stop.
-            const own = googleOnly ? (target.name ?? '') : '';
+            const own = googleOnly ? wordsOfResult(target.name ?? '') : '';
             addToDay(trip, tripId, dayNumber, activityFromPlace(summary, own));
           },
         }

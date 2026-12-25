@@ -320,6 +320,19 @@ describe('a place that is not in the plan yet', () => {
     expect(screen.getByText('Added to day 2')).toBeInTheDocument();
   });
 
+  it('gets a plain title of our own when its name is Google’s', async () => {
+    details({ provider: 'google', id: 'ChIJx', name: 'Google Given Name', primaryTypeLabel: 'Coffee shop' });
+    open({ place: { provider: 'google', id: 'ChIJx' }, name: 'Google Given Name' });
+    await screen.findByText('Coffee shop');
+    await userEvent.click(screen.getByRole('button', { name: 'Add to day' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Day 2/ }));
+    const added = useTripsStore
+      .getState()
+      .trips['trip-florence']?.days[1]?.activities.find((a) => a.place?.id === 'ChIJx');
+    expect(added?.title).toBe('Food stop');
+    expect(JSON.stringify(localStorage)).not.toContain('Google Given Name');
+  });
+
   it('says when it is already in the plan', async () => {
     details();
     open({ place: { provider: 'osm', id: 'osm:way/1' }, name: 'Duomo' });

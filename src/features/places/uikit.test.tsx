@@ -178,7 +178,7 @@ describe('strict billing terms', () => {
     const added = useTripsStore
       .getState()
       .trips['trip-florence']?.days[1]?.activities.find((a) => a.place?.id === 'ChIJnew');
-    expect(added?.title).toBe('Coffee, result 1');
+    expect(added?.title).toBe('Coffee');
     expect(added?.location).toBe('');
     expect(detailsAsked).toEqual([]);
   });

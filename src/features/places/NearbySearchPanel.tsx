@@ -24,7 +24,7 @@ import { allStops, findStop } from '../../lib/trip/selectors.ts';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { PlaceCard } from './PlaceCard.tsx';
 import { activityFromPlace } from './activityFromPlace.ts';
-import { CATEGORIES, anchorsOf, rankNearby, type Category } from './nearby.ts';
+import { CATEGORIES, anchorsOf, rankNearby, resultName, type Category } from './nearby.ts';
 import { addToDay } from './planActions.ts';
 
 const LIMIT = 8;
@@ -34,8 +34,6 @@ interface Wanted {
   words: string;
   category?: Category;
 }
-
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
@@ -54,14 +52,16 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const [openNow, setOpenNow] = useState(false);
   /** Multiplies the radius after "Search a wider area". */
   const [reach, setReach] = useState(1);
-  const [chosenDay, setChosenDay] = useState<number | null>(null);
-  /** A place to search around holds until another stop is selected on the plan. */
+  /** The day to add to and the place to search around hold until another stop is selected. */
+  const [chosenDay, setChosenDay] = useState<{ day: number; selection: string | null } | null>(null);
   const [chosenAnchor, setChosenAnchor] = useState<{ key: string; selection: string | null } | null>(null);
   const [onMap, setOnMap] = useState(false);
 
   const selected = trip && selectedId ? findStop(trip, selectedId) : undefined;
-  const day = chosenDay ?? selected?.dayNumber ?? selectedDay ?? trip?.days[0]?.dayNumber;
-  const anchors = trip ? anchorsOf(trip, { selectedId, dayNumber: day, here }) : [];
+  // What is searched follows the plan; where results go can be changed without moving the search.
+  const planDay = selected?.dayNumber ?? selectedDay ?? trip?.days[0]?.dayNumber;
+  const day = chosenDay && chosenDay.selection === selectedId ? chosenDay.day : planDay;
+  const anchors = trip ? anchorsOf(trip, { selectedId, dayNumber: planDay, here }) : [];
   const anchor =
     anchors.find((a) => chosenAnchor?.selection === selectedId && a.key === chosenAnchor.key) ?? anchors[0];
   const radius = anchor ? Math.min(MAX_RADIUS, anchor.radius * reach) : 0;
@@ -119,7 +119,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   // Where only Google may describe its places, every result carries our search words as its name.
   const nameOf = (place: PlaceSummary, index: number) =>
     place.provider === 'google' && placeDetailsUi === 'google_ui_kit'
-      ? `${capitalized(wanted?.words ?? '')}, result ${index + 1}`
+      ? resultName(wanted?.words ?? '', index)
       : place.name;
   const credits = [...new Set(results.data?.attributions ?? [])];
   const canShowMap = workspace && (workspace.mode !== 'desktop' || !workspace.mapVisible);
@@ -143,7 +143,10 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
         <Field label="Search around">
           <Select
             value={anchor.key}
-            onValueChange={(key) => setChosenAnchor({ key, selection: selectedId })}
+            onValueChange={(key) => {
+              setReach(1);
+              setChosenAnchor({ key, selection: selectedId });
+            }}
             options={anchors.map((a) => ({ value: a.key, label: a.label }))}
           />
         </Field>
@@ -234,7 +237,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
               <Field label="Add to" hideLabel className="w-40">
                 <Select
                   value={String(day)}
-                  onValueChange={(value) => setChosenDay(Number(value))}
+                  onValueChange={(value) => setChosenDay({ day: Number(value), selection: selectedId })}
                   options={trip.days.map((d) => ({
                     value: String(d.dayNumber),
                     label: `Add to day ${d.dayNumber}`,

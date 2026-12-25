@@ -156,6 +156,19 @@ describe('nearby search', () => {
     expect(day2?.map((a) => a.title)).toContain('Mercato Centrale');
   });
 
+  it('keeps searching the same spot when another day is chosen to add to', async () => {
+    const asked = searches();
+    open();
+    useUiStore.getState().select(null);
+    await userEvent.click(chip('Coffee'));
+    await results();
+    const before = asked.length;
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Add to' }), '2');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toHaveLength(before);
+    expect(screen.getByRole('button', { name: /^Add to day 2:/ })).toBeVisible();
+  });
+
   it('opens the details of a result', async () => {
     searches();
     open();
