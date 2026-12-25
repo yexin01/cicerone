@@ -1,18 +1,65 @@
-import { planTrip } from './support/app.ts';
+import type { Page } from '@playwright/test';
+import { planTrip, stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
-test('a deleted trip can be brought back', async ({ page }) => {
-  await planTrip(page);
+/** Plans a trip and goes to the list; resolves with the trip's name. */
+async function plannedTrip(page: Page, options: { startDate?: string } = {}): Promise<string> {
+  await planTrip(page, options);
   const name = await page.getByRole('heading', { level: 1 }).innerText();
   await page.goto('/trips');
+  return name;
+}
 
-  await page.getByRole('button', { name: `Delete ${name}` }).click();
+async function act(page: Page, name: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: action }).click();
+}
+
+test('a deleted trip can be brought back', async ({ page }) => {
+  const name = await plannedTrip(page);
+  await act(page, name, 'Delete');
   await expect(page.getByRole('link', { name })).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('link', { name })).toBeVisible();
+  await expect(page.getByRole('link', { name })).toBeFocused();
 
   await page.reload();
   await expect(page.getByRole('link', { name })).toBeVisible();
+});
+
+test('a trip can be renamed and duplicated', async ({ page }) => {
+  const name = await plannedTrip(page);
+  await act(page, name, 'Rename');
+  await page.getByRole('textbox', { name: 'Trip name' }).fill('Honeymoon');
+  await page.getByRole('button', { name: 'Save name' }).click();
+  await act(page, 'Honeymoon', 'Duplicate');
+  await expect(page.getByRole('link', { name: 'Honeymoon (copy)' })).toBeFocused();
+
+  await page.reload();
+  await expect(page.getByRole('link', { name: /^Honeymoon/ })).toHaveCount(2);
+});
+
+test('a backup file brings trips back', async ({ page }) => {
+  const name = await plannedTrip(page);
+  await page.getByRole('button', { name: 'Backup', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: 'Download a backup' }).click();
+  const file = await (await download).path();
+
+  await act(page, name, 'Delete');
+  await expect(page.getByText('No trips yet')).toBeVisible();
+  await page.getByLabel('Backup file').setInputFiles(file);
+  await expect(page.getByText('Restored 1 trip')).toBeVisible();
+
+  await page.getByRole('link', { name }).click();
+  await expect(stopList(page, 1)).toBeVisible();
+});
+
+test('a trip under way leads to its Today view', async ({ page }) => {
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const name = await plannedTrip(page, { startDate: yesterday });
+  await expect(page.getByRole('list', { name: 'Your trips, happening now' })).toBeVisible();
+  await page.getByRole('link', { name: `Today on ${name}` }).click();
+  await expect(page).toHaveURL(/\/trip\/[^/]+\/today$/);
 });
 
 test('an unknown trip has a way forward', async ({ page }) => {
