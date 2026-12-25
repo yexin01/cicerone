@@ -7,5 +7,5 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["node"]
   },
-  "include": ["server", "shared", "api", "e2e", "*.config.ts"]
+  "include": ["server", "shared", "api", "e2e", "scripts", "*.config.ts"]
 }
