@@ -148,6 +148,11 @@ describe('provider credits', () => {
 
     const google = publicConfig(build(KEYS)).attributions ?? [];
     expect(google).toEqual(expect.arrayContaining(['google', 'open-meteo']));
+    // country facts and encyclopedia text come from open sources in every live mode
+    for (const credits of [open, google]) {
+      expect(credits.some((credit) => credit.includes('Open Database License'))).toBe(true);
+      expect(credits.some((credit) => credit.includes('Wikipedia'))).toBe(true);
+    }
     expect(new Set(google).size).toBe(google.length);
   });
 

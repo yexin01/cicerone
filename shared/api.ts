@@ -646,6 +646,12 @@ export type BriefRequest = z.infer<typeof BriefRequestSchema>;
 export const BriefResponseSchema = z.object({
   /** Storable brief: static country facts, open data and the model's own knowledge. */
   brief: DestinationBriefSchema,
+  /**
+   * Whether the brief carries the written advice (tips, etiquette, phrases, packing, areas).
+   * `unavailable`: only provider facts and an encyclopedia summary came back, because no model is
+   * configured or its answer failed; asking again later may fill it in.
+   */
+  advice: z.enum(['written', 'unavailable']).optional(),
   /** "Live updates" for the trip dates (closures, strikes, events). View-time only, shown verbatim. */
   live: GroundedAnswerSchema.optional(),
   grounding: GroundingInfoSchema.optional(),

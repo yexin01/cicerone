@@ -40,6 +40,36 @@ export function isValidCoordinates(value: LatLng | undefined): value is LatLng {
 }
 
 /* ------------------------------------------------------------------ */
+/* Image credits                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface ImageCredit {
+  /** Short text for the credit line. */
+  name: string;
+  /** The page that names the author and the licence. */
+  url: string;
+}
+
+/**
+ * The credit an image served by Wikimedia Commons must be shown with: a link to its file page, which
+ * names the author and the licence. Works for originals and thumbnails; undefined for other images.
+ */
+export function wikimediaImageCredit(imageUrl: string | undefined): ImageCredit | undefined {
+  if (!imageUrl || !isSafeHttpUrl(imageUrl)) return undefined;
+  const { protocol, hostname, pathname } = new URL(imageUrl);
+  if (protocol !== 'https:' || hostname !== 'upload.wikimedia.org') return undefined;
+  // /wikipedia/commons/a/ab/File.jpg, or /wikipedia/commons/thumb/a/ab/File.jpg/320px-File.jpg
+  const parts = pathname.split('/').filter(Boolean);
+  if (parts[0] !== 'wikipedia' || parts[1] !== 'commons') return undefined;
+  const [first, second, file] = parts.slice(parts[2] === 'thumb' ? 3 : 2);
+  if (!first || !second || !file) return undefined;
+  if (!/^[0-9a-f]$/.test(first) || !/^[0-9a-f]{2}$/.test(second) || !second.startsWith(first)) {
+    return undefined;
+  }
+  return { name: 'Wikimedia Commons', url: `https://commons.wikimedia.org/wiki/File:${file}` };
+}
+
+/* ------------------------------------------------------------------ */
 /* Points                                                              */
 /* ------------------------------------------------------------------ */
 

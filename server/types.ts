@@ -478,7 +478,12 @@ export interface KnowledgeProvider {
     limit?: number;
     signal?: AbortSignal;
   }): Promise<WikiSummary[]>;
-  /** Selected Wikivoyage sections for a destination ("Understand", "Get around", "Stay safe"...). */
+  /**
+   * The Wikivoyage guide for a destination, cut into the sections a traveler needs. `sections` is
+   * keyed by the English section key in lower snake case, whatever the guide's language:
+   * `understand`, `get_in`, `get_around`, `see`, `do`, `eat`, `drink`, `sleep`, `stay_safe`,
+   * `respect`, `connect`, `buy`. Sections the article lacks are absent. The text is untrusted.
+   */
   travelGuide(
     destination: string,
     lang?: string,
