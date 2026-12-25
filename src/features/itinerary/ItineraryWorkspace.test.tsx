@@ -510,6 +510,8 @@ describe('adding a stop', () => {
     await user.click(screen.getByRole('button', { name: 'Add a stop after Duomo' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
     await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Call home');
+    // Escape closes the list; before there is one it would close the dialog
+    await screen.findByRole('option', { name: /^Use “Call home” as typed/ });
     await user.keyboard('{Escape}');
     expect(dialog.getByLabelText('Type')).toHaveValue('blocked');
     await user.click(dialog.getByRole('button', { name: 'Add stop' }));
