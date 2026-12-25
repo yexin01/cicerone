@@ -1,128 +1,129 @@
-// Walking-skeleton version: the sharing workstream (U7a) replaces this file and keeps the props.
-import { Link2Off } from 'lucide-react';
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { useLocation } from 'wouter';
-import { Page, PageHeader } from '../../app/layout/Page.tsx';
-import { RegionBoundary } from '../../app/trip/RegionBoundary.tsx';
-import {
-  Button,
-  EmptyState,
-  LinkButton,
-  LoadingBlock,
-  toast,
-  useDocumentTitle,
-} from '../../components/ui/index.ts';
-import { useLegSync } from '../../lib/trip/legSync.ts';
-import { useTripHydration } from '../../lib/trip/hydrate.ts';
-import { useTrip, useTripsStore } from '../../lib/stores/trips.ts';
-import { useUiStore } from '../../lib/stores/ui.ts';
-import { formatTripDates, tripName } from '../../lib/trip/labels.ts';
-import { decodeSharePayload } from '../../../shared/share.ts';
-import { ItineraryWorkspace } from '../itinerary/index.ts';
-import { TripMap } from '../map/index.ts';
-import { PlaceDetailsPanel } from '../places/index.ts';
+/**
+ * A trip somebody sent, either inside the link (`/s#...`) or behind a short link (`/shared/:token`).
+ * It is shown from memory, read-only, and nothing is kept unless the viewer saves a copy. No
+ * account, no questions first.
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { Page } from '../../app/layout/Page.tsx';
+import { LoadingBlock, VisuallyHidden } from '../../components/ui/index.ts';
+import { useCapabilities, useConfig } from '../../lib/config.ts';
+import { useTripsStore } from '../../lib/stores/trips.ts';
+import type { Itinerary } from '../../../shared/schemas.ts';
+import { readLinkPayload, readStoredShare, type SharedTrip } from './model/sharedTrip.ts';
 import { useShareBackend } from './shareBackend.ts';
+import { LinkProblemScreen, type Problem } from './shared/LinkProblemScreen.tsx';
+import { SharedTripView, type SharedBy } from './shared/SharedTripView.tsx';
 
-const onHashChange = (listener: () => void) => {
-  window.addEventListener('hashchange', listener);
-  return () => window.removeEventListener('hashchange', listener);
-};
-const readHash = () => window.location.hash.slice(1);
-
-type Opened = { source: string; tripId: string | null };
+/** How long to wait for the accounts feature, which is what can look a short link up. */
+const BACKEND_PATIENCE_MS = 15_000;
 
 export function SharedTripPage({ token }: { token?: string }) {
-  const hash = useSyncExternalStore(onHashChange, readHash);
-  const backend = useShareBackend();
-  const source = token === undefined ? hash : token;
-  const [opened, setOpened] = useState<Opened | null>(null);
-  const waiting = token !== undefined && !backend;
+  return token === undefined ? <FromLink /> : <FromShortLink token={token} />;
+}
 
+function Loading() {
+  return (
+    <Page width="narrow">
+      <VisuallyHidden as="h1">Shared trip</VisuallyHidden>
+      <LoadingBlock label="Opening the shared trip" />
+    </Page>
+  );
+}
+
+const readHash = () => window.location.hash.slice(1);
+
+/** The payload in the address. Another link pasted into the same tab replaces the trip. */
+function usePayload(): string {
+  const [payload, setPayload] = useState(readHash);
   useEffect(() => {
-    if (waiting) return;
-    let current = true;
-    const load = async () => {
-      const itinerary = token === undefined ? decodeSharePayload(hash) : await backend?.get(token);
-      if (!current) return;
-      const tripId = itinerary ? useTripsStore.getState().openEphemeralTrip(itinerary) : null;
-      setOpened({ source, tripId });
+    const onChange = () => {
+      const next = readHash();
+      // Any other fragment is a jump within the page, not another trip.
+      if (next.startsWith('c1.')) setPayload(next);
     };
-    load().catch(() => {
-      if (current) setOpened({ source, tripId: null });
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  return payload;
+}
+
+/** Puts an accepted trip into memory and shows it. */
+function Open({ itinerary, via }: { itinerary: Itinerary; via: SharedBy }) {
+  const [opened, setOpened] = useState<{ itinerary: Itinerary; tripId: string } | null>(null);
+  useEffect(() => {
+    let current = true;
+    // The store is not written while React renders.
+    queueMicrotask(() => {
+      if (!current) return;
+      setOpened({ itinerary, tripId: useTripsStore.getState().openEphemeralTrip(itinerary) });
     });
     return () => {
       current = false;
     };
-  }, [waiting, token, hash, backend, source]);
-
-  if (waiting) return <Broken />;
-  if (opened?.source !== source) return <LoadingBlock label="Opening the shared trip" />;
-  if (!opened.tripId) return <Broken />;
-  return <Shared key={opened.tripId} tripId={opened.tripId} />;
+  }, [itinerary]);
+  if (opened?.itinerary !== itinerary) return <Loading />;
+  return <SharedTripView key={opened.tripId} tripId={opened.tripId} via={via} />;
 }
 
-function Broken() {
-  return (
-    <Page width="narrow">
-      <PageHeader eyebrow="Shared with you" title="This link does not open a trip" />
-      <EmptyState
-        icon={<Link2Off />}
-        title="Nothing to show"
-        description="The link may be incomplete. Ask the sender to copy the whole of it."
-        action={<LinkButton to="/plan">Plan a trip of your own</LinkButton>}
-      />
-    </Page>
+function FromLink() {
+  const payload = usePayload();
+  const read = useMemo(() => readLinkPayload(payload), [payload]);
+  return read.ok ? (
+    <Open itinerary={read.itinerary} via="link" />
+  ) : (
+    <LinkProblemScreen problem={read.problem} />
   );
 }
 
-function Shared({ tripId }: { tripId: string }) {
-  const trip = useTrip(tripId);
-  const [, navigate] = useLocation();
-  const shown = useUiStore((s) => s.tripId === tripId);
-  // Selection and pending requests belong to one trip; drop another trip's before any child reads them.
-  useLayoutEffect(() => useUiStore.getState().resetForTrip(tripId), [tripId]);
-  useLegSync(tripId);
-  useTripHydration(tripId);
-  useDocumentTitle(trip ? `${tripName(trip)} (shared)` : null);
-  if (!trip || !shown) return null;
+type Looked = SharedTrip | { ok: false; problem: Problem };
 
-  const save = () => {
-    const id = useTripsStore.getState().adoptTrip(tripId);
-    if (!id) return;
-    toast.success('Saved to My trips');
-    navigate(`/trip/${id}`);
-  };
+function FromShortLink({ token }: { token: string }) {
+  const backend = useShareBackend();
+  const { status, cloud } = useCapabilities();
+  const config = useConfig();
+  const [attempt, setAttempt] = useState(0);
+  const [looked, setLooked] = useState<{ attempt: number; result: Looked } | null>(null);
+  const [gaveUp, setGaveUp] = useState(false);
 
-  return (
-    <Page width="wide">
-      <PageHeader
-        eyebrow="Shared with you"
-        title={tripName(trip)}
-        description={[trip.destination, formatTripDates(trip), 'Read-only'].filter(Boolean).join(' · ')}
-        actions={
-          <>
-            <Button onClick={save}>Save a copy to my trips</Button>
-            <LinkButton to="/plan" variant="outline">
-              Plan my own
-            </LinkButton>
-          </>
-        }
-      />
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-        <div className="isolate h-72 overflow-hidden rounded-xl border border-border lg:sticky lg:top-4 lg:order-2 lg:h-[calc(100dvh-7rem)]">
-          <RegionBoundary name="The map">
-            <TripMap tripId={tripId} readOnly />
-          </RegionBoundary>
-        </div>
-        <div className="min-w-0">
-          <RegionBoundary name="The plan">
-            <ItineraryWorkspace tripId={tripId} readOnly />
-          </RegionBoundary>
-        </div>
-      </div>
-      <RegionBoundary name="Place details">
-        <PlaceDetailsPanel tripId={tripId} />
-      </RegionBoundary>
-    </Page>
-  );
+  useEffect(() => {
+    if (!backend) return;
+    let current = true;
+    const settle = (result: Looked) => {
+      if (current) setLooked({ attempt, result });
+    };
+    backend.get(token).then(
+      (value) => settle(readStoredShare(value)),
+      () => settle({ ok: false, problem: 'unreachable' }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [backend, token, attempt]);
+
+  const waiting = !backend && cloud;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setGaveUp(true), BACKEND_PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  // A trip already on screen stays, whatever happens to the backend afterwards.
+  if (looked?.attempt === attempt) {
+    return looked.result.ok ? (
+      <Open itinerary={looked.result.itinerary} via="shortLink" />
+    ) : (
+      <LinkProblemScreen problem={looked.result.problem} onRetry={() => setAttempt((n) => n + 1)} />
+    );
+  }
+  if (!backend) {
+    if (status === 'ready' && !cloud) return <LinkProblemScreen problem="no_accounts" />;
+    if (status === 'offline') {
+      return <LinkProblemScreen problem="unreachable" onRetry={() => void config.refetch()} />;
+    }
+    if (gaveUp) {
+      return <LinkProblemScreen problem="unreachable" onRetry={() => window.location.reload()} />;
+    }
+  }
+  return <Loading />;
 }
