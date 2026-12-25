@@ -1,146 +1,564 @@
-/** Canned planner behaviour for demo mode: simple rules over the candidates the pipeline collected. */
+/**
+ * Canned planner behaviour for demo mode, driven by the demo gazetteer. It answers like a model,
+ * mistakes included: where the trip's weekdays allow, one stop is planned on a day it is closed, so
+ * the repair path has something to do.
+ */
 import { findCityInText } from '../../providers/geocoding/cities.ts';
-import type { MockHandlers } from '../../providers/llm/mock.ts';
-import { isOpenAt } from '../../providers/places/demoHours.ts';
-import { haversineMeters } from '../../providers/routing/estimate.ts';
-import type { ActivityType, LatLng, OpeningHours } from '../../../shared/schemas.ts';
-import { addDays } from '../../lib/dates.ts';
+import type { MockHandlers, MockLlmContext } from '../../providers/llm/mock.ts';
+import { DEMO_PLACES, type DemoPlace } from '../../providers/places/gazetteer.ts';
+import { weeklyHours } from '../../providers/places/demoHours.ts';
+import {
+  addDays,
+  checkOpen,
+  dayOfWeek,
+  haversineMeters,
+  parseTime,
+  formatTime,
+} from '../../../shared/engine/index.ts';
+import type { LatLng } from '../../../shared/schemas.ts';
 import { readPayload } from '../payload.ts';
+import type { DraftStop, Edit, Outline, Parsed, StopType } from './llmSchemas.ts';
+import type { TripRendering } from './prompts.ts';
+import { matchNames } from './text.ts';
 
-interface Candidate {
+/* Places ----------------------------------------------------------------------------------------- */
+
+interface Spot {
   name: string;
-  type?: string;
+  type: StopType;
+  kinds: string[];
   location?: LatLng;
-  priceLevel?: number;
-  blurb?: string;
-  openingHours?: OpeningHours;
+  priceLevel: number;
+  rating: number;
+  blurb: string;
+  hours: string;
+  closedDays: number[];
 }
 
-interface DraftPayload {
-  destination: string;
-  currency: string;
-  preferences: { pace?: 'relaxed' | 'balanced' | 'packed' };
-  days: { date: string; weekday: number }[];
-  candidates: Candidate[];
-  mustVisit: string[];
-}
-
-type Slot = [time: string, kind: 'sight' | 'food', minutes: number];
-
-const SLOTS: Record<'relaxed' | 'balanced' | 'packed', Slot[]> = {
-  relaxed: [
-    ['10:00', 'sight', 120],
-    ['13:00', 'food', 75],
-    ['15:30', 'sight', 120],
-  ],
-  balanced: [
-    ['09:30', 'sight', 120],
-    ['12:30', 'food', 75],
-    ['14:30', 'sight', 135],
-    ['19:30', 'food', 90],
-  ],
-  packed: [
-    ['09:00', 'sight', 105],
-    ['11:00', 'sight', 75],
-    ['12:45', 'food', 60],
-    ['14:15', 'sight', 120],
-    ['19:30', 'food', 90],
-  ],
-};
-
-const FOOD_TYPES = ['restaurant', 'cafe', 'market'];
-const MEAL_TYPES = ['restaurant', 'market'];
+const SIGHT_PRICES = [0, 8, 16, 28, 45];
+const MEAL_PRICES = [10, 15, 28, 55, 90];
 const PER_EUR: Record<string, number> = { USD: 1.1, GBP: 0.85, JPY: 160, CHF: 0.95 };
 
-function activityType(type: string | undefined): ActivityType {
-  if (FOOD_TYPES.includes(type ?? '')) return 'food';
-  if (type === 'park' || type === 'viewpoint') return 'nature';
-  if (type === 'shopping') return 'shopping';
-  if (type === 'bar') return 'nightlife';
+const OUTDOOR = ['park', 'viewpoint', 'plaza', 'neighborhood', 'historical_landmark', 'market'];
+
+function stopType(types: readonly string[]): StopType {
+  const first = types[0] ?? '';
+  if (first === 'restaurant' || first === 'cafe') return 'food';
+  if (['park', 'viewpoint'].includes(first)) return 'nature';
+  if (first === 'shopping' || first === 'market') return 'shopping';
+  if (first === 'bar') return 'nightlife';
   return 'culture';
 }
 
-function draft(payload: Partial<DraftPayload>) {
-  const { destination = 'your destination', candidates = [], currency = 'EUR' } = payload;
-  const rate = PER_EUR[currency] ?? 1;
-  const slots = SLOTS[payload.preferences?.pace ?? 'balanced'] ?? SLOTS.balanced;
-  const used = new Set<string>();
-  const musts = (payload.mustVisit ?? []).map((name) => name.toLowerCase());
-  const isMust = (c: Candidate) => musts.some((name) => c.name.toLowerCase().includes(name));
+const fromGazetteer = (p: DemoPlace): Spot => ({
+  name: p.name,
+  type: stopType(p.types),
+  kinds: p.types,
+  location: p.location,
+  priceLevel: p.priceLevel,
+  rating: p.rating,
+  blurb: p.blurb,
+  hours: p.hours,
+  closedDays: p.closedDays,
+});
 
-  const days = (payload.days ?? []).map(({ weekday }, dayIndex) => {
-    let here: LatLng | undefined;
-    const highlights: string[] = [];
-    const stops = slots.map(([time, kind, durationMinutes]) => {
-      const minutes = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-      const open = candidates.filter(
-        (c) =>
-          !used.has(c.name) &&
-          FOOD_TYPES.includes(c.type ?? '') === (kind === 'food') &&
-          (!c.openingHours || isOpenAt(c.openingHours, weekday, minutes)),
-      );
-      // the day starts with the best-ranked sight, then stays close by
-      const from = here;
-      // a café or gelato counter is a poor lunch or dinner
-      const rank = (c: Candidate) =>
-        (isMust(c) ? -1_000_000 : 0) +
-        (kind === 'food' && !MEAL_TYPES.includes(c.type ?? '') ? 100_000 : 0) +
-        (from && c.location ? haversineMeters(from, c.location) : 0);
-      const pick = [...open].sort((a, b) => rank(a) - rank(b))[0];
-      if (!pick) {
-        return {
-          name: kind === 'food' ? 'A meal nearby' : 'Free time to explore',
-          type: 'custom' as const,
-          time,
-          durationMinutes,
-          description: kind === 'food' ? 'Pick somewhere that looks good.' : 'Wander without a plan.',
-          costPerPerson: kind === 'food' ? Math.round(18 * rate) : 0,
-        };
+const made = (city: string, suffix: string, type: StopType, kind: string, hours: string): Spot => ({
+  name: `${city} ${suffix}`,
+  type,
+  kinds: [kind],
+  priceLevel: 2,
+  rating: 4.4,
+  blurb: 'A demo suggestion: check the details before you go.',
+  hours,
+  closedDays: [],
+});
+
+/** Destinations outside the gazetteer get generic but valid places. */
+function genericSpots(city: string): Spot[] {
+  const sight = (suffix: string, type: StopType, kind: string) => made(city, suffix, type, kind, 'always');
+  const meal = (suffix: string) => made(city, suffix, 'food', 'restaurant', '09:00-23:00');
+  return [
+    sight('Old Town Walk', 'culture', 'neighborhood'),
+    sight('Art Museum', 'culture', 'art_gallery'),
+    sight('Cathedral', 'culture', 'church'),
+    sight('Central Market', 'shopping', 'shopping'),
+    sight('Riverside Park', 'nature', 'park'),
+    sight('History Museum', 'culture', 'museum'),
+    sight('Panorama Viewpoint', 'nature', 'viewpoint'),
+    sight('Design Quarter', 'shopping', 'shopping'),
+    sight('Grand Square', 'culture', 'plaza'),
+    sight('Botanical Garden', 'nature', 'park'),
+    meal('Corner Trattoria'),
+    meal('Harbour Kitchen'),
+    meal('Garden Bistro'),
+    meal('Lantern Table'),
+    meal('Old Mill Tavern'),
+    meal('Courtyard Osteria'),
+    meal('Station Canteen'),
+    made(city, 'Lantern Bar', 'nightlife', 'bar', '18:00-02:00'),
+  ];
+}
+
+/*
+ * Once a city's own places are used up, a long trip moves on to made-up ones. The demo search
+ * generates a place for a proper name it does not know, which these words are.
+ */
+const EXTRA_WORDS = 'Vellano Quillon Brimsel Oriolo Alverne Corvel Mirabek Soltane Pellmar Undine'.split(' ');
+/** A second round with other kinds, so that a trip of several weeks does not run out. */
+const MORE_WORDS =
+  'Ambrel Bassano Cortile Delmara Estrel Fontane Garbelli Iverno Lisandro Montaro Noventa Orsola Piazzetta Quercia Rovello Serrano Tavolo Ulivo Vantella Zerbino'.split(
+    ' ',
+  );
+const EXTRA_KINDS: [suffix: string, type: StopType, kind: string, hours: string][] = [
+  ['Gallery', 'culture', 'art_gallery', '09:00-23:00'],
+  ['Gardens', 'nature', 'park', 'always'],
+  ['Museum', 'culture', 'museum', '09:00-23:00'],
+];
+
+function extras(city: string): Spot[] {
+  const filler = (name: string, type: StopType, kind: string, hours: string): Spot => ({
+    ...made(city, '', type, kind, hours),
+    name,
+    rating: 1,
+  });
+  const pair = (word: string, i: number, eatery: string) => {
+    const [suffix, type, kind, hours] = EXTRA_KINDS[i % EXTRA_KINDS.length] ?? ['Gallery', 'culture', '', ''];
+    return [
+      filler(`${eatery} ${word}`, 'food', 'restaurant', '09:00-23:00'),
+      filler(`${word} ${suffix}`, type, kind, hours),
+    ];
+  };
+  const words = [...EXTRA_WORDS, ...MORE_WORDS];
+  return [
+    ...words.flatMap((word, i) => pair(word, i, 'Trattoria')),
+    ...words.flatMap((word, i) => [
+      ...pair(word, i + 1, 'Osteria'),
+      ...pair(word, i + 2, 'Osteria').slice(1),
+    ]),
+  ];
+}
+
+function catalogue(destination: string): { city: string; spots: Spot[] } {
+  const known = findCityInText(destination);
+  // the demo search reads "garden" as a kind of place, so it cannot find a viewpoint called one
+  const findable = (p: DemoPlace) => !/\bgarden\b/i.test(p.name) || p.types.includes('park');
+  const gazetteer = known ? DEMO_PLACES.filter((p) => p.city === known.key && findable(p)) : [];
+  if (known && gazetteer.length > 0) {
+    return { city: known.name, spots: [...gazetteer.map(fromGazetteer), ...extras(known.name)] };
+  }
+  const city = destination.split(',')[0]?.trim() || 'Demo';
+  return { city, spots: genericSpots(city) };
+}
+
+const openFor = (spot: Spot, date: string, minutes: number, duration: number) =>
+  checkOpen(weeklyHours(spot.hours, spot.closedDays), date, minutes, duration).status === 'open';
+
+const isMeal = (spot: Spot) => spot.type === 'food' && !spot.kinds.includes('cafe');
+const isSight = (spot: Spot) => spot.type !== 'food' && spot.type !== 'nightlife';
+
+const INTEREST_KINDS: Record<string, string[]> = {
+  'Food & Dining': ['market'],
+  'History & Culture': ['historical_landmark', 'museum', 'church', 'temple', 'shrine'],
+  'Art & Museums': ['art_gallery', 'museum'],
+  'Nature & Outdoors': ['park', 'viewpoint'],
+  Shopping: ['shopping', 'market'],
+  Relaxation: ['park'],
+  Architecture: ['church', 'historical_landmark'],
+  'Local Life': ['neighborhood', 'market', 'plaza'],
+  'Photo Spots': ['viewpoint', 'plaza'],
+};
+
+const interestIn = (spot: Spot, interests: readonly string[]) =>
+  interests.find((label) => INTEREST_KINDS[label]?.some((kind) => spot.kinds.includes(kind)));
+
+function toStop(spot: Spot, city: string, money: Money, interests: readonly string[]): DraftStop {
+  const prices = isMeal(spot) ? MEAL_PRICES : SIGHT_PRICES;
+  const perPerson = prices[spot.priceLevel] ?? 0;
+  const interest = interestIn(spot, interests);
+  const outdoor = spot.kinds.some((k) => OUTDOOR.includes(k));
+  const mustBook = spot.priceLevel >= 2 && spot.kinds.some((k) => ['museum', 'art_gallery'].includes(k));
+  return {
+    name: spot.name,
+    placeQuery: `${spot.name}, ${city}`,
+    area: null,
+    type: spot.type,
+    startTime: null,
+    durationMinutes: spot.type === 'food' ? 75 : spot.type === 'nightlife' ? 90 : 105,
+    indoor: !outdoor,
+    mustBook,
+    why: interest
+      ? `Fits your interest in ${interest.toLowerCase()}.`
+      : spot.type === 'food'
+        ? 'A good table close to the rest of the day.'
+        : 'A well-loved part of the city.',
+    description: spot.blurb,
+    tags: spot.kinds.slice(0, 2),
+    tips: mustBook ? ['Reserve a timed entry ahead.'] : outdoor ? ['Wear comfortable shoes.'] : [],
+    estimatedCost: Math.round(perPerson * money.travelers * (PER_EUR[money.currency] ?? 1)),
+    priceNote: null,
+  };
+}
+
+interface Money {
+  travelers: number;
+  currency: string;
+}
+
+/* Outline and days ------------------------------------------------------------------------------- */
+
+interface TripFacts extends Money {
+  destination: string;
+  interests: string[];
+  pace: 'relaxed' | 'balanced' | 'packed';
+  budgetForWholeTrip: number | null;
+  mustVisit: string[];
+}
+
+interface MockDay {
+  dayNumber: number;
+  date: string;
+  freeTime: string;
+  maxStops: number;
+  weather?: string;
+}
+
+/** The JSON a prompt fenced as untrusted data. */
+function fenced<T>(ctx: MockLlmContext): Partial<T> {
+  const match = /<src-([0-9a-f]+)[^>]*>\n([\s\S]*?)\n<\/src-\1>/.exec(ctx.lastUserText);
+  try {
+    return JSON.parse(match?.[2] ?? '{}') as Partial<T>;
+  } catch {
+    return {};
+  }
+}
+
+const SIGHTS_PER_DAY = { relaxed: 2, balanced: 3, packed: 4 };
+
+const freeMinutes = (freeTime: string) => {
+  const [from, to] = freeTime.split('-');
+  if (!from || !to) return { start: 0, end: 0 };
+  const end = parseTime(to);
+  return { start: parseTime(from), end: end === 0 ? 24 * 60 : end };
+};
+
+const middle = (spots: Spot[]): LatLng | undefined => {
+  const points = spots.flatMap((s) => s.location ?? []);
+  if (points.length === 0) return undefined;
+  return {
+    lat: points.reduce((sum, p) => sum + p.lat, 0) / points.length,
+    lng: points.reduce((sum, p) => sum + p.lng, 0) / points.length,
+  };
+};
+
+/** Kilometres, where both ends are known. A made-up place next to real ones counts as far away. */
+const distance = (from: LatLng | undefined, spot: Spot) => {
+  if (!from) return 0;
+  return spot.location ? haversineMeters(from, spot.location) / 1000 : 1000;
+};
+
+function planDays(ctx: MockLlmContext): Outline {
+  const facts = readPayload<TripFacts & { days: MockDay[] }>(ctx);
+  const imported = fenced<{ imported: { name: string }[] }>(ctx).imported ?? [];
+  const destination = facts.destination ?? 'your destination';
+  const { city, spots } = catalogue(destination);
+  const money = { travelers: facts.travelers ?? 1, currency: facts.currency ?? 'EUR' };
+  const interests = facts.interests ?? [];
+  const pace = facts.pace ?? 'balanced';
+  const used = new Set<string>();
+
+  const wanted = [...(facts.mustVisit ?? []), ...imported.map((i) => i.name)].flatMap(
+    (name) => spots.find((s) => matchNames(name, s.name).score > 0.75) ?? [],
+  );
+  const score = (spot: Spot) =>
+    (wanted.includes(spot) ? 100 : 0) + (interestIn(spot, interests) ? 3 : 0) + spot.rating * 2;
+  let plantedClosure = false;
+
+  const days = (facts.days ?? []).map((day) => {
+    const { start, end } = freeMinutes(day.freeTime);
+    const weekday = dayOfWeek(day.date);
+    const room = Math.max(0, end - start);
+    // somebody who lands in the evening gets dinner, not sightseeing
+    const count = start >= 18 * 60 ? 0 : Math.min(SIGHTS_PER_DAY[pace], Math.floor(room / 150));
+    const free = (spot: Spot) => !used.has(spot.name);
+    const picks: Spot[] = [];
+
+    while (picks.length < count) {
+      const from = middle(picks);
+      const next = spots
+        .filter((s) => isSight(s) && free(s) && openFor(s, day.date, 11 * 60, 30))
+        .sort((a, b) => score(b) - 2 * distance(from, b) - (score(a) - 2 * distance(from, a)))[0];
+      if (!next) break;
+      used.add(next.name);
+      picks.push(next);
+    }
+    // the deliberate mistake: one stop on a weekday it does not open
+    if (!plantedClosure && picks.length > 1) {
+      const shut = spots.find((s) => isSight(s) && free(s) && s.closedDays.includes(weekday));
+      if (shut) {
+        picks[picks.length - 1] = shut;
+        used.add(shut.name);
+        plantedClosure = true;
       }
-      used.add(pick.name);
-      here = pick.location ?? here;
-      if (kind === 'sight') highlights.push(pick.name);
-      const prices = kind === 'food' ? [8, 12, 28, 55, 90] : [0, 6, 16, 28, 45];
-      return {
-        name: pick.name,
-        type: activityType(pick.type),
-        time,
-        durationMinutes,
-        description: pick.blurb ?? '',
-        costPerPerson: Math.round((prices[pick.priceLevel ?? 0] ?? 0) * rate),
-      };
-    });
+    }
+
+    const meal = (near: Spot | undefined, at: number) => {
+      const found = spots
+        .filter((s) => isMeal(s) && free(s) && openFor(s, day.date, at, 75))
+        .sort((a, b) => distance(near?.location, a) - distance(near?.location, b) || b.rating - a.rating)[0];
+      if (found) used.add(found.name);
+      return found;
+    };
+    const lunch = start <= 13 * 60 && end >= 14 * 60 ? meal(picks[0], 12 * 60 + 45) : undefined;
+    const dinnerAt = Math.max(start, 19 * 60 + 30);
+    const dinner = dinnerAt <= 21 * 60 && end >= dinnerAt + 60 ? meal(picks.at(-1), dinnerAt) : undefined;
+    const morning = pace === 'packed' ? 2 : 1;
+    const ordered = [
+      ...picks.slice(0, morning),
+      ...(lunch ? [lunch] : []),
+      ...picks.slice(morning),
+      ...(dinner ? [dinner] : []),
+    ].slice(0, day.maxStops);
+
     return {
-      title: highlights.slice(0, 2).join(' and ') || `Day ${dayIndex + 1} in ${destination}`,
-      stops,
+      dayNumber: day.dayNumber,
+      theme: ordered.length > 0 ? `Around ${picks[0]?.name ?? city}` : 'A day at your own pace',
+      city,
+      stops: ordered.map((spot) => toStop(spot, city, money, interests)),
     };
   });
 
+  const planned = days.reduce((sum, d) => sum + d.stops.reduce((n, s) => n + s.estimatedCost, 0), 0);
   return {
-    title: `${days.length} ${days.length === 1 ? 'day' : 'days'} in ${destination}`,
+    title: `${days.length} ${days.length === 1 ? 'day' : 'days'} in ${city}`,
     summary: `A demo plan for ${destination} that mixes well-known sights with good places to eat.`,
+    proposedBudget: facts.budgetForWholeTrip ? null : Math.ceil((planned * 1.15) / 50) * 50,
     days,
   };
 }
 
-interface RefinePayload {
-  instruction: string;
-  replaceable: { id: string; title: string; type: ActivityType }[];
-  candidates: { name: string; type?: string }[];
-}
+type OutlineStop = {
+  name: string;
+  type: StopType;
+  durationMinutes: number;
+  indoor: boolean;
+  mustBook: boolean;
+  why: string;
+  estimatedCost: number;
+};
 
-function refinement({ instruction = '', replaceable = [], candidates = [] }: Partial<RefinePayload>) {
-  const wantsFood = /food|eat|restaurant|dinner|lunch|coffee/i.test(instruction);
-  const target = (wantsFood && replaceable.findLast((a) => a.type === 'food')) || replaceable.at(-1);
-  const food = wantsFood || target?.type === 'food';
-  const pick = candidates.find((c) => FOOD_TYPES.includes(c.type ?? '') === food) ?? candidates[0];
+function detailDay(ctx: MockLlmContext) {
+  const facts = readPayload<TripFacts & { day: MockDay }>(ctx);
+  const outline = fenced<{ outline: { theme: string; city: string; stops: OutlineStop[] } }>(ctx).outline;
+  const { city, spots } = catalogue(facts.destination ?? outline?.city ?? '');
+  const window = freeMinutes(facts.day?.freeTime ?? '09:00-22:00');
+  let clock = Math.max(window.start, 9 * 60 + 30);
+  let meals = 0;
+
+  const stops = (outline?.stops ?? []).map((stop): DraftStop => {
+    const spot = spots.find((s) => s.name === stop.name);
+    if (stop.type === 'food') {
+      clock = Math.max(clock, meals === 0 && window.start < 15 * 60 ? 12 * 60 + 45 : 19 * 60 + 30);
+      meals++;
+    }
+    if (stop.type === 'nightlife') clock = Math.max(clock, 21 * 60 + 30);
+    const startTime = formatTime(clock);
+    clock += stop.durationMinutes + 20;
+    const base = spot
+      ? toStop(
+          spot,
+          city,
+          { travelers: facts.travelers ?? 1, currency: facts.currency ?? 'EUR' },
+          facts.interests ?? [],
+        )
+      : undefined;
+    return {
+      name: stop.name,
+      placeQuery: `${stop.name}, ${city}`,
+      area: null,
+      type: stop.type,
+      startTime,
+      durationMinutes: stop.durationMinutes,
+      indoor: stop.indoor,
+      mustBook: stop.mustBook,
+      why: stop.why,
+      estimatedCost: stop.estimatedCost,
+      description: base?.description ?? '',
+      tags: base?.tags ?? [],
+      tips: base?.tips ?? [],
+      priceNote: null,
+    };
+  });
+  const first = outline?.stops.find((s) => s.type !== 'food')?.name;
   return {
-    replaceActivityId: target?.id ?? '',
-    replacementName: pick?.name ?? '',
-    changeSummary:
-      target && pick ? `Swapped ${target.title} for ${pick.name}.` : 'Nothing on this day could change.',
+    title: outline?.theme ?? 'A day out',
+    summary: first ? `A day built around ${first}.` : 'A quiet day.',
+    stops,
   };
 }
+
+/* Edits ------------------------------------------------------------------------------------------ */
+
+type Stop = TripRendering['days'][number]['stops'][number];
+
+const NO_EDIT = { dayNumber: null, startTime: null, durationMinutes: null, stop: null };
+
+interface Picker {
+  trip: TripRendering;
+  city: string;
+  spots: Spot[];
+  taken: Set<string>;
+}
+
+function picker(ctx: MockLlmContext): Picker {
+  const trip = fenced<{ trip: TripRendering }>(ctx).trip ?? {
+    destination: '',
+    currency: 'EUR',
+    budget: null,
+    days: [],
+  };
+  const { city, spots } = catalogue(trip.destination);
+  const taken = new Set(trip.days.flatMap((d) => d.stops.map((s) => s.title)));
+  return { trip, city, spots, taken };
+}
+
+/** An unused place of a kind that is open in this slot, cheapest first when asked. */
+function pickSpot(p: Picker, date: string, time: string, wanted: (s: Spot) => boolean, cheapest = false) {
+  const found = p.spots
+    .filter((s) => wanted(s) && !p.taken.has(s.name) && openFor(s, date, parseTime(time), 60))
+    .sort((a, b) => (cheapest ? a.priceLevel - b.priceLevel : b.rating - a.rating))[0];
+  if (found) p.taken.add(found.name);
+  return found;
+}
+
+const sameKind = (type: string) => (spot: Spot) => (type === 'food' ? isMeal(spot) : isSight(spot));
+
+const asStop = (p: Picker, spot: Spot, why: string): DraftStop => ({
+  ...toStop(spot, p.city, { travelers: 2, currency: p.trip.currency }, []),
+  why,
+});
+
+function repair(ctx: MockLlmContext): { edits: Edit[]; summary: string } {
+  const { problems = [] } = readPayload<{
+    problems: { activityId: string | null; dayNumber: number | null; kind: string }[];
+  }>(ctx);
+  const p = picker(ctx);
+  const edits: Edit[] = [];
+  for (const problem of problems) {
+    if (problem.kind === 'empty') {
+      const day = p.trip.days.find((d) => d.dayNumber === problem.dayNumber);
+      const spot = day && pickSpot(p, day.date, '10:00', isSight);
+      if (day && spot) {
+        edits.push({
+          ...NO_EDIT,
+          action: 'add',
+          activityId: null,
+          dayNumber: day.dayNumber,
+          startTime: '10:00',
+          stop: asStop(p, spot, 'Something for a free day.'),
+        });
+      }
+    }
+    for (const day of p.trip.days) {
+      const stop = day.stops.find((s) => s.id === problem.activityId);
+      if (!stop) continue;
+      const spot = ['closed', 'partial'].includes(problem.kind)
+        ? pickSpot(p, day.date, stop.time, sameKind(stop.type))
+        : undefined;
+      if (spot) {
+        edits.push({
+          ...NO_EDIT,
+          action: 'replace',
+          activityId: stop.id,
+          stop: asStop(p, spot, 'Open when you would be there.'),
+        });
+      }
+    }
+  }
+  return { edits, summary: edits.length > 0 ? 'Fixed what was closed or missing.' : 'Nothing to change.' };
+}
+
+const FOOD_WORDS = /food|eat|restaurant|dinner|lunch|meal|coffee/i;
+
+function refine(ctx: MockLlmContext): { edits: Edit[]; summary: string } {
+  const { request = '', dayNumber } = readPayload<{ request: string; dayNumber: number | null }>(ctx);
+  const refused = fenced<{ refused: string[] }>(ctx).refused?.join(' ') ?? '';
+  const p = picker(ctx);
+  const days = p.trip.days.filter((d) => !dayNumber || d.dayNumber === dayNumber);
+  const open = days.flatMap((day) =>
+    day.stops.filter((s) => !s.frozen && !refused.includes(s.title)).map((stop) => ({ day, stop })),
+  );
+  const changeable = open.filter(({ stop }) => !stop.locked && !stop.mustKeep);
+  const mentioned = open.find(({ stop }) => request.toLowerCase().includes(stop.title.toLowerCase()));
+  const last = (keep: (s: Stop) => boolean) => [...changeable].reverse().find(({ stop }) => keep(stop));
+
+  if (/\b(remove|skip|drop|cancel)\b/i.test(request) && mentioned) {
+    return {
+      edits: [{ ...NO_EDIT, action: 'remove', activityId: mentioned.stop.id }],
+      summary: 'Removed it.',
+    };
+  }
+  if (/relax|slower|less|fewer|tired/i.test(request)) {
+    const target = last((s) => s.type !== 'food');
+    return {
+      edits: target ? [{ ...NO_EDIT, action: 'remove', activityId: target.stop.id }] : [],
+      summary: 'Made the day lighter.',
+    };
+  }
+
+  const food = FOOD_WORDS.test(request);
+  const cheaper = /cheap|budget|save/i.test(request);
+  const target =
+    mentioned ??
+    (cheaper ? [...changeable].sort((a, b) => b.stop.cost - a.stop.cost)[0] : undefined) ??
+    last((s) => (s.type === 'food') === food) ??
+    last(() => true);
+  if (!target) return { edits: [], summary: 'Nothing on this day can change.' };
+  const spot = pickSpot(p, target.day.date, target.stop.time, sameKind(target.stop.type), cheaper);
+  if (!spot) return { edits: [], summary: 'No suitable alternative was found.' };
+  return {
+    edits: [
+      {
+        ...NO_EDIT,
+        action: 'replace',
+        activityId: target.stop.id,
+        stop: asStop(p, spot, 'You asked for it.'),
+      },
+    ],
+    summary: `Swapped ${target.stop.title} for ${spot.name}.`,
+  };
+}
+
+function alternatives(ctx: MockLlmContext): { options: DraftStop[] } {
+  const {
+    destination = '',
+    type = 'culture',
+    hint,
+  } = readPayload<{
+    destination: string;
+    type: string;
+    hint: string | null;
+  }>(ctx);
+  const { original, alreadyInTrip = [] } = fenced<{
+    original: { title: string; time: string; date: string };
+    alreadyInTrip: string[];
+  }>(ctx);
+  const { city, spots } = catalogue(destination);
+  const here = spots.find((s) => s.name === original?.title)?.location;
+  const options = spots
+    .filter(sameKind(type))
+    .filter((s) => !alreadyInTrip.includes(s.name))
+    .filter((s) => !original || openFor(s, original.date, parseTime(original.time), 60))
+    .sort((a, b) => distance(here, a) - distance(here, b) || b.rating - a.rating)
+    .slice(0, 6);
+  return {
+    options: options.map((spot) => ({
+      ...toStop(spot, city, { travelers: 2, currency: 'EUR' }, []),
+      why: hint ? 'A nearby option that keeps your wish in mind.' : 'A well-liked option close by.',
+    })),
+  };
+}
+
+/* Parsing ---------------------------------------------------------------------------------------- */
 
 const KEYWORDS: [RegExp, string][] = [
   [/food|eat|dining|restaurant/i, 'food'],
@@ -170,14 +588,15 @@ const MONTHS = [
   'december',
 ];
 
-function startDate(text: string, today: string): string | undefined {
+function startDate(text: string, today: string): string | null {
   const iso = /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0];
   if (iso) return iso;
+  if (/\btomorrow\b/i.test(text)) return addDays(today, 1);
   // "may" is only a month when it follows a preposition
   const named = new RegExp(`\\b(?:in|during|next|early|late|mid)\\s+(${MONTHS.join('|')})\\b`, 'i').exec(
     text,
   );
-  if (!named?.[1]) return undefined;
+  if (!named?.[1]) return null;
   const month = MONTHS.indexOf(named[1].toLowerCase()) + 1;
   const current = Number(today.slice(5, 7));
   if (month === current) return addDays(today, 7);
@@ -185,64 +604,63 @@ function startDate(text: string, today: string): string | undefined {
   return `${year}-${String(month).padStart(2, '0')}-10`;
 }
 
-function parseRequest(text: string, today: string) {
+const PARTY = ['two', 'three', 'four', 'five', 'six'];
+
+/** "for two", "for 4": a party size that is not followed by a length of stay. */
+function partyOf(text: string): number | null {
+  const said = /\bfor\s+(\d{1,2}|two|three|four|five|six)\b(?!\s*(?:-|days?|nights?|weeks?))/i.exec(
+    text,
+  )?.[1];
+  if (!said) return null;
+  const word = PARTY.indexOf(said.toLowerCase());
+  return word >= 0 ? word + 2 : Number(said);
+}
+
+function parse(ctx: MockLlmContext): Parsed {
+  const { today = '2027-03-01' } = readPayload<{ today: string }>(ctx);
+  const text = fenced<{ text: string }>(ctx).text ?? '';
   const named = /\b(?:in|to|visit(?:ing)?)\s+(\p{Lu}[\p{L}'-]+(?:\s\p{Lu}[\p{L}'-]+)*)/u.exec(text)?.[1];
   const destination =
-    findCityInText(text)?.name ?? (named && !MONTHS.includes(named.toLowerCase()) ? named : undefined);
+    findCityInText(text)?.name ?? (named && !MONTHS.includes(named.toLowerCase()) ? named : null);
   const days = /(\d+)[\s-]*(?:day|night)/i.exec(text)?.[1];
-  const durationDays = days
-    ? Math.min(30, Math.max(1, Number(days)))
-    : /\bweekend\b/i.test(text)
-      ? 3
-      : /\ba week\b/i.test(text)
-        ? 7
-        : undefined;
   const people = /(\d+)\s*(?:people|persons|adults|travell?ers|of us)/i.exec(text)?.[1];
-  let travelers = people ? Math.min(50, Math.max(1, Number(people))) : undefined;
-  if (travelers === undefined && /partner|wife|husband|couple|girlfriend|boyfriend/i.test(text))
-    travelers = 2;
-  if (travelers === undefined && /\b(solo|alone|by myself)\b/i.test(text)) travelers = 1;
+  const couple = /partner|wife|husband|couple|girlfriend|boyfriend/i.test(text);
+  const solo = /\b(solo|alone|by myself)\b/i.test(text);
   const money = /([€$£])\s?(\d[\d,]*)/.exec(text);
-  const currency = money?.[1] && { '€': 'EUR', $: 'USD', '£': 'GBP' }[money[1]];
+  const symbols: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP' };
 
   return {
     destination,
     startDate: startDate(text, today),
-    durationDays,
-    travelers,
+    endDate: null,
+    durationDays: days ? Number(days) : /\bweekend\b/i.test(text) ? 3 : /\ba week\b/i.test(text) ? 7 : null,
+    travelers: people ? Number(people) : (partyOf(text) ?? (couple ? 2 : solo ? 1 : null)),
+    budgetAmount: money?.[2] ? Number(money[2].replaceAll(',', '')) : null,
+    currency: money?.[1] ? (symbols[money[1]] ?? null) : null,
     interests: KEYWORDS.filter(([pattern]) => pattern.test(text)).map(([, id]) => id),
-    budgetAmount: money?.[2] ? Number(money[2].replaceAll(',', '')) : undefined,
-    currency: currency || undefined,
-    notes: text.slice(0, 2000),
+    pace: /relax|slow|easy/i.test(text) ? 'relaxed' : /packed|busy|everything/i.test(text) ? 'packed' : null,
+    budgetStyle: /luxur/i.test(text) ? 'luxury' : /cheap|backpack|tight budget/i.test(text) ? 'budget' : null,
+    companions: couple ? 'couple' : solo ? 'solo' : /kids|children|family/i.test(text) ? 'family' : null,
+    mobility: /wheelchair/i.test(text) ? 'wheelchair' : /stroller|pram/i.test(text) ? 'stroller' : null,
+    dietary: ['vegetarian', 'vegan', 'halal', 'kosher'].filter((d) =>
+      new RegExp(`\\b${d}\\b`, 'i').test(text),
+    ),
+    avoid: /crowd/i.test(text) ? ['crowds'] : [],
+    mustVisit: [],
+    notes: text.slice(0, 2000) || null,
   };
 }
 
 export const mockHandlers: MockHandlers = {
   object: {
-    'planner.draft': (ctx) => draft(readPayload<DraftPayload>(ctx)),
-    'planner.refine': (ctx) => refinement(readPayload<RefinePayload>(ctx)),
-    'planner.alternatives': (ctx) => {
-      const {
-        destination = '',
-        type,
-        hint,
-      } = readPayload<{
-        destination: string;
-        type: ActivityType;
-        hint?: string;
-      }>(ctx);
-      const kinds =
-        type === 'food' ? ['restaurants', 'coffee', 'markets'] : ['things to do', 'viewpoints', 'museums'];
-      return {
-        options: kinds.map((kind) => ({
-          query: `${kind} in ${destination}`,
-          reason: hint ? `A nearby option, keeping "${hint}" in mind.` : 'A well-rated option nearby.',
-        })),
-      };
-    },
-    'planner.parse': (ctx) => {
-      const { text = '', today = '2027-03-01' } = readPayload<{ text: string; today: string }>(ctx);
-      return parseRequest(text, today);
-    },
+    'planner.outline': planDays,
+    'planner.day': detailDay,
+    'planner.repair': repair,
+    'planner.refine': refine,
+    'planner.alternatives': alternatives,
+    'planner.parse': parse,
+  },
+  text: {
+    'planner.research': () => '- Demo mode: no closures or strikes are reported for these dates.',
   },
 };
