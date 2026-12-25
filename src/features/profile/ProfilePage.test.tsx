@@ -63,6 +63,14 @@ describe('each section edits its own part of the profile', () => {
     });
   });
 
+  it('a home city can be taken back out', async () => {
+    state().updateProfile({ homeCity: 'Bologna' });
+    open();
+    await click(button('Clear text'));
+    await userEvent.tab();
+    expect(profile().homeCity).toBeUndefined();
+  });
+
   it('travel style', async () => {
     open();
     const style = region('Travel style');
