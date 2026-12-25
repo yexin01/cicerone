@@ -47,11 +47,11 @@ In the dashboard, under Authentication:
 
 ## 3. Configure the app
 
-| Variable                   | Value                                                               |
-| -------------------------- | ------------------------------------------------------------------- |
-| `SUPABASE_URL`             | Project URL, `https://<ref>.supabase.co`                            |
-| `SUPABASE_PUBLISHABLE_KEY` | The publishable (or legacy `anon`) key. **Never** the secret key.   |
-| `AUTH_REQUIRED`            | `true` to require sign-in for planning, chat and import (optional). |
+| Variable                   | Value                                                             |
+| -------------------------- | ----------------------------------------------------------------- |
+| `SUPABASE_URL`             | Project URL, `https://<ref>.supabase.co`                          |
+| `SUPABASE_PUBLISHABLE_KEY` | The publishable (or legacy `anon`) key. **Never** the secret key. |
+| `AUTH_REQUIRED`            | `true` to require sign-in for what costs money (optional).        |
 
 Both values are sent to the browser; row-level security is what protects the data. The app's content
 security policy allows `https://*.supabase.co`. A custom Supabase domain needs adding to
