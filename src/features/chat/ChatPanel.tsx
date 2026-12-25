@@ -4,6 +4,7 @@ import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { Button, Callout, EmptyState, IconButton, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { useIsMobile } from '../../components/ui/hooks/useIsMobile.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -88,14 +89,29 @@ function Conversation({ tripId }: { tripId: string }) {
     if (sent) follow();
     return sent;
   };
+  const phone = useIsMobile();
+  /**
+   * Where the keyboard goes when the control just used is gone. Not into the box on a phone: that
+   * would cover half the screen with a keyboard nobody asked for.
+   */
+  const rest = () => {
+    if (phone) scrollRef.current?.focus({ preventScroll: true });
+    else input.current?.focus();
+  };
   const retry = () => {
-    if (useChatStore.getState().retry(tripId, requestContext(context))) follow();
+    if (!useChatStore.getState().retry(tripId, requestContext(context))) return;
+    follow();
+    rest();
   };
   /** A tapped suggestion is sent at once, or waits in the box until it can be. */
   const ask = (text: string) => {
-    if (ready && !streaming) send(text);
-    else useChatStore.getState().setDraft(tripId, text);
-    input.current?.focus();
+    if (ready && !streaming) {
+      send(text);
+      rest();
+    } else {
+      useChatStore.getState().setDraft(tripId, text);
+      input.current?.focus();
+    }
   };
 
   const takeRequest = (request: ChatRequestSeed) => {
@@ -165,7 +181,7 @@ function Conversation({ tripId }: { tripId: string }) {
   const clear = () => {
     const restore = useChatStore.getState().clear(tripId);
     if (restore) toast.info('Conversation cleared', { action: { label: 'Undo', onClick: restore } });
-    input.current?.focus();
+    rest();
   };
 
   // Changes still waiting for an answer whose message is no longer shown must stay reachable.
@@ -324,7 +340,7 @@ function Conversation({ tripId }: { tripId: string }) {
         onSend={() => send(draft)}
         onStop={() => {
           useChatStore.getState().stop(tripId);
-          input.current?.focus();
+          rest();
         }}
         streaming={streaming}
         ready={ready}
@@ -336,7 +352,8 @@ function Conversation({ tripId }: { tripId: string }) {
         <ContextBar
           context={context}
           profileWithheld={!learning}
-          onRemove={(what) =>
+          onRemove={(what) => {
+            rest();
             setDismissed((previous) => {
               const same = previous.key === context.key ? previous : { ...previous, stop: false, day: false };
               return {
@@ -346,8 +363,8 @@ function Conversation({ tripId }: { tripId: string }) {
                 ...(what === 'day' ? { day: true } : {}),
                 ...(what === 'location' ? { location: context.location?.at ?? null } : {}),
               };
-            })
-          }
+            });
+          }}
         />
       </Composer>
       <Announcer reply={lastReply} />

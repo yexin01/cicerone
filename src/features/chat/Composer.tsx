@@ -56,6 +56,8 @@ export function Composer(props: ComposerProps) {
     if (!sendable) return;
     stop();
     onSend();
+    // ready for the next one; a phone keyboard is left as the traveler has it
+    if (!phone) inputRef.current?.focus();
   };
 
   return (

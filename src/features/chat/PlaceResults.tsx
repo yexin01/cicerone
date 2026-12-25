@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { Badge, Button, IconButton, Menu, MenuItem, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
@@ -26,6 +26,13 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
   // In Google's EEA mode a card is named by what was searched, not by Google.
   const ownName = useCapabilities().placeDetailsUi === 'google_ui_kit';
   const [all, setAll] = useState(false);
+  const cards = useRef(new Map<string, HTMLLIElement>());
+  const [added, setAdded] = useState<string | null>(null);
+
+  // The button that was pressed gives way to "In your plan": the card keeps the keyboard.
+  useEffect(() => {
+    if (added) cards.current.get(added)?.focus({ preventScroll: true });
+  }, [added]);
 
   const pin = (activeId?: string) =>
     useUiStore.getState().setPreviewPlaces({ source: 'chat', places, ...(activeId ? { activeId } : {}) });
@@ -40,6 +47,7 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
       toast.error(result?.errors[0]?.message ?? 'This place could not be added.');
       return;
     }
+    setAdded(place.id);
     toast.success(`Added to day ${dayNumber}`, {
       action: {
         label: 'Undo',
@@ -62,6 +70,12 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
           return (
             <li
               key={`${place.provider}:${place.id}`}
+              ref={(element) => {
+                if (element) cards.current.set(place.id, element);
+                else cards.current.delete(place.id);
+              }}
+              tabIndex={-1}
+              className="rounded-xl"
               onPointerEnter={() => pin(place.id)}
               onFocus={() => pin(place.id)}
             >

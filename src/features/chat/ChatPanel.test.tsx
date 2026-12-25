@@ -395,6 +395,29 @@ describe('places', () => {
     expect(useUiStore.getState().detailsTarget).toMatchObject({ place: { provider: 'osm', id: 'n2' } });
   });
 
+  it('keeps the keyboard when a button it was on goes away', async () => {
+    answer({ type: 'places', places: found.slice(0, 1) }, { type: 'suggestions', prompts: ['More?'] });
+    open();
+    await ask('Find dinner');
+    expect(box()).toHaveFocus();
+    const add = await screen.findByRole('button', { name: /^Add to day 1:/ });
+    add.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(document.activeElement).toContainElement(screen.getByRole('article', { name: 'Trattoria Uno' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More?' }));
+    expect(box()).toHaveFocus();
+  });
+
+  it('does not call up the phone keyboard after a tap', async () => {
+    setViewport(390, 844);
+    answer({ type: 'suggestions', prompts: ['More?'] });
+    open();
+    await ask('Hello');
+    await userEvent.click(await screen.findByRole('button', { name: 'More?' }));
+    expect(box()).not.toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Conversation' })).toHaveFocus();
+  });
+
   it('can add to another day', async () => {
     answer({ type: 'places', places: found.slice(0, 1) });
     open();
