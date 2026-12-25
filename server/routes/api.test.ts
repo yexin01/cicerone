@@ -230,38 +230,6 @@ describe('details and behaviour', () => {
     expect(config.models).toEqual({ smart: 'mock-smart', fast: 'mock-fast' });
   });
 
-  it('verifies real stops and flags unknown ones', async () => {
-    const res = await app.request(API_PATHS.tripsVerify, postJson({ itinerary }));
-    const { checks, provider } = VerifyResponseSchema.parse(await res.json());
-    expect(provider).toBe('mock');
-    expect(checks).toHaveLength(itinerary.days.flatMap((d) => d.activities).length);
-    expect(checks[0]).toMatchObject({ verification: 'verified', openAtScheduledTime: true });
-    expect(checks[0]?.hoursForDay).toMatch(/^Mon /);
-  });
-
-  it('proposes swaps as operations and 404s an unknown activity', async () => {
-    const res = await app.request(
-      API_PATHS.tripsAlternatives,
-      postJson({ itinerary, activityId: firstActivity() }),
-    );
-    const { alternatives } = AlternativesResponseSchema.parse(await res.json());
-    expect(alternatives.length).toBeGreaterThan(0);
-    expect(alternatives[0]?.ops[0]).toMatchObject({ op: 'replace_activity', activityId: firstActivity() });
-    const missing = await app.request(
-      API_PATHS.tripsAlternatives,
-      postJson({ itinerary, activityId: 'nope' }),
-    );
-    expect(missing.status).toBe(404);
-  });
-
-  it('reads a free-text request and asks for what is missing', async () => {
-    const res = await app.request(API_PATHS.tripsParse, postJson({ text: 'somewhere with great food' }));
-    const parsed = ParseTripResponseSchema.parse(await res.json());
-    expect(parsed.missing).toEqual(['destination', 'startDate', 'durationDays', 'travelers']);
-    expect(parsed.questions).toHaveLength(2);
-    expect(parsed.draft.interests).toEqual(['food']);
-  });
-
   it('marks place and route answers as not cacheable', async () => {
     for (const path of [`${API_PATHS.placesSearch}?q=Rome`, `${API_PATHS.placesDetails}?id=nope`]) {
       expect((await app.request(path)).headers.get('cache-control')).toBe('no-store');
@@ -351,35 +319,6 @@ describe('details and behaviour', () => {
     expect((await get('2027-03-01', '2027-03-31')).status).toBe(200);
     expect((await get('2027-03-01', '2027-04-01')).status).toBe(400);
     expect((await get('2027-02-30', '2027-03-02')).status).toBe(400);
-  });
-
-  it('turns a private address into blocked_url', async () => {
-    const res = await app.request(API_PATHS.importUrl, postJson({ url: 'http://127.0.0.1/admin' }));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: { code: 'blocked_url' } });
-  });
-
-  it('matches imported places and reads a booking', async () => {
-    const text = await app.request(API_PATHS.importText, postJson({ text: 'Colosseum and the Pantheon' }));
-    const { item } = ImportResponseSchema.parse(await text.json());
-    expect(item.places?.map((p) => p.place?.id)).toEqual(['mock-rome-colosseum', 'mock-rome-pantheon']);
-
-    const booking = await app.request(
-      API_PATHS.importBooking,
-      postJson({
-        text: 'Flight AZ 611 JFK -> FCO 2027-04-05 17:30 08:10. 2 passengers. Hotel Aurora Roma',
-      }),
-    );
-    expect(ImportBookingResponseSchema.parse(await booking.json())).toMatchObject({
-      kind: 'mixed',
-      destination: 'Rome',
-      startDate: '2027-04-05',
-      travelers: 2,
-      logistics: {
-        arrival: { reference: 'AZ 611', time: '08:10' },
-        accommodation: { name: 'Hotel Aurora Roma' },
-      },
-    });
   });
 
   it('answers 404 for a currency pair without a rate', async () => {

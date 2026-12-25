@@ -1,7 +1,6 @@
-/** Request bodies shared by the route tests. */
-import type { TripInput } from '../../shared/schemas.ts';
+/** Request bodies shared by the route and agent tests. */
 import type { PlanStreamEvent } from '../../shared/api.ts';
-import type { Itinerary } from '../../shared/schemas.ts';
+import type { Itinerary, TripInput } from '../../shared/schemas.ts';
 import type { createApp } from '../app.ts';
 import { postJson, readSSE } from '../testing.ts';
 

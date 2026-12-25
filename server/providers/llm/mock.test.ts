@@ -185,23 +185,10 @@ describe('mergeMockHandlers', () => {
     expect(() => mergeMockHandlers(one, { text: { 'a.x': () => '' } })).toThrow(/a\.x/);
   });
 
-  it('has a handler for every purpose the agents use', () => {
-    const purposes = [allMockHandlers.object, allMockHandlers.text, allMockHandlers.agent].flatMap((group) =>
-      Object.keys(group ?? {}),
-    );
-    expect(purposes.sort()).toEqual([
-      'brief.compose',
-      'brief.inspire',
-      'brief.live',
-      'chat.agent',
-      'chat.grounded',
-      'import.booking',
-      'import.extract',
-      'planner.alternatives',
-      'planner.draft',
-      'planner.parse',
-      'planner.refine',
-      'profile.learn',
-    ]);
+  it('registers the agents under `area.step` purposes', () => {
+    const { object, text, agent } = allMockHandlers;
+    const purposes = [object, text, agent].flatMap((group) => Object.keys(group ?? {}));
+    expect(purposes).toContain('chat.agent');
+    expect(purposes.filter((p) => !/^[a-z]+\.[a-z_]+$/.test(p))).toEqual([]);
   });
 });

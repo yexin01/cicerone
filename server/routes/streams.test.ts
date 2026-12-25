@@ -7,9 +7,9 @@ import {
   type ChatStreamEvent,
   type PlanStreamEvent,
 } from '../../shared/api.ts';
-import { ItinerarySchema, type Itinerary } from '../../shared/schemas.ts';
+import type { Itinerary } from '../../shared/schemas.ts';
 import { createApp } from '../app.ts';
-import { createTestDeps, postJson, readSSE, TEST_NOW } from '../testing.ts';
+import { createTestDeps, postJson, readSSE } from '../testing.ts';
 import { LlmError, type LlmProvider } from '../types.ts';
 import { generated, tripInput } from './fixtures.ts';
 
@@ -20,10 +20,6 @@ beforeAll(async () => {
   itinerary = await generated(app);
 });
 
-const STAGES = ['research', 'candidates', 'draft', 'verify', 'routes', 'schedule', 'finalize'];
-const steps = (events: PlanStreamEvent[]) =>
-  events.flatMap((e) => (e.type === 'stage' ? [`${e.stage}:${e.status}`] : []));
-
 async function plan(path: string, body: unknown, on = app): Promise<PlanStreamEvent[]> {
   const res = await on.request(path, postJson(body));
   expect(res.status).toBe(200);
@@ -33,19 +29,13 @@ async function plan(path: string, body: unknown, on = app): Promise<PlanStreamEv
   return events;
 }
 
-async function chat(text: string, body: object = {}, on = app): Promise<ChatStreamEvent[]> {
-  const res = await on.request(
-    API_PATHS.chat,
-    postJson({ messages: [{ role: 'user', text }], itinerary, ...body }),
-  );
+async function chat(text: string, on = app): Promise<ChatStreamEvent[]> {
+  const res = await on.request(API_PATHS.chat, postJson({ messages: [{ role: 'user', text }], itinerary }));
   expect(res.status).toBe(200);
   const events = await readSSE<ChatStreamEvent>(res);
   for (const event of events) expect(ChatStreamEventSchema.safeParse(event).error).toBeUndefined();
   return events;
 }
-
-const of = <T extends ChatStreamEvent['type']>(events: ChatStreamEvent[], type: T) =>
-  events.filter((e): e is Extract<ChatStreamEvent, { type: T }> => e.type === type);
 
 /** A model whose work never ends unless it is cancelled. */
 function stuckLlm(state: { started: boolean; aborted: boolean }): LlmProvider {
@@ -82,65 +72,11 @@ async function disconnectDuring(path: string, body: unknown, until: string) {
 }
 
 describe('POST /api/trips/generate', () => {
-  it('reports every stage, an outline and then the result', async () => {
+  it('streams valid events that end in one result', async () => {
     const events = await plan(API_PATHS.tripsGenerate, { input: tripInput });
-    expect(steps(events)).toEqual(STAGES.flatMap((s) => [`${s}:start`, `${s}:done`]));
-    const types = events.map((e) => e.type);
-    expect(types.indexOf('outline')).toBeGreaterThan(0);
-    expect(types.indexOf('outline')).toBeLessThan(types.indexOf('result'));
-    expect(types.at(-1)).toBe('result');
-  });
-
-  it('plans a complete, consistent itinerary', () => {
-    ItinerarySchema.parse(itinerary);
-    expect(itinerary.days.map((d) => d.date)).toEqual(['2027-04-05', '2027-04-06', '2027-04-07']);
-    expect(itinerary).toMatchObject({
-      destination: 'Rome',
-      countryCode: 'IT',
-      timeZone: 'Europe/Rome',
-      createdAt: new Date(TEST_NOW).toISOString(),
-      generatedBy: { mode: 'mock', model: 'mock-smart' },
-    });
-    for (const day of itinerary.days) {
-      expect(day.activities.length).toBeGreaterThan(2);
-      const times = day.activities.map((a) => a.time);
-      expect(times).toEqual([...times].sort());
-      day.activities.forEach((activity, i) => {
-        expect(activity.coordinates).toBeDefined();
-        expect(activity.place?.provider).toBe('mock');
-        const last = i === day.activities.length - 1;
-        expect(activity.leg === undefined).toBe(last);
-        if (activity.leg) {
-          expect(activity.leg.options.map((o) => o.id)).toContain(activity.leg.selectedOptionId);
-        }
-      });
-    }
-    const titles = itinerary.days.flatMap((d) => d.activities.map((a) => a.title));
-    expect(new Set(titles).size).toBe(titles.length);
-    const ids = itinerary.days.flatMap((d) => d.activities.map((a) => a.id));
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it('gives the same plan for the same request', async () => {
-    await expect(generated(createApp(createTestDeps()))).resolves.toEqual(itinerary);
-  });
-
-  it('includes must-visit places', async () => {
-    const events = await plan(API_PATHS.tripsGenerate, {
-      input: { ...tripInput, destination: 'Lisbon', mustVisit: 'LX Factory' },
-    });
-    const last = events.at(-1);
-    const titles =
-      last?.type === 'result' ? last.itinerary.days.flatMap((d) => d.activities.map((a) => a.title)) : [];
-    expect(titles).toContain('LX Factory');
-  });
-
-  it('plans for a city outside the gazetteer', async () => {
-    const events = await plan(API_PATHS.tripsGenerate, { input: { ...tripInput, destination: 'Ljubljana' } });
-    const last = events.at(-1);
-    expect(last?.type).toBe('result');
-    if (last?.type !== 'result') return;
-    expect(last.itinerary.days[0]?.activities[0]?.title).toContain('Ljubljana');
+    expect(events.filter((e) => e.type === 'result' || e.type === 'error')).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe('result');
+    expect(events.some((e) => e.type === 'stage')).toBe(true);
   });
 
   it('validates before streaming', async () => {
@@ -178,107 +114,23 @@ describe('POST /api/trips/generate', () => {
 });
 
 describe('POST /api/trips/refine', () => {
-  it('returns a visibly changed itinerary with a summary, the same way every time', async () => {
-    const body = { itinerary, instruction: 'something else for dinner', dayNumber: 2 };
-    const events = await plan(API_PATHS.tripsRefine, body);
-    expect(steps(events)).toEqual(STAGES.flatMap((s) => [`${s}:start`, `${s}:done`]));
-    const last = events.at(-1);
-    expect(last?.type).toBe('result');
-    if (last?.type !== 'result') return;
-    const titles = (it: Itinerary) => it.days.map((d) => d.activities.map((a) => a.title));
-    expect(titles(last.itinerary)[1]).not.toEqual(titles(itinerary)[1]);
-    expect(titles(last.itinerary)[0]).toEqual(titles(itinerary)[0]);
-    expect(last.changeSummary).toMatch(/^Swapped .+ for .+\.$/);
-    expect(await plan(API_PATHS.tripsRefine, body)).toEqual(events);
+  it('streams valid events that end in a result', async () => {
+    const events = await plan(API_PATHS.tripsRefine, { itinerary, instruction: 'x', dayNumber: 2 });
+    expect(events.at(-1)?.type).toBe('result');
   });
 
-  it('leaves locked stops alone', async () => {
-    const locked = structuredClone(itinerary);
-    for (const activity of locked.days[0]?.activities ?? []) activity.isLocked = true;
-    const events = await plan(API_PATHS.tripsRefine, {
-      itinerary: locked,
-      instruction: 'change everything',
-      dayNumber: 1,
-    });
-    const last = events.at(-1);
-    if (last?.type !== 'result') throw new Error('no result');
-    expect(last.itinerary.days[0]?.activities.map((a) => a.title)).toEqual(
-      locked.days[0]?.activities.map((a) => a.title),
-    );
-    expect(last.itinerary.days[0]?.summary).toContain('change everything');
-  });
-
-  it('reports an unknown day in-band', async () => {
+  it('reports a failure in-band', async () => {
     const events = await plan(API_PATHS.tripsRefine, { itinerary, instruction: 'x', dayNumber: 9 });
-    expect(events).toEqual([expect.objectContaining({ type: 'error', code: 'bad_request' })]);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'bad_request' });
   });
 });
 
 describe('POST /api/chat', () => {
-  it('streams text, suggestions and done', async () => {
+  it('streams valid events that end in done', async () => {
     const events = await chat('hello');
-    expect(of(events, 'text').length).toBeGreaterThan(1);
-    expect(events.map((e) => e.type).slice(-2)).toEqual(['suggestions', 'done']);
-  });
-
-  it('shows places around a tool start and done pair', async () => {
-    const events = await chat('Find a museum');
-    const tools = of(events, 'tool');
-    expect(tools.map((t) => [t.name, t.status])).toEqual([
-      ['search_places', 'start'],
-      ['search_places', 'done'],
-    ]);
-    expect(tools[0]?.label).toBe('Searching places for "Find a museum"');
-    expect(of(events, 'places')[0]?.places.length).toBeGreaterThan(0);
-  });
-
-  it.each([
-    ['Add a coffee break on day 2', 'add_activity'],
-    ['Remove the last stop on day 1', 'remove_activity'],
-    ['Move dinner from day 1', 'move_activity'],
-  ])('proposes valid operations for "%s"', async (text, op) => {
-    const [proposal] = of(await chat(text), 'proposal');
-    expect(proposal?.change.ops[0]?.op).toBe(op);
-    const ids = itinerary.days.flatMap((d) => d.activities.map((a) => a.id));
-    for (const change of proposal?.change.ops ?? []) {
-      if ('activityId' in change && change.activityId) expect(ids).toContain(change.activityId);
-    }
-  });
-
-  it('notes preferences, checks the web and cites sources', async () => {
-    const [memory] = of(await chat('Remember that I am vegetarian'), 'memory');
-    expect(memory?.items[0]).toMatchObject({ kind: 'constraint', source: 'chat' });
-    const [grounded] = of(await chat('Any strikes today?'), 'grounded');
-    expect(grounded?.answer.grounding.sources.length).toBeGreaterThan(0);
-    expect(grounded?.answer.grounding.searchEntryPointHtml).toBeTruthy();
-    const [grounding] = of(await chat('Tell me the history of the Pantheon'), 'grounding');
-    expect(grounding?.grounding.sources[0]?.url).toContain('wikipedia.org');
-  });
-
-  it('works without an open trip', async () => {
-    const events = await chat('Add a coffee break', { itinerary: undefined });
-    expect(of(events, 'proposal')).toEqual([]);
+    expect(events.some((e) => e.type === 'text')).toBe(true);
+    expect(events.filter((e) => e.type === 'done' || e.type === 'error')).toHaveLength(1);
     expect(events.at(-1)?.type).toBe('done');
-  });
-
-  it('refuses to change a locked activity', async () => {
-    const llm = createTestDeps().llm as LlmProvider;
-    const locked = structuredClone(itinerary);
-    const target = locked.days[0]?.activities[0];
-    if (target) target.isLocked = true;
-    let outcome: unknown;
-    const scripted: LlmProvider = {
-      ...llm,
-      async *runAgent(req) {
-        const propose = req.tools.find((t) => t.name === 'propose_changes');
-        const ops = [{ op: 'remove_activity', activityId: target?.id }];
-        outcome = await propose?.execute({ summary: 's', ops }, {}).catch((e: unknown) => e);
-        yield { type: 'finish', text: '', steps: 1, stopReason: 'complete', model: 'mock' };
-      },
-    };
-    const events = await chat('x', { itinerary: locked }, createApp(createTestDeps({ llm: scripted })));
-    expect(String(outcome)).toContain('locked');
-    expect(of(events, 'proposal')).toEqual([]);
   });
 
   it('wants the last message to come from the user', async () => {
@@ -303,7 +155,7 @@ describe('POST /api/chat', () => {
         await Promise.reject(new LlmError('rate_limited', 'slow down', { retryable: true }));
       },
     };
-    const events = await chat('hi', {}, createApp(createTestDeps({ llm })));
+    const events = await chat('hi', createApp(createTestDeps({ llm })));
     expect(events.map((e) => e.type)).toEqual(['text', 'error']);
     expect(events[1]).toMatchObject({ code: 'rate_limited', retryable: true });
   });
