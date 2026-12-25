@@ -4,7 +4,14 @@
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
 import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
-import type { ActivityWarning, DayPlan, Itinerary, LatLng, TripLogistics } from '../../../shared/schemas.ts';
+import type {
+  ActivityWarning,
+  DailyWeather,
+  DayPlan,
+  Itinerary,
+  LatLng,
+  TripLogistics,
+} from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
@@ -14,7 +21,7 @@ import type { AppDeps } from '../../types.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
 import { assembleDays, findWishes, type Assembled, type AssembleContext } from './assemble.ts';
-import { tolerate } from './async.ts';
+import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   languageCode,
@@ -108,7 +115,7 @@ export async function generateTrip(
   limits: Limits = LIMITS,
 ): Promise<void> {
   const llm = requireLlm(deps);
-  const started = Date.now();
+  const within = runClock(limits.runMs);
   const asked = readRequest(req.input, req.profile);
   const { input, preferences } = asked;
   requireRealDates([input.startDate]);
@@ -118,8 +125,14 @@ export async function generateTrip(
   const dates = dateRange(input.startDate, input.durationDays);
   const lang = languageCode(preferences);
   const { stage, progress, waiting } = stageEvents(emit, signal);
-  const resolver = createResolver(deps, { limits, signal, languageCode: lang });
-  const findArea = createAreaFinder(deps, { limits, signal, languageCode: lang });
+  const lookups = {
+    limits,
+    signal,
+    languageCode: lang,
+    left: () => within(Infinity, limits.afterVerifyMs),
+  };
+  const resolver = createResolver(deps, lookups);
+  const findArea = createAreaFinder(deps, lookups);
 
   const research: Research = await stage(
     'research',
@@ -151,14 +164,14 @@ export async function generateTrip(
     request.mustVisit.length > 0
       ? 'Checking the places you want to see'
       : 'Preparing what the plan has to respect',
-    () => findWishes(assembling),
+    () => findWishes(assembling, limits.wishesMs),
   );
   if (wishes.length > 0) {
     const found = wishes.filter((w) => w.resolution.status === 'matched').length;
     await progress(`Found ${found} of ${count(wishes.length, 'place')} you named`);
   }
 
-  const drafting: DraftContext = { llm, request, research, currency, dates, limits, signal };
+  const drafting: DraftContext = { llm, request, research, currency, dates, limits, within, signal };
   const draft: TripOutline = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
     const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
       draftOutline(drafting),
@@ -196,7 +209,7 @@ export async function generateTrip(
     deps,
     { destination: plan.destination, findArea, timeZone: research.timeZone },
     plan.days,
-    limits.researchMs,
+    within(limits.researchMs, limits.finishMs),
     signal,
   );
 
@@ -210,8 +223,7 @@ export async function generateTrip(
       timeZone: where.timeZone,
       languageCode: lang,
     },
-    limits.routingMs,
-    signal,
+    { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
   const route = createRouter(legs, signal);
   const rules = planRules(request, plan, dates.length);
@@ -272,8 +284,8 @@ export async function generateTrip(
     let current: Itinerary = { ...shell, days };
 
     const problems = findProblems(current, rules, request.budget !== undefined);
-    const timeLeft = limits.runMs - (Date.now() - started);
-    if (problems.length > 0 && timeLeft > 5_000) {
+    const ms = within(limits.repairMs, limits.afterVerifyMs);
+    if (problems.length > 0 && ms >= limits.leastModelMs) {
       await progress(`Fixing ${count(problems.length, 'problem')} code could not solve`);
       const verify: VerifyStop = (proposal, day) =>
         plan.findStop(proposal, { city: day.city ?? '', date: day.date });
@@ -290,7 +302,7 @@ export async function generateTrip(
           }
           return found;
         },
-        ms: Math.min(limits.repairMs, timeLeft),
+        ms,
         signal,
         nowIso,
       });
@@ -310,18 +322,25 @@ export async function generateTrip(
     return current;
   });
 
-  const finished = await stage('finalize', 'Putting your trip together', () =>
-    finalize(deps, {
+  const finished = await stage('finalize', 'Putting your trip together', async () => {
+    const ms = within(limits.finishMs);
+    const extra = <T>(work: (s: AbortSignal) => Promise<T>) => tolerate(work, undefined, ms, signal);
+    const [weather, coverImageUrl, model] = await Promise.all([
+      extra((s) => forecast(deps, itinerary, limits.researchMs, s)),
+      extra((s) => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, s)),
+      extra(async () => (await llm.describe()).smart),
+    ]);
+    return finalize(deps, {
       itinerary,
       request,
       research,
       plan,
       proposedBudget: draft.proposedBudget,
-      weather: () => forecast(deps, itinerary, limits.researchMs, signal),
-      model: () => tolerate(async () => (await llm.describe()).smart, undefined, limits.lookupMs, signal),
-      cover: () => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, signal),
-    }),
-  );
+      weather: weather ?? research.weather,
+      coverImageUrl,
+      model,
+    });
+  });
 
   const stops = allStops(finished.itinerary.days).length;
   await emit({
@@ -371,10 +390,10 @@ interface Finalize {
   research: Research;
   plan: Assembled;
   proposedBudget: number | undefined;
-  weather: () => ReturnType<typeof forecast>;
+  weather: Map<string, DailyWeather>;
   /** The model that wrote the plan, when the provider can say. */
-  model: () => Promise<string | undefined>;
-  cover: () => Promise<string | undefined>;
+  model: string | undefined;
+  coverImageUrl: string | undefined;
 }
 
 function wishlistWithAdded(itinerary: Itinerary): Itinerary['wishlist'] {
@@ -389,13 +408,9 @@ function wishlistWithAdded(itinerary: Itinerary): Itinerary['wishlist'] {
   });
 }
 
-async function finalize(
-  deps: AppDeps,
-  f: Finalize,
-): Promise<{ itinerary: Itinerary; warnings: ActivityWarning[] }> {
-  const { request, research, plan } = f;
+function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings: ActivityWarning[] } {
+  const { request, research, plan, weather, coverImageUrl, model } = f;
   const now = deps.now().toISOString();
-  const [coverImageUrl, model, weather] = await Promise.all([f.cover(), f.model(), f.weather()]);
   const budgeted: Itinerary = {
     ...f.itinerary,
     totalBudget: chooseBudget(request.budget, f.proposedBudget, plannedCost(f.itinerary)),
@@ -404,6 +419,9 @@ async function finalize(
     day.activities.length === 0 && !day.summary ? { ...day, summary: 'Left free.' } : day,
   );
   const sources = researchSources(research);
+  // the app checks a trip without this date again: what there was no time for is looked up then
+  const stops = allStops(budgeted.days);
+  const checked = stops.some((a) => a.place) && !stops.some((a) => plan.unconfirmed.get(a.id) === 'failed');
   const judged = judge(
     { ...budgeted, days: empty, wishlist: wishlistWithAdded(budgeted) },
     {
@@ -411,7 +429,7 @@ async function finalize(
       preferences: request.preferences,
       window: request.window,
       unconfirmed: plan.unconfirmed,
-      weather: weather ?? research.weather,
+      weather,
     },
   );
 
@@ -421,8 +439,7 @@ async function finalize(
     ...(sources.length > 0 ? { sources } : {}),
     createdAt: now,
     updatedAt: now,
-    // only when the places in this plan were resolved in this run
-    ...(allStops(judged.itinerary.days).some((a) => a.place) ? { verifiedAt: now } : {}),
+    ...(checked ? { verifiedAt: now } : {}),
     generatedBy: {
       model,
       pipeline: 'research-draft-verify',

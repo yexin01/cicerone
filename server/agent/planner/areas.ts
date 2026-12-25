@@ -7,7 +7,7 @@ import { centroid, haversineMeters } from '../../../shared/engine/index.ts';
 import type { DayPlan, Itinerary, LatLng } from '../../../shared/schemas.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import type { AppDeps, GeocodeResult } from '../../types.ts';
-import { attempt, busyClock, tolerate } from './async.ts';
+import { attempt, busyClock, stageClock, tolerate, type LookupOptions } from './async.ts';
 import type { TripRequest } from './context.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { cleanName, nameKey, samePlaceName } from './text.ts';
@@ -66,19 +66,16 @@ export type FindArea = (query: string, near?: LatLng, limit?: number) => Promise
 /** The geocoder for one run. After repeated failures, or too long a time in all, it is left alone. */
 export function createAreaFinder(
   deps: AppDeps,
-  { limits, signal, languageCode }: { limits: Limits; signal: AbortSignal; languageCode?: string },
+  { limits, signal, languageCode, left }: LookupOptions,
 ): FindArea {
   const clock = busyClock(() => limits.geocodeStageMs);
   const asked = new Map<string, Promise<GeocodeResult[]>>();
   let failures = 0;
+  const ms = () => Math.min(clock.left(limits.lookupMs), left());
   const ask = async (query: string, near: LatLng | undefined, limit: number) => {
-    if (failures >= CAPS.breakerFailures || clock.expired() || asked.size > CAPS.areasPerRun) return [];
+    if (failures >= CAPS.breakerFailures || ms() <= 0 || asked.size > CAPS.areasPerRun) return [];
     const answer = await clock.run(() =>
-      attempt(
-        (s) => deps.geocoding.geocode({ query, near, limit, languageCode, signal: s }),
-        clock.left(limits.lookupMs),
-        signal,
-      ),
+      attempt((s) => deps.geocoding.geocode({ query, near, limit, languageCode, signal: s }), ms(), signal),
     );
     failures = answer.ok ? 0 : failures + 1;
     return answer.ok ? answer.value : [];
@@ -143,13 +140,13 @@ type FindPlace = (name: string, near?: LatLng) => Promise<GeocodeResult | undefi
 function placeFinder(
   deps: AppDeps,
   find: FindArea,
-  { ms, lang, signal }: { ms: number; lang?: string; signal: AbortSignal },
+  { ms, lang, signal }: { ms: () => number; lang?: string; signal: AbortSignal },
 ): FindPlace {
   return async (name, around) => {
     const [[found], page] = await Promise.all([
       find(name, around),
       // after a comma comes what tells a place from its namesakes
-      name.includes(',') ? null : tolerate((s) => deps.knowledge.summary(name, lang, s), null, ms, signal),
+      name.includes(',') ? null : tolerate((s) => deps.knowledge.summary(name, lang, s), null, ms(), signal),
     ]);
     const known = page?.location;
     const agrees = (place: GeocodeResult) =>
@@ -160,7 +157,7 @@ function placeFinder(
     const place = await tolerate(
       (s) => deps.geocoding.reverse({ location: known, signal: s }),
       null,
-      ms,
+      ms(),
       signal,
     );
     return { name, displayName: name, location: known, countryCode: place?.countryCode };
@@ -239,15 +236,17 @@ export async function locateDestination(
   find: FindArea,
   options: { limits: Limits; signal: AbortSignal; lang?: string },
 ): Promise<Destination> {
-  const { signal, lang } = options;
-  const ms = options.limits.researchMs;
+  const { signal, lang, limits } = options;
+  // several names are looked up one after another
+  const clock = stageClock(limits.geocodeStageMs);
+  const ms = () => clock.left(limits.researchMs);
   const { destination: name } = request;
   const { location, countryCode } = request.input.destinationPlace ?? {};
 
-  const country = await tolerate(() => deps.facts.findCountry(name), null, ms, signal);
+  const country = await tolerate(() => deps.facts.findCountry(name), null, ms(), signal);
   let [code] = codesOf([countryCode]);
   if (location && !code) {
-    const at = await tolerate((s) => deps.geocoding.reverse({ location, signal: s }), null, ms, signal);
+    const at = await tolerate((s) => deps.geocoding.reverse({ location, signal: s }), null, ms(), signal);
     [code] = codesOf([at?.countryCode]);
   }
 

@@ -19,6 +19,7 @@ import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas } from './areas.ts';
+import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
@@ -195,6 +196,7 @@ export async function refineTrip(
   limits: Limits = LIMITS,
 ): Promise<void> {
   const llm = requireLlm(deps);
+  const within = runClock(limits.runMs);
   const original = req.itinerary;
   requireRealDates([...original.days.map((d) => d.date), ...(req.now ? [req.now.date] : [])]);
   // re-timing a day takes time by the square of its stops, and each leg of it is billed
@@ -216,7 +218,13 @@ export async function refineTrip(
   const dayNumber = req.dayNumber ?? (now ? today?.dayNumber : undefined);
   const frozen = now ? frozenStops(original, now) : new Set<string>();
   const nowIso = deps.now().toISOString();
-  const resolver = createResolver(deps, { limits, signal, languageCode: lang });
+  const lookups = {
+    limits,
+    signal,
+    languageCode: lang,
+    left: () => within(Infinity, limits.afterVerifyMs),
+  };
+  const resolver = createResolver(deps, lookups);
 
   const isNamed = namedForChangeIn(req.instruction);
   const named = new Set(
@@ -240,7 +248,7 @@ export async function refineTrip(
       const answer = await askModel(
         llm,
         { tier: 'smart', thinking: 'low', purpose: 'planner.refine', schema: EditsSchema, system, prompt },
-        limits.editMs,
+        within(limits.editMs, limits.afterDraftMs),
         signal,
       );
       return answer.edits;
@@ -260,7 +268,7 @@ export async function refineTrip(
     }
   });
 
-  const areas = storedAreas(createAreaFinder(deps, { limits, signal, languageCode: lang }), original);
+  const areas = storedAreas(createAreaFinder(deps, lookups), original);
   const finders = new Map<number, Promise<FindStop>>();
   const finderFor = async (day: DayPlan) =>
     createStopFinder(resolver, {
@@ -279,6 +287,7 @@ export async function refineTrip(
   const applied: AppliedEdits = await stage('verify', 'Checking the new stops', async () => {
     const first = await apply(edits);
     if (first.changedDays.size > 0 || first.rejected.length === 0) return first;
+    if (within(limits.editMs, limits.afterDraftMs) < limits.leastModelMs) return first;
     await progress('Looking for another way to do that');
     let second = first;
     try {
@@ -314,8 +323,7 @@ export async function refineTrip(
       timeZone: knownTimeZone(original.timeZone),
       languageCode: lang,
     },
-    limits.routingMs,
-    signal,
+    { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
 
   const checked = await stage('research', 'Checking opening hours for the changed days', () =>
@@ -357,12 +365,11 @@ export async function refineTrip(
         preferences,
         window: dayWindow(preferences),
         unconfirmed,
-        weather: await forecast(
-          deps,
-          { days: routed, center: original.center },
-          limits.researchMs,
+        weather: await tolerate(
+          (s) => forecast(deps, { days: routed, center: original.center }, limits.researchMs, s, changed),
+          undefined,
+          within(limits.finishMs),
           signal,
-          changed,
         ),
         days: changed,
       },

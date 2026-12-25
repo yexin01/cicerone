@@ -10,6 +10,7 @@ import {
 } from '../../../shared/engine/index.ts';
 import type { Activity, ActivityType, DayPlan, LatLng, TravelLeg } from '../../../shared/schemas.ts';
 import type { AppDeps } from '../../types.ts';
+import { busyClock, type LookupOptions } from './async.ts';
 import type { DayWindow } from './context.ts';
 import { dayIssues, issueCost, scheduleDay, type HoursLookup, type Issue, type Slot } from './schedule.ts';
 import { withEstimatedLegs, withRoutedLegs, type TravelContext } from './travel.ts';
@@ -56,9 +57,10 @@ const pair = (from: Activity, to: Activity | undefined) =>
 export function createLegBook(
   deps: AppDeps,
   travel: TravelContext,
-  ms: number,
-  signal: AbortSignal,
+  { limits, left, signal }: Omit<LookupOptions, 'languageCode'>,
 ): LegBook {
+  const clock = busyClock(() => limits.routeStageMs);
+  const ms = () => Math.min(clock.left(limits.routingMs), left());
   const routed = new Map<string, TravelLeg>();
   const preferred = new Map<string, TravelLeg['preferredMode']>();
   let estimated = 0;
@@ -88,7 +90,9 @@ export function createLegBook(
   return {
     apply,
     async route(day) {
-      const result = await withRoutedLegs(deps, day.activities, day.date, travel, ms, signal);
+      const result = await clock.run(() =>
+        withRoutedLegs(deps, day.activities, day.date, travel, ms, signal),
+      );
       estimated += result.estimated;
       result.activities.forEach((activity, i) => {
         const key = pair(activity, result.activities[i + 1]);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ActivitySchema, type Activity, type DayPlan, type OpeningHours } from '../../../shared/schemas.ts';
 import { createLegBook, issuesOf, repairDays, type Rules } from './board.ts';
+import { LIMITS } from './limits.ts';
 import { departureTimes } from './travel.ts';
 import { hours, live, near, testDeps } from './testkit.ts';
 
@@ -42,8 +43,7 @@ function repair(plan: DayPlan[], r: Rules) {
   const legs = createLegBook(
     testDeps(),
     { modes: ['walk'], preferences: {}, currency: 'EUR' },
-    1_000,
-    live(),
+    { limits: LIMITS, signal: live(), left: () => 1_000 },
   );
   const result = repairDays(plan, r, legs);
   return {

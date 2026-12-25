@@ -12,6 +12,7 @@ import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, storedAreas } from './areas.ts';
+import { runClock, tolerate } from './async.ts';
 import { dayWindow, languageCode, requireRealDates } from './context.ts';
 import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
@@ -115,15 +116,19 @@ export async function verifyTrip(
   limits: Limits = LIMITS,
 ): Promise<VerifyResponse> {
   const { itinerary } = req;
+  const within = runClock(limits.recheckMs);
   requireRealDates(itinerary.days.map((d) => d.date));
   const preferences = mergePreferences(undefined, itinerary.preferences);
   const lang = languageCode(preferences);
-  const resolver = createResolver(deps, {
-    limits: { ...limits, verifyStageMs: limits.verifyStageMs * 2 },
+  const lookups = {
+    // one lookup for every stop, and nothing else to spend the time on
+    limits: { ...limits, verifyStageMs: limits.recheckMs },
     signal,
     languageCode: lang,
-  });
-  const areas = storedAreas(createAreaFinder(deps, { limits, signal, languageCode: lang }), itinerary);
+    left: () => within(Infinity, limits.finishMs),
+  };
+  const resolver = createResolver(deps, lookups);
+  const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
 
   const stops = itinerary.days.flatMap((day) => day.activities.map((activity) => ({ day, activity })));
   const looked = await mapLimit(
@@ -161,7 +166,12 @@ export async function verifyTrip(
     preferences,
     window: dayWindow(preferences),
     unconfirmed,
-    weather: await forecast(deps, refreshed, limits.researchMs, signal),
+    weather: await tolerate(
+      (s) => forecast(deps, refreshed, limits.researchMs, s),
+      undefined,
+      within(limits.finishMs),
+      signal,
+    ),
   });
 
   const checks = judged.itinerary.days.flatMap((day) => {
@@ -214,7 +224,11 @@ export async function verifyTrip(
     checks,
     tripWarnings: [
       ...judged.tripWarnings,
-      ...providerWarnings(0, 0, namesUnconfirmed(deps.places.content, itinerary)),
+      ...providerWarnings(
+        resolver.failures() + Math.max(0, stops.length - CAPS.verifyActivities),
+        0,
+        namesUnconfirmed(deps.places.content, itinerary),
+      ),
     ],
     checkedAt,
     ...(complete ? { verifiedAt: checkedAt } : {}),

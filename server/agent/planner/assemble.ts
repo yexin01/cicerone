@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
+import { stageClock } from './async.ts';
 import { travelDayWindow, type TripRequest } from './context.ts';
 import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
@@ -60,24 +61,29 @@ export interface Assembled {
 export const areaWords = (request: TripRequest, city = '') =>
   new Set([...words(request.destination), ...words(city)]);
 
-/** Checks the places the traveler must see, in each part of the destination until one has them. */
-export async function findWishes(ctx: AssembleContext): Promise<Wish[]> {
+/**
+ * Checks the places the traveler must see, in each part of the destination until one has them. What
+ * there is no time for is looked up with the drafted stops.
+ */
+export async function findWishes(ctx: AssembleContext, ms: number): Promise<Wish[]> {
   const { request, destination, findStop, signal } = ctx;
   const cities = destination.places.length > 0 ? destination.places : [destination];
+  const clock = stageClock(ms);
   return mapLimit(
     request.mustVisit,
     CAPS.lookupConcurrency,
     async (name) => {
-      let resolution: Resolution = { status: 'not_found' };
+      let resolution: Resolution | undefined;
       for (const { name: city } of cities) {
+        if (clock.expired()) break;
         const found = await findStop(
           { name, query: `${name}, ${city}` },
           { city, date: request.input.startDate },
         );
-        if (found.status !== 'not_found') resolution = found;
+        if (!resolution || found.status !== 'not_found') resolution = found;
         if (found.status !== 'not_found' && found.status !== 'elsewhere') break;
       }
-      return { name, resolution };
+      return { name, resolution: resolution ?? { status: 'failed' } };
     },
     signal,
   );

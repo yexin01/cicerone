@@ -106,7 +106,8 @@ export async function withRoutedLegs(
   activities: Activity[],
   date: string,
   ctx: TravelContext,
-  ms: number,
+  /** What the next request may take; 0 when there is no time left for one. */
+  ms: () => number,
   signal: AbortSignal,
 ): Promise<{ activities: Activity[]; estimated: number }> {
   const computedAt = deps.now().toISOString();
@@ -114,6 +115,7 @@ export async function withRoutedLegs(
   const options = new Map<number, TransportOption[]>();
 
   for (const [start, end] of locatedRuns(activities)) {
+    if (ms() <= 0) break;
     const points = activities.slice(start, end).map((a) => ({
       location: a.coordinates,
       ...(a.place?.provider === 'google' ? { placeId: a.place.id } : {}),
@@ -131,7 +133,7 @@ export async function withRoutedLegs(
           signal: s,
         }),
       [] as TransportOption[][],
-      ms,
+      ms(),
       signal,
     );
     legs.forEach((leg, i) => options.set(start + i, leg));

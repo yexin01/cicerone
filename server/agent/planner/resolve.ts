@@ -21,8 +21,8 @@ import {
   type FindArea,
   type LocateTown,
 } from './areas.ts';
-import { attempt, busyClock } from './async.ts';
-import { CAPS, type Limits } from './limits.ts';
+import { attempt, busyClock, type LookupOptions } from './async.ts';
+import { CAPS } from './limits.ts';
 import { isVagueName, matchNames, words, type NameMatch } from './text.ts';
 
 export interface PlaceQuery {
@@ -161,11 +161,8 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
   return blind ? { place: blind.place, confidence: 'ambiguous' } : null;
 }
 
-export function createResolver(
-  deps: AppDeps,
-  options: { limits: Limits; signal: AbortSignal; languageCode?: string },
-): Resolver {
-  const { limits, signal, languageCode } = options;
+export function createResolver(deps: AppDeps, options: LookupOptions): Resolver {
+  const { limits, signal, languageCode, left } = options;
   const searches = new Map<string, Promise<Resolution>>();
   let failures = 0;
 
@@ -186,11 +183,12 @@ export function createResolver(
     on: (typeof lanes)['search'],
     work: (signal: AbortSignal) => Promise<T>,
   ): Promise<{ value: T } | null> {
-    if (on.consecutive >= CAPS.breakerFailures || on.clock.expired()) {
+    const ms = () => Math.min(on.clock.left(on.ms), left());
+    if (on.consecutive >= CAPS.breakerFailures || ms() <= 0) {
       failures++;
       return null;
     }
-    const result = await on.clock.run(() => attempt(work, on.clock.left(on.ms), signal));
+    const result = await on.clock.run(() => attempt(work, ms(), signal));
     if (result.ok) {
       on.consecutive = 0;
       return { value: result.value };

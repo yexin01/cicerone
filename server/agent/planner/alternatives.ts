@@ -16,6 +16,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas, type Area } from './areas.ts';
 import { unsuitable } from './assemble.ts';
+import { runClock } from './async.ts';
 import { languageCode, requireRealDates } from './context.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { AlternativesSchema, STOP_TYPES, type StopType } from './llmSchemas.ts';
@@ -35,6 +36,7 @@ export async function suggestAlternatives(
   limits: Limits = LIMITS,
 ): Promise<AlternativesResponse> {
   const llm = requireLlm(deps);
+  const within = runClock(limits.alternativesMs);
   const { itinerary, activityId, hint } = req;
   requireRealDates(itinerary.days.map((d) => d.date));
   const day = itinerary.days.find((d) => d.activities.some((a) => a.id === activityId));
@@ -73,7 +75,7 @@ export async function suggestAlternatives(
       system,
       prompt,
     },
-    limits.editMs,
+    within(limits.editMs, limits.afterVerifyMs),
     signal,
   );
 
@@ -87,8 +89,9 @@ export async function suggestAlternatives(
   });
 
   const lang = languageCode(preferences);
-  const resolver = createResolver(deps, { limits, signal, languageCode: lang });
-  const areas = storedAreas(createAreaFinder(deps, { limits, signal, languageCode: lang }), itinerary);
+  const lookups = { limits, signal, languageCode: lang, left: () => within(Infinity) };
+  const resolver = createResolver(deps, lookups);
+  const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
   const area: Area = original.coordinates
     ? { center: original.coordinates, radiusMeters: NEARBY_METERS }
     : await areas.areaOf(day);
