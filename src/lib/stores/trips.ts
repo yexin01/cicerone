@@ -383,6 +383,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       const versions = { ...s.versions };
       const history = { ...s.history };
       const editedDays = { ...s.editedDays };
+      const proposals = { ...s.proposals };
+      const serverWarnings = { ...s.serverWarnings };
       const failed: Record<string, unknown> = {};
       let skipped = 0;
 
@@ -443,6 +445,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         delete versions[id];
         delete history[id];
         delete editedDays[id];
+        delete proposals[id];
+        delete serverWarnings[id];
       }
 
       const stored = envelope.order.filter((id) => Object.hasOwn(trips, id));
@@ -457,6 +461,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         versions,
         history,
         editedDays,
+        proposals,
+        serverWarnings,
         order: [...kept, ...stored, ...extra],
         skippedEntries: s.skippedEntries + skipped,
       };

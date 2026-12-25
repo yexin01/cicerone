@@ -944,3 +944,22 @@ describe('must-do stops and undo labels', () => {
     expect(stopIn(store, id, 'lunch')).toBeDefined();
   });
 });
+
+describe('a trip deleted in another tab', () => {
+  it('takes its proposals and server warnings with it', () => {
+    const storage = createMemoryStorage();
+    const a = open(storage);
+    const id = a.getState().createTrip(sampleItinerary());
+    a.getState().addProposal(id, {
+      id: 'c',
+      summary: 'Drop lunch',
+      ops: [{ op: 'remove_activity', activityId: 'lunch' }],
+    });
+    a.getState().setServerWarnings(id, [{ code: 'weather', message: 'Hot', severity: 'info' }]);
+    open(storage).getState().deleteTrip(id);
+    a.getState().syncFromStorage();
+    expect(a.getState().trips[id]).toBeUndefined();
+    expect(a.getState().proposals).toEqual({});
+    expect(a.getState().serverWarnings).toEqual({});
+  });
+});

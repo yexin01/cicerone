@@ -64,6 +64,8 @@ const setState = (tripId: string, patch: Partial<LegSyncState>) =>
     byTrip: { ...s.byTrip, [tripId]: { ...(s.byTrip[tripId] ?? IDLE), ...patch } },
   }));
 
+const revisionOf = (tripId: string) => useTripsStore.getState().versions[tripId]?.rev;
+
 const preferencesFor = (itinerary: Itinerary): TravelPreferences =>
   effectivePreferences(itinerary, getProfileForRequest().preferences);
 
@@ -154,6 +156,7 @@ async function run(
   let provider: string | null = null;
   let attribution: string | null = null;
   const queue = batches(hops);
+  const revision = revisionOf(tripId);
 
   for (const [index, batch] of queue.entries()) {
     try {
@@ -185,7 +188,10 @@ async function run(
   }
 
   failed.delete(tripId);
-  useTripsStore.getState().clearEditedDays(tripId, [...new Set(hops.map((h) => h.dayNumber))]);
+  // A day edited while this ran still has to be rescheduled, by the next run.
+  if (revisionOf(tripId) === revision) {
+    useTripsStore.getState().clearEditedDays(tripId, [...new Set(hops.map((h) => h.dayNumber))]);
+  }
   setState(tripId, {
     status: 'idle',
     error: null,

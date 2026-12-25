@@ -371,3 +371,21 @@ describe('after a failed request', () => {
     vi.useRealTimers();
   });
 });
+
+describe('an edit while journeys are being looked up', () => {
+  it('leaves the edited day to be rescheduled by the next run', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { seen } = watch(async (_body, n) => {
+      if (n === 0) await held;
+      return undefined;
+    });
+    const id = create();
+    const first = syncLegs(id);
+    await waitFor(() => expect(seen).toHaveLength(1));
+    trips().applyOps(id, [{ op: 'remove_activity', activityId: 'lunch' }], { source: 'user' });
+    release();
+    await first;
+    expect(trips().editedDays[id]).toEqual([1]);
+  });
+});
