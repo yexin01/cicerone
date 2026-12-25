@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DailyWeatherSchema } from '../../../shared/schemas.ts';
+import { TEST_NOW } from '../../testing.ts';
 import { status, stubFetch, testContext, type Call } from '../routing/__fixtures__/context.ts';
 import { archiveResponse } from './__fixtures__/archive.ts';
 import forecastFixture from './__fixtures__/open-meteo-forecast.json' with { type: 'json' };
@@ -302,6 +303,50 @@ describe('failures', () => {
     await expect(weather().getDaily(range('2027-03-02', '2027-03-02'))).rejects.toMatchObject({
       code: 'upstream_error',
     });
+  });
+
+  it('does not put a question that just failed to the service again', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(TEST_NOW));
+    const calls = stubFetch(() => {
+      throw new TypeError('fetch failed');
+    });
+    const provider = weather();
+    const ask = () => expect(provider.getDaily(range('2027-06-15', '2027-06-15'))).rejects.toThrow();
+    await ask();
+    const first = calls.length;
+    expect(first).toBeLessThanOrEqual(10);
+    // what a page does: the same question from several places, each retried twice
+    for (let i = 0; i < 12; i++) await ask();
+    expect(calls).toHaveLength(first);
+    clock.mockReturnValue(Date.parse(TEST_NOW) + 31_000);
+    await ask();
+    expect(calls.length).toBeGreaterThan(first);
+    clock.mockRestore();
+  });
+
+  it('leaves a service that is down alone for a while, whatever is asked', async () => {
+    const calls = stubFetch(() => status(503));
+    const provider = weather();
+    for (let day = 10; day < 22; day++) {
+      await expect(provider.getDaily(range(`2027-06-${day}`, `2027-06-${day}`))).rejects.toMatchObject({
+        code: 'upstream_error',
+      });
+    }
+    expect(calls.length).toBeLessThanOrEqual(10);
+  });
+
+  it('keeps asking when the service only refuses a question', async () => {
+    const calls = stubFetch((call) =>
+      call.url.searchParams.get('latitude') === '1.00' ? status(400) : service(call),
+    );
+    const provider = weather();
+    for (let day = 10; day < 16; day++) {
+      const bad = { ...range(`2027-06-${day}`, `2027-06-${day}`), location: { lat: 1, lng: 1 } };
+      await expect(provider.getDaily(bad)).rejects.toThrow();
+    }
+    // nobody else is turned away because of one visitor's impossible questions
+    expect(await provider.getDaily(range('2027-06-15', '2027-06-15'))).toHaveLength(1);
+    expect(calls.length).toBeGreaterThan(10);
   });
 
   it('stops when the request is cancelled', async () => {
