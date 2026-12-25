@@ -115,6 +115,23 @@ describe('generateObject', () => {
     expect(requests[1]!.config.systemInstruction).toMatch(/^S\n\n/);
   });
 
+  it('tries the schema as text on a bare 400, and remembers only if that helped', async () => {
+    const bare = () => apiError(400, 'Request contains an invalid argument.');
+    const ok = () => textReply(valid);
+    const { llm, requests } = setup(script(bare(), bare(), ok(), bare(), ok(), ok()));
+    const request = { tier: 'fast' as const, prompt: 'x', schema: City.describe('bare') };
+
+    // the text form fails too, so the schema was not the problem and stays native
+    await expect(llm.generateObject(request)).rejects.toMatchObject({ code: 'upstream' });
+    await llm.generateObject(request);
+    // here the text form works, so it is used from now on
+    await llm.generateObject(request);
+    await llm.generateObject(request);
+
+    const native = requests.map((r) => Boolean(r.config.responseJsonSchema));
+    expect(native).toEqual([true, false, true, true, false, false]);
+  });
+
   it('never combines a schema with Maps', async () => {
     const { llm, requests } = setup(() => textReply(valid), { env: { geminiMapsGrounding: true } });
     await expect(llm.generateObject(ask({ grounding: { googleMaps: true } }))).rejects.toMatchObject({

@@ -40,7 +40,7 @@ export type FailureKind =
 export type GroundingTool = 'googleSearch' | 'googleMaps' | 'urlContext';
 
 /** What the upstream message talks about, read from the full text before it is discarded. */
-export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media';
+export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media' | 'unspecified';
 
 export interface FailureInit {
   status?: number;
@@ -166,6 +166,8 @@ const TOPICS: Record<Topic, RegExp> = {
   json: /response[ _]?mime|application\/json|response[ _]?(json[ _]?)?schema/i,
   schema: /schema|too many states|too complex|nesting depth/i,
   media: /file[ _]?uri|file[ _]?data|video|youtube|mime[ _]?type/i,
+  // a bare 400 names nothing: a schema the server cannot compile is often reported like this
+  unspecified: /^request contains an invalid argument\.?$/i,
 };
 
 const topicsOf = (message: string) =>
@@ -243,7 +245,9 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
   if (traits.media && ((rejected && topics.includes('media')) || (refused && traits.modelKnownGood))) {
     return as('unsupported');
   }
-  if (rejected && traits.schema && topics.includes('schema')) return as('schema_rejected');
+  if (rejected && traits.schema && (topics.includes('schema') || topics.includes('unspecified'))) {
+    return as('schema_rejected');
+  }
   return failure;
 }
 

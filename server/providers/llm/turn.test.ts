@@ -149,7 +149,7 @@ describe('error mapping', () => {
     const { llm, logs } = setup(() => apiError(400, echo));
     await failure(llm.generateText(ask));
     const [call] = logs().filter((line) => line.msg === 'llm call');
-    expect(call).toMatchObject({ level: 'warn', outcome: 'upstream', status: 400 });
+    expect(call).toMatchObject({ level: 'warn', outcome: 'upstream', status: 400, model: 'gemini-helium' });
     expect(call!.detail).toBe('Invalid value "…" at <url>');
   });
 });

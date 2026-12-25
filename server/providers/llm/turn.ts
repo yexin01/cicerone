@@ -192,13 +192,14 @@ export function createTurnRunner(deps: {
         if (candidate.done) break;
         const model = candidate.value;
 
+        // the log names the last model tried, also when the call fails
+        stats.model = model;
         for (;;) {
           try {
             const turn = yield* attempt(spec, model, deadline.signal, progress);
             // another model took the same request, so the skipped ones refuse exactly this kind
             for (const other of skipped) selector.markUnavailable(other, scope);
             if (skipped.length === 0) selector.confirm(tier, model, scope);
-            stats.model = model;
             stats.steps++;
             stats.usage = addUsage(stats.usage, turn.usage);
             return { ...turn, model };

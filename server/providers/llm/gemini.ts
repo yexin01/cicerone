@@ -177,6 +177,7 @@ export function createGeminiProvider(
     const { tools, toolConfig } = groundingTools(req);
     let contents = toContents(req);
     let native = !refusedSchemas.has(req.schema);
+    let fellBack = false;
     let model: string | undefined;
     let repairs = 0;
 
@@ -220,12 +221,14 @@ export function createGeminiProvider(
       } catch (err) {
         if (!(err instanceof Failure && err.kind === 'schema_rejected' && native)) throw err;
         logger.warn('gemini: response schema rejected, sending it as text', { purpose: req.purpose });
-        refusedSchemas.add(req.schema);
         native = false;
+        fellBack = true;
         continue;
       }
 
       model = turn.model;
+      // only now is it clear that the schema was what the API refused
+      if (fellBack) refusedSchemas.add(req.schema);
       const checked = await check(turn.text, req.schema);
       if (checked.ok) {
         const { text, ...rest } = textResult(turn, stats);
