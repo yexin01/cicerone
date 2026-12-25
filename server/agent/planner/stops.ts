@@ -124,7 +124,8 @@ export function withPlace(activity: Activity, found: Extract<Resolution, { statu
     ...activity,
     place: placeRef(place, activity.title),
     coordinates: place.location,
-    verification: confidence,
+    // a place found without a name to compare is not a confirmed match
+    verification: confidence === 'verified' ? 'verified' : 'ambiguous',
     ...(!google && place.address ? { location: place.address } : {}),
   };
   if (website && isSafeHttpUrl(website)) {

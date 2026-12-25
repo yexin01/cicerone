@@ -37,7 +37,12 @@ export type Resolution =
       status: 'matched';
       place: PlaceSummary;
       details: PlaceDetails | null;
-      confidence: 'verified' | 'ambiguous';
+      /**
+       * `verified`: name and place agree. `ambiguous`: a local answer whose name could not be
+       * compared (another script). `located`: the provider gives no names at all (Google strict
+       * mode), so only the position and kind were checked.
+       */
+      confidence: 'verified' | 'ambiguous' | 'located';
     }
   | { status: 'closed_permanently'; place: PlaceSummary }
   /** Only found outside the destination. */
@@ -109,7 +114,7 @@ function wrongKind(query: PlaceQuery, place: PlaceSummary, whole: boolean): bool
   return onlyEating && query.type !== 'nightlife' && query.type !== 'custom';
 }
 
-type Pick = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' } | 'elsewhere' | null;
+type Pick = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' | 'located' } | 'elsewhere' | null;
 
 export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: 'full' | 'reference'): Pick {
   // one impossible position would make the finished plan invalid
@@ -118,7 +123,7 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
   if (content === 'reference') {
     // the name only echoes our own label, so position, and the kind when given, is all there is to check
     const fitting = inside.find((place) => !wrongKind(query, place, false));
-    if (fitting) return { place: fitting, confidence: 'verified' };
+    if (fitting) return { place: fitting, confidence: 'located' };
     return inside.length === 0 && located.length > 0 ? 'elsewhere' : null;
   }
   const scored = located.map((place) => {

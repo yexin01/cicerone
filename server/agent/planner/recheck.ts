@@ -18,7 +18,7 @@ import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { dayWindow, languageCode, requireRealDates } from './context.ts';
-import { forecast } from './finish.ts';
+import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { CITY_RADIUS_METERS } from './research.ts';
@@ -54,7 +54,12 @@ async function lookAt(
       const coordinates =
         place.provider === 'google' || !activity.coordinates ? details.location : activity.coordinates;
       return {
-        activity: { ...activity, ...(coordinates ? { coordinates } : {}), verification: 'verified' },
+        activity: {
+          ...activity,
+          ...(coordinates ? { coordinates } : {}),
+          // reading the same place again says it exists, not that it is the one meant
+          verification: activity.verification === 'ambiguous' ? 'ambiguous' : 'verified',
+        },
         details,
         checked: true,
       };
@@ -79,7 +84,7 @@ async function lookAt(
           ...activity,
           place: placeRef(found.place, activity.title),
           coordinates: found.place.location,
-          verification: found.confidence,
+          verification: found.confidence === 'verified' ? 'verified' : 'ambiguous',
         },
         details: found.details,
         unconfirmed: found.confidence === 'ambiguous' ? 'ambiguous' : undefined,
@@ -206,7 +211,10 @@ export async function verifyTrip(
   const checkedAt = deps.now().toISOString();
   return {
     checks,
-    tripWarnings: judged.tripWarnings,
+    tripWarnings: [
+      ...judged.tripWarnings,
+      ...providerWarnings(0, 0, namesUnconfirmed(deps.places.content, itinerary)),
+    ],
     checkedAt,
     ...(complete ? { verifiedAt: checkedAt } : {}),
     ...(stayCoordinates ? { stayCoordinates } : {}),

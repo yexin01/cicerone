@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import { verifyTrip } from './recheck.ts';
 import {
   drafts,
   fakePlaces,
@@ -92,6 +93,40 @@ describe('planning with a provider that returns no names', () => {
       expect(activity.location).not.toContain('things to do');
     }
     expect(JSON.stringify(itinerary)).not.toContain('things to do');
+  });
+
+  it('never calls a match verified when there was no name to compare', async () => {
+    const { itinerary, warnings, searches } = await run();
+    const matched = stopsOf(itinerary).filter((a) => a.place);
+    expect(matched.length).toBeGreaterThan(0);
+    for (const activity of matched) {
+      expect(activity.verification).toBe('ambiguous');
+      // one notice for the trip, not a warning on every stop
+      expect((activity.warnings ?? []).map((w) => w.code)).not.toContain('unverified_place');
+    }
+    expect(warnings?.filter((w) => w.message.includes('names cannot be compared'))).toHaveLength(1);
+    // and no repair pass goes hunting for better matches
+    expect(searches).toHaveLength(2);
+  });
+
+  it('keeps a match unconfirmed when the trip is checked again', async () => {
+    const reference = referencePlaces();
+    const llm = scriptedModel(drafts(days));
+    const { itinerary } = await plan({}, { deps: testDeps({ llm, places: reference.places }) });
+    const checked = await verifyTrip(
+      testDeps({ places: reference.places, llm: null }),
+      { itinerary },
+      new AbortController().signal,
+    );
+    const named = new Set(
+      stopsOf(itinerary)
+        .filter((a) => a.place)
+        .map((a) => a.id),
+    );
+    for (const check of checked.checks.filter((c) => named.has(c.activityId))) {
+      expect(check.verification).toBe('ambiguous');
+    }
+    expect(checked.tripWarnings.map((w) => w.message).join(' ')).toContain('names cannot be compared');
   });
 
   it('never attaches whatever comes back to a name that is no particular place', async () => {

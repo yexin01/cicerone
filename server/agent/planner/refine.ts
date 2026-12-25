@@ -30,7 +30,7 @@ import {
   travelModes,
 } from './context.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
-import { forecast, providerWarnings, sealItinerary } from './finish.ts';
+import { forecast, namesUnconfirmed, providerWarnings, sealItinerary } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { EditsSchema, type Edit } from './llmSchemas.ts';
@@ -388,7 +388,14 @@ export async function refineTrip(
       (summary.length > 0 ? [...new Set(summary)] : ['Re-timed the rest of the day.']).join(' '),
       1200,
     ),
-    warnings: [...finished.warnings, ...providerWarnings(resolver.failures(), legs.estimated())],
+    warnings: [
+      ...finished.warnings,
+      ...providerWarnings(
+        resolver.failures(),
+        legs.estimated(),
+        namesUnconfirmed(deps.places.content, finished.itinerary),
+      ),
+    ],
   });
 }
 

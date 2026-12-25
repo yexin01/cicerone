@@ -25,7 +25,14 @@ import {
 } from './context.ts';
 import { draftDays, draftOutline, hasFreeTime, type DraftContext, type TripOutline } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
-import { chooseBudget, coverImage, plannedCost, providerWarnings, sealItinerary } from './finish.ts';
+import {
+  chooseBudget,
+  coverImage,
+  namesUnconfirmed,
+  plannedCost,
+  providerWarnings,
+  sealItinerary,
+} from './finish.ts';
 import { judge } from './judge.ts';
 import { LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
@@ -303,7 +310,14 @@ export async function generateTrip(
       [`Planned ${count(stops, 'stop')} over ${count(dates.length, 'day')}.`, ...new Set(notes)].join(' '),
       1200,
     ),
-    warnings: [...finished.warnings, ...providerWarnings(resolver.failures(), legs.estimated())],
+    warnings: [
+      ...finished.warnings,
+      ...providerWarnings(
+        resolver.failures(),
+        legs.estimated(),
+        namesUnconfirmed(deps.places.content, finished.itinerary),
+      ),
+    ],
     grounding: research.grounded?.grounding,
   });
 }

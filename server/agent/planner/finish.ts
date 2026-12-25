@@ -11,9 +11,27 @@ import { AppError } from '../../lib/errors.ts';
 import type { AppDeps } from '../../types.ts';
 import { tolerate } from './async.ts';
 
+/** Whether places were matched by a provider that gives no names (Google strict mode). */
+export const namesUnconfirmed = (content: 'full' | 'reference', itinerary: Itinerary): boolean =>
+  content === 'reference' &&
+  itinerary.days.some((day) => day.activities.some((a) => a.place?.provider === 'google'));
+
 /** Problems with the providers, worth telling the traveler about. */
-export function providerWarnings(unchecked: number, estimatedLegs: number): ActivityWarning[] {
+export function providerWarnings(
+  unchecked: number,
+  estimatedLegs: number,
+  unnamedMatches = false,
+): ActivityWarning[] {
   const warnings: ActivityWarning[] = [];
+  if (unnamedMatches) {
+    warnings.push({
+      code: 'unverified_place',
+      severity: 'info',
+      message:
+        'Places were located on Google Maps, but their names cannot be compared on this setup. ' +
+        'Open each place to check that it is the one meant.',
+    });
+  }
   if (unchecked > 0) {
     warnings.push({
       code: 'unverified_place',
