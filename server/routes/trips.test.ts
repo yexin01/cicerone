@@ -29,7 +29,7 @@ const stops = (itinerary: Itinerary) => itinerary.days.flatMap((d) => d.activiti
 
 async function json(path: string, body: unknown, on = app) {
   const res = await on.request(path, postJson(body));
-  return { status: res.status, body: (await res.json()) };
+  return { status: res.status, body: await res.json() };
 }
 
 async function refined(body: unknown) {
