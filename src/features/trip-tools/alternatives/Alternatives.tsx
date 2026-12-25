@@ -152,7 +152,7 @@ function Suggestion({
         </Button>
         {link ? (
           <ExternalLink href={link} showHost={false}>
-            View<span className="sr-only"> {activity.title}</span> on a map
+            View on a map<span className="sr-only">: {activity.title}</span>
           </ExternalLink>
         ) : null}
       </div>

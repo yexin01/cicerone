@@ -128,7 +128,7 @@ function Row({
           variant="ghost"
           aria-label={
             paid === undefined
-              ? `Add what you paid for ${activity.title}`
+              ? `Add paid amount for ${activity.title}`
               : `Change what you paid for ${activity.title}`
           }
           onClick={() => setEditing(true)}

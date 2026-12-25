@@ -4,6 +4,7 @@
  */
 
 import { Droplets } from 'lucide-react';
+import { useId } from 'react';
 import { Button, Popover, Skeleton, cn } from '../../components/ui/index.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, type DistanceUnits } from '../../lib/stores/ui.ts';
@@ -27,20 +28,21 @@ function Summary({
   const { Icon } = CONDITIONS[weather.condition];
   const rain = rainChance(weather);
   const concern = concernOf(weather);
+  // The spaces keep the figures apart where this is read out as one string.
   return (
-    <span aria-hidden="true" className="inline-flex flex-wrap items-center gap-x-1.5">
-      <Icon className={cn('size-4 shrink-0', concern && 'text-warning')} />
+    <span aria-hidden={narrow || undefined} className="inline-flex flex-wrap items-center gap-x-1.5">
+      <Icon aria-hidden="true" className={cn('size-4 shrink-0', concern && 'text-warning')} />
       <span className="tabular whitespace-nowrap">
         {degrees(weather.tempMaxC, units)}
         {narrow ? ' ' : ' / '}
-        <span className="opacity-80">{degrees(weather.tempMinC, units)}</span>
-      </span>
+        {degrees(weather.tempMinC, units)}
+      </span>{' '}
       {rain !== null && rain >= WORTH_SAYING ? (
         <span className="tabular inline-flex items-center gap-0.5 whitespace-nowrap">
-          <Droplets className="size-3 shrink-0" />
+          <Droplets aria-hidden="true" className="size-3 shrink-0" />
           {rain}%
         </span>
-      ) : null}
+      ) : null}{' '}
       {weather.kind === 'climate' ? <span className="whitespace-nowrap">typical</span> : null}
     </span>
   );
@@ -58,6 +60,7 @@ export function DayWeather({ tripId, dayNumber, compact = false, narrow = false 
   const trip = useTrip(tripId);
   const units = useDistanceUnits();
   const { weather, attribution, status, refetch } = useDayWeather(tripId, dayNumber);
+  const descriptionId = useId();
   const day = trip?.days.find((d) => d.dayNumber === dayNumber);
   if (!day || status === 'none') return null;
   const small = compact || narrow;
@@ -99,31 +102,38 @@ export function DayWeather({ tripId, dayNumber, compact = false, narrow = false 
     );
   }
   return (
-    <Popover
-      label={`Weather for day ${dayNumber}`}
-      align="start"
-      className="w-80"
-      trigger={
-        <button
-          type="button"
-          aria-label={`Day ${dayNumber} weather. ${description}`}
-          title={description}
-          className="relative inline-flex min-h-7 items-center rounded-md text-caption text-muted-foreground hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
-        >
-          <Summary weather={weather} units={units} narrow={false} />
-        </button>
-      }
-    >
-      {(close) => (
-        <WeatherCard
-          tripId={tripId}
-          day={day}
-          weather={weather}
-          attribution={attribution}
-          units={units}
-          onAsk={close}
-        />
-      )}
-    </Popover>
+    <>
+      <Popover
+        label={`Weather for day ${dayNumber}`}
+        align="start"
+        className="w-80"
+        trigger={
+          // Named by what it shows, so that saying it aloud works; the sentence describes it.
+          <button
+            type="button"
+            aria-describedby={descriptionId}
+            title={description}
+            className="relative inline-flex min-h-7 items-center rounded-md text-caption text-muted-foreground hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+          >
+            <span className="sr-only">Day {dayNumber} weather.</span>{' '}
+            <Summary weather={weather} units={units} narrow={false} />
+          </button>
+        }
+      >
+        {(close) => (
+          <WeatherCard
+            tripId={tripId}
+            day={day}
+            weather={weather}
+            attribution={attribution}
+            units={units}
+            onAsk={close}
+          />
+        )}
+      </Popover>
+      <span id={descriptionId} hidden>
+        {description}
+      </span>
+    </>
   );
 }

@@ -77,7 +77,7 @@ describe('TripHealthPanel', () => {
     const section = screen.getByRole('region', { name: 'To fix and check' });
     expect(within(section).getByRole('heading', { name: /Day 1/ })).toBeVisible();
     expect(within(section).queryByRole('heading', { name: /Day 2/ })).not.toBeInTheDocument();
-    expect(within(section).getByRole('button', { name: 'Show in plan: Trattoria Mario' })).toBeVisible();
+    expect(within(section).getByRole('button', { name: /Trattoria Mario.*show in plan/ })).toBeVisible();
 
     await userEvent.click(
       within(section).getByRole('button', { name: /^Move to 10:\d\d, after Duomo \(Trattoria Mario\)$/ }),
@@ -97,7 +97,7 @@ describe('TripHealthPanel', () => {
     createTrip({ lunch: { time: '09:30' } });
     useUiStore.getState().selectDay(2);
     panel();
-    await userEvent.click(screen.getByRole('button', { name: 'Show in plan: Trattoria Mario' }));
+    await userEvent.click(screen.getByRole('button', { name: /Trattoria Mario.*show in plan/ }));
     expect(useUiStore.getState()).toMatchObject({ selectedDayNumber: 1, selectedActivityId: 'lunch' });
     expect(useUiStore.getState().focusRequest?.activityId).toBe('lunch');
   });

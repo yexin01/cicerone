@@ -22,7 +22,7 @@ test('what was paid takes the place of the estimate', async ({ page }) => {
   const totals = page.getByRole('region', { name: 'Totals' });
   await expect(totals).toContainText('Estimated cost');
   await page
-    .getByRole('button', { name: /^Add what you paid for / })
+    .getByRole('button', { name: /^Add paid amount for / })
     .first()
     .click();
   const paid = page.getByRole('textbox', { name: /^Paid for / });
@@ -110,7 +110,7 @@ test('a day in a poor order is reordered as previewed', async ({ page }) => {
 test('weather far ahead is labelled as typical, not as a forecast', async ({ page }) => {
   await planTrip(page, FAR);
   await page
-    .getByRole('button', { name: /^Day 1 weather\. Typical weather/ })
+    .getByRole('button', { name: /^Day 1 weather\. .*typical$/ })
     .first()
     .click();
   const card = page.getByRole('dialog', { name: 'Weather for day 1' });

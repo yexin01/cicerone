@@ -75,7 +75,6 @@ function Card({ items, actions }: { items: Item[]; actions: FindingActions }) {
       {stop ? (
         <button
           type="button"
-          aria-label={`Show in plan: ${stop.activity.title}`}
           onClick={() => actions.show(stop)}
           className="-mx-1 -my-1 flex min-h-9 items-baseline gap-2 rounded-md px-1 py-1 text-left hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:items-center"
         >
@@ -83,6 +82,7 @@ function Card({ items, actions }: { items: Item[]; actions: FindingActions }) {
           <span className="min-w-0 font-semibold break-words underline decoration-border-strong underline-offset-4">
             {stop.activity.title}
           </span>
+          <span className="sr-only">, show in plan</span>
         </button>
       ) : null}
       {items.map((item) => (

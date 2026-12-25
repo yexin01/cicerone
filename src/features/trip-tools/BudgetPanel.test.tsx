@@ -116,7 +116,7 @@ describe('BudgetPanel', () => {
 
   it('records what was paid and keeps the estimate apart', async () => {
     panel();
-    await userEvent.click(screen.getByRole('button', { name: 'Add what you paid for Duomo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add paid amount for Duomo' }));
     const input = screen.getByRole('textbox', { name: 'Paid for Duomo (EUR)' });
     expect(input).toHaveValue('10');
     await userEvent.clear(input);
@@ -131,7 +131,7 @@ describe('BudgetPanel', () => {
 
   it('closes a payment field with Escape and changes nothing', async () => {
     panel();
-    await userEvent.click(screen.getByRole('button', { name: 'Add what you paid for Duomo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add paid amount for Duomo' }));
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('textbox', { name: /^Paid for/ })).not.toBeInTheDocument();
     expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);

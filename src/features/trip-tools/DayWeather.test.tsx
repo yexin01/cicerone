@@ -55,7 +55,9 @@ describe('DayWeather', () => {
   it('opens the day from a chip that says it is a forecast, with the attribution', async () => {
     show({ compact: true });
     const button = await chip();
-    expect(button).toHaveAccessibleName(/Forecast for .+: Clear, high 22°, low 12°/);
+    // named by the figures on it, and described by the whole sentence
+    expect(button).toHaveAccessibleName(/^Day 2 weather\. 22° \/ 12°/);
+    expect(button).toHaveAccessibleDescription(/Forecast for .+: Clear, high 22°, low 12°/);
     await userEvent.click(button);
     const card = screen.getByRole('dialog', { name: 'Weather for day 2' });
     expect(card).toHaveTextContent('A forecast for this date. It can still change.');
@@ -77,8 +79,9 @@ describe('DayWeather', () => {
     show({ compact: true });
     const button = await chip();
     expect(button).toHaveTextContent('typical');
-    expect(button).toHaveAccessibleName(/rain on about 40% of such days/);
-    expect(button).not.toHaveAccessibleName(/chance of rain/);
+    expect(button).toHaveAccessibleName(/40%.*typical/);
+    expect(button).toHaveAccessibleDescription(/rain on about 40% of such days/);
+    expect(button).not.toHaveAccessibleDescription(/chance of rain/);
   });
 
   it('labels records as records', async () => {
