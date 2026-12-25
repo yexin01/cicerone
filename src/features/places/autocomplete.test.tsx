@@ -266,6 +266,22 @@ describe('when suggestions cannot be had', () => {
   });
 });
 
+describe('a name that will be saved', () => {
+  it('is asked for as one, so that it comes from a source that allows keeping it', async () => {
+    const asked: Array<string | null> = [];
+    server.use(
+      http.get(url(API_PATHS.placesAutocomplete), ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('keepName'));
+        return HttpResponse.json({ suggestions: [suggestion()], provider: 'osm' });
+      }),
+    );
+    const { box } = setup({ kind: 'place', label: 'Stay', keepsName: true });
+    await userEvent.type(box, 'Lis');
+    await option(/^Lisbon/);
+    expect(asked).toEqual(['true']);
+  });
+});
+
 describe('credits under the list', () => {
   const show = async (
     provider: string,

@@ -93,6 +93,8 @@ export interface AutocompleteOptions {
   minLength?: number;
   debounceMs?: number;
   enabled?: boolean;
+  /** The picked name will be stored, so it must come from a source that allows that. */
+  keepName?: boolean;
 }
 
 /**
@@ -100,7 +102,7 @@ export interface AutocompleteOptions {
  * `sessionToken` to `usePlaceDetails` for the picked suggestion, then call `endSession`.
  */
 export function useAutocomplete(input: string, options: AutocompleteOptions = {}) {
-  const { kind, near, lang, minLength = 2, debounceMs = 250, enabled = true } = options;
+  const { kind, near, lang, minLength = 2, debounceMs = 250, enabled = true, keepName } = options;
   const text = input.trim();
   const debounced = useDebouncedValue(text, debounceMs);
 
@@ -120,6 +122,7 @@ export function useAutocomplete(input: string, options: AutocompleteOptions = {}
     ...(kind ? { kind } : {}),
     ...(near ? { lat: near.lat, lng: near.lng } : {}),
     ...(lang ? { lang } : {}),
+    ...(keepName ? { keepName: 'true' as const } : {}),
   };
   const query = useQuery({
     queryKey: queryKeys.autocomplete(params),

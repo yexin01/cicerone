@@ -302,6 +302,8 @@ export interface PlaceAutocomplete {
   near?: LatLng;
   sessionToken?: string;
   languageCode?: string;
+  /** The picked name will be stored (a stay). Destination names always are. */
+  keepName?: boolean;
   signal?: AbortSignal;
 }
 

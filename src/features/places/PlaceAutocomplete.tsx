@@ -28,6 +28,11 @@ export interface PlaceSelection {
 export interface PlaceAutocompleteProps {
   /** `destination` = cities, regions and countries; `place` = anything, biased towards `near`. */
   kind: 'destination' | 'place';
+  /**
+   * The picked name is saved as it is (a stay). Destinations always are. Such names are asked of a
+   * source that lets them be kept.
+   */
+  keepsName?: boolean;
   /** The text in the box. */
   value: string;
   /**
@@ -50,6 +55,7 @@ const MIN_LENGTH = 2;
 
 export function PlaceAutocomplete({
   kind,
+  keepsName = false,
   value,
   onSelect,
   near,
@@ -85,6 +91,7 @@ export function PlaceAutocomplete({
     ...(near ? { near } : {}),
     minLength: MIN_LENGTH,
     enabled: typed && !link && online,
+    keepName: keepsName,
   });
   const { attributions } = useCapabilities();
   // After the box was emptied, what was found for the old text must not show under the new one.

@@ -411,6 +411,11 @@ export const AutocompleteQuerySchema = z.object({
   /** Opaque token grouping the keystrokes of one autocomplete session (billing). */
   session: z.string().max(80).optional(),
   lang: z.string().max(12).optional(),
+  /**
+   * The picked name will be stored: suggest only from a source whose names may be. `destination`
+   * names always are.
+   */
+  keepName: z.enum(['true']).optional(),
 });
 export type AutocompleteQuery = z.infer<typeof AutocompleteQuerySchema>;
 

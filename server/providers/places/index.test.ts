@@ -59,9 +59,18 @@ describe('createPlacesProvider', () => {
     expect(eea.places.attributions()).toEqual(['Google Maps']);
 
     const elsewhere = setup({ ...KEYS, googleMapsEea: false });
-    const own = await settle(elsewhere.places.autocomplete({ input: 'Rom', kind: 'destination' }));
+    const own = await settle(elsewhere.places.autocomplete({ input: 'Rom', kind: 'place' }));
     expect(own[0]?.provider).toBe('google');
     expect(elsewhere.sent.map((r) => r.url.host)).toEqual(['places.googleapis.com']);
+  });
+
+  // Google's words may not be stored, and these two names end up in the trip and the profile
+  it('asks open data for names that will be kept, whatever answers the rest', async () => {
+    const { places, sent } = setup({ ...KEYS, googleMapsEea: false });
+    const stay = await settle(places.autocomplete({ input: 'Colo', kind: 'place', keepName: true }));
+    expect(stay[0]?.provider).toBe('osm');
+    await settle(places.autocomplete({ input: 'Rom', kind: 'destination' }));
+    expect(sent.map((r) => r.url.host)).toEqual(['photon.komoot.io', 'geocoding-api.open-meteo.com']);
   });
 
   it('lets OpenStreetMap answer its own ids in Google mode', async () => {
