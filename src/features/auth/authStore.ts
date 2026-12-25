@@ -1,0 +1,202 @@
+/**
+ * Who is signed in, and the steps of signing in and out. Tokens stay inside the Supabase client:
+ * nothing here stores or logs them.
+ */
+
+import type { Session as SupabaseSession, User } from '@supabase/supabase-js';
+import { create } from 'zustand';
+import { readCallback, redirectUrl, removeCallbackFromAddress } from './callback.ts';
+import { loadSupabase } from './client.ts';
+import type { SupabaseClient, SupabaseConfig } from './client.ts';
+import { STALE_LINK_MESSAGE, authMessage } from './messages.ts';
+import type { OAuthProvider } from './providers.ts';
+import { syncState } from './runtime.ts';
+
+export interface AuthUser {
+  id: string;
+  email?: string;
+  name?: string;
+  avatarUrl?: string;
+}
+
+export interface AuthState {
+  status: 'loading' | 'signed-out' | 'signed-in';
+  user: AuthUser | null;
+  /** The sign-in library could not be loaded (offline). */
+  unavailable: boolean;
+  /** An email was sent; its link or code finishes signing in. */
+  pending: { email: string; sentAt: number } | null;
+  /** What went wrong on the way back from a link or a provider. */
+  returnError: string | null;
+  /** This page load finished a sign-in from a link or a provider. */
+  returned: boolean;
+  /** The app asks for the sign-in dialog, because the server refused a request. */
+  prompt: boolean;
+}
+
+const initial: AuthState = {
+  status: 'loading',
+  user: null,
+  unavailable: false,
+  pending: null,
+  returnError: null,
+  returned: false,
+  prompt: false,
+};
+
+export const useAuthStore = create<AuthState>()(() => initial);
+
+let started: { key: string; client: Promise<SupabaseClient> } | null = null;
+
+function userOf(user: User): AuthUser {
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const data: Record<string, unknown> = user.user_metadata ?? {};
+  const name = text(data.full_name) ?? text(data.name);
+  const avatarUrl = text(data.avatar_url);
+  return {
+    id: user.id,
+    ...(user.email ? { email: user.email } : {}),
+    ...(name ? { name } : {}),
+    ...(avatarUrl ? { avatarUrl } : {}),
+  };
+}
+
+/** Deletions made from now on are nobody's to send. */
+const forgetActiveAccount = () =>
+  syncState.update((s) => {
+    s.active = null;
+  });
+
+function applySession(session: SupabaseSession | null): void {
+  useAuthStore.setState((s) => {
+    if (!session) return s.status === 'signed-out' ? s : { status: 'signed-out', user: null };
+    // A refreshed token is the same person: nothing needs to render again.
+    if (s.status === 'signed-in' && s.user?.id === session.user.id) return s;
+    return {
+      status: 'signed-in',
+      user: userOf(session.user),
+      pending: null,
+      returnError: null,
+      prompt: false,
+    };
+  });
+}
+
+/** Loads the client and restores or completes a sign-in. Safe to call from several places. */
+export function startAuth(config: SupabaseConfig): Promise<SupabaseClient> {
+  const key = `${config.url}\n${config.anonKey}`;
+  if (started?.key === key) return started.client;
+  // Read before the client exists: it removes some of this from the address itself.
+  const returned = readCallback(window.location.href);
+  const client = (async () => {
+    const supabase = await loadSupabase(config);
+    // Must not call back into the client from here (it holds a lock while notifying).
+    supabase.auth.onAuthStateChange((event, session) => {
+      // Only a real sign-out: offline, a session can be missing for a while.
+      if (event === 'SIGNED_OUT') forgetActiveAccount();
+      applySession(session);
+    });
+    const { error } = await supabase.auth.initialize();
+    removeCallbackFromAddress();
+    const { data } = await supabase.auth.getSession();
+    applySession(data.session);
+    useAuthStore.setState({ unavailable: false });
+
+    if (returned.error) {
+      useAuthStore.setState({
+        returnError: /expired|invalid/i.test(returned.error)
+          ? STALE_LINK_MESSAGE
+          : 'Sign-in was not completed. Try again.',
+      });
+    } else if (returned.code || returned.implicit) {
+      if (data.session && !returned.implicit) useAuthStore.setState({ returned: true });
+      else useAuthStore.setState({ returnError: error ? authMessage(error) : STALE_LINK_MESSAGE });
+    }
+    return supabase;
+  })();
+  started = { key, client };
+  client.catch(() => {
+    if (started?.client === client) started = null;
+    useAuthStore.setState({ status: 'signed-out', user: null, unavailable: true });
+  });
+  return client;
+}
+
+/** The client of the running session; rejects before `startAuth`. */
+function current(): Promise<SupabaseClient> {
+  return started?.client ?? Promise.reject(new TypeError('Sign-in is not ready yet.'));
+}
+
+/** For API requests: the session's token, or `null` when signed out. */
+export async function accessToken(): Promise<string | null> {
+  if (!started) return null;
+  const { data } = await (await started.client).auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+type Outcome = string | null;
+
+/** Runs one auth call and returns what to tell the user if it failed. */
+async function attempt(call: (client: SupabaseClient) => Promise<{ error: unknown }>): Promise<Outcome> {
+  try {
+    const { error } = await call(await current());
+    return error ? authMessage(error) : null;
+  } catch (error) {
+    return authMessage(error);
+  }
+}
+
+export async function sendSignInEmail(email: string): Promise<Outcome> {
+  const outcome = await attempt((client) =>
+    client.auth.signInWithOtp({
+      email,
+      options: { emailRedirectTo: redirectUrl(), shouldCreateUser: true },
+    }),
+  );
+  if (outcome === null) {
+    useAuthStore.setState({ pending: { email, sentAt: Date.now() }, returnError: null });
+  }
+  return outcome;
+}
+
+export function verifyEmailCode(code: string): Promise<Outcome> {
+  const email = useAuthStore.getState().pending?.email;
+  if (!email) return Promise.resolve('Ask for a new code first.');
+  return attempt((client) => client.auth.verifyOtp({ email, token: code, type: 'email' }));
+}
+
+/** Leaves the page for the provider; returns only if that could not start. */
+export function signInWithProvider(provider: OAuthProvider['id']): Promise<Outcome> {
+  return attempt((client) =>
+    client.auth.signInWithOAuth({ provider, options: { redirectTo: redirectUrl() } }),
+  );
+}
+
+export async function signOutHere(): Promise<Outcome> {
+  // `local` ends this browser's session only, and works without a connection.
+  const outcome = await attempt((client) => client.auth.signOut({ scope: 'local' }));
+  forgetActiveAccount();
+  applySession(null);
+  return outcome;
+}
+
+/** Ends every session of this account, then this one. */
+export async function signOutEverywhere(): Promise<void> {
+  const failed = await attempt((client) => client.auth.signOut({ scope: 'global' }));
+  if (failed) {
+    await signOutHere();
+    return;
+  }
+  forgetActiveAccount();
+  applySession(null);
+}
+
+export const forgetPendingEmail = () => useAuthStore.setState({ pending: null });
+export const dismissReturnError = () => useAuthStore.setState({ returnError: null });
+export const setSignInPrompt = (prompt: boolean) => useAuthStore.setState({ prompt });
+
+/** For tests. */
+export function resetAuth(): void {
+  started = null;
+  useAuthStore.setState(initial, true);
+}
