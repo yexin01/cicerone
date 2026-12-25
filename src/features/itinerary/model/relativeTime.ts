@@ -6,6 +6,8 @@ const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ['minute', 60],
 ];
 
+const formatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
 /** "3 hours ago", "yesterday", "just now"; `null` for a stamp that cannot be read. */
 export function relativeTime(iso: string | undefined, now: Date = new Date()): string | null {
   const then = iso === undefined ? Number.NaN : Date.parse(iso);
@@ -14,7 +16,7 @@ export function relativeTime(iso: string | undefined, now: Date = new Date()): s
   const seconds = Math.min(0, Math.round((then - now.getTime()) / 1000));
   for (const [unit, size] of UNITS) {
     if (-seconds >= size) {
-      return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(Math.round(seconds / size), unit);
+      return formatter.format(Math.round(seconds / size), unit);
     }
   }
   return 'just now';

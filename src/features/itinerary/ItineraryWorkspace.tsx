@@ -85,6 +85,9 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
   const root = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef(workspace);
 
+  // A stop that is gone takes its open form with it, so that undoing does not bring the form back.
+  if (editing && !locate(trip, editing.activityId)) setEditing(null);
+
   const pending = useMemo(() => proposals.filter((p) => p.status === 'pending'), [proposals]);
   const previewed = readOnly ? undefined : pending.find((p) => p.id === previewId);
   const preview = useMemo(() => {
@@ -169,7 +172,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
     useUiStore.getState().focusOnMap(activityId);
     workspaceRef.current?.showMap();
   }, []);
-  const getTrip = useCallback(() => tripNow(tripId, trip), [tripId, trip]);
+  // Stable, so that an edit to one stop does not re-render every other one.
+  const getTrip = useCallback(() => useTripsStore.getState().trips[tripId]!, [tripId]);
 
   const env = (kit: DragKit): TimelineEnv => ({
     tripId,
@@ -384,7 +388,10 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         describeTarget={(source, target) => describe(tripNow(tripId, trip), source, target)}
         onDrop={(source, target) => actions.drop(source, target)}
         onSettled={(source) => {
-          if (source.kind === 'stop') focus([`handle:${source.activityId}`, `title:${source.activityId}`]);
+          if (source.kind !== 'stop') return;
+          // Moved to a day that is not on screen, the stop is gone: stay on the day shown.
+          const days = shown.days.map((d) => `day:${d.dayNumber}`);
+          focus([`handle:${source.activityId}`, `title:${source.activityId}`, ...days]);
         }}
       >
         {timeline}

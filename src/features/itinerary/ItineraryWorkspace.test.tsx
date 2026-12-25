@@ -289,6 +289,51 @@ describe('editing', () => {
     expect(depth()).toBe(1);
   });
 
+  it('saves only what was changed in the form, not what moved meanwhile', async () => {
+    const { user } = await open();
+    await user.click(inStop('Uffizi').getByRole('button', { name: 'Edit Uffizi' }));
+    act(() => {
+      useTripsStore
+        .getState()
+        .applyOps(ID, [{ op: 'update_activity', activityId: 'uffizi', patch: { time: '16:00' } }], {
+          label: 'Elsewhere',
+          source: 'user',
+        });
+    });
+    const form = within(screen.getByRole('form', { name: 'Edit Uffizi' }));
+    await user.type(form.getByLabelText('Your notes'), 'Bring the pass');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    expect(activity('uffizi')).toMatchObject({ time: '16:00', userNotes: 'Bring the pass' });
+  });
+
+  it('forgets the open form with the stop, so that undo brings back only the stop', async () => {
+    const { user } = await open();
+    await user.click(inStop('Uffizi').getByRole('button', { name: 'Edit Uffizi' }));
+    await fromMenu(user, 'Uffizi', 'Remove from plan');
+    expect(ids()).toEqual(['duomo', 'lunch']);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+    expect(screen.queryByRole('form', { name: 'Edit Uffizi' })).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on the menu after moving a stop from it', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Duomo', 'Move down');
+    expect(ids()).toEqual(['lunch', 'duomo', 'uffizi']);
+    expect(screen.getByRole('button', { name: 'More actions for Duomo' })).toHaveFocus();
+  });
+
+  it('does not offer to swap the venue of a locked stop', async () => {
+    const { user } = await open(
+      variant({ duomo: { isLocked: true, place: placeSummary({ name: 'Duomo' }) } }),
+    );
+    await user.click(screen.getByRole('button', { name: 'More actions for Duomo' }));
+    expect(await screen.findByRole('menuitem', { name: 'Change the place' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
   it('removes a stop, offers to undo it and moves focus to the next one', async () => {
     const { user } = await open();
     await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));

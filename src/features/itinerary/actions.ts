@@ -88,7 +88,8 @@ export function createActions(tripId: string, host: ActionHost) {
   const actions = {
     apply,
 
-    step(activityId: string, step: -1 | 1) {
+    /** `from` says where the focus should stay: on the arrows, or on the menu that was used. */
+    step(activityId: string, step: -1 | 1, from: 'arrows' | 'menu' = 'arrows') {
       const found = find(activityId);
       const move = found && moveStep(found.day, activityId, step);
       if (!found || !move) return;
@@ -98,7 +99,8 @@ export function createActions(tripId: string, host: ActionHost) {
         `Moved ${found.activity.title} to position ${move.position} of ${move.count}.${nowAt(activityId)}`,
       );
       const keys = [`up:${activityId}`, `down:${activityId}`];
-      host.focus(step < 0 ? keys : keys.reverse());
+      if (step > 0) keys.reverse();
+      host.focus(from === 'menu' ? [`menu:${activityId}`] : keys);
     },
 
     moveTo(activityId: string, toDayNumber: number, toIndex?: number) {

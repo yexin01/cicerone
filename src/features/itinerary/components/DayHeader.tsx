@@ -53,7 +53,9 @@ export function DayHeader({
           </h2>
           <div className="flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground empty:hidden">
             {day.city ? <span>{day.city}</span> : null}
-            <DayWeather tripId={tripId} dayNumber={n} compact />
+            <span className="min-w-0 [&>span]:flex-nowrap">
+              <DayWeather tripId={tripId} dayNumber={n} compact />
+            </span>
           </div>
         </div>
         {editable ? (

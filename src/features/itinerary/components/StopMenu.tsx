@@ -47,14 +47,14 @@ export function StopMenu({ activity, index, count }: { activity: Activity; index
       <MenuItem
         icon={<ArrowUp aria-hidden="true" />}
         disabled={anchored || index === 0}
-        onSelect={() => actions.step(activity.id, -1)}
+        onSelect={() => actions.step(activity.id, -1, 'menu')}
       >
         Move up
       </MenuItem>
       <MenuItem
         icon={<ArrowDown aria-hidden="true" />}
         disabled={anchored || index === count - 1}
-        onSelect={() => actions.step(activity.id, 1)}
+        onSelect={() => actions.step(activity.id, 1, 'menu')}
       >
         Move down
       </MenuItem>
@@ -72,6 +72,8 @@ export function StopMenu({ activity, index, count }: { activity: Activity; index
         <>
           <MenuItem
             icon={<Search aria-hidden="true" />}
+            // Naming an unmatched stop is safe; swapping the venue of a locked one is not.
+            disabled={anchored && activity.place !== undefined}
             onSelect={() => open({ kind: 'match', activityId: activity.id })}
           >
             {activity.place ? 'Change the place' : 'Find this place'}

@@ -23,6 +23,9 @@ export interface StopEditorProps {
 const amountText = (value: number | undefined) => (value === undefined ? '' : String(value));
 
 export function StopEditor({ activity, currency, field, locked, onSave, onCancel }: StopEditorProps) {
+  // As it was when the form opened. Only what the traveler then changes is saved, so that a time
+  // moved by something else in the meantime is not quietly put back.
+  const [opened] = useState(activity);
   const [title, setTitle] = useState(activity.title);
   const [type, setType] = useState(activity.type);
   const [time, setTime] = useState(activity.time);
@@ -43,7 +46,7 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
     actual:
       paid === undefined
         ? bad
-        : paid === null && activity.actualCost !== undefined
+        : paid === null && opened.actualCost !== undefined
           ? 'A recorded amount cannot be emptied. Enter 0 if you paid nothing.'
           : undefined,
   };
@@ -65,16 +68,16 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
     }
     const patch: ActivityPatch = {};
     const name = title.trim();
-    if (name !== activity.title) patch.title = name;
-    if (type !== activity.type) patch.type = type;
+    if (name !== opened.title) patch.title = name;
+    if (type !== opened.type) patch.type = type;
     if (!locked) {
-      if (time !== activity.time) patch.time = time;
-      if (Number(duration) !== activity.durationMinutes) patch.durationMinutes = Number(duration);
-      if (location.trim() !== activity.location) patch.location = location.trim();
+      if (time !== opened.time) patch.time = time;
+      if (Number(duration) !== opened.durationMinutes) patch.durationMinutes = Number(duration);
+      if (location.trim() !== opened.location) patch.location = location.trim();
     }
-    if ((cost ?? 0) !== activity.estimatedCost) patch.estimatedCost = cost ?? 0;
-    if (typeof paid === 'number' && paid !== activity.actualCost) patch.actualCost = paid;
-    if (notes.trim() !== (activity.userNotes ?? '')) patch.userNotes = notes.trim();
+    if ((cost ?? 0) !== opened.estimatedCost) patch.estimatedCost = cost ?? 0;
+    if (typeof paid === 'number' && paid !== opened.actualCost) patch.actualCost = paid;
+    if (notes.trim() !== (opened.userNotes ?? '')) patch.userNotes = notes.trim();
     onSave(patch);
   };
 
@@ -96,7 +99,7 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
         <Input
           value={title}
           maxLength={200}
-          autoFocus={field === 'title'}
+          autoFocus={field === 'title' || (field === 'time' && locked)}
           onChange={(e) => setTitle(e.target.value)}
         />
       </Field>

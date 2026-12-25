@@ -33,9 +33,9 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
   // Keep the chosen day in view without scrolling anything but the strip itself.
   useLayoutEffect(() => {
     const box = list.current;
-    const chosen = box?.querySelector<HTMLElement>('[aria-pressed="true"]')?.parentElement?.parentElement;
+    const chosen = box?.querySelector('[aria-pressed="true"]')?.closest<HTMLElement>('[data-pill]');
     if (!box || !chosen) return;
-    const left = chosen.offsetLeft - box.offsetLeft;
+    const left = chosen.offsetLeft;
     if (left < box.scrollLeft) box.scrollLeft = left - 8;
     else if (left + chosen.offsetWidth > box.scrollLeft + box.clientWidth) {
       box.scrollLeft = left + chosen.offsetWidth - box.clientWidth + 8;
@@ -47,9 +47,10 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
       ref={list}
       role="group"
       aria-label="Days shown"
-      className="flex snap-x items-stretch gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:thin] sm:px-4"
+      // scroll padding, or snapping would scroll the first pill flush against the edge
+      className="relative flex snap-x scroll-px-3 items-stretch gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:thin] sm:scroll-px-4 sm:px-4"
     >
-      <div className="shrink-0 snap-start">
+      <div data-pill="" className="shrink-0 snap-start">
         <div className={cn(pill(selected === null), 'min-w-22')}>
           <button
             type="button"
@@ -73,7 +74,7 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
         const described = `strip-day-${n}`;
         return (
           <kit.DayTarget key={n} dayNumber={n} className="shrink-0 snap-start">
-            <div className={pill(selected === n)}>
+            <div data-pill="" className={pill(selected === n)}>
               <span className="flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
@@ -102,7 +103,8 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
                 {multiCity && day.city ? <span className="block truncate">{day.city}</span> : null}
                 {attention > 0 ? <span className="sr-only">, {attention} to check</span> : null}
               </span>
-              <span className="max-w-40 text-xs leading-tight [&>span]:flex-nowrap [&>span]:text-xs">
+              {/* room for two lines from the start, so that nothing shifts when the weather arrives */}
+              <span className="block min-h-8 max-w-40 text-xs leading-tight [&>span]:flex-nowrap [&>span]:text-xs">
                 <DayWeather tripId={tripId} dayNumber={n} compact />
               </span>
             </div>
