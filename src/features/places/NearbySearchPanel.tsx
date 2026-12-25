@@ -1,44 +1,38 @@
-// Walking-skeleton version: the places workstream (U2b) replaces this file and keeps the props.
-import { Search } from 'lucide-react';
+import { Compass, Map as MapIcon, Plus, Search, SearchX } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import {
+  Badge,
   Button,
+  Callout,
   EmptyState,
   ErrorState,
   Field,
   Input,
-  LoadingBlock,
   Select,
-  toast,
+  Skeleton,
+  Switch,
+  ToggleChip,
 } from '../../components/ui/index.ts';
 import { usePlaceSearch } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
-import { findStop, locatedStops } from '../../lib/trip/selectors.ts';
-import { editTrip } from '../../lib/trip/signals.ts';
-import type { Itinerary, LatLng, PlaceSummary } from '../../../shared/schemas.ts';
+import { allStops, findStop } from '../../lib/trip/selectors.ts';
+import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { PlaceCard } from './PlaceCard.tsx';
 import { activityFromPlace } from './activityFromPlace.ts';
+import { CATEGORIES, anchorsOf, rankNearby, resultName, type Category } from './nearby.ts';
+import { addToDay } from './planActions.ts';
 
-const RADIUS_METERS = 1500;
+const LIMIT = 8;
+const MAX_RADIUS = 50_000;
 
-/** Where to search around: the selected stop, the stay, or else where the day shown begins. */
-function anchorOf(
-  trip: Itinerary,
-  selectedId: string | null,
-  day: number | null,
-): { name: string; at: LatLng } | null {
-  const selected = selectedId ? findStop(trip, selectedId) : undefined;
-  if (selected?.activity.coordinates) {
-    return { name: selected.activity.title, at: selected.activity.coordinates };
-  }
-  const stay = trip.logistics.accommodation;
-  if (stay.coordinates) return { name: stay.name || 'your stay', at: stay.coordinates };
-  // A city's center can be far from anything planned: prefer a stop.
-  const first = locatedStops(trip, day ?? undefined)[0] ?? locatedStops(trip)[0];
-  if (first?.activity.coordinates) return { name: first.activity.title, at: first.activity.coordinates };
-  return trip.center ? { name: `the center of ${trip.destination}`, at: trip.center } : null;
+interface Wanted {
+  words: string;
+  category?: Category;
 }
 
 export function NearbySearchPanel({ tripId }: { tripId: string }) {
@@ -46,128 +40,281 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const readOnly = useTripMeta(tripId)?.ephemeral === true;
   const selectedId = useUiStore((s) => s.selectedActivityId);
   const selectedDay = useUiStore((s) => s.selectedDayNumber);
-  const open = useUiStore((s) => s.activePanel === 'places');
-  const { attributions } = useCapabilities();
+  const activePanel = useUiStore((s) => s.activePanel);
+  const here = useUiStore((s) => s.userLocation?.location);
+  const profile = useProfileStore((s) => s.profile);
+  const { placeDetailsUi } = useCapabilities();
+  const workspace = useTripWorkspace();
+  const online = useOnlineStatus();
+
   const [text, setText] = useState('');
-  const [query, setQuery] = useState('');
-  const [chosenDay, setChosenDay] = useState<number | null>(null);
-  const anchor = trip ? anchorOf(trip, selectedId, selectedDay) : null;
+  const [wanted, setWanted] = useState<Wanted | null>(null);
+  const [openNow, setOpenNow] = useState(false);
+  /** Multiplies the radius after "Search a wider area". */
+  const [reach, setReach] = useState(1);
+  /** The day to add to and the place to search around hold until another stop is selected. */
+  const [chosenDay, setChosenDay] = useState<{ day: number; selection: string | null } | null>(null);
+  const [chosenAnchor, setChosenAnchor] = useState<{ key: string; selection: string | null } | null>(null);
+  const [onMap, setOnMap] = useState(false);
+
+  const selected = trip && selectedId ? findStop(trip, selectedId) : undefined;
+  // What is searched follows the plan; where results go can be changed without moving the search.
+  const planDay = selected?.dayNumber ?? selectedDay ?? trip?.days[0]?.dayNumber;
+  const day = chosenDay && chosenDay.selection === selectedId ? chosenDay.day : planDay;
+  const anchors = trip ? anchorsOf(trip, { selectedId, dayNumber: planDay, here }) : [];
+  const anchor =
+    anchors.find((a) => chosenAnchor?.selection === selectedId && a.key === chosenAnchor.key) ?? anchors[0];
+  const radius = anchor ? Math.min(MAX_RADIUS, anchor.radius * reach) : 0;
+
+  // Only a submitted search or a chosen category changes this: typing asks the server nothing.
   const results = usePlaceSearch(
-    anchor && query
-      ? { q: query, lat: anchor.at.lat, lng: anchor.at.lng, radius: RADIUS_METERS, limit: 6 }
+    anchor && wanted
+      ? {
+          q: wanted.words,
+          ...(wanted.category ? { type: wanted.category.type } : {}),
+          lat: anchor.at.lat,
+          lng: anchor.at.lng,
+          radius,
+          ...(openNow ? { openNow: true } : {}),
+          limit: LIMIT,
+        }
       : null,
   );
-  const places = results.data?.places;
+  const places = wanted ? results.data?.places : undefined;
+  const ranked = places && anchor ? rankNearby(places, anchor.at, wanted?.words ?? '', profile) : [];
 
-  // Results are pinned on the map while this panel is the open one.
+  // Results are pinned while this panel is open, or while the map it sent the traveler to shows.
+  const open = activePanel === 'places';
+  const followed = onMap && activePanel === null && workspace?.mapVisible === true;
+  if (onMap && !followed && !open) setOnMap(false);
+  const pinned = open || followed;
   useEffect(() => {
-    if (!open || !places?.length) return;
+    if (!pinned || !places?.length) return;
     useUiStore.getState().setPreviewPlaces({ source: 'search', places });
     return () => useUiStore.getState().clearPreviewPlaces('search');
-  }, [open, places]);
+  }, [pinned, places]);
 
   if (!trip) return null;
-  const day = chosenDay ?? selectedDay ?? trip.days[0]?.dayNumber;
 
+  const find = (next: Wanted) => {
+    setReach(1);
+    setWanted(next);
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setQuery(text.trim());
+    const words = text.trim();
+    if (words.length >= 2) find({ words });
   };
 
   const add = (place: PlaceSummary) => {
-    if (day === undefined) return;
-    const result = editTrip(
-      tripId,
-      [{ op: 'add_activity', dayNumber: day, activity: activityFromPlace(place, query) }],
-      { label: `Add a stop to day ${day}` },
-    );
-    if (result?.applied) toast.success(`Added to day ${day}`);
-    else toast.error('Could not add this place');
+    if (day === undefined || !wanted) return;
+    const activity = activityFromPlace(place, wanted.words);
+    addToDay(trip, tripId, day, {
+      ...activity,
+      ...(wanted.category ? { durationMinutes: wanted.category.minutes } : {}),
+    });
   };
 
-  return (
-    <div className="flex flex-col gap-4 p-4">
-      <form onSubmit={submit} className="flex flex-col gap-2" role="search" aria-label="Explore nearby">
-        <Field label="Search nearby" hint={anchor ? `Around ${anchor.name}` : undefined}>
-          <Input
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="Coffee, museum, pharmacy"
-            enterKeyHint="search"
-          />
-        </Field>
-        <Button
-          type="submit"
-          leadingIcon={<Search aria-hidden="true" className="size-4" />}
-          disabled={!anchor}
-        >
-          Search
-        </Button>
-      </form>
+  const planned = new Set(allStops(trip).flatMap((s) => s.activity.place?.id ?? []));
+  // Where only Google may describe its places, every result carries our search words as its name.
+  const nameOf = (place: PlaceSummary, index: number) =>
+    place.provider === 'google' && placeDetailsUi === 'google_ui_kit'
+      ? resultName(wanted?.words ?? '', index)
+      : place.name;
+  const credits = [...new Set(results.data?.attributions ?? [])];
+  const canShowMap = workspace && (workspace.mode !== 'desktop' || !workspace.mapVisible);
 
-      {!anchor ? (
-        <EmptyState compact title="Nothing to search around" description="This trip has no located stops." />
-      ) : !query ? (
+  if (!anchor) {
+    return (
+      <div className="p-4">
         <EmptyState
           compact
-          title="Explore nearby"
-          description="Search for food, sights or anything else close to your stops."
+          icon={<Compass />}
+          title="Nothing to search around"
+          description="This trip has no located stops yet."
         />
-      ) : results.isPending ? (
-        <LoadingBlock label="Searching" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <form onSubmit={submit} className="flex flex-col gap-3" role="search" aria-label="Explore nearby">
+        <Field label="Search around">
+          <Select
+            value={anchor.key}
+            onValueChange={(key) => {
+              setReach(1);
+              setChosenAnchor({ key, selection: selectedId });
+            }}
+            options={anchors.map((a) => ({ value: a.key, label: a.label }))}
+          />
+        </Field>
+        <div className="flex items-end gap-2">
+          <Field label="Search nearby" hideLabel className="flex-1">
+            <Input
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="Anything: ramen, bookshop…"
+              enterKeyHint="search"
+              minLength={2}
+              maxLength={120}
+              leading={<Search aria-hidden="true" />}
+            />
+          </Field>
+          <Button type="submit">Search</Button>
+        </div>
+      </form>
+
+      {/* one swipeable row on a phone, where height is short */}
+      <div
+        role="group"
+        aria-label="Quick searches"
+        className="flex gap-1.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4 max-md:py-0.5 md:flex-wrap"
+      >
+        {CATEGORIES.map((item) => (
+          <ToggleChip
+            key={item.id}
+            className="shrink-0"
+            selected={wanted?.category?.id === item.id}
+            onSelectedChange={(on) => {
+              if (on) find({ words: item.words, category: item });
+              else setWanted(null);
+            }}
+          >
+            {item.label}
+          </ToggleChip>
+        ))}
+      </div>
+      <Switch label="Open now only" checked={openNow} onCheckedChange={setOpenNow} />
+
+      <p role="status" className="sr-only">
+        {places ? `${places.length} ${places.length === 1 ? 'place' : 'places'} found` : ''}
+      </p>
+
+      {!wanted ? (
+        <EmptyState
+          compact
+          icon={<Compass />}
+          title="Explore nearby"
+          description="Pick a quick search or type your own to see what is close to your plan."
+        />
       ) : results.isError ? (
         <ErrorState compact message={results.error.message} onRetry={() => void results.refetch()} />
-      ) : places?.length ? (
+      ) : !places ? (
+        !online ? (
+          <Callout tone="info">You are offline. Searching needs a connection.</Callout>
+        ) : (
+          <div aria-busy="true" className="flex flex-col gap-3">
+            <span className="sr-only">Searching</span>
+            <Skeleton className="h-28 w-full rounded-xl" />
+            <Skeleton className="h-28 w-full rounded-xl" />
+            <Skeleton className="h-28 w-full rounded-xl" />
+          </div>
+        )
+      ) : places.length === 0 ? (
+        <EmptyState
+          compact
+          icon={<SearchX />}
+          title="No places found"
+          description={
+            openNow
+              ? 'Nothing open was found here. Try without "Open now only", or look further.'
+              : 'Try other words, or look further from here.'
+          }
+          action={
+            radius < MAX_RADIUS ? (
+              <Button size="sm" variant="outline" onClick={() => setReach((r) => r * 3)}>
+                Search a wider area
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
         <>
-          {!readOnly && trip.days.length > 1 ? (
-            <Field label="Add to">
-              <Select
-                value={String(day)}
-                onValueChange={(value) => setChosenDay(Number(value))}
-                options={trip.days.map((d) => ({ value: String(d.dayNumber), label: `Day ${d.dayNumber}` }))}
-              />
-            </Field>
-          ) : null}
-          <ul className="flex flex-col gap-3" aria-label="Search results">
-            {places.map((place) => (
-              <li key={`${place.provider}:${place.id}`}>
-                <PlaceCard
-                  place={place}
-                  compact
-                  actions={
-                    <>
-                      {readOnly ? null : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!readOnly && trip.days.length > 1 ? (
+              <Field label="Add to" hideLabel className="w-40">
+                <Select
+                  value={String(day)}
+                  onValueChange={(value) => setChosenDay({ day: Number(value), selection: selectedId })}
+                  options={trip.days.map((d) => ({
+                    value: String(d.dayNumber),
+                    label: `Add to day ${d.dayNumber}`,
+                  }))}
+                />
+              </Field>
+            ) : (
+              <p className="text-caption text-muted-foreground">
+                {places.length} {places.length === 1 ? 'place' : 'places'}, closest first
+              </p>
+            )}
+            {canShowMap ? (
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<MapIcon aria-hidden="true" />}
+                onClick={() => {
+                  workspace.showMap();
+                  // on a desktop the panel stays open beside the map, and its pins with it
+                  if (workspace.mode !== 'desktop') setOnMap(true);
+                }}
+              >
+                Show on map
+              </Button>
+            ) : null}
+          </div>
+          <ul className="flex flex-col gap-2.5" aria-label="Search results">
+            {ranked.map(({ place, distanceMeters, suits }, index) => {
+              const name = nameOf(place, index);
+              return (
+                <li key={`${place.provider}:${place.id}`}>
+                  <PlaceCard
+                    place={{ ...place, name }}
+                    compact
+                    googleDetails
+                    {...(distanceMeters === undefined ? {} : { distanceMeters })}
+                    note={
+                      planned.has(place.id) ? (
+                        <Badge tone="info">In your plan</Badge>
+                      ) : suits ? (
+                        <Badge tone="accent">Suits your taste</Badge>
+                      ) : undefined
+                    }
+                    actions={
+                      <>
+                        {readOnly || day === undefined ? null : (
+                          <Button
+                            size="sm"
+                            leadingIcon={<Plus aria-hidden="true" />}
+                            onClick={() => add(place)}
+                            aria-label={`Add to day ${day}: ${name}`}
+                          >
+                            Add to day {day}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
-                          onClick={() => add(place)}
-                          aria-label={`Add to day ${day}: ${place.name}`}
+                          variant="outline"
+                          aria-label={`Details for ${name}`}
+                          onClick={() =>
+                            useUiStore.getState().openDetails({
+                              place: { provider: place.provider, id: place.id },
+                              name,
+                            })
+                          }
                         >
-                          Add to day {day}
+                          Details
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Details for ${place.name}`}
-                        onClick={() =>
-                          useUiStore.getState().openDetails({
-                            place: { provider: place.provider, id: place.id },
-                            name: place.name,
-                          })
-                        }
-                      >
-                        Details
-                      </Button>
-                    </>
-                  }
-                />
-              </li>
-            ))}
+                      </>
+                    }
+                  />
+                </li>
+              );
+            })}
           </ul>
-          <p className="text-xs text-muted-foreground">{attributions.join(' · ')}</p>
+          {credits.length > 0 ? <p className="text-xs text-muted-foreground">{credits.join(' · ')}</p> : null}
         </>
-      ) : (
-        <EmptyState compact title="No places found" description="Try another word or select another stop." />
       )}
     </div>
   );
