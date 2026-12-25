@@ -550,12 +550,18 @@ describe('matching a stop to a place', () => {
   it('searches and applies the chosen place', async () => {
     server.use(
       http.get(url(API_PATHS.placesSearch), () =>
-        HttpResponse.json({ places: [placeSummary({ name: 'Uffizi Gallery' })], provider: 'osm' }),
+        HttpResponse.json({
+          places: [placeSummary({ name: 'Uffizi Gallery' })],
+          provider: 'osm',
+          attributions: ['Map data from OpenStreetMap'],
+        }),
       ),
     );
     const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
     await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
-    await user.click(await screen.findByRole('button', { name: 'Use this place: Uffizi Gallery' }));
+    const use = await screen.findByRole('button', { name: 'Use this place: Uffizi Gallery' });
+    expect(screen.getByText('Map data from OpenStreetMap')).toBeVisible();
+    await user.click(use);
 
     expect(activity('uffizi')).toMatchObject({
       title: 'Uffizi',

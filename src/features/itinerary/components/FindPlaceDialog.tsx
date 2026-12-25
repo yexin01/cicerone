@@ -117,6 +117,9 @@ export default function FindPlaceDialog({ tripId, activityId, onChoose, onClose 
             ))}
           </ul>
         )}
+        {places.length > 0 && search.data?.attributions?.length ? (
+          <p className="text-xs text-muted-foreground">{search.data.attributions.join(' · ')}</p>
+        ) : null}
       </div>
     </Dialog>
   );
