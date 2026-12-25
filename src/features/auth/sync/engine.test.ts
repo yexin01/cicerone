@@ -705,6 +705,28 @@ describe('the traveler profile', () => {
     await device.sync();
     expect(cloud.profiles.has('user-b')).toBe(false);
   });
+
+  it('of one account is not left for the next one on a shared computer', async () => {
+    const device = createDevice(cloud, clock);
+    device.profile.getState().updateProfile({ homeCity: 'Turin' });
+    device.profile.getState().addMemory({ text: 'Allergic to nuts', kind: 'constraint' });
+    await device.sync();
+    device.signOut();
+    device.signIn('user-b');
+    await device.sync();
+    // Nothing of the first traveler is shown to, or sent with the requests of, the second.
+    expect(device.profile.getState().profile.homeCity).toBeUndefined();
+    expect(device.profile.getState().profile.memories).toEqual([]);
+
+    // What the second says about themselves reaches their own account.
+    device.profile.getState().updateProfile({ homeCity: 'Oslo' });
+    expect(device.pending()).toBe(1);
+    await device.sync();
+    expect(cloud.profiles.get('user-b')?.data).toMatchObject({ homeCity: 'Oslo', memories: [] });
+    // Signing in elsewhere with data from before is not treated as "delete everything".
+    expect((cloud.profiles.get('user-b')?.data as { wipedAt?: string }).wipedAt).toBeUndefined();
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Turin' });
+  });
 });
 
 describe('what was deleted from the profile stays deleted', () => {

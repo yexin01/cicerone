@@ -7,6 +7,7 @@
  */
 
 import { newId } from '../../../../shared/id.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
 import { TravelPreferencesSchema, SCHEMA_VERSION } from '../../../../shared/schemas.ts';
 import type { Itinerary, TravelPreferences } from '../../../../shared/schemas.ts';
 import type { TravelerProfile } from '../../../../shared/profile.ts';
@@ -683,8 +684,14 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
         account.profile = { ...stored, version: '', detached: true };
       });
     }
-    // A profile another account filled in is not copied into this one.
-    if (!stored && !foreign && hasSubstance(local)) await send(local, null);
+    // A profile another account filled in is neither copied into this one nor left in front of it:
+    // this account starts with an empty one of its own, which is sent once it says something.
+    if (foreign) {
+      replace(createDefaultProfile(), true);
+      state.update((s) => {
+        s.profileOwner = userId;
+      });
+    } else if (!stored && hasSubstance(local)) await send(local, null);
     return;
   }
   const cloud = readRemoteProfile(row.data);
