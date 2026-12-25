@@ -20,6 +20,7 @@ import { INBOX_STORAGE_KEY, useInboxStore } from './inbox.ts';
 import { takeForSetup } from './handoff.ts';
 import { BookingImportDialog, ImportInbox, ImportPage } from './index.ts';
 import { useImportJobs } from './jobs.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 
 const server = setupMswServer();
 beforeEach(() => {
@@ -594,11 +595,22 @@ describe('BookingImportDialog', () => {
     booking({ ...flight, startDate: '2027-05-04' });
     show(<BookingImportDialog open onOpenChange={() => {}} />);
     await read();
+    expect(screen.getByText(/Tickets and other bookings are not/)).toBeVisible();
     await user().click(screen.getByRole('link', { name: 'Plan a trip with this' }));
     expect(takeForSetup()).toMatchObject({
       startDate: '2027-05-04',
       logistics: { arrival: { location: 'FLR', time: '10:40' } },
     });
+  });
+
+  it('does not offer trip setup while a plan is unfinished, as the planner shows that instead', async () => {
+    useGenerationStore.setState({ generation: { status: 'running' } as never });
+    booking(flight);
+    show(<BookingImportDialog open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(/Your plan is not finished/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Plan a trip/ })).not.toBeInTheDocument();
+    useGenerationStore.setState({ generation: null });
   });
 
   it('never writes into an existing trip when it is filling in a new one', async () => {

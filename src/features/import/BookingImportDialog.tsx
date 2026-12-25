@@ -20,6 +20,7 @@ import {
 import { useImportBooking } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
+import { useGeneration } from '../../lib/stores/generation.ts';
 import { useTripList, useTripMeta } from '../../lib/stores/trips.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
 import { undoOfLastChange } from '../../lib/trip/undo.ts';
@@ -68,6 +69,8 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
   const online = useOnlineStatus();
   const { status, canPlan } = useCapabilities();
   const booking = useImportBooking({ handlesErrors: true });
+  const planState = useGeneration()?.status;
+  const planUnfinished = planState === 'running' || planState === 'failed';
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -238,6 +241,11 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
                   options={trips.map((entry) => ({ value: entry.id, label: tripName(entry.trip) }))}
                 />
               </Field>
+            ) : planUnfinished ? (
+              // the planner shows that plan instead of its form
+              <Callout tone="info" title="There is no trip to add this to yet">
+                Your plan is not finished. Add this booking once the trip is there.
+              </Callout>
             ) : (
               <Callout
                 tone="info"
@@ -252,7 +260,8 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
                   </LinkButton>
                 }
               >
-                What you see here is filled into the new trip, so you do not have to read it again.
+                Arrival, departure, your stay, dates, destination and travelers are filled into the new trip.
+                Tickets and other bookings are not: add those once the trip is there.
               </Callout>
             )
           ) : null}
