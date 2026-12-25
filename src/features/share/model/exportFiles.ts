@@ -10,7 +10,7 @@ import { buildIcs } from '../../../../shared/ics.ts';
 import { isValidCoordinates } from '../../../../shared/links.ts';
 import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
 import type { ShareOptions } from '../../../../shared/share.ts';
-import { isGooglePlace, sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
+import { isGooglePlace, sanitizeForSharing } from '../../../../shared/storage.ts';
 import { tripName } from '../../../lib/trip/labels.ts';
 import type { FileContent } from './download.ts';
 import { fileName } from './fileName.ts';
@@ -54,11 +54,12 @@ export function markdownFile(trip: Itinerary, units: 'metric' | 'imperial'): Fil
 
 const asJson = (trip: Itinerary) => `${JSON.stringify(trip, null, 2)}\n`;
 
-export function backupFile(trip: Itinerary, now: string = new Date().toISOString()): FileContent {
+/** Everything of the traveler's own, for restoring. A file outlives any map data with an expiry date. */
+export function backupFile(trip: Itinerary): FileContent {
   return {
     name: named(trip, 'json'),
     type: 'application/json',
-    content: asJson(sanitizeForStorage(trip, { now })),
+    content: asJson(sanitizeForSharing(trip)),
   };
 }
 

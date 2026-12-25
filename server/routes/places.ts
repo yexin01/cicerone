@@ -81,11 +81,13 @@ export function placesRoutes(deps: AppDeps): Hono {
       near: point(query),
       sessionToken: query.session,
       languageCode: query.lang,
+      keepName: query.keepName === 'true',
       signal: c.req.raw.signal,
     });
     return jsonReply(c, AutocompleteResponseSchema, {
       suggestions,
-      provider: deps.places.autocompleteProviderId ?? deps.places.id,
+      // who answered, which is what the list is credited to
+      provider: suggestions[0]?.provider ?? deps.places.autocompleteProviderId ?? deps.places.id,
     });
   });
 

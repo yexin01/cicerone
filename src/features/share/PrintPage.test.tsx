@@ -60,6 +60,30 @@ describe('the printed plan', () => {
     expect(container.innerHTML).toContain('query=Duomo%2C+Florence&amp;query_place_id=ChIJ-duomo');
   });
 
+  it('credits OpenStreetMap when only the stay comes from there', () => {
+    const trip = sampleItinerary();
+    const stay = { name: 'Hotel Cerretani', address: '', place: { provider: 'osm' as const, id: 'N1' } };
+    show(create({ ...trip, logistics: { ...trip.logistics, accommodation: stay } }));
+    expect(screen.getByText('Stay').nextSibling).toHaveTextContent('Hotel Cerretani');
+    expect(screen.getByText(/© OpenStreetMap contributors/)).toBeInTheDocument();
+  });
+
+  it('does not let an unconfirmed place pass for a confirmed one on paper', () => {
+    const trip = sampleItinerary();
+    const [first, second] = trip.days[0]!.activities;
+    first!.verification = 'verified';
+    second!.verification = 'unverified';
+    show(create(trip));
+    const rows = within(screen.getByRole('region', { name: 'Day 1' })).getAllByRole('listitem');
+    expect(rows[0]).not.toHaveTextContent('Not verified');
+    expect(rows[1]).toHaveTextContent('Not verified');
+  });
+
+  it('says on paper when the places are made up', () => {
+    show(create(sampleItinerary({ generatedBy: { mode: 'mock' } })));
+    expect(screen.getByText(/Made with demo data/)).toBeInTheDocument();
+  });
+
   it('adds the emergency number only when the briefing has already been fetched', () => {
     const id = create();
     const first = show(id);

@@ -2,6 +2,7 @@
 
 import { Redo2, Undo2, WandSparkles } from 'lucide-react';
 import {
+  Fragment,
   Suspense,
   createElement,
   useCallback,
@@ -14,13 +15,15 @@ import {
 import {
   Button,
   Callout,
-  EmptyState,
-  IconButton,
   cn,
+  EmptyState,
+  ExternalLink,
+  IconButton,
   toast,
   useHotkeys,
   useReducedMotion,
 } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { syncLegs, useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { acceptProposalWithSignals } from '../../lib/trip/signals.ts';
 import { useProposals, useTrip, useTripHistory, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
@@ -71,6 +74,40 @@ function rewind(element: HTMLElement | null) {
   const top = element.getBoundingClientRect().top;
   const limit = scroller ? scroller.getBoundingClientRect().top : 0;
   if (top < limit) element.scrollIntoView({ block: 'start' });
+}
+
+/** A plan made in the demo holds invented places. Inside the demo its badge says so already. */
+function DemoPlanNotice({ trip }: { trip: Itinerary }) {
+  const { status, mode } = useCapabilities();
+  if (trip.generatedBy?.mode !== 'mock' || status !== 'ready' || mode === 'demo') return null;
+  return (
+    <Callout tone="warning" title="Made with demo data">
+      The places, hours and travel times in this plan are made up. Plan the trip again for real ones.
+    </Callout>
+  );
+}
+
+/** The days and their headers show the forecast, so whoever it came from is credited under them. */
+function WeatherCredit({ trip }: { trip: Itinerary }) {
+  const credits = useCapabilities().attributions.filter((line) => /weather/i.test(line));
+  const located = trip.center ?? trip.days.some((day) => day.activities.some((a) => a.coordinates));
+  if (credits.length === 0 || trip.days.length === 0 || !located) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {credits.map((line, index) => (
+        <Fragment key={line}>
+          {index > 0 ? ' · ' : ''}
+          {line.includes('Open-Meteo') ? (
+            <ExternalLink href="https://open-meteo.com/" showHost={false} plain className="text-inherit">
+              {line}
+            </ExternalLink>
+          ) : (
+            line
+          )}
+        </Fragment>
+      ))}
+    </p>
+  );
 }
 
 function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; readOnly: boolean }) {
@@ -326,6 +363,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
           />
         ) : null}
 
+        <DemoPlanNotice trip={shown} />
+
         <TripNotices tripId={tripId} />
 
         {travel?.status === 'error' && canEdit ? (
@@ -376,6 +415,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         {travel?.attribution ? (
           <p className="text-xs text-muted-foreground">Travel times: {travel.attribution}</p>
         ) : null}
+        <WeatherCredit trip={shown} />
       </div>
 
       <Suspense fallback={null}>

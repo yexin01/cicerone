@@ -52,7 +52,8 @@ function parts(element: HTMLElement): { content: HTMLElement; label: HTMLElement
     label: span('trip-pin-label'),
   };
   made.shape.append(made.content);
-  element.replaceChildren(made.shape, made.label);
+  // The space keeps "2" and a name apart where a pin's text is read as one string.
+  element.replaceChildren(made.shape, ' ', made.label);
   return made;
 }
 

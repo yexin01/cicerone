@@ -19,6 +19,7 @@ export function Stay({ form }: { form: FormApi }) {
         <>
           <PlaceAutocomplete
             kind="place"
+            keepsName
             label="Hotel or place you are staying"
             {...(destination.location ? { near: destination.location } : {})}
             value={stay.name}

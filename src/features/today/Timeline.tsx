@@ -170,7 +170,7 @@ function Row({
               size="sm"
               variant="ghost"
               leadingIcon={<Wallet aria-hidden="true" />}
-              aria-label={`Add what you spent at ${activity.title}`}
+              aria-label={`Cost: add what you spent at ${activity.title}`}
               aria-expanded={costing}
               onClick={() => setCosting((open) => !open)}
             >

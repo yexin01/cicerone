@@ -56,7 +56,7 @@ export function PrivacySection() {
     >
       <Switch
         label="Learn from what I do"
-        description="Notices likes, removals and saved places, and suggests things to remember. Nothing is remembered without your OK."
+        description="Notices likes, removals and saved places. They move your taste scores, and Cicerone may suggest things to remember: no memory is added without your OK."
         checked={learning}
         onCheckedChange={setLearning}
       />
@@ -100,10 +100,11 @@ export function PrivacySection() {
         <h3 className="text-subheading">Where it is kept</h3>
         <p className="text-muted-foreground">
           {cloud
-            ? 'In this browser. If you sign in, a copy is also kept in your account so that your devices match.'
+            ? 'In this browser. If you sign in, a copy is also kept in your account so that your devices match; deleting everything below empties the profile there too.'
             : 'In this browser only: accounts are not set up here, so no copy is kept anywhere else.'}{' '}
-          When you plan or chat, and when Cicerone learns, your profile is sent along with the request and not
-          stored by the server.
+          When you plan or chat, open a trip briefing or ask for ideas, and when Cicerone learns, your profile
+          is sent along with the request. The server does not store it; the AI model that writes the answer
+          reads what it needs from it.
         </p>
       </div>
 

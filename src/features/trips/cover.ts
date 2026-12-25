@@ -1,10 +1,13 @@
-import { isSafeHttpUrl } from '../../../shared/links.ts';
+import { wikimediaImageCredit } from '../../../shared/links.ts';
 
-/** An https picture, or one of the app's own; anything else is not loaded. */
+/**
+ * One of the app's own pictures, or one from Wikimedia Commons, which is where covers come from. A
+ * trip file or a shared link can name any address, and loading it tells that server who is looking.
+ */
 export function safeImageUrl(url: string | undefined): string | undefined {
   if (!url) return undefined;
   if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')) return url;
-  return url.startsWith('https://') && isSafeHttpUrl(url) ? url : undefined;
+  return wikimediaImageCredit(url) ? url : undefined;
 }
 
 /** One of the eight day colours, the same for the same destination. */

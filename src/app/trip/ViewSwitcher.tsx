@@ -91,7 +91,10 @@ export function ViewSwitcher({
       onClick={options.onClick}
       className={cn(
         'group flex min-w-0 flex-col items-center justify-center gap-1 font-semibold -outline-offset-2 transition-colors',
-        phone ? 'h-16 flex-1 text-[0.6875rem]' : 'min-h-14 w-14 rounded-lg text-[0.625rem]',
+        // eight tabs across 320 px leave 40 px each: smaller and tighter there, so no label is cut off
+        phone
+          ? 'h-16 flex-1 text-[0.6875rem] max-[22.5rem]:text-[0.625rem] max-[22.5rem]:tracking-tighter'
+          : 'min-h-14 w-14 rounded-lg text-[0.625rem]',
         options.pressed ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
       )}
     >
@@ -108,7 +111,7 @@ export function ViewSwitcher({
           <Badge value={options.badge} />
         </span>
       </span>
-      <span className="max-w-full truncate px-0.5">{options.label}</span>
+      <span className="max-w-full truncate px-0.5 max-[22.5rem]:px-0">{options.label}</span>
       {hasBadge(options.badge) ? <span className="sr-only">{badgeText(options.badge)}</span> : null}
     </button>
   );

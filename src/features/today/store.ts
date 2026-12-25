@@ -48,6 +48,8 @@ interface TodayState {
   unsaved: boolean;
   setDone: (tripId: string, activityId: string, done: boolean) => void;
   setBooked: (tripId: string, activityId: string, booked: boolean) => void;
+  /** Drops the ticks of trips that no longer exist. */
+  forget: (tripIds: readonly string[]) => void;
 }
 
 const toggled = (ids: string[], id: string, on: boolean): string[] =>
@@ -79,6 +81,17 @@ export const useTodayStore = create<TodayState>()((set, get) => {
       change(tripId, (marks) => ({ ...marks, done: toggled(marks.done, activityId, done) })),
     setBooked: (tripId, activityId, booked) =>
       change(tripId, (marks) => ({ ...marks, booked: toggled(marks.booked, activityId, booked) })),
+    forget: (tripIds) => {
+      const trips = get().unsaved ? { ...get().trips } : { ...get().trips, ...read() };
+      const found = tripIds.filter((id) => Object.hasOwn(trips, id));
+      if (found.length === 0) return;
+      for (const id of found) delete trips[id];
+      const storage = browserStorage();
+      const error = storage
+        ? writeItem(storage, TODAY_STORAGE_KEY, JSON.stringify({ trips }))
+        : 'unavailable';
+      set({ trips, unsaved: error !== null });
+    },
   };
 });
 

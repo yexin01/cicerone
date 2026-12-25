@@ -13,6 +13,7 @@ import { syncLegs } from '../../lib/trip/legSync.ts';
 import {
   createQueryWrapper,
   placeSummary,
+  publicConfig,
   resetDataLayer,
   sampleItinerary,
   setupMswServer,
@@ -517,6 +518,38 @@ describe('travel between stops', () => {
     await waitFor(() =>
       expect(screen.queryByText('Travel times could not be updated')).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe('the weather beside the days', () => {
+  it('is credited to whoever it came from', async () => {
+    const attributions = ['Weather data by Google', 'Weather data by Open-Meteo.com'];
+    server.use(
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData', { attributions }))),
+    );
+    await open();
+    expect(await screen.findByText(/Weather data by Google/)).toBeVisible();
+    expect(screen.getByRole('link', { name: /Weather data by Open-Meteo/ })).toHaveAttribute(
+      'href',
+      'https://open-meteo.com/',
+    );
+  });
+});
+
+describe('a plan made in the demo', () => {
+  const madeUp = () => sampleItinerary({ generatedBy: { mode: 'mock' } });
+
+  it('says that it is made up, once it is opened on a server with real data', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData'))));
+    await open(madeUp());
+    expect(await screen.findByText('Made with demo data')).toBeVisible();
+  });
+
+  it('leaves that to the demo badge while the app itself is the demo', async () => {
+    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
+    await open(madeUp());
+    expect(await screen.findByRole('list', { name: 'Day 1 stops' })).toBeInTheDocument();
+    expect(screen.queryByText('Made with demo data')).not.toBeInTheDocument();
   });
 });
 

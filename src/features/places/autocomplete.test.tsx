@@ -266,10 +266,30 @@ describe('when suggestions cannot be had', () => {
   });
 });
 
-describe('credits under the list', () => {
-  const show = async (provider: string, attributions: string[] = []) => {
+describe('a name that will be saved', () => {
+  it('is asked for as one, so that it comes from a source that allows keeping it', async () => {
+    const asked: Array<string | null> = [];
     server.use(
-      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('openData', { attributions }))),
+      http.get(url(API_PATHS.placesAutocomplete), ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('keepName'));
+        return HttpResponse.json({ suggestions: [suggestion()], provider: 'osm' });
+      }),
+    );
+    const { box } = setup({ kind: 'place', label: 'Stay', keepsName: true });
+    await userEvent.type(box, 'Lis');
+    await option(/^Lisbon/);
+    expect(asked).toEqual(['true']);
+  });
+});
+
+describe('credits under the list', () => {
+  const show = async (
+    provider: string,
+    attributions: string[] = [],
+    config: 'openData' | 'googleStrict' = 'openData',
+  ) => {
+    server.use(
+      http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig(config, { attributions }))),
     );
     autocomplete(() => [suggestion({ provider: provider as AutocompleteSuggestion['provider'] })], provider);
     const { box } = setup();
@@ -285,6 +305,18 @@ describe('credits under the list', () => {
   it('names OpenStreetMap for open data', async () => {
     await show('osm');
     expect(screen.getByText('© OpenStreetMap contributors')).toBeVisible();
+  });
+
+  // under Google, the server's list names GeoNames but says nothing of the other suggestion service
+  it('names OpenStreetMap for its suggestions whatever else the server lists', async () => {
+    await show(
+      'osm',
+      ['Google Maps', 'Place names from GeoNames (CC BY 4.0) via Open-Meteo'],
+      'googleStrict',
+    );
+    const credit = await screen.findByText(/GeoNames/);
+    expect(credit).toHaveTextContent('© OpenStreetMap contributors');
+    expect(credit).not.toHaveTextContent('Google');
   });
 
   it('adds the credits the server asks for', async () => {

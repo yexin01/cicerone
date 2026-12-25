@@ -18,10 +18,10 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import { INTEREST_OPTIONS } from '../../../shared/profile.ts';
-import { isSafeHttpUrl, wikimediaImageCredit } from '../../../shared/links.ts';
+import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
 import { startFromIdea } from '../planner/index.ts';
-import { TripCover } from '../trips/index.ts';
+import { CoverCredit, TripCover } from '../trips/index.ts';
 import { useInspireStore, type InspireForm } from './inspireStore.ts';
 
 const EXCLUDE_LIMIT = 30;
@@ -32,7 +32,6 @@ const tagLabel = (tag: string) => INTEREST_OPTIONS.find((o) => o.id === tag)?.la
 function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
   const [, navigate] = useLocation();
   const homeCurrency = useProfileStore((s) => s.profile.homeCurrency);
-  const credit = wikimediaImageCredit(idea.imageUrl);
   const where = [idea.destination, idea.country].filter(Boolean).join(', ');
 
   const plan = () => {
@@ -50,14 +49,7 @@ function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
     <Card as="li" className="flex flex-col overflow-hidden">
       <TripCover destination={idea.destination} imageUrl={idea.imageUrl} className="h-32" />
       <div className="flex flex-1 flex-col gap-2 p-4 text-sm">
-        {credit ? (
-          <p className="-mt-2 text-xs text-muted-foreground">
-            Image:{' '}
-            <ExternalLink href={credit.url} showHost={false}>
-              {credit.name}
-            </ExternalLink>
-          </p>
-        ) : null}
+        <CoverCredit imageUrl={idea.imageUrl} className="-mt-2" />
         <h3 className="text-subheading break-words">{where}</h3>
         <p className="font-medium">{idea.tagline}</p>
         <p className="text-muted-foreground">

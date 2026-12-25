@@ -308,10 +308,10 @@ export const useChatStore = create<ChatState>()((set, get) => {
 export const useThread = (tripId: string) => useChatStore((s) => s.threads[tripId] ?? NO_ENTRIES);
 
 function onPageHide(event: PageTransitionEvent): void {
-  const { threads } = useChatStore.getState();
+  const { threads, keepPlaceAnswers } = useChatStore.getState();
   // A reply still arriving is saved as far as it got.
   for (const [tripId, entries] of Object.entries(threads)) {
-    if (isStreaming(entries)) writeConversation(tripId, entries);
+    if (isStreaming(entries)) writeConversation(tripId, entries, new Date(), keepPlaceAnswers);
   }
   // Deleting a trip can be undone only while the page lives; after that its conversation goes too.
   const { trips, persistError } = useTripsStore.getState();

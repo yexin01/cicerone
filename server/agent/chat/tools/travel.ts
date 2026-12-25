@@ -101,9 +101,13 @@ export function travelTimeTool(turn: Turn): ChatTool {
             : 'No route could be found between these two.',
         };
       }
+      // our own estimates need no credit
+      const routed = options.some((o) => o.source !== 'estimate' && o.source !== 'mock');
+      const credit = routed ? turn.deps.routing.attribution?.() : undefined;
       return {
         from: oneLine(origin.name, 80),
         to: oneLine(destination.name, 80),
+        ...(credit ? { credit } : {}),
         maxWalkMinutes: walkLimitMinutes(prefs),
         options: options.map((o) => ({
           mode: o.mode,
@@ -122,7 +126,11 @@ export function travelTimeTool(turn: Turn): ChatTool {
         options.find((o) => o.mode === 'walk' && o.minutes <= limit) ??
         options.toSorted((a, b) => a.minutes - b.minutes).find((o) => o.mode !== 'walk') ??
         options[0];
-      return best ? `${formatDuration(best.minutes)} by ${best.mode}` : undefined;
+      if (!best) return undefined;
+      // Google asks for its walking and cycling notice wherever such a route is shown
+      const lines = typeof result.credit === 'string' ? result.credit.split(' · ') : [];
+      const credit = best.mode === 'walk' || best.mode === 'bicycle' ? lines : lines.slice(0, 1);
+      return [`${formatDuration(best.minutes)} by ${best.mode}`, ...credit].join(' · ');
     },
   });
 }

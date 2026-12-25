@@ -77,6 +77,8 @@ interface BriefState {
   removeItem: (tripId: string, id: string) => void;
   restoreItem: (tripId: string, item: PackingItem, index: number) => void;
   unpackAll: (tripId: string) => void;
+  /** Drops what is kept for trips that no longer exist. */
+  forget: (tripIds: readonly string[]) => void;
 }
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -166,6 +168,18 @@ export const useBriefStore = create<BriefState>()((set, get) => {
         list.some((i) => i.id === item.id) ? list : [...list.slice(0, index), item, ...list.slice(index)],
       ),
     unpackAll: (tripId) => items(tripId, (list) => list.map((i) => ({ ...i, packed: false }))),
+
+    forget: (tripIds) => {
+      const trips = get().unsaved ? { ...get().trips } : { ...get().trips, ...read() };
+      const found = tripIds.filter((id) => Object.hasOwn(trips, id));
+      if (found.length === 0) return;
+      for (const id of found) delete trips[id];
+      const storage = browserStorage();
+      const error = storage
+        ? writeItem(storage, BRIEF_STORAGE_KEY, JSON.stringify({ trips }))
+        : 'unavailable';
+      set({ trips, unsaved: error !== null });
+    },
   };
 });
 

@@ -86,6 +86,8 @@ export function providerAttributions(deps: AppDeps): string[] {
   const split = (credit: string | undefined) => credit?.split(' · ') ?? [];
   const credits = [
     ...deps.places.attributions(),
+    // under Google, OpenStreetMap still answers some suggestions and the opening hours in the EEA
+    ...(isGoogleMode(deps.env) ? [OSM_ATTRIBUTION] : []),
     ...split(deps.routing.attribution?.()),
     ...split(deps.weather.attribution()),
     ...split(deps.events?.attribution()),

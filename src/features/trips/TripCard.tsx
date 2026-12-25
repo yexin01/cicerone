@@ -4,7 +4,7 @@ import { Badge, Card, IconButton, LinkButton, Menu, MenuItem } from '../../compo
 import type { TripListEntry } from '../../lib/stores/trips.ts';
 import { countLabel, formatTripDates, tripName } from '../../lib/trip/labels.ts';
 import { editedAt, editedLabel, startsIn, type Phase } from './organize.ts';
-import { TripCover } from './TripCover.tsx';
+import { CoverCredit, TripCover } from './TripCover.tsx';
 
 export interface TripCardProps {
   entry: TripListEntry;
@@ -79,6 +79,8 @@ export function TripCard({ entry, phase, now, onRename, onDuplicate, onDelete }:
             Today
           </LinkButton>
         ) : null}
+        {/* above the link that covers the card, so that it can be followed */}
+        <CoverCredit imageUrl={trip.coverImageUrl} className="relative z-10 mt-auto self-start pt-1" />
       </div>
     </Card>
   );

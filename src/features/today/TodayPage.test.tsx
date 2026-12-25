@@ -168,7 +168,7 @@ describe('during the trip', () => {
     const user = userEvent.setup();
     create();
     open('2026-05-04T07:30:00Z');
-    await user.click(plan().getByRole('button', { name: 'Add what you spent at Duomo' }));
+    await user.click(plan().getByRole('button', { name: 'Cost: add what you spent at Duomo' }));
     const field = screen.getByRole('textbox', { name: 'Spent at Duomo' });
     await user.type(field, 'twelve{Enter}');
     expect(screen.getByText('Enter an amount, such as 12.50.')).toBeVisible();

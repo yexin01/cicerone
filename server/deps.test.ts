@@ -147,7 +147,8 @@ describe('provider credits', () => {
     expect(open.some((credit) => credit.includes(' · '))).toBe(false);
 
     const google = publicConfig(build(KEYS)).attributions ?? [];
-    expect(google).toEqual(expect.arrayContaining(['google', 'open-meteo']));
+    // OpenStreetMap still answers some suggestions and, in the EEA, the opening hours
+    expect(google).toEqual(expect.arrayContaining(['google', 'open-meteo', '© OpenStreetMap contributors']));
     // country facts and encyclopedia text come from open sources in every live mode
     for (const credits of [open, google]) {
       expect(credits.some((credit) => credit.includes('Open Database License'))).toBe(true);
