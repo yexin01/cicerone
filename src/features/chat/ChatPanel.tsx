@@ -1,181 +1,351 @@
-// Walking-skeleton version: the chat workstream (U3) replaces this file and keeps the props.
-import { SendHorizontal, Square } from 'lucide-react';
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
-import { Button, Callout, IconButton, Textarea, useIsMobile } from '../../components/ui/index.ts';
+import { ArrowDown, MessageCircle, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { todayInTimeZone } from '../../../shared/engine/time.ts';
+import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
+import { Button, Callout, EmptyState, IconButton, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
-import { useTrip } from '../../lib/stores/trips.ts';
-import { useUiStore } from '../../lib/stores/ui.ts';
+import { useNow } from '../../lib/hooks/useNow.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
-import { MemorySuggestions } from '../onboarding/index.ts';
-import { isReplying, useChatStore, useThread } from './chatStore.ts';
-import { Reply } from './Reply.tsx';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { useProposals, useTrip } from '../../lib/stores/trips.ts';
+import { useUiStore, type ChatRequestSeed } from '../../lib/stores/ui.ts';
+import { Announcer } from './Announcer.tsx';
+import { isStreaming, useChatStore, useThread } from './chatStore.ts';
+import { Composer } from './Composer.tsx';
+import {
+  NOTHING_DISMISSED,
+  requestContext,
+  resolveContext,
+  selectionKey,
+  type PinnedContext,
+} from './context.ts';
+import { ContextBar } from './ContextBar.tsx';
+import { ProposalCard } from './ProposalCard.tsx';
+import { ReplyView } from './ReplyView.tsx';
+import { starterPrompts } from './starters.ts';
+import { useStickToBottom } from './useStickToBottom.ts';
 
-const STARTERS = ['Add a coffee break to day 1', 'Find a good place for dinner', 'What should I book ahead?'];
+/** Whole seconds left until `time`; 0 once it has passed. */
+function useSecondsUntil(time: number): number {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (time <= Date.now()) return () => {};
+      const timer = setInterval(onChange, 500);
+      return () => clearInterval(timer);
+    },
+    [time],
+  );
+  return useSyncExternalStore(subscribe, () => Math.max(0, Math.ceil((time - Date.now()) / 1000)));
+}
 
-export function ChatPanel({ tripId }: { tripId: string }) {
-  const trip = useTrip(tripId);
-  const thread = useThread(tripId);
-  const request = useUiStore((s) => s.chatRequest);
-  const { status, mode, canPlan } = useCapabilities();
-  const online = useOnlineStatus();
-  const phone = useIsMobile();
+function Conversation({ tripId }: { tripId: string }) {
+  const entries = useThread(tripId);
   const draft = useChatStore((s) => s.drafts[tripId] ?? '');
+  const pinned = useChatStore((s) => s.pinned[tripId] ?? null);
+  const wait = useSecondsUntil(useChatStore((s) => s.waitUntil));
+  const trip = useTrip(tripId);
+  const proposals = useProposals(tripId);
+  const capabilities = useCapabilities();
+  const online = useOnlineStatus();
+  const learning = useProfileStore((s) => s.learningEnabled);
+  const workspace = useTripWorkspace();
+  const selectedDayNumber = useUiStore((s) => s.selectedDayNumber);
+  const selectedActivityId = useUiStore((s) => s.selectedActivityId);
+  const userLocation = useUiStore((s) => s.userLocation);
+  const chatRequest = useUiStore((s) => s.chatRequest);
+  const [dismissed, setDismissed] = useState(NOTHING_DISMISSED);
+  const now = useNow();
   const input = useRef<HTMLTextAreaElement>(null);
-  const log = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
+  const { scrollRef, contentRef, away, onScroll, follow } = useStickToBottom(entries);
 
-  const replying = isReplying(thread);
-  const unavailable = status === 'ready' && !canPlan;
-  const blocked = unavailable || !online;
-  const last = thread.at(-1);
+  // Before painting, so that a saved conversation does not flash in after an empty one.
+  useLayoutEffect(() => useChatStore.getState().load(tripId), [tripId]);
 
-  const setDraft = (text: string) => useChatStore.getState().setDraft(tripId, text);
-  const send = (text: string) => {
-    pinned.current = true;
-    useChatStore.getState().send(tripId, text);
+  const context = resolveContext({
+    trip,
+    selection: { dayNumber: selectedDayNumber, activityId: selectedActivityId },
+    pinned,
+    dismissed,
+    userLocation,
+    now: now.getTime(),
+  });
+
+  const unavailable = capabilities.status === 'ready' && !capabilities.canPlan;
+  const offline = !online || capabilities.status === 'offline';
+  const ready = !unavailable && !offline && wait === 0;
+  const streaming = isStreaming(entries);
+  const lastEntry = entries.at(-1);
+  const lastReply = lastEntry?.role === 'model' ? lastEntry : undefined;
+
+  const send = (text: string, about = context) => {
+    const sent = useChatStore.getState().send(tripId, text, requestContext(about));
+    if (sent) follow();
+    return sent;
   };
-
-  // "Ask about this stop" and friends arrive through the ui store.
-  useEffect(() => {
-    if (!request) return;
-    const ui = useUiStore.getState();
-    if (ui.chatRequest?.nonce !== request.nonce) return;
-    ui.consumeChatRequest(request.nonce);
-    if (request.autoSend && request.text) useChatStore.getState().send(tripId, request.text);
-    else if (request.text) useChatStore.getState().setDraft(tripId, request.text);
+  const retry = () => {
+    if (useChatStore.getState().retry(tripId, requestContext(context))) follow();
+  };
+  /** A tapped suggestion is sent at once, or waits in the box until it can be. */
+  const ask = (text: string) => {
+    if (ready && !streaming) send(text);
+    else useChatStore.getState().setDraft(tripId, text);
     input.current?.focus();
-  }, [request, tripId]);
+  };
 
-  // Follow the reply as it grows, unless the reader has scrolled up.
+  const takeRequest = (request: ChatRequestSeed) => {
+    useUiStore.getState().consumeChatRequest(request.nonce);
+    const store = useChatStore.getState();
+    store.load(tripId);
+
+    let about: PinnedContext | null = pinned;
+    if (request.activityId !== undefined || request.dayNumber !== undefined) {
+      about = {
+        activityId: request.activityId ?? null,
+        dayNumber: request.dayNumber ?? null,
+        seen: selectionKey({ dayNumber: selectedDayNumber, activityId: selectedActivityId }),
+      };
+      store.pin(tripId, about);
+      setDismissed(NOTHING_DISMISSED);
+    }
+
+    if (request.text) {
+      const sent =
+        request.autoSend === true &&
+        ready &&
+        send(
+          request.text,
+          resolveContext({
+            trip,
+            selection: { dayNumber: selectedDayNumber, activityId: selectedActivityId },
+            pinned: about,
+            dismissed: NOTHING_DISMISSED,
+            userLocation,
+            now: now.getTime(),
+          }),
+        );
+      // Not sent: it waits in the box, after anything already typed there.
+      if (!sent) {
+        const typed = useChatStore.getState().drafts[tripId]?.trim();
+        store.setDraft(
+          tripId,
+          typed && typed !== request.text.trim() ? `${typed}\n${request.text}` : request.text,
+        );
+      }
+    }
+    input.current?.focus();
+  };
+
+  const consume = useRef(takeRequest);
   useEffect(() => {
-    const element = log.current;
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [thread]);
+    consume.current = takeRequest;
+  });
+  const loading = capabilities.status === 'loading';
+  useEffect(() => {
+    // Sending on arrival needs to know whether there is an assistant at all.
+    if (!chatRequest || (chatRequest.autoSend && loading)) return;
+    consume.current(chatRequest);
+  }, [chatRequest, loading]);
 
-  if (!trip) return null;
+  const importLink = (url: string) => {
+    // The inbox has no way to receive it, so it goes along on the clipboard.
+    void navigator.clipboard?.writeText(url).then(
+      () => toast.info('Link copied', { description: 'Paste it into the inbox to import it.' }),
+      () => toast.info('Paste the link into the inbox to import it.'),
+    );
+    if (workspace) workspace.openPanel('inbox');
+    else useUiStore.getState().openPanel('inbox');
+  };
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
-    if (!draft.trim() || replying || blocked) return;
-    send(draft);
-    setDraft('');
+  const clear = () => {
+    const restore = useChatStore.getState().clear(tripId);
+    if (restore) toast.info('Conversation cleared', { action: { label: 'Undo', onClick: restore } });
+    input.current?.focus();
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || phone) return;
-    event.preventDefault();
-    submit();
-  };
+
+  // Changes still waiting for an answer whose message is no longer shown must stay reachable.
+  const shown = new Set(
+    entries.flatMap((entry) =>
+      entry.role === 'model'
+        ? entry.parts.flatMap((part) => (part.kind === 'proposal' ? [part.proposalId] : []))
+        : [],
+    ),
+  );
+  const orphans = proposals.filter((p) => p.status === 'pending' && !shown.has(p.id));
+  const demo = capabilities.mode === 'demo';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        ref={log}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-        }}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
-        role="region"
-        aria-label="Conversation"
-        tabIndex={0}
-      >
-        {thread.length === 0 ? (
-          <div className="flex flex-col gap-3 text-sm">
-            <p>
-              Ask about your trip, or ask for a change. Cicerone proposes changes and nothing moves until you
-              apply them.
-            </p>
-            <ul aria-label="Ideas" className="flex flex-col items-start gap-2">
-              {STARTERS.map((starter) => (
-                <li key={starter}>
-                  <Button size="sm" variant="outline" disabled={blocked} onClick={() => send(starter)}>
-                    {starter}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          <ol className="flex flex-col gap-4">
-            {thread.map((entry, index) =>
-              entry.role === 'user' ? (
-                <li
-                  key={entry.id}
-                  aria-label="You"
-                  className="max-w-[85%] self-end rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
-                >
-                  {entry.text}
-                </li>
-              ) : (
-                <Reply
-                  key={entry.id}
-                  tripId={tripId}
-                  reply={entry}
-                  latest={index === thread.length - 1}
-                  onPrompt={send}
-                  onRetry={() => useChatStore.getState().retry(tripId)}
+      {demo || entries.length > 0 ? (
+        <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+          <p className="text-caption text-muted-foreground">
+            {demo ? 'Demo mode: the answers are scripted.' : ''}
+          </p>
+          {entries.length > 0 ? (
+            <IconButton label="Clear conversation" size="sm" tooltipSide="left" onClick={clear}>
+              <Trash2 aria-hidden="true" />
+            </IconButton>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          onScroll={onScroll}
+          role="region"
+          aria-label="Conversation"
+          tabIndex={0}
+          className="h-full overflow-y-auto overscroll-contain px-4 py-4 -outline-offset-2"
+        >
+          <div ref={contentRef} className="flex min-h-full flex-col gap-5">
+            {entries.length === 0 ? (
+              <div className="my-auto flex flex-col gap-4">
+                <EmptyState
+                  compact
+                  icon={<MessageCircle />}
+                  title="Ask about your trip"
+                  description="Cicerone can look places up, check hours and weather, and suggest changes. Your plan only changes when you apply one."
                 />
-              ),
+                <ul aria-label="Suggested questions" className="flex flex-col gap-2">
+                  {starterPrompts(trip, context.dayNumber, todayInTimeZone(trip?.timeZone, now)).map(
+                    (prompt) => (
+                      <li key={prompt}>
+                        <Button
+                          variant="outline"
+                          fullWidth
+                          className="justify-start text-left font-normal"
+                          disabled={unavailable}
+                          onClick={() => ask(prompt)}
+                        >
+                          {prompt}
+                        </Button>
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </div>
+            ) : (
+              <ol className="flex flex-col gap-5">
+                {entries.map((entry) => {
+                  const latest = entry === lastEntry;
+                  if (entry.role === 'user') {
+                    return (
+                      <li key={entry.id} aria-label="You" className="flex flex-col items-end gap-2">
+                        <p className="max-w-[88%] rounded-2xl rounded-br-md bg-primary-subtle px-3.5 py-2 text-sm break-words whitespace-pre-wrap">
+                          {entry.text}
+                        </p>
+                        {latest ? (
+                          <div className="flex items-center gap-2 text-caption text-muted-foreground">
+                            No reply arrived.
+                            <Button size="sm" variant="outline" disabled={!ready} onClick={retry}>
+                              Ask again
+                            </Button>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  }
+                  return (
+                    <ReplyView
+                      key={entry.id}
+                      tripId={tripId}
+                      reply={entry}
+                      dayInView={context.dayNumber}
+                      wait={wait}
+                      onRetry={latest && !offline && !unavailable ? retry : undefined}
+                      onAsk={latest ? ask : undefined}
+                    />
+                  );
+                })}
+              </ol>
             )}
-          </ol>
-        )}
-        <MemorySuggestions tripId={tripId} />
+
+            {orphans.length > 0 ? (
+              <section aria-label="Waiting for your decision" className="flex flex-col gap-2">
+                <h3 className="eyebrow text-muted-foreground">Waiting for your decision</h3>
+                {orphans.map((p) => (
+                  <ProposalCard key={p.id} tripId={tripId} proposalId={p.id} />
+                ))}
+              </section>
+            ) : null}
+          </div>
+        </div>
+
+        {away ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full shadow-md"
+            onClick={() => {
+              follow();
+              scrollRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <ArrowDown aria-hidden="true" />
+            Latest
+          </Button>
+        ) : null}
       </div>
 
-      {/* Replies are announced once, when complete, not word by word. */}
-      <p role="status" className="sr-only">
-        {last?.role !== 'model'
-          ? ''
-          : last.status === 'streaming'
-            ? 'Cicerone is replying.'
-            : last.status === 'done'
-              ? `Cicerone replied. ${last.text}`
-              : ''}
-      </p>
-
-      <form onSubmit={submit} className="flex shrink-0 flex-col gap-2 border-t border-border p-3 pb-safe">
-        {unavailable ? (
-          <Callout tone="info">
-            The assistant needs a language model, which this server does not have.
-          </Callout>
-        ) : null}
-        {!online ? (
-          <Callout tone="warning">You are offline. The assistant needs a connection.</Callout>
-        ) : null}
-        {mode === 'demo' ? (
-          <p className="text-xs text-muted-foreground">Demo mode: the answers are scripted.</p>
-        ) : null}
-        <div className="flex items-end gap-2">
-          <Textarea
-            ref={input}
-            aria-label="Message Cicerone"
-            value={draft}
-            rows={2}
-            maxLength={2000}
-            placeholder="Ask or request a change"
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          {replying ? (
-            <IconButton
-              label="Stop reply"
-              variant="outline"
-              onClick={() => useChatStore.getState().stop(tripId)}
-            >
-              <Square aria-hidden="true" />
-            </IconButton>
-          ) : (
-            <IconButton
-              label="Send message"
-              type="submit"
-              variant="primary"
-              disabled={!draft.trim() || blocked}
-            >
-              <SendHorizontal aria-hidden="true" />
-            </IconButton>
-          )}
+      {unavailable || offline || wait > 0 ? (
+        <div className="flex shrink-0 flex-col gap-2 px-3 pb-2">
+          {unavailable ? (
+            <Callout tone="info">
+              The assistant needs a language model, which this server does not have. Your plan still works
+              without it.
+            </Callout>
+          ) : null}
+          {offline ? (
+            <Callout tone="warning" live>
+              You are offline. The assistant needs a connection; what you type is kept.
+            </Callout>
+          ) : null}
+          {wait > 0 ? (
+            <Callout tone="warning">
+              That was a lot of messages at once. You can send the next one in {wait} s.
+            </Callout>
+          ) : null}
         </div>
-      </form>
+      ) : null}
+
+      <Composer
+        value={draft}
+        onChange={(text) => useChatStore.getState().setDraft(tripId, text)}
+        onSend={() => send(draft)}
+        onStop={() => {
+          useChatStore.getState().stop(tripId);
+          input.current?.focus();
+        }}
+        streaming={streaming}
+        ready={ready}
+        unavailable={unavailable}
+        visible={!workspace || workspace.activePanel === 'chat'}
+        onImportLink={importLink}
+        inputRef={input}
+      >
+        <ContextBar
+          context={context}
+          profileWithheld={!learning}
+          onRemove={(what) =>
+            setDismissed((previous) => {
+              const same = previous.key === context.key ? previous : { ...previous, stop: false, day: false };
+              return {
+                ...same,
+                key: context.key,
+                ...(what === 'stop' ? { stop: true } : {}),
+                ...(what === 'day' ? { day: true } : {}),
+                ...(what === 'location' ? { location: context.location?.at ?? null } : {}),
+              };
+            })
+          }
+        />
+      </Composer>
+      <Announcer reply={lastReply} />
     </div>
   );
+}
+
+export function ChatPanel({ tripId }: { tripId: string }) {
+  // A new conversation view per trip: nothing on screen or in its state carries over.
+  return <Conversation key={tripId} tripId={tripId} />;
 }
