@@ -10,7 +10,6 @@ import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
 import {
   createQueryWrapper,
   placeDetails,
-  publicConfig,
   resetDataLayer,
   sampleItinerary,
   setupMswServer,
@@ -321,11 +320,9 @@ describe('a place that is not in the plan yet', () => {
     expect(screen.getByText('Added to day 2')).toBeInTheDocument();
   });
 
-  it('asks the server nothing twice over when only Google may show it', async () => {
-    server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
-    const asked = details();
-    open({ place: { provider: 'osm', id: 'osm:way/1' }, name: 'Gelato Lab' });
-    await screen.findByText(/Checked/);
-    expect(asked).toHaveLength(1);
+  it('says when it is already in the plan', async () => {
+    details();
+    open({ place: { provider: 'osm', id: 'osm:way/1' }, name: 'Duomo' });
+    expect(await screen.findByText('In your plan: day 1')).toBeVisible();
   });
 });

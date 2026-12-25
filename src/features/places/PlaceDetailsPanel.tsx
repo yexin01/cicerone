@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react';
 import { useLocation } from 'wouter';
-import { Callout, ErrorState, Sheet, Skeleton, useIsMobile } from '../../components/ui/index.ts';
+import { Badge, Callout, ErrorState, Sheet, Skeleton, useIsMobile } from '../../components/ui/index.ts';
 import { usePlaceDetails } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
 import { useActivityCheck } from '../../lib/trip/hydrate.ts';
-import { findStop, type Stop } from '../../lib/trip/selectors.ts';
+import { allStops, findStop, type Stop } from '../../lib/trip/selectors.ts';
 import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import { activityMapPoint, type MapPoint } from '../../../shared/links.ts';
 import type { PlaceDetails, PlaceRef } from '../../../shared/schemas.ts';
@@ -164,6 +164,11 @@ function Details({
     !ref &&
     (stop.activity.verification === 'unverified' || !PLACELESS.has(stop.activity.type));
   const ambiguous = stop !== undefined && ref !== undefined && stop.activity.verification === 'ambiguous';
+  // So that a place found elsewhere is not added a second time without knowing.
+  const plannedOn =
+    !stop && ref && trip
+      ? [...new Set(allStops(trip).flatMap((s) => (s.activity.place?.id === ref.id ? s.dayNumber : [])))]
+      : [];
 
   return (
     <div className="flex flex-col gap-4 text-sm">
@@ -182,6 +187,12 @@ function Details({
       ) : null}
 
       {details ? <PlaceHeadline details={details} timeZone={trip?.timeZone} /> : null}
+
+      {plannedOn.length > 0 ? (
+        <p>
+          <Badge tone="info">In your plan: day {plannedOn.join(' and ')}</Badge>
+        </p>
+      ) : null}
 
       {stop ? (
         <PlanContext
