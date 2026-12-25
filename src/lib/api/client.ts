@@ -2,9 +2,9 @@
 
 import type { z } from 'zod';
 import { abortedError, errorFromResponse, invalidResponseError, isApiError } from './errors.ts';
-import { assertSameOrigin, buildHeaders, createDeadline, failureOf } from './request.ts';
+import { assertSameOrigin, buildHeaders, createDeadline, failureOf, reportUnauthorized } from './request.ts';
 
-export { setAuthTokenProvider } from './request.ts';
+export { setAuthTokenProvider, setUnauthorizedListener } from './request.ts';
 export type { AuthTokenProvider } from './request.ts';
 export { ApiError, isAbortError, isApiError, toApiError } from './errors.ts';
 export type { ApiClientErrorCode } from './errors.ts';
@@ -61,6 +61,7 @@ export async function apiFetch<S extends z.ZodType>(
         ...(hasBody ? { body: JSON.stringify(body) } : {}),
       });
       if (!response.ok) {
+        if (response.status === 401) reportUnauthorized(path);
         const error = await errorFromResponse(response);
         if (deadline.signal.aborted) throw failureOf(deadline, error);
         throw error;

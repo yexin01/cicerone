@@ -17,7 +17,7 @@ import {
   invalidResponseError,
   timeoutError,
 } from './errors.ts';
-import { assertSameOrigin, buildHeaders, createDeadline, failureOf } from './request.ts';
+import { assertSameOrigin, buildHeaders, createDeadline, failureOf, reportUnauthorized } from './request.ts';
 
 /** Time allowed until the response starts. */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
@@ -100,6 +100,7 @@ export async function postSSE<E extends StreamEvent>(
         signal: deadline.signal,
       });
       if (!response.ok) {
+        if (response.status === 401) reportUnauthorized(path);
         const error = await errorFromResponse(response);
         if (deadline.signal.aborted) throw failureOf(deadline, error);
         throw error;
