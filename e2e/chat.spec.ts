@@ -41,6 +41,8 @@ test('a suggestion changes the plan only when applied, and can be undone', async
   await ask(page, 'Make day 1 less packed');
   const card = proposal(page);
   await expect(card).toContainText('Not applied yet');
+  // the end of the reply moves the conversation up, and a click on the way can miss
+  await expect(page.getByRole('button', { name: 'Stop reply' })).toHaveCount(0);
   await card.getByRole('button', { name: 'See the new schedule' }).click();
   await expect(card.getByRole('list', { name: 'Day 1 after the change' })).toContainText('Removed');
   expect(await stopTitles(page)).toEqual(before);
@@ -125,7 +127,9 @@ test('a stop can be handed to the assistant; only the words are kept', async ({ 
   expect(await storedMessages(page)).toEqual([]);
 });
 
-test('a live web answer stands apart with its sources, and is not saved', async ({ page }) => {
+test('a live web answer stands apart with its sources, and is not saved', async ({ page, expectProblem }) => {
+  // A tracer (CI records one on a retry) tries to run inside the sandboxed frame.
+  expectProblem(/Blocked script execution in 'about:srcdoc'/);
   await planTrip(page);
   await ask(page, 'Are there any strikes this week?');
   const answer = page.getByRole('region', { name: 'Live web answer' });
