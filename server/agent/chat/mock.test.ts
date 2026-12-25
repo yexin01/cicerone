@@ -10,7 +10,15 @@ import { statedPreference } from './mock.ts';
 
 let itinerary: Itinerary;
 beforeAll(async () => {
-  itinerary = await generated(createApp(createTestDeps()));
+  const planned = await generated(createApp(createTestDeps()));
+  // the cases below ask about a place that is not in the plan, whatever the demo planner picked
+  itinerary = {
+    ...planned,
+    days: planned.days.map((d) => ({
+      ...d,
+      activities: d.activities.filter((a) => a.title !== 'Colosseum'),
+    })),
+  };
 });
 
 async function ask(text: string, extra: Partial<ChatRequest> = { itinerary }) {
