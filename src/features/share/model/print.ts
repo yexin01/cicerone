@@ -37,6 +37,7 @@ export function cachedEmergencyNumber(
 
 /** Whether anything printed comes from OpenStreetMap, which asks to be credited. */
 export function usesOpenStreetMap(trip: Itinerary): boolean {
+  if (trip.logistics.accommodation.place?.provider === 'osm') return true;
   return trip.days.some((day) =>
     day.activities.some(
       (a) =>

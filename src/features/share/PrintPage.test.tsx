@@ -60,6 +60,14 @@ describe('the printed plan', () => {
     expect(container.innerHTML).toContain('query=Duomo%2C+Florence&amp;query_place_id=ChIJ-duomo');
   });
 
+  it('credits OpenStreetMap when only the stay comes from there', () => {
+    const trip = sampleItinerary();
+    const stay = { name: 'Hotel Cerretani', address: '', place: { provider: 'osm' as const, id: 'N1' } };
+    show(create({ ...trip, logistics: { ...trip.logistics, accommodation: stay } }));
+    expect(screen.getByText('Stay').nextSibling).toHaveTextContent('Hotel Cerretani');
+    expect(screen.getByText(/© OpenStreetMap contributors/)).toBeInTheDocument();
+  });
+
   it('adds the emergency number only when the briefing has already been fetched', () => {
     const id = create();
     const first = show(id);
