@@ -34,7 +34,7 @@ import { formatMoney } from '../../../../shared/format.ts';
 import type { NewActivity, ProposedChange } from '../../../../shared/ops.ts';
 import type { PlaceSummary } from '../../../../shared/schemas.ts';
 import { PlaceCard } from '../../places/index.ts';
-import { keepTimes } from '../shared/keepTimes.ts';
+import { keepTimes } from '../../../lib/trip/keepTimes.ts';
 import { editWithUndo } from '../shared/undo.ts';
 
 const STEERS = [

@@ -1,9 +1,9 @@
 /** Keeps a change to what it says: stops further down the day do not slide around with it. */
 
-import { applyOps } from '../../../../shared/engine/ops.ts';
-import { timelineStarts } from '../../../../shared/engine/schedule.ts';
-import type { ItineraryOp } from '../../../../shared/ops.ts';
-import type { Itinerary, TravelPreferences } from '../../../../shared/schemas.ts';
+import { applyOps } from '../../../shared/engine/ops.ts';
+import { timelineStarts } from '../../../shared/engine/schedule.ts';
+import type { ItineraryOp } from '../../../shared/ops.ts';
+import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 
 /**
  * An edit lets the stops after it slide earlier to close gaps, which can put them ahead of their

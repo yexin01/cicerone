@@ -1,6 +1,6 @@
 /**
  * Which warning a stop shows first, and the one-tap way out of it. A fix is only offered when a dry
- * run of the same edit shows that it really resolves the warning.
+ * run of the same edit shows that it really resolves the warning and harms nothing else.
  */
 
 import { checkOpen, openIntervalsForDate } from '../../../../shared/engine/hours.ts';
@@ -26,6 +26,7 @@ import type {
   OpeningHours,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
+import { tryChange } from '../../../lib/trip/safeChange.ts';
 import { clock, daySpans } from './clock.ts';
 
 export type Fix =
@@ -145,7 +146,8 @@ function closedFix(context: FixContext, start: number): Fix | null {
   return {
     kind: 'apply',
     text: `Move to ${clock(outcome.start)}, when it is open`,
-    ops,
+    // a locked stop can push it on: ask for the time the button names
+    ops: retime(activity, outcome.start),
     label: `Move ${activity.title} to ${clock(outcome.start)}`,
   };
 }
@@ -222,7 +224,31 @@ function walkFix(context: FixContext, previous: Activity): Fix | null {
   };
 }
 
-export function fixFor(context: FixContext): Fix | null {
+/**
+ * The proof the Health panel asks for too: nothing is sent out before the day starts, no locked or
+ * booked stop moves, no new problem appears elsewhere and the times named come out as said.
+ */
+function harmless(context: FixContext, fix: Fix | null): Fix | null {
+  if (fix?.kind !== 'apply') return fix;
+  const { trip, activity, warning, hours, preferences } = context;
+  const placeId = activity.place?.id;
+  const safe = tryChange(
+    {
+      trip,
+      preferences: preferences ?? {},
+      hours: hours && placeId ? { [placeId]: hours } : undefined,
+    },
+    activity.id,
+    warning.code,
+    fix.ops,
+  );
+  if (safe) return { ...fix, ops: safe.ops };
+  return warning.code === 'closed' && warning.severity === 'error'
+    ? { kind: 'move-day', text: 'Move to another day' }
+    : null;
+}
+
+function candidate(context: FixContext): Fix | null {
   const { day, activity, warning } = context;
   const index = day.activities.findIndex((a) => a.id === activity.id);
   const spans = daySpans(day.activities);
@@ -248,3 +274,5 @@ export function fixFor(context: FixContext): Fix | null {
       return null;
   }
 }
+
+export const fixFor = (context: FixContext): Fix | null => harmless(context, candidate(context));

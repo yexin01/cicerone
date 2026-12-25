@@ -36,7 +36,7 @@ export function PageHeader({ title, eyebrow, description, actions, className }: 
   return (
     <header className={cn('flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between', className)}>
       <div className="flex min-w-0 flex-col gap-2">
-        {eyebrow ? <p className="eyebrow text-accent">{eyebrow}</p> : null}
+        {eyebrow ? <p className="eyebrow break-words text-accent">{eyebrow}</p> : null}
         <h1 tabIndex={-1} className="break-words">
           {title}
         </h1>

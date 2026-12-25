@@ -100,6 +100,58 @@ describe('hydrateTrip', () => {
     expect(result.current?.hoursForDay).toBe('Mon closed');
   });
 
+  it('drops a check once the stop is no longer what was checked', async () => {
+    watch((itinerary) =>
+      verifyResponse(itinerary, () => ({ openAtScheduledTime: true, hoursForDay: 'Fri 9-18' })),
+    );
+    const id = create();
+    await hydrateTrip(id);
+    const of = (activityId: string) => renderHook(() => useActivityCheck(id, activityId)).result;
+    const lunch = of('lunch');
+    const uffizi = of('uffizi');
+    const duomo = of('duomo');
+    act(() => {
+      trips().applyOps(
+        id,
+        [
+          {
+            op: 'replace_activity',
+            activityId: 'lunch',
+            activity: {
+              title: 'Osteria nuova',
+              location: 'Via Nuova 1',
+              type: 'food',
+              time: '12:30',
+              durationMinutes: 60,
+            },
+          },
+          { op: 'update_activity', activityId: 'uffizi', patch: { time: '20:00' } },
+          { op: 'move_activity', activityId: 'duomo', toDayNumber: 2 },
+        ],
+        { source: 'user' },
+      );
+    });
+    expect(lunch.current).toBeUndefined();
+    expect(duomo.current).toBeUndefined();
+    // the day's hours still hold; whether it is open at the new time was never asked
+    expect(uffizi.current).toEqual({ hoursForDay: 'Fri 9-18' });
+  });
+
+  it('keeps a check for a stop that verification tied to a place', async () => {
+    watch((itinerary) =>
+      verifyResponse(itinerary, (a) =>
+        a.id === 'uffizi'
+          ? { openAtScheduledTime: true, place: { provider: 'osm', id: 'node/1', name: 'Uffizi' } }
+          : {},
+      ),
+    );
+    const id = create();
+    await hydrateTrip(id);
+    expect(stopOf(id, 'uffizi').place?.id).toBe('node/1');
+    const { result } = renderHook(() => useActivityCheck(id, 'uffizi'));
+    expect(result.current).toEqual({ openAtScheduledTime: true });
+  });
+
   it('keeps the closed warning through later edits of other stops', async () => {
     watch((itinerary) =>
       verifyResponse(itinerary, (a) => (a.id === 'uffizi' ? { warnings: [warning] } : {})),

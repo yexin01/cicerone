@@ -2,6 +2,7 @@
 
 import { toast } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
+import { undoOfLastChange } from '../../lib/trip/undo.ts';
 import { countLabel, tripName } from '../../lib/trip/labels.ts';
 import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
 import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
@@ -15,17 +16,10 @@ export interface Undoable {
 
 /** Takes back the change just made to a trip, unless something newer happened since. */
 function undoLast(tripId: string, { onUndo }: Undoable): () => void {
-  const label = useTripsStore.getState().lastUndoLabel(tripId);
+  const undo = undoOfLastChange(tripId);
   return () => {
-    const trips = useTripsStore.getState();
-    if (trips.lastUndoLabel(tripId) !== label) {
-      toast.info('Something changed since, so this was not undone', {
-        description: 'Use Undo in the trip.',
-      });
-      return;
-    }
-    trips.undo(tripId);
-    onUndo?.();
+    if (undo()) return onUndo?.();
+    toast.info('Something changed since, so this was not undone', { description: 'Use Undo in the trip.' });
   };
 }
 

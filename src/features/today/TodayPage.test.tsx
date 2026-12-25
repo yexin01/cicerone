@@ -378,6 +378,22 @@ describe('near me', () => {
   });
 });
 
+describe('travel and stay', () => {
+  it('shows nothing when the trip says neither where one stays nor how one arrives', () => {
+    const base = sampleItinerary();
+    create({
+      ...base,
+      logistics: {
+        arrival: { type: 'flight', location: '', time: '' },
+        departure: { type: 'flight', location: '', time: '' },
+        accommodation: { name: '', address: '' },
+      },
+    });
+    open('2026-05-04T07:30:00Z');
+    expect(screen.queryByRole('heading', { name: /stay/i })).not.toBeInTheDocument();
+  });
+});
+
 describe('before and after the trip', () => {
   it('counts down and lists what still needs doing', async () => {
     const user = userEvent.setup();

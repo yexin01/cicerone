@@ -126,6 +126,21 @@ describe('TripHealthPanel', () => {
     expect(changes.parentElement).toHaveTextContent('Closed on Tuesdays.');
   });
 
+  it('does not call a stop changed because checking it found its place', async () => {
+    const answer = verifying();
+    answer((activity) => ({
+      openAtScheduledTime: true,
+      place: { provider: 'osm', id: `node/${activity.id}`, name: activity.title },
+    }));
+    createTrip();
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    expect(await screen.findByText('5 of 5 stops matched to a real place')).toBeVisible();
+    const verification = screen.getByRole('region', { name: 'Verification' });
+    expect(within(verification).getByText(/your planned time for 5 of 5 stops/)).toBeVisible();
+    expect(within(verification).queryByText(/changed since the check/)).not.toBeInTheDocument();
+  });
+
   it('says why the places could not be checked', async () => {
     server.use(
       http.post(url(API_PATHS.tripsVerify), () =>

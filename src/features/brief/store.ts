@@ -171,6 +171,39 @@ export const useBriefStore = create<BriefState>()((set, get) => {
 
 watchStorage([BRIEF_STORAGE_KEY], () => useBriefStore.setState({ trips: read() }));
 
+/** Everything the two hold of one trip: nothing added since is lost by bringing the old back. */
+function joined(before: BriefEntry, since: BriefEntry): BriefEntry {
+  const added = since.items.filter(
+    (item) => !before.items.some((other) => other.id === item.id || same(other.text, item.text)),
+  );
+  return {
+    saved: since.saved ?? before.saved,
+    items: [...before.items, ...added].slice(0, MAX_ITEMS),
+    offered: [...new Set([...before.offered, ...since.offered])],
+    updatedAt: Math.max(before.updatedAt, since.updatedAt),
+  };
+}
+
+/** For "delete everything": forgets every saved briefing and packing list. Returns the way back. */
+export function clearBriefData(): () => void {
+  const removed = { ...useBriefStore.getState().trips, ...read() };
+  try {
+    browserStorage()?.removeItem(BRIEF_STORAGE_KEY);
+  } catch {
+    // nothing can be stored here, so nothing is left behind
+  }
+  useBriefStore.setState({ trips: {}, unsaved: false });
+  return () => {
+    const trips = read();
+    for (const [id, entry] of Object.entries(removed)) {
+      trips[id] = Object.hasOwn(trips, id) ? joined(entry, trips[id]!) : entry;
+    }
+    const storage = browserStorage();
+    const error = storage ? writeItem(storage, BRIEF_STORAGE_KEY, JSON.stringify({ trips })) : 'unavailable';
+    useBriefStore.setState({ trips, unsaved: error !== null });
+  };
+}
+
 /** For tests. */
 export function resetBriefStore(): void {
   useBriefStore.setState({ trips: read(), unsaved: false });

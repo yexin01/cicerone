@@ -8,10 +8,13 @@ import { Toaster } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { publicConfig, setupMswServer, url } from '../../test/msw/server.ts';
 import { createTestQueryClient, resetDataLayer } from '../../test/msw/state.ts';
+import { BRIEF_STORAGE_KEY, resetBriefStore, useBriefStore } from '../brief/store.ts';
 import { resetChatStore, useChatStore } from '../chat/chatStore.ts';
 import { CHAT_STORAGE_KEY } from '../chat/index.ts';
 import { reloadOnboardingState, readState } from '../onboarding/state.ts';
+import { INBOX_STORAGE_KEY, useInboxStore } from '../import/inbox.ts';
 import { RECENTS_STORAGE_KEY } from '../places/recents.ts';
+import { TODAY_STORAGE_KEY, resetTodayStore, useTodayStore } from '../today/store.ts';
 import { useUnsaved } from './autosave.ts';
 import { UNDO_MS, dropUndoDelete } from './deleteEverything.ts';
 import { collectExport, toJson, toMarkdown } from './exportData.ts';
@@ -22,6 +25,9 @@ const server = setupMswServer();
 beforeEach(() => {
   resetDataLayer();
   resetChatStore();
+  resetBriefStore();
+  resetTodayStore();
+  useInboxStore.getState().reload();
   reloadOnboardingState();
   dropUndoDelete();
   useUnsaved.setState({ fields: 0 });
@@ -103,6 +109,13 @@ function fill() {
   localStorage.setItem('cicerone.planner.v1', '{"destination":"Lisbon"}');
   localStorage.setItem('cicerone.landing.v1', '{"destination":"Porto"}');
   localStorage.setItem('cicerone.profile.v2.corrupt', '{"old":true}');
+  useInboxStore.getState().keep({
+    id: 'w1',
+    content: 'Grandmother said to try the bakery in Trastevere',
+    type: 'text',
+  });
+  useBriefStore.getState().addItem('trip-1', 'Heart medication');
+  useTodayStore.getState().setDone('trip-1', 'stop-visited', true);
 }
 
 const snapshot = () => {
@@ -122,6 +135,9 @@ const OTHER_KEYS = [
   'cicerone.planner.v1',
   'cicerone.landing.v1',
   'cicerone.profile.v2.corrupt',
+  INBOX_STORAGE_KEY,
+  BRIEF_STORAGE_KEY,
+  TODAY_STORAGE_KEY,
 ];
 
 describe('download my data', () => {
@@ -233,6 +249,13 @@ describe('delete everything', () => {
       .map((key) => localStorage.getItem(key))
       .join('\n');
     expect(everything).not.toMatch(/Bologna|markets|vegetarian|gardens|Casino|private question/i);
+    expect(everything).not.toMatch(/Trastevere|medication|stop-visited/);
+    // nothing lives on in memory to be written back by the next change
+    expect(useInboxStore.getState().items).toEqual([]);
+    useBriefStore.getState().addItem('trip-2', 'Sun hat');
+    useTodayStore.getState().setDone('trip-2', 'other', true);
+    expect(localStorage.getItem(BRIEF_STORAGE_KEY)).not.toMatch(/medication/);
+    expect(localStorage.getItem(TODAY_STORAGE_KEY)).not.toMatch(/stop-visited/);
     expect(screen.getByRole('textbox', { name: 'Your name' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'Home city' })).toHaveValue('');
     expect(readState()).toMatchObject({ audience: 'returning', reviewNote: 'done' });

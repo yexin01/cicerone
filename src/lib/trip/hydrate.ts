@@ -4,10 +4,10 @@
  * undo step, and the trip stays usable while it runs or when it fails.
  */
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { ActivityCheck } from '../../../shared/api.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { needsRehydration } from '../../../shared/storage.ts';
 import { verifyTrip } from '../api/endpoints.ts';
 import { toApiError } from '../api/errors.ts';
@@ -24,14 +24,72 @@ export type HydrationStatus = 'idle' | 'checking' | 'done' | 'error';
 /** What verification found about one stop, beyond what is stored on the activity. */
 export type ActivityCheckDetails = Pick<ActivityCheck, 'openAtScheduledTime' | 'hoursForDay'>;
 
+/** The visit a check was asked about, with the place it was matched to. */
+export interface CheckSubject {
+  date: string;
+  time: string;
+  durationMinutes: number;
+  title: string;
+  location: string;
+  placeId: string | undefined;
+}
+
 export interface HydrationState {
   status: HydrationStatus;
   error: ApiError | null;
   checkedAt: string | null;
   checks: Record<string, ActivityCheckDetails>;
+  /** By activity id, like `checks`. */
+  subjects: Record<string, CheckSubject>;
 }
 
-const IDLE: HydrationState = { status: 'idle', error: null, checkedAt: null, checks: {} };
+const IDLE: HydrationState = { status: 'idle', error: null, checkedAt: null, checks: {}, subjects: {} };
+
+/** Still that place on that day: a swapped or moved stop keeps its id, not its hours. */
+function samePlaceAndDay(subject: CheckSubject, date: string, activity: Activity): boolean {
+  if (subject.date !== date) return false;
+  const placeId = activity.place?.id;
+  return subject.placeId || placeId
+    ? subject.placeId === placeId
+    : subject.title === activity.title && subject.location === activity.location;
+}
+
+/** Whether "open at your planned time" still answers for this stop. */
+export function sameVisit(subject: CheckSubject, date: string, activity: Activity): boolean {
+  return (
+    samePlaceAndDay(subject, date, activity) &&
+    subject.time === activity.time &&
+    subject.durationMinutes === activity.durationMinutes
+  );
+}
+
+function subjectsOf(
+  sent: Itinerary,
+  response: Awaited<ReturnType<typeof verifyTrip>>,
+): Record<string, CheckSubject> {
+  const found = new Map(response.checks.map((c) => [c.activityId, c.place?.id]));
+  return Object.fromEntries(
+    sent.days.flatMap((day) =>
+      day.activities.flatMap((a) =>
+        found.has(a.id)
+          ? [
+              [
+                a.id,
+                {
+                  date: day.date,
+                  time: a.time,
+                  durationMinutes: a.durationMinutes,
+                  title: a.title,
+                  location: a.location,
+                  placeId: found.get(a.id) ?? a.place?.id,
+                },
+              ],
+            ]
+          : [],
+      ),
+    ),
+  );
+}
 
 export const useHydrationStore = create<{ byTrip: Record<string, HydrationState> }>()(() => ({
   byTrip: {},
@@ -70,6 +128,7 @@ async function run(tripId: string, itinerary: Itinerary, signal: AbortSignal): P
     status: 'done',
     error: null,
     checkedAt: response.checkedAt,
+    subjects: subjectsOf(itinerary, response),
     checks: Object.fromEntries(
       response.checks.map((c) => [
         c.activityId,
@@ -156,10 +215,24 @@ export function useTripHydration(tripId: string | null | undefined): TripHydrati
   return { ...state, recheck };
 }
 
-/** Verification details of one stop, from this session. */
+/**
+ * Verification details of one stop, from this session, as far as they still hold: none once the
+ * stop is another place or on another day, and only the day's hours once it is at another time.
+ */
 export function useActivityCheck(
   tripId: string | null | undefined,
   activityId: string,
 ): ActivityCheckDetails | undefined {
-  return useHydrationStore((s) => (tripId ? s.byTrip[tripId]?.checks[activityId] : undefined));
+  const check = useHydrationStore((s) => (tripId ? s.byTrip[tripId]?.checks[activityId] : undefined));
+  const subject = useHydrationStore((s) => (tripId ? s.byTrip[tripId]?.subjects[activityId] : undefined));
+  const trip = useTripsStore((s) => (tripId ? s.trips[tripId] : undefined));
+  return useMemo(() => {
+    const day = trip?.days.find((d) => d.activities.some((a) => a.id === activityId));
+    const activity = day?.activities.find((a) => a.id === activityId);
+    if (!check || !subject || !day || !activity) return undefined;
+    if (sameVisit(subject, day.date, activity)) return check;
+    return samePlaceAndDay(subject, day.date, activity) && check.hoursForDay !== undefined
+      ? { hoursForDay: check.hoursForDay }
+      : undefined;
+  }, [check, subject, trip, activityId]);
 }

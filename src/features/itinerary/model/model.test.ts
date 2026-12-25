@@ -278,16 +278,44 @@ describe('warnings', () => {
     });
   });
 
+  it('does not send a stop out before the day starts to catch an opening time', () => {
+    const t = withPlace('duomo');
+    day1(t).activities[0]!.time = '11:00';
+    const dawn: OpeningHours = {
+      periods: [{ open: { day: 1, hour: 6, minute: 0 }, close: { day: 1, hour: 10, minute: 0 } }],
+    };
+    const warning = warningsOf(t, 'duomo', dawn).find((w) => w.code === 'closed')!;
+    const context = { trip: t, day: day1(t), activity: day1(t).activities[0]!, warning, hours: dawn };
+    expect(fixFor({ ...context, preferences: { dayStart: '09:00' } })).toMatchObject({ kind: 'move-day' });
+  });
+
+  it('offers no shift that would quietly put the stop behind the next one', () => {
+    const t = trip();
+    const day = day1(t);
+    day.activities[0]!.durationMinutes = 200;
+    day.activities[0]!.leg = {
+      options: [{ id: 'walk', mode: 'walk', label: 'Walk', durationMinutes: 40, source: 'osrm' }],
+      selectedOptionId: 'walk',
+    };
+    day.activities[1]!.time = '10:00';
+    day.activities[1]!.durationMinutes = 120;
+    // 13:00, the first moment after the Duomo, is past the start of the next stop
+    day.activities[2]!.time = '12:15';
+    const warning = warningsOf(t, 'lunch').find((w) => w.severity !== 'info')!;
+    expect(fixFor({ trip: t, day, activity: day.activities[1]!, warning })).toBeNull();
+  });
+
   it('offers a faster way than a long walk', () => {
     const t = trip();
     const day = day1(t);
     day.activities[0]!.leg = { options: transportOptions(), selectedOptionId: 'walk' };
     const warning: ActivityWarning = { code: 'far_from_previous', severity: 'warn', message: 'far' };
-    expect(fixFor({ trip: t, day, activity: day.activities[1]!, warning })).toMatchObject({
-      kind: 'apply',
-      text: 'Go by taxi instead, 6 min',
-      ops: [{ activityId: 'duomo', patch: { selectedTransportOptionId: 'drive' } }],
-    });
+    const fix = fixFor({ trip: t, day, activity: day.activities[1]!, warning });
+    expect(fix).toMatchObject({ kind: 'apply', text: 'Go by taxi instead, 6 min' });
+    if (fix?.kind !== 'apply') throw new Error('expected a fix');
+    expect(fix.ops[0]).toMatchObject({ activityId: 'duomo', patch: { selectedTransportOptionId: 'drive' } });
+    // the time saved does not pull the afternoon forward
+    expect(applyOps(t, fix.ops).itinerary.days[0]!.activities[2]!.time).toBe('14:30');
   });
 });
 

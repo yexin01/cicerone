@@ -84,6 +84,35 @@ export const useTodayStore = create<TodayState>()((set, get) => {
 
 watchStorage([TODAY_STORAGE_KEY], () => useTodayStore.setState({ trips: read() }));
 
+const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+
+/** For "delete everything": forgets what was ticked off and booked. Returns the way back. */
+export function clearTodayData(): () => void {
+  const removed = { ...useTodayStore.getState().trips, ...read() };
+  try {
+    browserStorage()?.removeItem(TODAY_STORAGE_KEY);
+  } catch {
+    // nothing can be stored here, so nothing is left behind
+  }
+  useTodayStore.setState({ trips: {}, unsaved: false });
+  return () => {
+    const trips = read();
+    for (const [id, marks] of Object.entries(removed)) {
+      const since = Object.hasOwn(trips, id) ? trips[id]! : undefined;
+      trips[id] = since
+        ? {
+            done: union(marks.done, since.done),
+            booked: union(marks.booked, since.booked),
+            updatedAt: Math.max(marks.updatedAt, since.updatedAt),
+          }
+        : marks;
+    }
+    const storage = browserStorage();
+    const error = storage ? writeItem(storage, TODAY_STORAGE_KEY, JSON.stringify({ trips })) : 'unavailable';
+    useTodayStore.setState({ trips, unsaved: error !== null });
+  };
+}
+
 /** For tests. */
 export function resetTodayStore(): void {
   useTodayStore.setState({ trips: read(), unsaved: false });

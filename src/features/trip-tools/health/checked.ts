@@ -1,10 +1,4 @@
-/**
- * What this session's place checks are about, and what a re-check changed.
- *
- * A check answers "is it open at that time". Once a stop moves, is lengthened or is swapped, the
- * old answer says nothing about it any more, so the version of each stop that was sent to be checked
- * is remembered alongside the answer.
- */
+/** What a re-check of this session's places changed. */
 
 import { create } from 'zustand';
 import { hydrateTrip, useHydrationStore, type ActivityCheckDetails } from '../../../lib/trip/hydrate.ts';
@@ -13,39 +7,11 @@ import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
 
 type Checks = Record<string, ActivityCheckDetails>;
 
-export const slotOf = (date: string, activity: Activity): string =>
-  [date, activity.time, activity.durationMinutes, activity.place?.id ?? activity.title].join('|');
-
-const slotsOf = (trip: Itinerary): Record<string, string> =>
-  Object.fromEntries(trip.days.flatMap((day) => day.activities.map((a) => [a.id, slotOf(day.date, a)])));
-
 const tripOf = (tripId: string): Itinerary | undefined => useTripsStore.getState().trips[tripId];
 
-/** Per trip: the slot of each stop when it was last checked. */
-export const useCheckedStore = create<{ byTrip: Record<string, Record<string, string>> }>()(() => ({
-  byTrip: {},
-}));
-
-const sent = new Map<string, Record<string, string>>();
-
-// The workspace starts a check on its own when a trip is opened, so this listens rather than
-// relying on the panel's own button.
+// "What changed" belongs to the checks it was worked out from, and goes when they are cleared.
 useHydrationStore.subscribe((state, previous) => {
-  for (const [tripId, now] of Object.entries(state.byTrip)) {
-    const before = previous.byTrip[tripId];
-    if (now.status === 'checking' && before?.status !== 'checking') {
-      const trip = tripOf(tripId);
-      if (trip) sent.set(tripId, slotsOf(trip));
-    }
-    if (now.status === 'done' && now.checks !== before?.checks) {
-      const trip = tripOf(tripId);
-      const slots = sent.get(tripId) ?? (trip ? slotsOf(trip) : {});
-      useCheckedStore.setState((s) => ({ byTrip: { ...s.byTrip, [tripId]: slots } }));
-    }
-  }
   if (Object.keys(state.byTrip).length === 0 && Object.keys(previous.byTrip).length > 0) {
-    sent.clear();
-    useCheckedStore.setState({ byTrip: {} });
     useRecheckStore.setState({ byTrip: {} });
   }
 });

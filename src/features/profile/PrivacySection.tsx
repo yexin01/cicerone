@@ -177,8 +177,9 @@ function DeleteEverything() {
     <div className="flex flex-col gap-2 rounded-xl border border-danger/30 p-4">
       <h3 className="text-subheading">Start over</h3>
       <p className="text-sm text-muted-foreground">
-        Deletes your profile, memories, taste scores, trip conversations and recent searches from this
-        browser. Saved trips stay: delete those in My trips.
+        Deletes your profile, memories, taste scores, trip conversations, recent searches, imports saved for
+        later, briefings, packing lists and ticked-off stops from this browser. Saved trips stay: delete those
+        in My trips.
       </p>
       <Button
         ref={button}

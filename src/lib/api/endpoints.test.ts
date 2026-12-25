@@ -128,6 +128,12 @@ describe('endpoints', () => {
     expect(sent(fetch)).toEqual({ url: path, method: 'GET', body: undefined });
   });
 
+  it('cuts a place name the server would refuse as too long', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    await expect(api.getPlaceDetails({ id: 'osm:node/1', name: 'a'.repeat(250) })).resolves.toBeDefined();
+    expect(sent(fetch).url).toBe(`${API_PATHS.placesDetails}?id=osm%3Anode%2F1&name=${'a'.repeat(200)}`);
+  });
+
   it('covers every API route', () => {
     const covered = new Set([...posts, ...gets].map(([, , path]) => path.split('?')[0]));
     covered.add(API_PATHS.placesPhoto);

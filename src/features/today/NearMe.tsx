@@ -178,7 +178,7 @@ export function NearMe({
             </div>
           ) : (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-sm text-muted-foreground">
+              <p className="max-w-full text-sm break-words text-muted-foreground">
                 {anchor
                   ? `Searching around ${anchor.name}. Share your location to search around you and to time your next departure from where you are.`
                   : 'Share your location to search around you.'}{' '}

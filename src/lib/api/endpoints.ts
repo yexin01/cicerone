@@ -187,7 +187,14 @@ export const searchPlaces = (params: PlaceSearchParams, options: CallOptions = {
   get(API_PATHS.placesSearch, PlaceSearchResponseSchema, { ...params }, options, PLACES_TIMEOUT_MS);
 
 export const getPlaceDetails = (params: PlaceDetailsParams, options: CallOptions = {}) =>
-  get(API_PATHS.placesDetails, PlaceDetailsResponseSchema, { ...params }, options, PLACES_TIMEOUT_MS);
+  get(
+    API_PATHS.placesDetails,
+    PlaceDetailsResponseSchema,
+    // the name is only a hint for matching, and a stop's title may be longer than the server takes
+    { ...params, ...(params.name ? { name: params.name.slice(0, 200) } : {}) },
+    options,
+    PLACES_TIMEOUT_MS,
+  );
 
 /** For `<img src>`. `PlacePhoto.url` from the server is already such a URL; use it as is. */
 export function placePhotoUrl(ref: string, width = 640): string {

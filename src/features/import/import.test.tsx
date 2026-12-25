@@ -98,6 +98,26 @@ describe('reviewing before saving', () => {
     expect(await review()).toBeVisible();
   });
 
+  it('never lets an older confirmation take back a newer save that reads the same', async () => {
+    let n = 0;
+    server.use(
+      http.post(url(API_PATHS.importText), () =>
+        answer({ id: `imp-${++n}`, places: PLACES.map((place) => ({ name: `${place.name} ${n}` })) }),
+      ),
+    );
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    await user().click(within(await review()).getByRole('button', { name: 'Save to wishlist' }));
+    await readNotes('And lunch somewhere else');
+    await user().click(within(await review()).getByRole('button', { name: 'Save to wishlist' }));
+    expect(trip()?.wishlist).toHaveLength(2);
+
+    // the confirmation of the first save
+    await user().click(screen.getAllByRole('button', { name: 'Undo' })[0]!);
+    expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1', 'imp-2']);
+    expect(screen.getByText('Something changed since, so this was not undone')).toBeVisible();
+  });
+
   it('puts the places into the plan on the days that suit them, in one undo step', async () => {
     show(<ImportInbox tripId="trip-florence" />);
     await readNotes();
