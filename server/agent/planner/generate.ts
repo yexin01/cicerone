@@ -3,7 +3,7 @@
  * repair. The model proposes; code and provider data decide.
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
-import { dateRange } from '../../../shared/engine/index.ts';
+import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
 import type { ActivityWarning, DayPlan, Itinerary, LatLng, TripLogistics } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -11,6 +11,8 @@ import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
+import { countryName } from '../../providers/places/proximity.ts';
+import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
 import { assembleDays, findWishes, type Assembled, type AssembleContext } from './assemble.ts';
 import { tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
@@ -28,16 +30,18 @@ import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
   coverImage,
+  forecast,
   namesUnconfirmed,
   plannedCost,
   providerWarnings,
   sealItinerary,
+  whereabouts,
 } from './finish.ts';
 import { judge } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
-import { createResolver, readStay, type Resolver } from './resolve.ts';
+import { createResolver, readStay, tripStopFinder, type Resolver } from './resolve.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
 
@@ -105,8 +109,8 @@ export async function generateTrip(
 ): Promise<void> {
   const llm = requireLlm(deps);
   const started = Date.now();
-  const request = readRequest(req.input, req.profile);
-  const { input, preferences } = request;
+  const asked = readRequest(req.input, req.profile);
+  const { input, preferences } = asked;
   requireRealDates([input.startDate]);
   if (!cleanName(input.destination)) {
     throw new AppError('bad_request', 'Tell us where you want to go.');
@@ -115,20 +119,36 @@ export async function generateTrip(
   const lang = languageCode(preferences);
   const { stage, progress, waiting } = stageEvents(emit, signal);
   const resolver = createResolver(deps, { limits, signal, languageCode: lang });
+  const findArea = createAreaFinder(deps, { limits, signal, languageCode: lang });
 
   const research: Research = await stage(
     'research',
-    `Looking up ${request.destination}: weather, holidays and travel notes`,
-    () => researchTrip(deps, request, dates, limits, signal),
+    `Looking up ${asked.destination}: weather, holidays and travel notes`,
+    () => researchTrip(deps, asked, dates, findArea, limits, signal),
   );
-  if (!research.center) await progress('The destination could not be placed on a map.');
+  const { destination } = research;
+  if (!destination.center) await progress('The destination could not be placed on a map.');
+  // of several places of that name, the one picked is named in full
+  const request: TripRequest = {
+    ...asked,
+    destination: destination.name,
+    country: destination.picked ? countryName(destination.countryCodes[0]) : undefined,
+  };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
-  const assembling: AssembleContext = { deps, request, research, resolver, money, limits, signal };
+  const assembling: AssembleContext = {
+    request,
+    destination,
+    resolver,
+    findArea,
+    findStop: tripStopFinder(resolver, findArea, destination),
+    money,
+    signal,
+  };
 
   const wishes = await stage(
     'candidates',
-    request.mustVisit.length + request.wishlist.length > 0
+    request.mustVisit.length > 0
       ? 'Checking the places you want to see'
       : 'Preparing what the plan has to respect',
     () => findWishes(assembling),
@@ -172,6 +192,13 @@ export async function generateTrip(
   }
   const confirmed = allStops(plan.days).filter((a) => a.place).length;
   await progress(`Confirmed ${confirmed} of ${count(allStops(plan.days).length, 'stop')}`);
+  const where = await whereabouts(
+    deps,
+    { destination: plan.destination, findArea, timeZone: research.timeZone },
+    plan.days,
+    limits.researchMs,
+    signal,
+  );
 
   const legs = createLegBook(
     deps,
@@ -180,7 +207,7 @@ export async function generateTrip(
       preferences: legPreferences(preferences, input.logistics.arrival.type),
       currency,
       travelers: request.travelers,
-      timeZone: research.timeZone,
+      timeZone: where.timeZone,
       languageCode: lang,
     },
     limits.routingMs,
@@ -188,10 +215,16 @@ export async function generateTrip(
   );
   const route = createRouter(legs, signal);
   const rules = planRules(request, plan, dates.length);
-  const anchor: LatLng | undefined = input.logistics.accommodation.coordinates;
+  const stay: LatLng | undefined = input.logistics.accommodation.coordinates;
+  /** A day in another city starts and ends there, wherever the trip's one hotel is. */
+  const inOrder = (day: DayPlan) => {
+    const middle = middleOf(day);
+    const from = stay && middle && haversineMeters(stay, middle) <= CITY_RADIUS_METERS ? stay : undefined;
+    return orderDay(day, rules, legs, from);
+  };
 
   let days = await stage('routes', 'Working out how to get between stops', () =>
-    route(plan.days.map((day) => orderDay(day, rules, legs, anchor))),
+    route(plan.days.map(inOrder)),
   );
 
   const nowIso = deps.now().toISOString();
@@ -212,6 +245,9 @@ export async function generateTrip(
     interests: input.interests,
     preferences,
     notes: input.notes,
+    ...(where.center ? { center: where.center } : {}),
+    ...(where.countryCode ? { countryCode: where.countryCode } : {}),
+    ...(where.timeZone ? { timeZone: where.timeZone } : {}),
   };
   const notes = [...plan.notes];
   if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
@@ -224,9 +260,7 @@ export async function generateTrip(
       notes.push(...repaired.notes);
       // a day that gained or lost a stop may now have a shorter way round
       const had = new Set(next.map(stopSet));
-      const ordered = repaired.days.map((day) =>
-        had.has(stopSet(day)) ? day : orderDay(day, rules, legs, anchor),
-      );
+      const ordered = repaired.days.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
       next = (await route(ordered)).map((day) => settle(day, rules, legs));
       if (next.every((day) => issuesOf(day, rules).every((i) => i.kind !== 'late'))) break;
     }
@@ -242,13 +276,7 @@ export async function generateTrip(
     if (problems.length > 0 && timeLeft > 5_000) {
       await progress(`Fixing ${count(problems.length, 'problem')} code could not solve`);
       const verify: VerifyStop = (proposal, day) =>
-        resolver.resolve({
-          name: proposal.name,
-          query: proposal.query,
-          type: proposal.type,
-          area: research,
-          date: day.date,
-        });
+        plan.findStop(proposal, { city: day.city ?? '', date: day.date });
       const fix = await repairWithModel(current, problems, {
         llm,
         profile: req.profile,
@@ -289,16 +317,9 @@ export async function generateTrip(
       research,
       plan,
       proposedBudget: draft.proposedBudget,
+      weather: () => forecast(deps, itinerary, limits.researchMs, signal),
       model: () => tolerate(async () => (await llm.describe()).smart, undefined, limits.lookupMs, signal),
-      cover: () =>
-        coverImage(
-          deps,
-          // pages are found by exact title: "Rome, Italy" has none, "Rome" does
-          (input.destinationPlace?.name ?? request.destination).split(',')[0]?.trim() ?? request.destination,
-          lang?.slice(0, 2),
-          limits.researchMs,
-          signal,
-        ),
+      cover: () => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, signal),
     }),
   );
 
@@ -350,6 +371,7 @@ interface Finalize {
   research: Research;
   plan: Assembled;
   proposedBudget: number | undefined;
+  weather: () => ReturnType<typeof forecast>;
   /** The model that wrote the plan, when the provider can say. */
   model: () => Promise<string | undefined>;
   cover: () => Promise<string | undefined>;
@@ -373,8 +395,7 @@ async function finalize(
 ): Promise<{ itinerary: Itinerary; warnings: ActivityWarning[] }> {
   const { request, research, plan } = f;
   const now = deps.now().toISOString();
-  const coverImageUrl = await f.cover();
-  const model = await f.model();
+  const [coverImageUrl, model, weather] = await Promise.all([f.cover(), f.model(), f.weather()]);
   const budgeted: Itinerary = {
     ...f.itinerary,
     totalBudget: chooseBudget(request.budget, f.proposedBudget, plannedCost(f.itinerary)),
@@ -390,15 +411,12 @@ async function finalize(
       preferences: request.preferences,
       window: request.window,
       unconfirmed: plan.unconfirmed,
-      weather: research.weather,
+      weather: weather ?? research.weather,
     },
   );
 
   const itinerary = sealItinerary({
     ...judged.itinerary,
-    ...(research.center ? { center: research.center } : {}),
-    ...(research.countryCode ? { countryCode: research.countryCode } : {}),
-    ...(research.timeZone ? { timeZone: research.timeZone } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
     ...(sources.length > 0 ? { sources } : {}),
     createdAt: now,

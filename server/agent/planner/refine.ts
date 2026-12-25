@@ -4,7 +4,6 @@
  */
 import type { RefineRequest } from '../../../shared/api.ts';
 import {
-  centroid,
   nowTimeInTimeZone,
   parseTime,
   todayInTimeZone,
@@ -19,7 +18,7 @@ import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
-import { tolerate } from './async.ts';
+import { createAreaFinder, storedAreas } from './areas.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
@@ -37,8 +36,7 @@ import { EditsSchema, type Edit } from './llmSchemas.ts';
 import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
-import { CITY_RADIUS_METERS, type Area } from './research.ts';
-import { createResolver, readStay, type Resolver } from './resolve.ts';
+import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
 import { holdFor, slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
@@ -68,28 +66,6 @@ export function frozenStops(itinerary: Itinerary, now: Moment): Set<string> {
     });
   }
   return frozen;
-}
-
-/** Where new stops of a day have to be: around what is already there, else the destination. */
-async function areaFor(
-  deps: AppDeps,
-  itinerary: Itinerary,
-  day: DayPlan,
-  ms: number,
-  signal: AbortSignal,
-): Promise<Area> {
-  const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
-  let center = centroid(points) ?? itinerary.center;
-  if (!center) {
-    const [found] = await tolerate(
-      (s) => deps.geocoding.geocode({ query: day.city ?? itinerary.destination, limit: 1, signal: s }),
-      [],
-      ms,
-      signal,
-    );
-    center = found?.location;
-  }
-  return { center, radiusMeters: CITY_RADIUS_METERS };
 }
 
 interface Checked {
@@ -284,15 +260,18 @@ export async function refineTrip(
     }
   });
 
-  const areas = new Map<number, Promise<Area>>();
+  const areas = storedAreas(createAreaFinder(deps, { limits, signal, languageCode: lang }), original);
+  const finders = new Map<number, Promise<FindStop>>();
+  const finderFor = async (day: DayPlan) =>
+    createStopFinder(resolver, {
+      destination: original.destination,
+      home: await areas.areaOf(day),
+      locateTown: areas.locateTown,
+    });
   const verify: VerifyStop = async (proposal, day) => {
-    let area = areas.get(day.dayNumber);
-    if (!area) {
-      area = areaFor(deps, original, day, limits.lookupMs, signal);
-      areas.set(day.dayNumber, area);
-    }
-    const { name, query, type } = proposal;
-    return resolver.resolve({ name, query, type, area: await area, date: day.date });
+    const finder = finders.get(day.dayNumber) ?? finderFor(day);
+    finders.set(day.dayNumber, finder);
+    return (await finder)(proposal, { city: day.city ?? '', date: day.date });
   };
   const guards = { dayNumber, named, keep: new Set<string>(), frozen, now };
   const apply = (list: Edit[]) => applyEdits(original, list, { guards, verify, signal, nowIso });
@@ -378,7 +357,13 @@ export async function refineTrip(
         preferences,
         window: dayWindow(preferences),
         unconfirmed,
-        weather: await forecast(deps, original, limits.researchMs, signal),
+        weather: await forecast(
+          deps,
+          { days: routed, center: original.center },
+          limits.researchMs,
+          signal,
+          changed,
+        ),
         days: changed,
       },
     );

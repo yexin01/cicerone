@@ -69,10 +69,11 @@ const dayFacts = (days: readonly DayFacts[]) =>
   days.map((day) => ({ ...day, weekday: weekdayName(day.date) }));
 
 function tripFacts(request: TripRequest, currency: string) {
-  const { input, preferences, pace, mustVisit, travelers, destination } = request;
+  const { input, preferences, pace, mustVisit, travelers, destination, country } = request;
   const { arrival, departure, accommodation } = input.logistics;
   return {
     destination,
+    country,
     travelers,
     currency,
     budgetForWholeTrip: request.budget ?? null,
@@ -181,6 +182,7 @@ export interface TripRendering {
   days: {
     dayNumber: number;
     date: string;
+    city?: string;
     stops: {
       id: string;
       time: string;

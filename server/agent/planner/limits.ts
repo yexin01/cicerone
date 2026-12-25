@@ -16,6 +16,8 @@ export interface Limits {
   /** One place search, and one fetch of details (opening hours can queue behind a slow service). */
   lookupMs: number;
   detailsMs: number;
+  /** The time spent finding destinations and towns on the map over a whole run. */
+  geocodeStageMs: number;
   /**
    * The time spent searching, and separately fetching details, over a whole run. A long trip earns
    * more, up to twice this.
@@ -43,6 +45,7 @@ export const LIMITS: Limits = {
   draftStageMs: 60_000,
   lookupMs: 8_000,
   detailsMs: 15_000,
+  geocodeStageMs: 30_000,
   verifyStageMs: 45_000,
   routingMs: 12_000,
   repairMs: 25_000,
@@ -61,6 +64,11 @@ export const CAPS = {
   /** Past this many lookups each further one adds a little to the time budget. */
   lookupsInBaseBudget: 30,
   extraMsPerLookup: 1_500,
+  /** Destinations read from one request, and searches for areas in one run. */
+  destinations: 6,
+  areasPerRun: 80,
+  /** Places of one trip the weather is looked up for. */
+  forecasts: 6,
   mustVisit: 15,
   wishlistPlaces: 20,
   /** Edits accepted from one model answer. */

@@ -135,6 +135,8 @@ export interface TripRequest {
   input: TripInput;
   profile?: TravelerProfile;
   destination: string;
+  /** Of a destination picked on the map: tells it from its namesakes. */
+  country?: string;
   travelers: number;
   preferences: TravelPreferences;
   pace: PaceSettings;
