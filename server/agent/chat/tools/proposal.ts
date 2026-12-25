@@ -21,6 +21,7 @@ import {
   ActivityTypeSchema,
   BudgetStyleSchema,
   DateSchema,
+  MAX_TRIP_DAYS,
   MobilitySchema,
   PaceSchema,
   TimeSchema,
@@ -96,6 +97,13 @@ const ModelTripPatch = z.object({
   travelers: z.number().int().min(1).max(50).optional(),
   interests: z.array(z.string().max(60)).max(20).optional(),
   startDate: DateSchema.optional(),
+  durationDays: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_TRIP_DAYS)
+    .optional()
+    .describe('Length of the trip. Shorter removes the last days with their stops, longer adds empty days'),
   notes: z.string().max(2000).optional(),
   preferences: z
     .object({

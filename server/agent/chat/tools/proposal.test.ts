@@ -90,6 +90,19 @@ describe('propose_changes', () => {
     }
   });
 
+  it('makes the trip longer and fills the new day in one proposal', async () => {
+    const h = setup();
+    const result = await h.call('propose_changes', {
+      summary: 'One more day',
+      ops: [
+        { op: 'update_trip', patch: { durationDays: 3 } },
+        { ...add('Ostia Antica'), dayNumber: 3 },
+      ],
+    });
+    expect(result.problems).toBeUndefined();
+    expect(h.of('proposal')).toHaveLength(1);
+  });
+
   it('looks up at most twelve places for one proposal', async () => {
     const places = stubPlaces();
     const h = setup(places.provider);

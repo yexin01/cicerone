@@ -109,6 +109,17 @@ interface State {
   options: ApplyOpsOptions;
 }
 
+const dayState = (day: DayPlan): DayState => ({
+  source: day,
+  plan: day,
+  activities: day.activities,
+  touched: false,
+  reschedule: false,
+  requested: new Map(),
+  displaced: new Set(),
+  altered: new Set(),
+});
+
 const isProtected = (activity: Activity) => activity.isLocked || activity.type === 'blocked';
 
 function findDay(state: State, dayNumber: number): DayState {
@@ -466,18 +477,46 @@ function reorderDay(state: State, op: Extract<ItineraryOp, { op: 'reorder_day' }
   touch(day);
 }
 
-function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }>): void {
-  const { startDate, preferences, ...fields } = op.patch;
-  const wanted: Partial<Itinerary> = { ...fields };
+/** Cuts days off the end of the trip, or adds empty ones there. */
+function setLength(state: State, length: number): void {
+  if (length === state.days.length) return;
+  state.days = state.days.slice(0, length);
+  while (state.days.length < length) {
+    const { date, dayNumber } = state.days.at(-1)!.plan;
+    const day = dayState({ date: addDays(date, 1), dayNumber: dayNumber + 1, activities: [] });
+    touch(day, false);
+    state.days.push(day);
+  }
+  state.tripChanged = true;
+}
 
+function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }>): void {
+  const { startDate, durationDays, preferences, ...fields } = op.patch;
+  const wanted: Partial<Itinerary> = { ...fields };
+  const refused = (days: DayState[], keep: (activity: Activity) => boolean) =>
+    state.options.respectLocks === true && days.some((d) => d.activities.some(keep));
+  const length = durationDays ?? state.days.length;
+  const isShifted = ({ plan }: DayState) =>
+    startDate !== undefined && plan.date !== addDays(startDate, plan.dayNumber - 1);
+
+  // Everything that can be refused comes first: an operation applies as a whole or not at all.
+  if (startDate !== undefined && !isValidDate(startDate)) {
+    throw new OpError(`"${startDate}" is not a valid start date.`);
+  }
+  if (state.days.length === 0 && length > 0) throw new OpError('This trip has no days yet.');
+  if (refused(state.days.slice(length), (a) => isProtected(a) || a.isMandatory === true)) {
+    throw new OpError('A shorter trip would lose locked or must-do activities on its last days.');
+  }
+  if (refused(state.days.slice(0, length).filter(isShifted), isProtected)) {
+    throw new OpError('Changing the start date would move locked activities to other dates.');
+  }
+
+  if (durationDays !== undefined) {
+    setLength(state, durationDays);
+    wanted.durationDays = durationDays;
+  }
   if (startDate !== undefined) {
-    if (!isValidDate(startDate)) throw new OpError(`"${startDate}" is not a valid start date.`);
-    const shifted = state.days.filter((d) => d.plan.date !== addDays(startDate, d.plan.dayNumber - 1));
-    const locked = shifted.some((d) => d.activities.some(isProtected));
-    if (state.options.respectLocks && locked) {
-      throw new OpError('Changing the start date would move locked activities to other dates.');
-    }
-    for (const day of shifted) {
+    for (const day of state.days.filter(isShifted)) {
       day.plan = { ...day.plan, date: addDays(startDate, day.plan.dayNumber - 1) };
       touch(day, false);
     }
@@ -598,16 +637,7 @@ export function applyOps(
 ): ApplyOpsResult {
   const state: State = {
     trip: itinerary,
-    days: itinerary.days.map((day) => ({
-      source: day,
-      plan: day,
-      activities: day.activities,
-      touched: false,
-      reschedule: false,
-      requested: new Map(),
-      displaced: new Set(),
-      altered: new Set(),
-    })),
+    days: itinerary.days.map(dayState),
     relocated: new Set(),
     added: new Set(),
     tripChanged: false,
@@ -727,6 +757,8 @@ function describeTrip(patch: Extract<ItineraryOp, { op: 'update_trip' }>['patch'
   if (patch.summary !== undefined) changes.push('summary');
   if (patch.startDate !== undefined)
     changes.push(`start date ${formatDate(patch.startDate, PREVIEW_LOCALE)}`);
+  if (patch.durationDays !== undefined)
+    changes.push(`length ${patch.durationDays} day${patch.durationDays === 1 ? '' : 's'}`);
   if (patch.totalBudget !== undefined)
     changes.push(`budget ${formatMoney(patch.totalBudget, patch.currency ?? currency, PREVIEW_LOCALE)}`);
   if (patch.currency !== undefined) changes.push(`currency ${patch.currency}`);
