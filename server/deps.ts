@@ -32,7 +32,11 @@ export function buildDeps(env: Env, overrides: Partial<AppDeps> = {}): AppDeps {
   if (!config.mock && Boolean(serverKey) !== Boolean(browserKey)) {
     logger.warn('Google Maps Platform needs both a server and a browser key; using open data');
   } else if (serverKey && serverKey === browserKey) {
-    logger.warn('The Google Maps browser key equals the server key, which /api/config makes public');
+    logger.warn(
+      config.nodeEnv === 'production'
+        ? 'GOOGLE_MAPS_BROWSER_KEY equals the server key, which would become public; using open data'
+        : 'The Google Maps browser key equals the server key, which /api/config makes public',
+    );
   }
 
   // an override (even `null`) replaces the factory, which is then never called

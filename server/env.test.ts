@@ -107,5 +107,9 @@ describe('loadEnv', () => {
     expect(isGoogleMode(loadEnv(keys))).toBe(true);
     expect(isGoogleMode(loadEnv({ GOOGLE_MAPS_API_KEY: 's' }))).toBe(false);
     expect(isGoogleMode(loadEnv({ ...keys, CICERONE_MOCK: '1' }))).toBe(false);
+    const shared = { GOOGLE_MAPS_API_KEY: 'k', GOOGLE_MAPS_BROWSER_KEY: 'k' };
+    expect(isGoogleMode(loadEnv(shared))).toBe(true);
+    // deployed, the one key would be published to every visitor
+    expect(isGoogleMode(loadEnv({ ...shared, NODE_ENV: 'production' }))).toBe(false);
   });
 });

@@ -98,9 +98,14 @@ export function loadEnv(source: Source = process.env): Env {
   };
 }
 
-/** Google mode needs both keys: Google content may only be shown on a Google map. */
+/**
+ * Google mode needs both keys: Google content may only be shown on a Google map. One key for both
+ * would publish the server key to every visitor, so a deployed app does not run Google that way.
+ */
 export function isGoogleMode(env: Env): boolean {
-  return !env.mock && Boolean(env.googleMapsServerKey && env.googleMapsBrowserKey);
+  const { googleMapsServerKey: server, googleMapsBrowserKey: browser } = env;
+  if (env.nodeEnv === 'production' && server === browser) return false;
+  return !env.mock && Boolean(server && browser);
 }
 
 export function isSupabaseConfigured(env: Env): boolean {
