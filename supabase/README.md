@@ -72,7 +72,8 @@ The dashboard's Advisors (Security) should report nothing about these two tables
 - Each trip as the app keeps it, **without Google Maps content** (place names, addresses, photos,
   routes and coordinates), which Google's terms do not allow keeping here. It is looked up again when
   the trip is opened.
-- A share link's copy also leaves out personal details such as booking references.
+- A share link's copy also leaves out personal details such as booking references, unless the sender
+  chooses to include them.
 - The traveler profile, including what the assistant has learned. What the traveler deletes there is
   deleted here and on their other devices; "Delete everything" leaves an emptied profile with the time
   of the deletion (`wipedAt`), so that a device that was offline cannot bring anything back.
