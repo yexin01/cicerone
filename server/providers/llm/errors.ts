@@ -295,26 +295,54 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
 
 /* Public errors --------------------------------------------------------------------------------- */
 
+/**
+ * Travelers read the texts of `rate_limited` and `upstream` errors as they stand here, so they say what
+ * to do, and who has to do it. What exactly the service objected to is in the log.
+ */
 const PUBLIC: Record<FailureKind, [LlmErrorCode, string, boolean]> = {
-  model_missing: ['upstream', 'No usable AI model was found for this server.', false],
-  model_forbidden: ['upstream', 'The AI service refused access with the server credentials.', false],
-  quota_zero: ['rate_limited', 'The AI quota of this server does not cover any usable model.', false],
-  quota_exhausted: ['rate_limited', 'The daily AI quota of this server is used up.', false],
-  rate_limited: ['rate_limited', 'The AI service rate limit was reached.', true],
+  model_missing: [
+    'upstream',
+    'No AI model is available to this site. The site owner needs to check its setup.',
+    false,
+  ],
+  model_forbidden: [
+    'upstream',
+    'This site may not use the AI model. The site owner needs to check its setup.',
+    false,
+  ],
+  quota_zero: [
+    'rate_limited',
+    'The AI plan of this site does not cover this. The site owner needs to check it.',
+    false,
+  ],
+  quota_exhausted: [
+    'rate_limited',
+    'This site has used up its AI allowance for today. Please try again tomorrow.',
+    false,
+  ],
+  rate_limited: [
+    'rate_limited',
+    'The AI service is getting too many requests from this site. Please try again in a minute.',
+    true,
+  ],
   overloaded: ['overloaded', 'The AI model is overloaded.', true],
-  server: ['upstream', 'The AI service had an internal error.', true],
+  server: ['upstream', 'The AI service had a problem. Please try again.', true],
   gateway_timeout: ['timeout', 'The AI service did not answer in time.', true],
-  network: ['upstream', 'The connection to the AI service failed.', true],
-  auth: ['upstream', 'The AI service rejected the server credentials or billing setup.', false],
-  bad_request: ['upstream', 'The AI service rejected the request.', false],
-  schema_rejected: ['upstream', 'The AI service rejected the request format.', false],
+  network: ['upstream', 'The AI service could not be reached. Please try again.', true],
+  auth: [
+    'upstream',
+    'The AI service did not accept the key or the billing of this site. The site owner needs to check them.',
+    false,
+  ],
+  bad_request: ['upstream', 'The AI service could not handle this request.', false],
+  schema_rejected: ['upstream', 'The AI service could not handle this request.', false],
   grounding: ['grounding_unavailable', 'Live grounding is not available with this AI setup.', false],
   unsupported: ['unsupported', 'The AI model cannot handle this kind of request.', false],
   safety: ['safety_blocked', 'The AI model declined this request because of its content filters.', false],
-  empty: ['upstream', 'The AI model returned an empty answer.', true],
-  out_of_tokens: ['upstream', 'The AI model ran out of output tokens before answering.', false],
-  truncated: ['upstream', 'The AI answer was cut off.', true],
-  bad_reply: ['upstream', 'The AI model could not complete its answer.', true],
+  empty: ['upstream', 'The AI gave no answer. Please try again.', true],
+  out_of_tokens: ['upstream', 'The answer got too long to finish. Try asking for less at once.', false],
+  truncated: ['upstream', 'The AI answer was cut off. Please try again.', true],
+  bad_reply: ['upstream', 'The AI could not finish its answer. Please try again.', true],
   aborted: ['aborted', 'The request was cancelled.', false],
   timeout: ['timeout', 'The AI model did not answer in time.', true],
   unknown: ['upstream', 'The AI service returned an error.', false],

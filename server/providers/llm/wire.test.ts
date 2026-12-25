@@ -287,7 +287,7 @@ describe('on the wire', () => {
     const { llm } = provider();
     await expect(llm.generateText({ tier: 'fast', prompt: 'x' })).rejects.toMatchObject({
       code: 'upstream',
-      message: 'The connection to the AI service failed.',
+      message: 'The AI service could not be reached. Please try again.',
     });
     expect(sent).toHaveLength(3);
   });
