@@ -78,11 +78,19 @@ describe.each(['open', 'reference', 'full'] as const)('places routes, %s mode', 
 
   it('suggests, naming who suggested', async () => {
     const { get } = setup(mode);
-    const { res, json } = await get(API_PATHS.placesAutocomplete, { q: 'Rome', kind: 'destination' });
+    const { res, json } = await get(API_PATHS.placesAutocomplete, { q: 'Rome', kind: 'place' });
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(json.provider).toBe(mode === 'full' ? 'google' : 'osm');
     expect(json.suggestions).not.toHaveLength(0);
+  });
+
+  it('suggests names that will be saved from open data, whoever else is set up', async () => {
+    const { get } = setup(mode);
+    for (const query of [{ kind: 'destination' }, { kind: 'place', keepName: 'true' }]) {
+      const { json } = await get(API_PATHS.placesAutocomplete, { q: 'Rome', ...query });
+      expect(json.provider).toBe('osm');
+    }
   });
 
   it(mode === 'full' ? 'redirects to the photo' : 'has no proxied photos', async () => {
