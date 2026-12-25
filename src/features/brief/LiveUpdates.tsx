@@ -74,6 +74,7 @@ export function LiveUpdates({
         leadingIcon={<RefreshCw aria-hidden="true" />}
         loading={refreshing}
         aria-disabled={!online || undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         onClick={() => {
           if (online) onRefresh();
         }}

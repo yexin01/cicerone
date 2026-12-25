@@ -121,6 +121,15 @@ describe('BriefPanel', () => {
     expect(section('Sources and credits').getByRole('link', { name: /Wikivoyage/ })).toBeVisible();
   });
 
+  it('does not repeat the official-source advice a note already gives', async () => {
+    answer({
+      brief: { ...FULL.brief, entryNote: 'Check official government sources before you book.' },
+    });
+    open();
+    expect(await screen.findByText('Check official government sources before you book.')).toBeVisible();
+    expect(screen.queryByText(/Rules depend on your passport/)).not.toBeInTheDocument();
+  });
+
   it('adds an event to the day it is on, once', async () => {
     const user = userEvent.setup();
     answer(FULL);

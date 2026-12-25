@@ -119,7 +119,7 @@ function Briefing({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           </p>
         ) : null}
         {!brief && !online ? (
-          <Callout tone="warning" title="You are offline">
+          <Callout tone="info" title="Not saved for offline reading yet">
             The briefing needs a connection the first time you open it. Your packing list works either way.
           </Callout>
         ) : null}

@@ -17,6 +17,12 @@ const DAYS_SHOWN = 7;
 
 const heading = 'eyebrow text-muted-foreground';
 
+/** Whether a note already sends the reader to the authorities, so that it is not said twice. */
+const pointsToOfficialSources = (note: string | undefined) =>
+  note !== undefined &&
+  /\b(official|government|embassy|consulate)\b/i.test(note) &&
+  /\b(check|confirm|verify|consult)\b/i.test(note);
+
 function Weather({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const [all, setAll] = useState(false);
   const credit = useCapabilities().attributions.filter((line) => /weather/i.test(line));
@@ -211,7 +217,9 @@ export function YourDates({
       {brief ? (
         <Callout tone="warning" title="Entry and visas">
           {brief.entryNote ? <p>{brief.entryNote}</p> : null}
-          <p>Rules depend on your passport. Check official sources before you travel.</p>
+          {pointsToOfficialSources(brief.entryNote) ? null : (
+            <p>Rules depend on your passport. Check official sources before you travel.</p>
+          )}
         </Callout>
       ) : null}
       <Weather tripId={tripId} trip={trip} />
