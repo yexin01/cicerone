@@ -56,7 +56,7 @@ const listed = new Intl.ListFormat('en', { type: 'conjunction' });
 function gone(dropped: readonly DroppedKind[]): string {
   if (dropped.every((kind) => kind === 'change')) return 'The suggestion card of this reply is not saved.';
   const names = listed.format(dropped.map((kind) => DROPPED[kind]));
-  return `Live results are not saved: ${names} from this reply are gone.`;
+  return `Results are not saved: ${names} from this reply are gone.`;
 }
 
 export interface ReplyViewProps {
@@ -91,6 +91,7 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
   const thinking =
     streaming && last?.kind !== 'text' && !(last?.kind === 'tool' && last.status === 'running');
   const empty = status === 'done' && !hasAnswer(reply);
+  const proposes = reply.parts.some((part) => part.kind === 'proposal' && part.proposalId);
 
   return (
     <li aria-label="Cicerone" className="flex min-w-0 flex-col gap-2.5">
@@ -182,7 +183,9 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
         </div>
       ) : null}
 
-      {onAsk && !streaming && reply.prompts.length > 0 ? (
+      {/* Not beside a suggested change: appearing when the reply ends, they would push its buttons
+          from under the finger. Deciding is what comes next. */}
+      {onAsk && !streaming && reply.prompts.length > 0 && !proposes ? (
         <ul aria-label="Suggested questions" className="flex flex-wrap gap-2">
           {reply.prompts.map((prompt) => (
             <li key={prompt}>

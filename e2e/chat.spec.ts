@@ -41,7 +41,7 @@ test('a suggestion changes the plan only when applied, and can be undone', async
   await ask(page, 'Make day 1 less packed');
   const card = proposal(page);
   await expect(card).toContainText('Not applied yet');
-  // the end of the reply moves the conversation up, and a click on the way can miss
+  // words still arriving under the card move it, and a click on the way can miss
   await expect(page.getByRole('button', { name: 'Stop reply' })).toHaveCount(0);
   await card.getByRole('button', { name: 'See the new schedule' }).click();
   await expect(card.getByRole('list', { name: 'Day 1 after the change' })).toContainText('Removed');
@@ -119,7 +119,7 @@ test('a stop can be handed to the assistant; only the words are kept', async ({ 
   await page.reload();
   await openView(page, 'Chat');
   await expect(page.getByRole('listitem', { name: 'You' })).toContainText('Please find coffee');
-  await expect(lastReply(page)).toContainText('Live results are not saved');
+  await expect(lastReply(page)).toContainText('Results are not saved');
   await expect(lastReply(page).getByRole('article')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Clear conversation' }).click();

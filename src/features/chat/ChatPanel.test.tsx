@@ -1073,6 +1073,18 @@ describe('states', () => {
     expect(box()).toHaveValue('half a thought');
   });
 
+  it('offers no follow-up questions beside a suggested change, so its buttons stay put', async () => {
+    answer(propose('Add a gelato stop on day 1', addGelato), {
+      type: 'suggestions',
+      prompts: ['And the evening?'],
+    });
+    open();
+    await ask('Gelato?');
+    await card();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'And the evening?' })).not.toBeInTheDocument();
+  });
+
   it('offers the follow-up questions of the latest reply', async () => {
     const sent = answer(
       { type: 'text', delta: 'Done.' },
@@ -1103,7 +1115,7 @@ describe('the saved conversation', () => {
     expect(screen.getByRole('listitem', { name: 'You' })).toHaveTextContent('A private question');
     const reply = screen.getByRole('listitem', { name: 'Cicerone' });
     expect(reply).toHaveTextContent('Here is a gelato stop for the afternoon');
-    expect(reply).toHaveTextContent('Live results are not saved');
+    expect(reply).toHaveTextContent('Results are not saved');
     expect(within(reply).queryByRole('article', { name: 'Mercato Centrale' })).not.toBeInTheDocument();
   });
 
