@@ -21,9 +21,13 @@ export const TYPE_LABELS: Record<ActivityType, string> = {
   nightlife: 'Nightlife',
 };
 
-export function verificationLabel(activity: Activity): { text: string; tone: 'success' | 'warning' } | null {
-  if (activity.verification === 'verified') return { text: 'Verified', tone: 'success' };
+export function verificationLabel(
+  activity: Activity,
+): { text: string; tone: 'success' | 'warning' | 'neutral' } | null {
   if (activity.verification === 'unverified') return { text: 'Unverified', tone: 'warning' };
+  // the demo's places are made up: there is nothing to verify
+  if (activity.place?.provider === 'mock') return { text: 'Sample place', tone: 'neutral' };
+  if (activity.verification === 'verified') return { text: 'Verified', tone: 'success' };
   return activity.verification === 'ambiguous' ? { text: 'Check the place', tone: 'warning' } : null;
 }
 
