@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { Companions } from '../../../shared/schemas.ts';
 import { Button, Chip, Field, Select } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -13,6 +13,7 @@ const ageLabel = (age: number) => (age === 0 ? 'under 1' : String(age));
 export function CompanionsSection() {
   const { companions, kidsAges = [] } = useProfileStore((s) => s.profile.preferences);
   const [age, setAge] = useState('');
+  const children = useRef<HTMLFieldSetElement>(null);
 
   const saveAges = (ages: number[]) =>
     saveProfile({ preferences: { kidsAges: ages.length > 0 ? ages : undefined } });
@@ -47,7 +48,7 @@ export function CompanionsSection() {
         </Select>
       </Field>
 
-      <fieldset className="min-w-0">
+      <fieldset ref={children} tabIndex={-1} className="min-w-0 outline-hidden">
         <legend className="mb-2 text-sm font-semibold">Children</legend>
         {kidsAges.length > 0 ? (
           <ul className="mb-2.5 flex flex-wrap gap-2">
@@ -56,7 +57,10 @@ export function CompanionsSection() {
               <li key={`${value}-${index}`}>
                 <Chip
                   removeLabel={`Remove child aged ${ageLabel(value)}`}
-                  onRemove={() => saveAges(kidsAges.toSpliced(index, 1))}
+                  onRemove={() => {
+                    saveAges(kidsAges.toSpliced(index, 1));
+                    children.current?.focus();
+                  }}
                 >
                   Age {ageLabel(value)}
                 </Chip>

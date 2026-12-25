@@ -4,10 +4,29 @@
  * forms. Saved trips stay: they are the traveler's plans, deleted one by one in "My trips".
  */
 
+import { create } from 'zustand';
 import { PROFILE_STORAGE_KEY, useProfileStore } from '../../lib/stores/profile.ts';
 import { CHAT_STORAGE_KEY, clearChatHistory } from '../chat/index.ts';
 import { haltLearning, patchState, readState, restoreProfileData } from '../onboarding/index.ts';
 import { clearAllRecents } from '../places/index.ts';
+
+/** How long a deletion can be taken back. */
+export const UNDO_MS = 15_000;
+
+/** The way back from the last deletion, while it is offered; it outlives a visit to another page. */
+export const useUndoDelete = create<{ undo: (() => void) | null }>()(() => ({ undo: null }));
+let expiry: number | undefined;
+
+export function dropUndoDelete(): void {
+  window.clearTimeout(expiry);
+  useUndoDelete.setState({ undo: null });
+}
+
+export function offerUndoDelete(undo: () => void): void {
+  dropUndoDelete();
+  useUndoDelete.setState({ undo });
+  expiry = window.setTimeout(dropUndoDelete, UNDO_MS);
+}
 
 /** Forms half filled in, kept by the planner and the start page. */
 const DRAFT_KEYS = ['cicerone.planner.v1', 'cicerone.landing.v1'];

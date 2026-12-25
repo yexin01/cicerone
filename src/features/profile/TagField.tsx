@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip, Input, ToggleChip } from '../../components/ui/index.ts';
 
 /** The planner cuts longer words. */
@@ -37,6 +37,7 @@ export function TagField({
 }: TagFieldProps) {
   const [text, setText] = useState('');
   const id = useId();
+  const group = useRef<HTMLFieldSetElement>(null);
 
   const add = (event: FormEvent) => {
     event.preventDefault();
@@ -52,7 +53,12 @@ export function TagField({
   };
 
   return (
-    <fieldset className="min-w-0" aria-describedby={hint ? `${id}-hint` : undefined}>
+    <fieldset
+      ref={group}
+      tabIndex={-1}
+      className="min-w-0 outline-hidden"
+      aria-describedby={hint ? `${id}-hint` : undefined}
+    >
       <legend className="mb-2 text-sm font-semibold">{label}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map((option) => (
@@ -73,7 +79,10 @@ export function TagField({
             key={tag}
             className="min-h-9 border-primary bg-primary-subtle text-primary pointer-coarse:min-h-11"
             removeLabel={`Remove ${tag.replaceAll('_', ' ')}`}
-            onRemove={() => onCustomChange(custom.filter((existing) => existing !== tag))}
+            onRemove={() => {
+              onCustomChange(custom.filter((existing) => existing !== tag));
+              group.current?.focus();
+            }}
           >
             {tag.replaceAll('_', ' ')}
           </Chip>

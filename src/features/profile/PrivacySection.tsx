@@ -5,12 +5,40 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Collapsible, Switch, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
-import { deleteEverything } from './deleteEverything.ts';
+import { restoreProfileData } from '../onboarding/index.ts';
+import {
+  UNDO_MS,
+  deleteEverything,
+  dropUndoDelete,
+  offerUndoDelete,
+  useUndoDelete,
+} from './deleteEverything.ts';
 import { downloadExport } from './exportData.ts';
 import { ProfileSection } from './ProfileSection.tsx';
 
-/** How long "Delete everything" can be taken back. */
-export const UNDO_MS = 15_000;
+/** Switching off also drops what was waiting; that part can be taken back. */
+function setLearning(on: boolean) {
+  const store = useProfileStore.getState();
+  store.syncFromStorage();
+  const { pendingSignals, suggestions, contradicted } = useProfileStore.getState();
+  store.setLearningEnabled(on);
+  if (on || pendingSignals.length + suggestions.length + contradicted.length === 0) return;
+  toast.info('Learning is off, and what was waiting has been discarded.', {
+    action: {
+      label: 'Undo',
+      onClick: () =>
+        restoreProfileData(() => ({ learningEnabled: true, pendingSignals, suggestions, contradicted })),
+    },
+  });
+}
+
+/** Drops the actions not yet learned from, with the way back. */
+function discardPending() {
+  const taken = useProfileStore.getState().takeSignals();
+  toast.success('Discarded. Those actions will not be learned from.', {
+    action: { label: 'Undo', onClick: () => useProfileStore.getState().restoreSignals(taken) },
+  });
+}
 
 export function PrivacySection() {
   const learning = useProfileStore((s) => s.learningEnabled);
@@ -28,7 +56,7 @@ export function PrivacySection() {
         label="Learn from what I do"
         description="Notices likes, removals and saved places, and suggests things to remember. Nothing is remembered without your OK."
         checked={learning}
-        onCheckedChange={(on) => useProfileStore.getState().setLearningEnabled(on)}
+        onCheckedChange={setLearning}
       />
       {learning ? null : (
         <p className="text-sm text-muted-foreground" role="status">
@@ -46,15 +74,7 @@ export function PrivacySection() {
               </li>
             ))}
           </ul>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            onClick={() => {
-              useProfileStore.getState().takeSignals();
-              toast.success('Discarded. Those actions will not be learned from.');
-            }}
-          >
+          <Button variant="outline" size="sm" className="mt-2" onClick={discardPending}>
             Discard them
           </Button>
         </Collapsible>
@@ -66,7 +86,7 @@ export function PrivacySection() {
           </p>
           <ul className="flex max-h-56 flex-col gap-1 overflow-auto text-sm" tabIndex={0}>
             {rejected.map((key) => (
-              <li key={key} className="break-words">
+              <li key={key} className="break-words first-letter:uppercase">
                 {key}
               </li>
             ))}
@@ -115,12 +135,14 @@ export function PrivacySection() {
 
 function DeleteEverything() {
   const [working, setWorking] = useState(false);
-  const [undo, setUndo] = useState<(() => void) | null>(null);
-  const timer = useRef<number | undefined>(undefined);
+  const undo = useUndoDelete((s) => s.undo);
+  const button = useRef<HTMLButtonElement>(null);
   const note = useRef<HTMLDivElement>(null);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const justDeleted = useRef(false);
   useEffect(() => {
-    if (undo) note.current?.focus();
+    if (!undo || !justDeleted.current) return;
+    justDeleted.current = false;
+    note.current?.focus();
   }, [undo]);
 
   const run = async () => {
@@ -128,15 +150,13 @@ function DeleteEverything() {
     try {
       const restore = await deleteEverything();
       const takeBack = () => {
+        dropUndoDelete();
         restore();
-        window.clearTimeout(timer.current);
-        setUndo(null);
         toast.dismiss('delete-everything');
         toast.success('Everything is back.');
       };
-      setUndo(() => takeBack);
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setUndo(null), UNDO_MS);
+      justDeleted.current = true;
+      offerUndoDelete(takeBack);
       toast.info('Deleted everything Cicerone knew about you.', {
         id: 'delete-everything',
         duration: UNDO_MS,
@@ -155,10 +175,13 @@ function DeleteEverything() {
         browser. Saved trips stay: delete those in My trips.
       </p>
       <Button
+        ref={button}
         variant="outline"
         className="self-start text-danger"
         leadingIcon={<Trash2 aria-hidden="true" />}
         loading={working}
+        // a second deletion would replace the way back with one that restores nothing
+        disabled={undo !== null}
         onClick={() => void run()}
       >
         Delete everything Cicerone knows about me
@@ -170,7 +193,14 @@ function DeleteEverything() {
           className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm outline-hidden"
         >
           <span>Deleted. You have a few seconds to take it back.</span>
-          <Button size="sm" onClick={undo}>
+          <Button
+            size="sm"
+            onClick={() => {
+              undo();
+              // enabled again only after the next draw
+              window.requestAnimationFrame(() => button.current?.focus());
+            }}
+          >
             Undo delete
           </Button>
         </div>

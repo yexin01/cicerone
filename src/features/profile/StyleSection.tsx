@@ -22,6 +22,10 @@ const NOTES_MAX = 2000;
 
 const some = <T,>(list: T[]): T[] | undefined => (list.length > 0 ? list : undefined);
 
+/** "No preference" removes itself: the keyboard goes back to the choices it cleared. */
+const focusChoices = (from: HTMLElement) =>
+  from.closest('[data-choices]')?.querySelector<HTMLElement>('[role="radio"], [type="radio"]')?.focus();
+
 export function StyleSection() {
   const profile = useProfileStore((s) => s.profile);
   const prefs = profile.preferences;
@@ -44,7 +48,7 @@ export function StyleSection() {
 
   return (
     <ProfileSection id="style" title="Travel style" description="What a good day looks like to you.">
-      <div className="flex flex-col gap-1.5">
+      <div data-choices className="flex flex-col gap-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <span aria-hidden="true" className="text-sm font-semibold">
             Pace
@@ -53,7 +57,10 @@ export function StyleSection() {
             <Button
               variant="link"
               size="sm"
-              onClick={() => saveProfile({ preferences: { pace: undefined } })}
+              onClick={(event) => {
+                focusChoices(event.currentTarget);
+                saveProfile({ preferences: { pace: undefined } });
+              }}
             >
               No preference<span className="sr-only"> for pace</span>
             </Button>
@@ -102,7 +109,7 @@ export function StyleSection() {
         </Field>
       </div>
 
-      <div className="flex flex-col gap-1">
+      <div data-choices className="flex flex-col gap-1">
         <RadioGroup<BudgetStyle>
           label="Budget style"
           variant="cards"
@@ -118,7 +125,10 @@ export function StyleSection() {
             variant="link"
             size="sm"
             className="self-start"
-            onClick={() => saveProfile({ preferences: { budgetStyle: undefined } })}
+            onClick={(event) => {
+              focusChoices(event.currentTarget);
+              saveProfile({ preferences: { budgetStyle: undefined } });
+            }}
           >
             No preference<span className="sr-only"> for budget</span>
           </Button>

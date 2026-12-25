@@ -1,7 +1,7 @@
 /** Everything remembered, grouped, each with where it came from. All of it editable. */
 
 import { Pencil, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { MemoryItem, MemoryKind } from '../../../shared/profile.ts';
 import { Button, Field, IconButton, Input, Select, Textarea, toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -13,6 +13,8 @@ const MAX_TEXT = 300;
 export function MemoriesSection() {
   const memories = useProfileStore((s) => s.profile.memories);
   const list = useRef<HTMLDivElement>(null);
+  /** The memory whose edit button gets the keyboard back when it is next drawn. */
+  const returnToRef = useRef<string | undefined>(undefined);
 
   return (
     <ProfileSection
@@ -37,6 +39,7 @@ export function MemoriesSection() {
                     <Memory
                       key={memory.id}
                       memory={memory}
+                      returnToRef={returnToRef}
                       // the row is gone: keep the keyboard in the list
                       onForgotten={() => list.current?.focus()}
                     />
@@ -52,20 +55,29 @@ export function MemoriesSection() {
   );
 }
 
-function Memory({ memory, onForgotten }: { memory: MemoryItem; onForgotten: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const edit = useRef<HTMLButtonElement>(null);
-  const wasEditing = useRef(false);
+interface MemoryProps {
+  memory: MemoryItem;
+  returnToRef: RefObject<string | undefined>;
+  onForgotten: () => void;
+}
 
-  useEffect(() => {
-    if (wasEditing.current && !editing) edit.current?.focus();
-    wasEditing.current = editing;
-  }, [editing]);
+function Memory({ memory, returnToRef, onForgotten }: MemoryProps) {
+  const [editing, setEditing] = useState(false);
+  // the button is new after editing, also when a new kind moved the row to another group
+  const takeFocus = (button: HTMLButtonElement | null) => {
+    if (!button || returnToRef.current !== memory.id) return;
+    returnToRef.current = undefined;
+    button.focus();
+  };
+  const done = () => {
+    returnToRef.current = memory.id;
+    setEditing(false);
+  };
 
   if (editing) {
     return (
       <li className="py-3">
-        <EditMemory memory={memory} onDone={() => setEditing(false)} />
+        <EditMemory memory={memory} onDone={done} />
       </li>
     );
   }
@@ -78,7 +90,12 @@ function Memory({ memory, onForgotten }: { memory: MemoryItem; onForgotten: () =
           {memory.evidence ? ` · ${memory.evidence}` : null}
         </p>
       </div>
-      <IconButton ref={edit} label={`Edit: ${memory.text}`} tooltip={false} onClick={() => setEditing(true)}>
+      <IconButton
+        ref={takeFocus}
+        label={`Edit: ${memory.text}`}
+        tooltip={false}
+        onClick={() => setEditing(true)}
+      >
         <Pencil aria-hidden="true" />
       </IconButton>
       <IconButton
