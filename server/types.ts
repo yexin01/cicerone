@@ -88,8 +88,13 @@ export interface Env {
   overpassUrl?: string;
   osrmUrl?: string;
   valhallaUrl?: string;
-  /** Requests per minute per client for expensive endpoints. */
+  /** Requests per minute per client for expensive endpoints. `RATE_LIMIT_PER_MINUTE`. */
   rateLimitPerMinute: number;
+  /**
+   * `AUTH_REQUIRED=1`: LLM-backed and paid-provider endpoints require a signed-in Supabase user
+   * (only effective when Supabase is configured). Protects a public deployment from cost abuse.
+   */
+  authRequired: boolean;
   nodeEnv: 'development' | 'test' | 'production';
   version: string;
 }

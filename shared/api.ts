@@ -124,6 +124,8 @@ export const PublicConfigSchema = z.object({
     webSearch: z.boolean().default(false),
     /** A structured events source is configured. */
     events: z.boolean().default(false),
+    /** Planning, chat and imports need a signed-in user on this deployment. */
+    authRequired: z.boolean().default(false),
   }),
   /**
    * How place details are shown.
