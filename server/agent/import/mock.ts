@@ -151,7 +151,7 @@ function booking(ctx: MockLlmContext) {
     !mode && !hotel && /\btour\b|\badmission\b|\btickets?\b/i.test(text)
       ? [{ name: text.split('\n')[0]?.slice(0, 80) ?? '', date: dates[0], time: times[0] }]
       : [];
-  const people = /(\d+)\s*(?:passengers?|guests?|adults?|travell?ers?)/i.exec(text)?.[1];
+  const people = /(?<!\d)(\d{1,3})\s*(?:passengers?|guests?|adults?|travell?ers?)/i.exec(text)?.[1];
 
   return {
     segments,

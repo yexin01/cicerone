@@ -20,6 +20,13 @@ async function failure(path: string, body: unknown, over: Partial<AppDeps> = {})
 }
 
 describe('import routes', () => {
+  it('reads a long run of digits quickly in the demo as well', async () => {
+    const started = performance.now();
+    const res = await app.request('/api/import/booking', postJson({ text: '1'.repeat(30_000) }));
+    expect(res.status).toBe(200);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it.each([
     [API_PATHS.importUrl, { url: 'https://blog.example.com/lisbon' }, ImportResponseSchema],
     [API_PATHS.importText, { text: 'Colosseum, then Da Enzo al 29' }, ImportResponseSchema],
