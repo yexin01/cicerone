@@ -78,3 +78,21 @@ export function rememberRecent(kind: RecentKind, item: Recent): void {
 export function clearRecents(kind: RecentKind): void {
   write({ ...read(), [kind]: [] });
 }
+
+/** Forgets every recent pick ("delete everything"). The returned function puts them back. */
+export function clearAllRecents(): () => void {
+  let kept: string | null = null;
+  try {
+    kept = localStorage.getItem(RECENTS_STORAGE_KEY);
+    localStorage.removeItem(RECENTS_STORAGE_KEY);
+  } catch {
+    // no storage: nothing was kept
+  }
+  return () => {
+    try {
+      if (kept !== null) localStorage.setItem(RECENTS_STORAGE_KEY, kept);
+    } catch {
+      // a full or blocked storage only costs the shortcut
+    }
+  };
+}

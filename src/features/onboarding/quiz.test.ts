@@ -15,7 +15,9 @@ describe('setup answers', () => {
       // the same form behaviour is recorded in, so that the two add up
       for (const tag of choice.tags) {
         expect(
-          Object.keys(updateAffinities({}, { kind: 'like', activity: { title: '', type: '', tags: [tag] }, at: '' })),
+          Object.keys(
+            updateAffinities({}, { kind: 'like', activity: { title: '', type: '', tags: [tag] }, at: '' }),
+          ),
         ).toEqual([tag]);
       }
     }

@@ -34,8 +34,7 @@ function open(path = '/') {
 
 const state = () => useProfileStore.getState();
 const welcome = () => screen.findByRole('dialog', { name: 'Welcome to Cicerone' });
-const press = async (name: string | RegExp) =>
-  userEvent.click(await screen.findByRole('button', { name }));
+const press = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }));
 const go = (path: string) => act(() => void window.history.pushState(null, '', path));
 /** Lets a lazy dialog arrive, if one is on its way. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));

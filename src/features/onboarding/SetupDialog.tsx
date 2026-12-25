@@ -83,7 +83,7 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
 
   const pair = PAIRS[step];
   const skipAll = (
-    <Button variant="ghost" className="sm:mr-auto" onClick={close}>
+    <Button variant="ghost" className="mr-auto" onClick={close}>
       Skip setup
     </Button>
   );
@@ -297,7 +297,8 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
         if (!open) close();
       }}
       title={step === WELCOME ? 'Welcome to Cicerone' : 'Your travel taste'}
-      footer={footer}
+      // one row on phones too: three stacked buttons would crowd out the question
+      footer={<div className="flex w-full flex-wrap items-center justify-end gap-2">{footer}</div>}
     >
       {asked ? (
         <Progress

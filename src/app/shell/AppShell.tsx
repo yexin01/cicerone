@@ -95,6 +95,16 @@ export function AppShell({ children, status, account, banner }: AppShellProps) {
         >
           {children}
         </main>
+        {workspace ? null : (
+          <footer data-print="hide" className="flex shrink-0 justify-center px-4 py-2">
+            <Link
+              href="/profile#data-sources"
+              className="inline-flex min-h-9 items-center rounded-md px-2 text-caption text-muted-foreground underline-offset-4 hover:text-foreground hover:underline pointer-coarse:min-h-11"
+            >
+              Data sources
+            </Link>
+          </footer>
+        )}
         {isMobile && !workspace ? (
           <nav
             aria-label="Primary"
