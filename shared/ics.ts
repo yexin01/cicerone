@@ -13,8 +13,8 @@ import {
   nowTimeInTimeZone,
   parseTime,
   todayInTimeZone,
-  tryParseTime,
 } from './engine/time.ts';
+import { timelineStarts } from './engine/schedule.ts';
 import { activityMapsUrl, isValidCoordinates } from './links.ts';
 import { knownTimeZone } from './storage.ts';
 
@@ -84,9 +84,13 @@ export function foldIcsLine(line: string): string {
 const uidPart = (id: string) =>
   Array.from(id, (c) => (/[\w.-]/.test(c) ? c : `=${(c.codePointAt(0) ?? 0).toString(16)}`)).join('');
 
-function activityEvent(activity: Activity, date: string, itinerary: Itinerary): CalendarEvent | null {
-  const startMin = tryParseTime(activity.time);
-  if (startMin === null || !isValidDate(date)) return null;
+function activityEvent(
+  activity: Activity,
+  date: string,
+  startMin: number | null | undefined,
+  itinerary: Itinerary,
+): CalendarEvent | null {
+  if (startMin === null || startMin === undefined || !isValidDate(date)) return null;
   const place = activity.place?.provider === 'google' ? undefined : activity.place;
   const maps = activityMapsUrl(activity, itinerary) ?? undefined;
   const description = [
@@ -133,9 +137,11 @@ function transferEvent(
 }
 
 function collectEvents(itinerary: Itinerary): CalendarEvent[] {
-  const events = itinerary.days.flatMap((day) =>
-    day.activities.flatMap((a) => activityEvent(a, day.date, itinerary) ?? []),
-  );
+  const events = itinerary.days.flatMap((day) => {
+    // A small-hours stop that closes an evening starts on the next date.
+    const starts = timelineStarts(day.activities);
+    return day.activities.flatMap((a, i) => activityEvent(a, day.date, starts[i], itinerary) ?? []);
+  });
 
   const days = [...itinerary.days].sort((a, b) => a.dayNumber - b.dayNumber);
   const { startDate, durationDays, logistics } = itinerary;

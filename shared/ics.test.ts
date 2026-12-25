@@ -143,6 +143,26 @@ describe('buildIcs', () => {
     expect(values(ics, 'DTEND')).toEqual([end]);
   });
 
+  it('puts a stop after midnight on the next date, as the rest of the app reads it', () => {
+    const itinerary = trip(
+      [
+        [
+          act('dinner', '21:00', { type: 'food', durationMinutes: 120 }),
+          act('bar', '00:30', { type: 'nightlife', durationMinutes: 60 }),
+        ],
+        [act('early', '04:30', { durationMinutes: 30 }), act('museum', '10:00')],
+      ],
+      { startDate: '2026-05-04' },
+    );
+    expect(values(buildIcs(itinerary), 'DTSTART')).toEqual([
+      '20260504T210000',
+      '20260505T003000',
+      // A small-hours stop before the day begins is an early start, not a late night.
+      '20260505T043000',
+      '20260505T100000',
+    ]);
+  });
+
   it('caps an absurd duration rather than writing a broken date', () => {
     expect(values(single({ durationMinutes: 1e12 }), 'DTEND')).toEqual(['20260603T090000']);
   });
