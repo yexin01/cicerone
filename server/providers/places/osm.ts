@@ -1,16 +1,457 @@
-/** OpenStreetMap places (Photon, Nominatim, Overpass, Wikipedia). Not implemented yet. */
-import type { PlacesProvider } from '../../types.ts';
+/**
+ * OpenStreetMap places: Photon for search and suggestions, Nominatim for lookups and as a second
+ * opinion, Overpass for "what is around here", Wikipedia for a description and a photo.
+ * Free services with strict usage limits; see `openServices.ts`.
+ */
+import { checkOpen } from '../../../shared/engine/hours.ts';
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { nowTimeInTimeZone, parseTime, todayInTimeZone } from '../../../shared/engine/time.ts';
+import type { AutocompleteSuggestion } from '../../../shared/api.ts';
+import type { LatLng, OpeningHours, PlaceDetails, PlaceSummary } from '../../../shared/schemas.ts';
+import { toAppError } from '../../lib/errors.ts';
+import { clip } from '../../lib/prompt.ts';
+import type { PlaceAutocomplete, PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { unavailable } from '../unavailable.ts';
+import { isAbortError, primaryLanguage, webUrl } from './common.ts';
+import { bestSimilarity, normalizeName, SAME_PLACE } from './nameMatch.ts';
+import { parseOsmOpeningHours } from './openingHours.ts';
+import { openData, type City, type OsmFeature } from './openServices.ts';
+import {
+  categoryForQuery,
+  categoryForType,
+  describeTag,
+  primaryTag,
+  type PlaceCategory,
+} from './osmTypes.ts';
+import { boxAround, countryName, FAR_METERS, isPlausibleMatch, splitQuery } from './proximity.ts';
+import { timeZoneAt } from './timeZone.ts';
+import { WIKIPEDIA_ATTRIBUTION, wikipediaInfo } from './wikipedia.ts';
 
-export function createOsmPlaces(_ctx: ProviderContext): PlacesProvider {
+const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
+const OSM_ID = /^osm:(node|way|relation)\/([1-9]\d{0,18})$/;
+const GEONAMES_ID = /^osm:geonames\/([1-9]\d{0,11})$/;
+const MAX_QUERY = 200;
+/** Languages the public Photon server can answer in; it uses local names for the rest. */
+const PHOTON_LANGUAGES = new Set(['en', 'de', 'fr']);
+/** Features that are areas or roads: a search means them only when it names them exactly. */
+const AREA_KEYS = new Set(['place', 'boundary', 'highway']);
+
+const AUTOCOMPLETE_TAGS: Record<PlaceAutocomplete['kind'], string[]> = {
+  destination: [],
+  place: [],
+  lodging: ['tourism:hotel', 'tourism:hostel', 'tourism:guest_house', 'tourism:apartment', 'tourism:motel'],
+  transit_hub: ['aeroway:aerodrome', 'railway:station', 'amenity:bus_station', 'amenity:ferry_terminal'],
+};
+
+function describe(feature: OsmFeature) {
+  const tag: [string, string] | undefined =
+    feature.tagKey && feature.tagValue ? [feature.tagKey, feature.tagValue] : primaryTag(feature.tags);
+  return tag ? describeTag(tag[0], tag[1], feature.tags) : undefined;
+}
+
+const NUMBER_FIRST = new Set(['US', 'GB', 'CA', 'AU', 'NZ', 'IE', 'FR']);
+
+function streetAddress({ address }: OsmFeature): string | undefined {
+  const { street, housenumber, countryCode } = address;
+  if (!street) return undefined;
+  if (!housenumber) return street;
+  return NUMBER_FIRST.has(countryCode ?? '') ? `${housenumber} ${street}` : `${street} ${housenumber}`;
+}
+
+function formatAddress(feature: OsmFeature): string | undefined {
+  const { postcode, city, country } = feature.address;
+  const town = [postcode, city].filter(Boolean).join(' ');
+  return [streetAddress(feature), town, country].filter(Boolean).join(', ') || undefined;
+}
+
+const areasOf = ({ address }: OsmFeature) => [
+  address.district,
+  address.city,
+  address.county,
+  address.state,
+  address.country,
+  countryName(address.countryCode),
+];
+
+function toSummary(feature: OsmFeature, name: string): PlaceSummary {
+  const kind = describe(feature);
+  return {
+    provider: 'osm',
+    id: `osm:${feature.ref}`,
+    name,
+    address: formatAddress(feature),
+    location: feature.location,
+    types: kind?.types,
+    primaryType: kind?.primaryType,
+    primaryTypeLabel: kind?.label,
+  };
+}
+
+export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
+  const data = openData(ctx);
+
+  function hoursOf(feature: OsmFeature, date?: string): OpeningHours | undefined {
+    const value = feature.tags.opening_hours;
+    const timeZone = value ? timeZoneAt(feature.location) : null;
+    if (!value || !timeZone) return undefined;
+    return parseOsmOpeningHours(value, {
+      location: feature.location,
+      timeZone,
+      date: date ?? todayInTimeZone(timeZone, ctx.now()),
+    });
+  }
+
+  function isOpenNow(feature: OsmFeature, hours: OpeningHours | undefined): boolean | undefined {
+    const timeZone = timeZoneAt(feature.location);
+    if (!hours || !timeZone) return undefined;
+    const now = ctx.now();
+    const minute = parseTime(nowTimeInTimeZone(timeZone, now)) ?? 0;
+    const { status } = checkOpen(hours, todayInTimeZone(timeZone, now), minute, 1);
+    return status === 'unknown' ? undefined : status !== 'closed';
+  }
+
+  function summaries(features: OsmFeature[], q: PlaceTextSearch, limit: number): PlaceSummary[] {
+    const seen = new Set<string>();
+    const places: PlaceSummary[] = [];
+    for (const feature of features) {
+      const name = feature.name ?? describe(feature)?.label;
+      if (!name) continue;
+      // the same sight is often mapped both as a point and as a building
+      const { lat, lng } = feature.location;
+      const twin = `${normalizeName(name)} ${lat.toFixed(3)} ${lng.toFixed(3)}`;
+      if (seen.has(feature.ref) || (feature.name && seen.has(twin))) continue;
+      seen.add(feature.ref).add(twin);
+
+      const place = toSummary(feature, name);
+      // hours only come with Nominatim and Overpass answers; unknown ones are kept
+      const openNow = isOpenNow(feature, hoursOf(feature));
+      if (openNow !== undefined) place.openNow = openNow;
+      if (q.openNow && openNow === false) continue;
+      places.push(place);
+      if (places.length === limit) break;
+    }
+    return places;
+  }
+
+  /** Drops results that are in the wrong place or, when verifying a name, not that place. */
+  function relevant(features: OsmFeature[], q: PlaceTextSearch, query: string, limit: number) {
+    const { name } = splitQuery(query);
+    const byType = categoryForQuery(query) !== undefined;
+    const verifying = limit <= 2 && !byType;
+    const scored = features.flatMap((feature) => {
+      if (!feature.name) return [];
+      const score = byType ? 0 : bestSimilarity(name, feature.names);
+      if (feature.tagKey && AREA_KEYS.has(feature.tagKey) && score < 1) return [];
+      const plausible = isPlausibleMatch(
+        { location: feature.location, areas: areasOf(feature) },
+        { query, near: q.near, radiusMeters: q.radiusMeters, verifying },
+      );
+      if (!plausible || (verifying && score < SAME_PLACE)) return [];
+      const distance = q.near ? haversineMeters(q.near, feature.location) : 0;
+      return [{ feature, score: score >= SAME_PLACE ? score : 0, distance }];
+    });
+    scored.sort((a, b) => b.score - a.score || (verifying ? a.distance - b.distance : 0));
+    return scored.map((s) => s.feature);
+  }
+
+  async function nearby(q: PlaceTextSearch, category: PlaceCategory, near: LatLng, limit: number) {
+    const radius = Math.round(q.radiusMeters ?? category.radiusMeters);
+    const around = `(around:${radius},${near.lat.toFixed(5)},${near.lng.toFixed(5)})`;
+    const required = `${category.unnamed ? '' : '["name"]'}${category.notableOnly ? '["wikidata"]' : ''}`;
+    const selectors = category.tags.map((tag) => {
+      const [key, value] = tag.split('=');
+      return `nwr["${key}"="${value}"]${required}${around};`;
+    });
+    const features = await data.overpass(
+      `[out:json][timeout:10];(${selectors.join('')});out center tags 80;`,
+      q.signal,
+    );
+    const language = primaryLanguage(q.languageCode);
+    const rank = (f: OsmFeature) => (f.tags.wikidata || f.tags.wikipedia ? 0 : 1);
+    const ordered = features
+      .map((f) => ({ ...f, name: (language && f.tags[`name:${language}`]) || f.name }))
+      .sort(
+        (a, b) => rank(a) - rank(b) || haversineMeters(near, a.location) - haversineMeters(near, b.location),
+      );
+    return summaries(ordered, q, limit);
+  }
+
+  async function photon(
+    q: PlaceTextSearch,
+    query: string,
+    category: PlaceCategory | undefined,
+    limit: number,
+  ) {
+    const params = new URLSearchParams({ q: query, limit: String(Math.min(30, limit + 8)) });
+    const language = primaryLanguage(q.languageCode) ?? 'en';
+    if (PHOTON_LANGUAGES.has(language)) params.set('lang', language);
+    if (q.near) {
+      params.set('lat', String(q.near.lat));
+      params.set('lon', String(q.near.lng));
+      if (q.radiusMeters) {
+        const box = boxAround(q.near, q.radiusMeters);
+        params.set('bbox', [box.west, box.south, box.east, box.north].join(','));
+      }
+    }
+    for (const tag of category?.tags ?? []) params.append('osm_tag', tag.replace('=', ':'));
+    return data.photonSearch(params, q.signal);
+  }
+
+  async function nominatim(q: PlaceTextSearch, query: string, limit: number) {
+    const language = primaryLanguage(q.languageCode) ?? 'en';
+    const params = new URLSearchParams({
+      q: query,
+      format: 'jsonv2',
+      limit: String(Math.min(40, limit + 4)),
+      addressdetails: '1',
+      extratags: '1',
+      namedetails: '1',
+      'accept-language': language,
+    });
+    if (q.near) {
+      const bounded = q.radiusMeters !== undefined || !splitQuery(query).area;
+      const box = boxAround(q.near, q.radiusMeters ?? FAR_METERS);
+      params.set('viewbox', [box.west, box.south, box.east, box.north].join(','));
+      if (bounded) params.set('bounded', '1');
+    }
+    return data.nominatimSearch(params, language, q.signal);
+  }
+
+  async function searchText(q: PlaceTextSearch): Promise<PlaceSummary[]> {
+    const query = clip(q.query.trim(), MAX_QUERY);
+    const limit = Math.min(20, Math.max(1, Math.trunc(q.limit ?? 10)));
+    const fromQuery = categoryForQuery(query);
+    const category = (q.type ? categoryForType(q.type) : undefined) ?? fromQuery;
+
+    if (category && q.near && (!query || fromQuery)) return nearby(q, category, q.near, limit);
+    if (!query) return [];
+
+    let failure: unknown;
+    const attempt = async (search: () => Promise<OsmFeature[]>) => {
+      try {
+        return summaries(relevant(await search(), q, query, limit), q, limit);
+      } catch (err) {
+        if (isAbortError(err) || q.signal?.aborted) throw err;
+        failure = err;
+        return [];
+      }
+    };
+    const first = await attempt(() => photon(q, query, category, limit));
+    if (first.length > 0) return first;
+    const second = await attempt(() => nominatim(q, query, limit));
+    // "nothing found" is only true if somebody actually looked
+    if (second.length === 0 && failure) throw toAppError(failure);
+    return second;
+  }
+
+  function cityDetails(city: City): PlaceDetails {
+    const location = { lat: city.latitude, lng: city.longitude };
+    const region = city.admin1 !== city.name ? city.admin1 : undefined;
+    return {
+      provider: 'osm',
+      id: `osm:geonames/${city.id}`,
+      name: city.name,
+      address: [region, city.country].filter(Boolean).join(', ') || undefined,
+      location,
+      types: ['locality'],
+      primaryType: 'locality',
+      primaryTypeLabel: 'City',
+      timeZone: timeZoneAt(location) ?? undefined,
+      attributions: [OSM_ATTRIBUTION],
+    };
+  }
+
+  async function lookup(type: string, id: string, language: string, signal?: AbortSignal) {
+    let failure: unknown;
+    try {
+      const params = new URLSearchParams({
+        osm_ids: `${type[0]!.toUpperCase()}${id}`,
+        format: 'jsonv2',
+        addressdetails: '1',
+        extratags: '1',
+        namedetails: '1',
+        'accept-language': language,
+      });
+      const [found] = await data.nominatimLookup(params, language, signal);
+      if (found) return found;
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+      failure = err;
+    }
+    try {
+      const [found] = await data.overpass(`[out:json][timeout:10];${type}(${id});out center tags;`, signal);
+      if (found) return found;
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+      failure ??= err;
+    }
+    if (failure) throw toAppError(failure);
+    return null;
+  }
+
+  function attributesOf(tags: Record<string, string>): Record<string, boolean> | undefined {
+    const yes = (value: string | undefined, also: string[] = []) =>
+      value === 'yes' || also.includes(value ?? '') ? true : value === 'no' ? false : undefined;
+    const cuisines = (tags.cuisine ?? '').split(';').map((c) => c.trim());
+    const found = {
+      servesVegetarianFood:
+        yes(tags['diet:vegetarian'], ['only']) ??
+        (cuisines.some((c) => c === 'vegetarian' || c === 'vegan') || undefined),
+      servesVeganFood: yes(tags['diet:vegan'], ['only']),
+      outdoorSeating: yes(tags.outdoor_seating),
+      reservable: yes(tags.reservation, ['required', 'recommended']),
+      takeout: yes(tags.takeaway, ['only']),
+      delivery: yes(tags.delivery, ['only']),
+    };
+    const known = Object.entries(found).filter((e): e is [string, boolean] => e[1] !== undefined);
+    return known.length > 0 ? Object.fromEntries(known) : undefined;
+  }
+
+  function accessibilityOf(tags: Record<string, string>): PlaceDetails['accessibility'] {
+    // "limited" is neither yes nor no, so nothing is claimed
+    const flag = (value: string | undefined) =>
+      value === 'yes' || value === 'designated' ? true : value === 'no' ? false : undefined;
+    const entrance = flag(tags.wheelchair);
+    const restroom = flag(tags['toilets:wheelchair']);
+    if (entrance === undefined && restroom === undefined) return undefined;
+    return { wheelchairAccessibleEntrance: entrance, wheelchairAccessibleRestroom: restroom };
+  }
+
+  async function getDetails(
+    placeId: string,
+    opts: {
+      level?: PlaceDetailLevel;
+      languageCode?: string;
+      nameHint?: string;
+      forDate?: string;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<PlaceDetails | null> {
+    const language = primaryLanguage(opts.languageCode) ?? 'en';
+    const geonames = GEONAMES_ID.exec(placeId);
+    if (geonames) {
+      const city = await data.city(geonames[1]!, language, opts.signal);
+      return city ? cityDetails(city) : null;
+    }
+    const id = OSM_ID.exec(placeId);
+    if (!id) return null;
+    const feature = await lookup(id[1]!, id[2]!, language, opts.signal);
+    if (!feature) return null;
+
+    const { tags } = feature;
+    const name = feature.name ?? opts.nameHint ?? describe(feature)?.label ?? 'Unnamed place';
+    const openingHours = hoursOf(feature, opts.forDate);
+    const details: PlaceDetails = {
+      ...toSummary(feature, name),
+      // ids are echoed as asked, so callers can compare them
+      id: placeId,
+      timeZone: timeZoneAt(feature.location) ?? undefined,
+      websiteUri: webUrl(tags.website ?? tags['contact:website']),
+      phone: (tags.phone ?? tags['contact:phone'])?.split(';')[0]?.trim().slice(0, 40) || undefined,
+      openingHours,
+      accessibility: accessibilityOf(tags),
+      attributes: attributesOf(tags),
+      attributions: [OSM_ATTRIBUTION],
+    };
+    if (!opts.forDate) details.openNow = isOpenNow(feature, openingHours);
+
+    if (opts.level === 'full') {
+      const article = await wikipediaInfo(ctx, tags, language, opts.signal);
+      details.wikipediaUrl = article.url;
+      details.blurb = article.blurb;
+      details.editorialSummary = article.extract;
+      if (article.photo) {
+        details.photo = article.photo;
+        details.photos = [article.photo];
+      }
+      if (article.extract) details.attributions?.push(WIKIPEDIA_ATTRIBUTION);
+    }
+    return details;
+  }
+
+  function toSuggestion(feature: OsmFeature): AutocompleteSuggestion[] {
+    const { address } = feature;
+    const street = streetAddress(feature);
+    const primaryText = feature.name ?? street;
+    if (!primaryText) return [];
+    const parts = [
+      feature.name ? street : undefined,
+      address.district,
+      address.city,
+      address.state,
+      address.country,
+    ];
+    const secondary = [...new Set(parts.filter((p): p is string => Boolean(p) && p !== primaryText))];
+    return [
+      {
+        provider: 'osm',
+        placeId: `osm:${feature.ref}`,
+        primaryText,
+        secondaryText: secondary.join(', ') || undefined,
+        types: describe(feature)?.types,
+        location: feature.location,
+        countryCode: address.countryCode,
+      },
+    ];
+  }
+
+  async function autocomplete(q: PlaceAutocomplete): Promise<AutocompleteSuggestion[]> {
+    const input = clip(q.input.trim(), 100);
+    const language = primaryLanguage(q.languageCode) ?? 'en';
+
+    if (q.kind === 'destination') {
+      if (input.length < 2) return [];
+      const params = new URLSearchParams({ name: input, count: '8', language, format: 'json' });
+      const cities = await data.cities(params, q.signal);
+      return cities.map((city) => {
+        const region = city.admin1 !== city.name ? city.admin1 : undefined;
+        const country = city.country !== city.name ? city.country : undefined;
+        const type = city.feature_code?.startsWith('PCL')
+          ? 'country'
+          : city.feature_code?.startsWith('ADM')
+            ? 'administrative_area'
+            : 'locality';
+        return {
+          provider: 'osm',
+          placeId: `osm:geonames/${city.id}`,
+          primaryText: city.name,
+          secondaryText: [region, country].filter(Boolean).join(', ') || undefined,
+          types: [type],
+          location: { lat: city.latitude, lng: city.longitude },
+          countryCode: city.country_code?.toUpperCase(),
+        };
+      });
+    }
+
+    if (input.length < 3) return [];
+    const search = (tags: string[]) => {
+      const params = new URLSearchParams({ q: input, limit: '8' });
+      if (PHOTON_LANGUAGES.has(language)) params.set('lang', language);
+      if (q.near) {
+        params.set('lat', String(q.near.lat));
+        params.set('lon', String(q.near.lng));
+      }
+      for (const tag of tags) params.append('osm_tag', tag);
+      return data.photonSearch(params, q.signal);
+    };
+    let features = await search(AUTOCOMPLETE_TAGS[q.kind]);
+    // a rented flat is typed as its street address, which no hotel filter would find
+    if (features.length === 0 && q.kind === 'lodging' && /\d/.test(input)) features = await search([]);
+    const seen = new Set<string>();
+    return features.flatMap(toSuggestion).filter((s) => {
+      const key = `${s.primaryText}|${s.secondaryText ?? ''}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
+  }
+
   return {
     id: 'osm',
     content: 'full',
-    searchText: () => unavailable('places'),
-    getDetails: () => unavailable('places'),
-    autocomplete: () => unavailable('places'),
-    resolvePhoto: () => unavailable('places'),
-    attributions: () => ['© OpenStreetMap contributors'],
+    searchText,
+    getDetails,
+    autocomplete,
+    // photos are direct Wikimedia addresses, so there is nothing to resolve
+    resolvePhoto: () => Promise.resolve(null),
+    attributions: () => [OSM_ATTRIBUTION],
   };
 }

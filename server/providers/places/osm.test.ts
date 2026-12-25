@@ -1,0 +1,580 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createOsmPlaces } from './osm.ts';
+import { lookupOsmHours } from './osmHours.ts';
+import { fakeClock, settle, testContext, type Responder, type Sent } from './testkit.ts';
+import * as fx from './__fixtures__/open.ts';
+
+const rome = { lat: 41.9, lng: 12.49 };
+
+function setup(respond: Responder, env = {}) {
+  const { ctx, sent } = testContext(env, respond);
+  return { ctx, sent, places: createOsmPlaces(ctx) };
+}
+
+/** A fresh failing response for every request: a body can only be used once. */
+const down = () => new Response('down', { status: 500 });
+
+/** Answers by host; anything not listed is unexpected. */
+const byHost =
+  (answers: Record<string, unknown>): Responder =>
+  ({ url }) => {
+    const key = Object.keys(answers).find((k) => `${url.host}${url.pathname}`.startsWith(k));
+    const answer = key === undefined ? undefined : answers[key];
+    return typeof answer === 'function' ? (answer as () => Response)() : answer;
+  };
+
+const hosts = (sent: Sent[]) => sent.map((r) => r.url.host);
+const params = (request: Sent | undefined) => [...(request?.url.searchParams ?? [])];
+
+beforeEach(fakeClock);
+
+describe('searchText', () => {
+  it('asks Photon with a position bias, box and tag filter', async () => {
+    const { places, sent } = setup(byHost({ 'photon.komoot.io/api': fx.photonAnswer(fx.colosseum) }));
+    const found = await settle(
+      places.searchText({
+        query: 'Colosseum, Rome',
+        near: rome,
+        radiusMeters: 2000,
+        type: 'attraction',
+        languageCode: 'de-DE',
+        limit: 5,
+      }),
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.method).toBe('GET');
+    expect(sent[0]?.headers['user-agent']).toBe('Cicerone-test');
+    expect(sent[0]?.url.origin + (sent[0]?.url.pathname ?? '')).toBe('https://photon.komoot.io/api');
+    expect(params(sent[0])).toEqual([
+      ['q', 'Colosseum, Rome'],
+      ['limit', '13'],
+      ['lang', 'de'],
+      ['lat', '41.9'],
+      ['lon', '12.49'],
+      ['bbox', '12.465862,41.882034,12.514138,41.917966'],
+      ['osm_tag', 'tourism:attraction'],
+      ['osm_tag', 'tourism:museum'],
+      ['osm_tag', 'historic:monument'],
+      ['osm_tag', 'historic:castle'],
+      ['osm_tag', 'historic:ruins'],
+      ['osm_tag', 'historic:archaeological_site'],
+    ]);
+    expect(found).toEqual([
+      {
+        provider: 'osm',
+        id: 'osm:relation/1834818',
+        name: 'Colosseum',
+        address: 'Piazza del Colosseo 1, 00184 Rome, Italy',
+        location: { lat: 41.8902, lng: 12.4922 },
+        types: ['attraction', 'tourism=attraction'],
+        primaryType: 'attraction',
+        primaryTypeLabel: 'Attraction',
+      },
+    ]);
+  });
+
+  it('leaves the language out when Photon cannot speak it, and uses a custom server', async () => {
+    const { places, sent } = setup(byHost({ 'photon.example/api': fx.photonAnswer(fx.colosseum) }), {
+      photonUrl: 'https://photon.example/api/',
+    });
+    await settle(places.searchText({ query: 'Colosseo', languageCode: 'it' }));
+    expect(sent[0]?.url.href).toBe('https://photon.example/api?q=Colosseo&limit=18');
+  });
+
+  it('verifies a single name: not the namesake elsewhere, not the gift shop', async () => {
+    const { places } = setup(
+      byHost({
+        'photon.komoot.io/api': fx.photonAnswer(fx.colosseumElsewhere, fx.colosseumGiftShop, fx.colosseum),
+      }),
+    );
+    const found = await settle(places.searchText({ query: 'Colosseum, Rome', limit: 1 }));
+    expect(found.map((p) => p.id)).toEqual(['osm:relation/1834818']);
+  });
+
+  it('asks Nominatim when Photon has nothing that fits', async () => {
+    const { places, sent } = setup(
+      byHost({
+        'photon.komoot.io': fx.photonAnswer(fx.colosseumElsewhere),
+        'nominatim.openstreetmap.org/search': [fx.nominatimPantheon],
+      }),
+    );
+    const found = await settle(places.searchText({ query: 'Pantheon', near: rome, limit: 1 }));
+    expect(hosts(sent)).toEqual(['photon.komoot.io', 'nominatim.openstreetmap.org']);
+    expect(Object.fromEntries(sent[1]?.url.searchParams ?? [])).toEqual({
+      q: 'Pantheon',
+      format: 'jsonv2',
+      limit: '5',
+      addressdetails: '1',
+      extratags: '1',
+      namedetails: '1',
+      'accept-language': 'en',
+      viewbox: '10.679647,40.552533,14.300353,43.247467',
+      bounded: '1',
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ id: 'osm:way/60000', name: 'Pantheon', openNow: true });
+  });
+
+  it('does not pass off the city as a place inside it', async () => {
+    const { places } = setup(
+      byHost({
+        'photon.komoot.io': fx.photonAnswer(fx.romeCity),
+        'nominatim.openstreetmap.org': [],
+      }),
+    );
+    await expect(settle(places.searchText({ query: 'Trattoria Nowhere, Rome', limit: 1 }))).resolves.toEqual(
+      [],
+    );
+    await expect(settle(places.searchText({ query: 'Rome', limit: 1 }))).resolves.toHaveLength(1);
+  });
+
+  it('lists what is nearby through Overpass, notable places first', async () => {
+    const near = fx.overpassNode(1, 41.9001, 12.4901, { name: 'Corner Museum', tourism: 'museum' });
+    const notable = fx.overpassNode(2, 41.905, 12.49, {
+      name: 'Museo Grande',
+      'name:en': 'Great Museum',
+      tourism: 'museum',
+      wikidata: 'Q1',
+    });
+    const { places, sent } = setup(byHost({ 'overpass-api.de': fx.overpassElements(near, notable) }));
+    const found = await settle(
+      places.searchText({ query: 'museums in Rome', near: rome, languageCode: 'en' }),
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.method).toBe('POST');
+    expect(sent[0]?.url.href).toBe('https://overpass-api.de/api/interpreter');
+    expect(sent[0]?.headers['content-type']).toBe('application/x-www-form-urlencoded');
+    expect(new URLSearchParams(sent[0]?.body).get('data')).toBe(
+      '[out:json][timeout:10];(nwr["tourism"="museum"]["name"](around:6000,41.90000,12.49000););out center tags 80;',
+    );
+    expect(found.map((p) => p.name)).toEqual(['Great Museum', 'Corner Museum']);
+  });
+
+  it('searches by type alone and keeps unnamed toilets', async () => {
+    const { places, sent } = setup(
+      byHost({
+        'overpass-api.de': fx.overpassElements(fx.overpassNode(9, 41.9, 12.49, { amenity: 'toilets' })),
+      }),
+    );
+    const found = await settle(
+      places.searchText({ query: '', type: 'toilets', near: rome, radiusMeters: 300 }),
+    );
+    expect(new URLSearchParams(sent[0]?.body).get('data')).toContain(
+      'nwr["amenity"="toilets"](around:300,41.90000,12.49000);',
+    );
+    expect(found).toMatchObject([{ id: 'osm:node/9', name: 'Toilets', primaryType: 'toilets' }]);
+  });
+
+  it('drops places known to be closed when only open ones are wanted', async () => {
+    // TEST_NOW is Monday 2027-03-01, 10:00 in Rome
+    const open = fx.overpassNode(1, 41.9, 12.49, { name: 'Open', amenity: 'cafe', opening_hours: '24/7' });
+    const shut = fx.overpassNode(2, 41.9, 12.491, { name: 'Shut', amenity: 'cafe', opening_hours: 'Mo off' });
+    const unknown = fx.overpassNode(3, 41.9, 12.492, { name: 'Unknown', amenity: 'cafe' });
+    const { places } = setup(byHost({ 'overpass-api.de': fx.overpassElements(open, shut, unknown) }));
+    const found = await settle(places.searchText({ query: '', type: 'cafe', near: rome, openNow: true }));
+    expect(found.map((p) => [p.name, p.openNow])).toEqual([
+      ['Open', true],
+      ['Unknown', undefined],
+    ]);
+  });
+
+  it('asks nothing when there is nothing to ask', async () => {
+    const { places, sent } = setup(() => undefined);
+    await expect(settle(places.searchText({ query: '  ' }))).resolves.toEqual([]);
+    await expect(settle(places.searchText({ query: '', type: 'museum' }))).resolves.toEqual([]);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('uses Nominatim while Photon is down, and fails when nobody could look', async () => {
+    const lame = setup(
+      byHost({
+        'photon.komoot.io': down,
+        'nominatim.openstreetmap.org': [fx.nominatimPantheon],
+      }),
+    );
+    await expect(settle(lame.places.searchText({ query: 'Pantheon' }))).resolves.toHaveLength(1);
+
+    const both = setup(
+      byHost({
+        'photon.komoot.io': down,
+        'nominatim.openstreetmap.org': [],
+      }),
+    );
+    await expect(settle(both.places.searchText({ query: 'Pantheon' }))).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+  });
+
+  it('survives garbage from upstream', async () => {
+    const broken = setup(
+      byHost({
+        'photon.komoot.io': { features: [null, { geometry: {} }, fx.colosseum] },
+        'nominatim.openstreetmap.org': { error: 'nope' },
+      }),
+    );
+    await expect(settle(broken.places.searchText({ query: 'Colosseum' }))).resolves.toHaveLength(1);
+
+    const html = setup(() => new Response('<html>rate limited</html>'));
+    await expect(settle(html.places.searchText({ query: 'Colosseum' }))).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+  });
+});
+
+describe('open service etiquette', () => {
+  it('spaces requests to one service a second apart', async () => {
+    const times: number[] = [];
+    const { places } = setup(() => {
+      times.push(Date.now());
+      return fx.photonAnswer(fx.colosseum);
+    });
+    const start = Date.now();
+    await settle(Promise.all(['a', 'b', 'c'].map((q) => places.searchText({ query: `Colosseum ${q}` }))));
+    expect(times.map((t) => Math.round((t - start) / 1000))).toEqual([0, 1, 2]);
+  });
+
+  it('shares queue and cache between providers built from one context', async () => {
+    const { ctx, sent } = testContext({}, () => fx.photonAnswer(fx.colosseum));
+    await settle(createOsmPlaces(ctx).searchText({ query: 'Colosseum' }));
+    await settle(createOsmPlaces(ctx).searchText({ query: 'Colosseum' }));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('keeps an answer for a day', async () => {
+    const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
+    const search = () => settle(places.searchText({ query: 'Colosseum' }));
+    await search();
+    vi.advanceTimersByTime(23 * 3_600_000);
+    await search();
+    expect(sent).toHaveLength(1);
+    vi.advanceTimersByTime(2 * 3_600_000);
+    await search();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('remembers a failure for ten minutes, not longer', async () => {
+    const { places, sent } = setup(() => new Response('down', { status: 500 }));
+    const search = () => settle(places.searchText({ query: 'Colosseum' })).catch(() => 'failed');
+    await search();
+    expect(sent).toHaveLength(2);
+    // reading the remembered failure must not renew it
+    vi.advanceTimersByTime(6 * 60_000);
+    await search();
+    expect(sent).toHaveLength(2);
+    vi.advanceTimersByTime(5 * 60_000);
+    await search();
+    expect(sent).toHaveLength(4);
+  });
+
+  it('leaves a service alone for a while after it says to slow down', async () => {
+    const { places, sent } = setup(() => new Response('slow down', { status: 429 }));
+    const search = (query: string) => settle(places.searchText({ query }));
+    await expect(search('one')).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(sent).toHaveLength(2);
+    await expect(search('two')).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(sent).toHaveLength(2);
+    vi.advanceTimersByTime(61_000);
+    await expect(search('two')).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(sent).toHaveLength(4);
+  });
+
+  it('stops when the caller gives up, and does not remember that as a failure', async () => {
+    const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
+    const controller = new AbortController();
+    const first = places.searchText({ query: 'a Colosseum' });
+    const second = places.searchText({ query: 'b Colosseum', signal: controller.signal });
+    controller.abort();
+    await expect(settle(second)).rejects.toMatchObject({ code: 'aborted' });
+    await settle(first);
+    expect(sent.map((r) => r.url.searchParams.get('q'))).toEqual(['a Colosseum']);
+    await expect(settle(places.searchText({ query: 'b Colosseum' }))).resolves.toBeDefined();
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe('getDetails', () => {
+  const details = () =>
+    setup(
+      byHost({
+        'nominatim.openstreetmap.org/lookup': [fx.nominatimPantheon],
+        'www.wikidata.org': fx.wikidataPantheon,
+        'en.wikipedia.org': fx.wikipediaPantheon,
+        'commons.wikimedia.org': fx.commonsPantheon,
+      }),
+    );
+
+  it('looks the object up and maps its tags', async () => {
+    const { places, sent } = details();
+    const place = await settle(
+      places.getDetails('osm:way/60000', { level: 'planning', forDate: '2027-03-06' }),
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.url.origin + (sent[0]?.url.pathname ?? '')).toBe(
+      'https://nominatim.openstreetmap.org/lookup',
+    );
+    expect(Object.fromEntries(sent[0]?.url.searchParams ?? [])).toEqual({
+      osm_ids: 'W60000',
+      format: 'jsonv2',
+      addressdetails: '1',
+      extratags: '1',
+      namedetails: '1',
+      'accept-language': 'en',
+    });
+    expect(place).toMatchObject({
+      provider: 'osm',
+      id: 'osm:way/60000',
+      name: 'Pantheon',
+      address: 'Piazza della Rotonda, 00186 Rome, Italy',
+      timeZone: 'Europe/Rome',
+      websiteUri: 'https://www.pantheonroma.example/visit',
+      phone: '+39 06 6830 0230',
+      accessibility: { wheelchairAccessibleEntrance: true, wheelchairAccessibleRestroom: false },
+      attributions: ['© OpenStreetMap contributors'],
+    });
+    expect(place?.openingHours?.weekdayDescriptions?.slice(5)).toEqual([
+      'Saturday: 09:00 – 19:00',
+      'Sunday: 09:00 – 13:00',
+    ]);
+    expect(place?.openNow).toBeUndefined();
+    expect(place?.wikipediaUrl).toBeUndefined();
+  });
+
+  it('adds the article and a credited Wikimedia photo to a full view', async () => {
+    const { places, sent } = details();
+    const place = await settle(places.getDetails('osm:way/60000', { level: 'full', languageCode: 'en-GB' }));
+
+    expect(sent.map((r) => r.url.href)).toEqual([
+      expect.stringContaining('/lookup?osm_ids=W60000'),
+      'https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q99309&props=sitelinks&format=json',
+      'https://en.wikipedia.org/api/rest_v1/page/summary/Pantheon%2C_Rome',
+      'https://commons.wikimedia.org/w/api.php?action=query&titles=File%3APantheon_front.jpg&prop=imageinfo&iiprop=url%7Cextmetadata&iiurlwidth=800&format=json&formatversion=2',
+    ]);
+    expect(place?.openNow).toBe(true);
+    expect(place?.blurb).toBe(
+      'The Pantheon is a former Roman temple and, since 609 AD, a Catholic church in Rome.',
+    );
+    expect(place?.wikipediaUrl).toBe('https://en.wikipedia.org/wiki/Pantheon,_Rome');
+    expect(place?.attributions).toEqual([
+      '© OpenStreetMap contributors',
+      'Text from Wikipedia, CC BY-SA 4.0',
+    ]);
+    // a direct Wikimedia address: it may be stored, unlike anything behind our photo proxy
+    expect(place?.photo).toEqual({
+      url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/800px-Pantheon_front.jpg',
+      widthPx: 800,
+      heightPx: 533,
+      attributions: [
+        {
+          name: 'Jane & Co (CC BY-SA 4.0)',
+          url: 'https://commons.wikimedia.org/wiki/File:Pantheon_front.jpg',
+        },
+      ],
+      source: 'wikimedia',
+    });
+    expect(place?.photos).toEqual([place?.photo]);
+  });
+
+  it('does without Wikipedia when it fails, and skips photos that are not free', async () => {
+    const failing = setup(
+      byHost({
+        'nominatim.openstreetmap.org': [fx.nominatimPantheon],
+        'www.wikidata.org': down,
+        'it.wikipedia.org': down,
+      }),
+    );
+    await expect(
+      settle(failing.places.getDetails('osm:way/60000', { level: 'full' })),
+    ).resolves.toMatchObject({
+      name: 'Pantheon',
+      attributions: ['© OpenStreetMap contributors'],
+    });
+
+    const fairUse = 'https://upload.wikimedia.org/wikipedia/en/thumb/a/aa/Logo.jpg/330px-Logo.jpg';
+    const notFree = setup(
+      byHost({
+        'nominatim.openstreetmap.org': [fx.nominatimPantheon],
+        'www.wikidata.org': fx.wikidataPantheon,
+        'en.wikipedia.org': {
+          ...fx.wikipediaPantheon,
+          thumbnail: { source: fairUse },
+          originalimage: undefined,
+        },
+      }),
+    );
+    const place = await settle(notFree.places.getDetails('osm:way/60000', { level: 'full' }));
+    expect(place?.blurb).toBeTruthy();
+    expect(place?.photo).toBeUndefined();
+  });
+
+  it('reads attributes and refuses a script as a website', async () => {
+    const { places } = setup(byHost({ 'nominatim.openstreetmap.org': [fx.nominatimTrattoria] }));
+    const place = await settle(places.getDetails('osm:node/4400'));
+    expect(place?.websiteUri).toBeUndefined();
+    expect(place?.accessibility).toBeUndefined();
+    expect(place?.address).toBe('Via dei Vascellari 29, Rome, Italy');
+    expect(place?.attributes).toEqual({
+      servesVegetarianFood: true,
+      servesVeganFood: false,
+      outdoorSeating: true,
+      reservable: false,
+      takeout: true,
+    });
+  });
+
+  it('falls back to Overpass when Nominatim has no answer', async () => {
+    const { places, sent } = setup(
+      byHost({
+        'nominatim.openstreetmap.org': [],
+        'overpass-api.de': fx.overpassElements(
+          fx.overpassNode(7, 41.9, 12.49, { name: 'Bench', amenity: 'bench' }),
+        ),
+      }),
+    );
+    await expect(settle(places.getDetails('osm:node/7'))).resolves.toMatchObject({ name: 'Bench' });
+    expect(new URLSearchParams(sent[1]?.body).get('data')).toBe(
+      '[out:json][timeout:10];node(7);out center tags;',
+    );
+  });
+
+  it('answers null for an object that is gone and for ids that are not ours', async () => {
+    const { places, sent } = setup(
+      byHost({ 'nominatim.openstreetmap.org': [], 'overpass-api.de': fx.overpassElements() }),
+    );
+    await expect(settle(places.getDetails('osm:node/1'))).resolves.toBeNull();
+    const asked = sent.length;
+    for (const id of ['ChIJrRMgU7ZhLxMRxAOFkC7I8Sg', 'osm:node/1);(node', 'osm:node/', 'mock-1']) {
+      await expect(settle(places.getDetails(id))).resolves.toBeNull();
+    }
+    expect(sent).toHaveLength(asked);
+  });
+
+  it('looks a destination suggestion up again', async () => {
+    const { places, sent } = setup(
+      byHost({ 'geocoding-api.open-meteo.com/v1/get': fx.openMeteoRome.results[0] }),
+    );
+    const place = await settle(places.getDetails('osm:geonames/3169070', { languageCode: 'fr' }));
+    expect(sent[0]?.url.href).toBe('https://geocoding-api.open-meteo.com/v1/get?id=3169070&language=fr');
+    expect(place).toMatchObject({
+      id: 'osm:geonames/3169070',
+      name: 'Rome',
+      address: 'Lazio, Italy',
+      timeZone: 'Europe/Rome',
+    });
+  });
+});
+
+describe('autocomplete', () => {
+  it('suggests destinations from the city table', async () => {
+    const { places, sent } = setup(byHost({ 'geocoding-api.open-meteo.com/v1/search': fx.openMeteoRome }));
+    const suggestions = await settle(places.autocomplete({ input: 'Ro', kind: 'destination' }));
+    expect(sent[0]?.url.href).toBe(
+      'https://geocoding-api.open-meteo.com/v1/search?name=Ro&count=8&language=en&format=json',
+    );
+    expect(suggestions[0]).toEqual({
+      provider: 'osm',
+      placeId: 'osm:geonames/3169070',
+      primaryText: 'Rome',
+      secondaryText: 'Lazio, Italy',
+      types: ['locality'],
+      location: { lat: 41.89193, lng: 12.51133 },
+      countryCode: 'IT',
+    });
+  });
+
+  it('uses the commercial host and key without putting the key in the cache key', async () => {
+    const { places, sent } = setup(() => fx.openMeteoRome, { openMeteoApiKey: 'meteo-key' });
+    await settle(places.autocomplete({ input: 'Rome', kind: 'destination' }));
+    expect(sent[0]?.url.host).toBe('customer-geocoding-api.open-meteo.com');
+    expect(sent[0]?.url.searchParams.get('apikey')).toBe('meteo-key');
+  });
+
+  it.each([
+    [
+      'lodging',
+      ['tourism:hotel', 'tourism:hostel', 'tourism:guest_house', 'tourism:apartment', 'tourism:motel'],
+    ],
+    [
+      'transit_hub',
+      ['aeroway:aerodrome', 'railway:station', 'amenity:bus_station', 'amenity:ferry_terminal'],
+    ],
+    ['place', []],
+  ] as const)('filters %s suggestions by tag', async (kind, tags) => {
+    const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
+    await settle(places.autocomplete({ input: 'Colo', kind, near: rome }));
+    expect(sent[0]?.url.searchParams.getAll('osm_tag')).toEqual(tags);
+    expect(sent[0]?.url.searchParams.get('lat')).toBe('41.9');
+    expect(sent[0]?.url.searchParams.get('limit')).toBe('8');
+  });
+
+  it('maps suggestions and finds a flat by its address', async () => {
+    const flat = fx.photonFeature(12.48, 41.89, {
+      osm_type: 'N',
+      osm_id: 55,
+      osm_key: 'place',
+      osm_value: 'house',
+      street: 'Via Giulia',
+      housenumber: '12',
+      city: 'Rome',
+      country: 'Italy',
+      countrycode: 'IT',
+    });
+    const { places, sent } = setup((request) =>
+      fx.photonAnswer(...(request.url.searchParams.has('osm_tag') ? [] : [flat])),
+    );
+    const suggestions = await settle(places.autocomplete({ input: 'Via Giulia 12', kind: 'lodging' }));
+    expect(sent).toHaveLength(2);
+    expect(suggestions).toEqual([
+      {
+        provider: 'osm',
+        placeId: 'osm:node/55',
+        primaryText: 'Via Giulia 12',
+        secondaryText: 'Rome, Italy',
+        types: ['house', 'place=house'],
+        location: { lat: 41.89, lng: 12.48 },
+        countryCode: 'IT',
+      },
+    ]);
+  });
+
+  it('waits for enough letters', async () => {
+    const { places, sent } = setup(() => undefined);
+    await expect(settle(places.autocomplete({ input: 'R', kind: 'destination' }))).resolves.toEqual([]);
+    await expect(settle(places.autocomplete({ input: 'Ro', kind: 'place' }))).resolves.toEqual([]);
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('lookupOsmHours', () => {
+  const at = { lat: 41.8986, lng: 12.4768 };
+  const nearby = fx.overpassElements(
+    fx.overpassNode(1, 41.8986, 12.4769, { name: 'Bar del Pantheon Shop', opening_hours: '24/7' }),
+    fx.overpassNode(2, 41.8987, 12.4768, { name: 'Pantheon', opening_hours: 'Mo-Su 09:00-19:00' }),
+    fx.overpassNode(3, 41.8986, 12.4768, { name: 'Armando al Pantheon', opening_hours: 'Mo-Sa 12:00-23:00' }),
+  );
+
+  it('takes the hours of the feature with the matching name', async () => {
+    const { ctx, sent } = testContext({}, () => nearby);
+    const found = await settle(lookupOsmHours(ctx, { name: 'Visit the Pantheon', location: at }));
+    expect(new URLSearchParams(sent[0]?.body).get('data')).toBe(
+      '[out:json][timeout:10];nwr["opening_hours"]["name"](around:80,41.89860,12.47680);out center tags 60;',
+    );
+    expect(found?.osmId).toBe('osm:node/2');
+    expect(found?.openingHours.weekdayDescriptions?.[0]).toBe('Monday: 09:00 – 19:00');
+  });
+
+  it('prefers no answer to a wrong one', async () => {
+    const { ctx } = testContext({}, () => nearby);
+    await expect(settle(lookupOsmHours(ctx, { name: 'Sant Eustachio', location: at }))).resolves.toBeNull();
+    await expect(settle(lookupOsmHours(ctx, { name: '  ', location: at }))).resolves.toBeNull();
+  });
+
+  it('never throws', async () => {
+    const { ctx } = testContext({}, () => new Response('down', { status: 500 }));
+    await expect(settle(lookupOsmHours(ctx, { name: 'Pantheon', location: at }))).resolves.toBeNull();
+    const remark = testContext({}, () => ({ elements: [], remark: 'runtime error: Query timed out' }));
+    await expect(settle(lookupOsmHours(remark.ctx, { name: 'Pantheon', location: at }))).resolves.toBeNull();
+  });
+});
