@@ -7,6 +7,30 @@ import { AppError, describeIssues, errorResponse } from './errors.ts';
 
 const JSON_TYPE = /^application\/([\w.-]+\+)?json\s*(;|$)/i;
 
+/*
+ * The body limit bounds bytes, not work: a few megabytes can hold a million tiny values, which
+ * schema validation and the trip engine then walk. A long, rich trip has a few tens of thousands.
+ */
+export const BODY_SHAPE = { values: 150_000, arrayLength: 5_000, depth: 40 };
+
+/** Whether parsed JSON is small enough to work on. Iterative, so that depth cannot overflow it. */
+export function fitsShape(body: unknown, limits = BODY_SHAPE): boolean {
+  const open: [value: object, depth: number][] = [];
+  let values = 0;
+  const visit = (value: unknown, depth: number) => {
+    values += 1;
+    if (typeof value === 'object' && value !== null) open.push([value, depth]);
+  };
+  visit(body, 1);
+  for (let next = open.pop(); next; next = open.pop()) {
+    const [value, depth] = next;
+    if (depth > limits.depth || (Array.isArray(value) && value.length > limits.arrayLength)) return false;
+    for (const child of Object.values(value)) visit(child, depth + 1);
+    if (values > limits.values) return false;
+  }
+  return true;
+}
+
 /** `c.req.valid('json')` is the parsed output of `schema`. */
 export function jsonBody<T extends z.ZodType>(schema: T) {
   const validate = zValidator('json', schema, (result, c) =>
@@ -20,6 +44,11 @@ export function jsonBody<T extends z.ZodType>(schema: T) {
       return errorResponse(c, new AppError('bad_request', 'Send the request body as application/json.'));
     }
     try {
+      // parsed once: the validator reads the same cached object
+      const body: unknown = await c.req.json().catch(() => undefined);
+      if (!fitsShape(body)) {
+        return errorResponse(c, new AppError('too_large', 'This request holds too much data to process.'));
+      }
       return await validate(c, next);
     } catch (err) {
       if (!(err instanceof HTTPException)) throw err;
