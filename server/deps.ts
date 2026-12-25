@@ -69,6 +69,11 @@ export function describeProviders(deps: AppDeps): NonNullable<PublicConfig['prov
 
 /** Credit for destination suggestions and geocoding on open data (Open-Meteo serves GeoNames). */
 const GEONAMES_ATTRIBUTION = 'Place names from GeoNames (CC BY 4.0) via Open-Meteo';
+/** The bundled country data is a derived database (see the notice inside the data files). */
+const COUNTRY_DATA_ATTRIBUTION =
+  'Country facts contain information from mledoze/countries, made available under the Open Database License (ODbL)';
+const WIKIMEDIA_ATTRIBUTION =
+  'Encyclopedia and travel guide text from Wikipedia and Wikivoyage (CC BY-SA 4.0)';
 
 /** One entry per credit the providers in use ask for. Demo data needs none. */
 export function providerAttributions(deps: AppDeps): string[] {
@@ -81,6 +86,9 @@ export function providerAttributions(deps: AppDeps): string[] {
     ...split(deps.weather.attribution()),
     ...split(deps.events?.attribution()),
     ...(deps.geocoding.id === 'open' ? [GEONAMES_ATTRIBUTION] : []),
+    // outside demo mode, country facts and encyclopedia text always come from these open sources
+    COUNTRY_DATA_ATTRIBUTION,
+    WIKIMEDIA_ATTRIBUTION,
   ];
   return [...new Set(credits.map((credit) => credit.trim()).filter(Boolean))];
 }
