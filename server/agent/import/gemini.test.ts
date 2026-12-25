@@ -90,6 +90,13 @@ describe('imports on the real provider', () => {
     await expect(importFromUrl(deps, { url }, signal)).rejects.toMatchObject({ code: 'upstream_error' });
   });
 
+  it('has a reply without the list repaired instead of reading it as no places', async () => {
+    const { deps, requests } = setup([json({ summary: 'Rome' }), found('Pantheon', 'Pantheon')]);
+    const result = await importFromText(deps, { text: 'Pantheon' }, signal);
+    expect(result.item.places?.map((p) => p.name)).toEqual(['Pantheon']);
+    expect(requests).toHaveLength(2);
+  });
+
   it('leaves the single repair to the provider', async () => {
     const { deps, requests } = setup([textReply('not json'), textReply('still not json')]);
     await expect(importFromText(deps, { text: 'Pantheon' }, signal)).rejects.toMatchObject({

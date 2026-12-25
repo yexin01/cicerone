@@ -26,7 +26,9 @@ export function stubLlm(answer: Answer, sources: SourceRef[] = []) {
     async generateObject<T>(request: LlmObjectRequest<T>): Promise<LlmObjectResult<T>> {
       calls.push(request);
       const value = await answer(request);
-      const object = request.schema.parse(value);
+      // tests script only what they are about; the schemas ignore the lists that do not apply
+      const lists = { places: [], segments: [], stays: [], rentals: [], activities: [] };
+      const object = request.schema.parse({ ...lists, ...(value as object) });
       return { object, rawText: '', sources, places: [], model: 'stub' };
     },
     generateText: unused,

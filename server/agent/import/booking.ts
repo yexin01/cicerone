@@ -16,32 +16,27 @@ import { findAddress } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 const Said = z.string().optional();
+// the lists are required, so the model considers each and an incomplete reply is repaired
 const BookingSchema = z.object({
-  segments: z
-    .array(
-      z.object({
-        mode: z.enum(['flight', 'train', 'bus', 'ferry']),
-        number: Said,
-        fromName: Said,
-        fromCode: Said,
-        fromCity: Said,
-        toName: Said,
-        toCode: Said,
-        toCity: Said,
-        departDate: Said,
-        departTime: Said,
-        arriveDate: Said,
-        arriveTime: Said,
-      }),
-    )
-    .default([]),
-  stays: z
-    .array(z.object({ name: Said, address: Said, city: Said, checkInDate: Said, checkOutDate: Said }))
-    .default([]),
-  rentals: z
-    .array(z.object({ company: Said, pickupLocation: Said, pickupDate: Said, dropoffDate: Said }))
-    .default([]),
-  activities: z.array(z.object({ name: z.string(), date: Said, time: Said })).default([]),
+  segments: z.array(
+    z.object({
+      mode: z.enum(['flight', 'train', 'bus', 'ferry']),
+      number: Said,
+      fromName: Said,
+      fromCode: Said,
+      fromCity: Said,
+      toName: Said,
+      toCode: Said,
+      toCity: Said,
+      departDate: Said,
+      departTime: Said,
+      arriveDate: Said,
+      arriveTime: Said,
+    }),
+  ),
+  stays: z.array(z.object({ name: Said, address: Said, city: Said, checkInDate: Said, checkOutDate: Said })),
+  rentals: z.array(z.object({ company: Said, pickupLocation: Said, pickupDate: Said, dropoffDate: Said })),
+  activities: z.array(z.object({ name: z.string(), date: Said, time: Said })),
   travelers: z.number().optional(),
   destinationCity: Said,
   bookingReference: Said,

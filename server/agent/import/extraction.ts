@@ -12,21 +12,20 @@ import type { Seed } from './match.ts';
 export const MAX_PLACES = 20;
 export const MAX_SOURCE_CHARS = 28_000;
 
+// the list is required: a reply without it is repaired instead of reading as "no places"
 const ExtractionSchema = z.object({
   possibleName: z.string().default(''),
   summary: z.string().default(''),
   tags: z.array(z.string()).default([]),
-  places: z
-    .array(
-      z.object({
-        name: z.string(),
-        category: ActivityTypeSchema.optional(),
-        city: z.string().optional(),
-        note: z.string().optional(),
-        quote: z.string().optional(),
-      }),
-    )
-    .default([]),
+  places: z.array(
+    z.object({
+      name: z.string(),
+      category: ActivityTypeSchema.optional(),
+      city: z.string().optional(),
+      note: z.string().optional(),
+      quote: z.string().optional(),
+    }),
+  ),
   /** Only asked for when the model opens a page itself. */
   contentRead: z.boolean().optional(),
 });
