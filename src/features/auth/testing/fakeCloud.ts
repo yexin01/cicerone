@@ -75,11 +75,16 @@ export class FakeCloud {
       const row = this.rows.get(rowId);
       return row?.userId === userId ? row : undefined;
     };
-    const take = (clientId: string, upload: TripUpload) => {
-      const json = JSON.stringify(upload.data);
-      this.sent.push(json);
-      if (this.refused.has(clientId)) throw new RemoteError('rejected', 'Refused.');
+    /** What the database holds afterwards. Like jsonb, it refuses a NUL and half an emoji. */
+    const stored = (data: unknown) => {
+      const json = JSON.stringify(data);
+      if (/(?<!\\)(\\\\)*\\u(0000|d[89a-f])/.test(json)) throw new RemoteError('rejected', 'Refused.');
       return JSON.parse(json) as unknown;
+    };
+    const take = (clientId: string, upload: TripUpload) => {
+      this.sent.push(JSON.stringify(upload.data));
+      if (this.refused.has(clientId)) throw new RemoteError('rejected', 'Refused.');
+      return stored(upload.data);
     };
 
     return {
@@ -155,14 +160,14 @@ export class FakeCloud {
         run('insertProfile', () => {
           if (this.profiles.has(userId)) return null;
           const version = this.stamp();
-          this.profiles.set(userId, { data: structuredClone(profile), version });
+          this.profiles.set(userId, { data: stored(profile), version });
           return version;
         }),
       updateProfile: (version, profile) =>
         run('updateProfile', () => {
           if (this.profiles.get(userId)?.version !== version) return null;
           const next = this.stamp();
-          this.profiles.set(userId, { data: structuredClone(profile), version: next });
+          this.profiles.set(userId, { data: stored(profile), version: next });
           return next;
         }),
       purge: () =>

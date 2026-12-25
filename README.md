@@ -144,6 +144,8 @@ themselves. Do not serve the API from anything that passes a client's own header
 - Trips saved in the browser are picked up automatically. The Supabase `travels` table is kept and
   extended by the migrations. They **replace every earlier access policy** on `travels` and
   `profiles` with "your own rows only", so back up first and re-add any extra policy you need.
+- Until the migrations have run, people can sign in (their old password still works) and open the
+  trips in their account, but nothing new is synced and there are no short links. The app says so.
 
 ## Development
 

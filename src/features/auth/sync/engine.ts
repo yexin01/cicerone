@@ -22,6 +22,7 @@ import {
   isAfter,
   planPrint,
   readRemoteTrip,
+  storable,
   uploadDocument,
 } from './content.ts';
 import { decide, isDirty, settledLink } from './decide.ts';
@@ -729,8 +730,9 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
       s.profileOwner = userId;
     });
   const send = async (next: TravelerProfile, version: string | null) => {
+    const data = storable(next);
     const written =
-      version === null ? await remote.insertProfile(next) : await remote.updateProfile(version, next);
+      version === null ? await remote.insertProfile(data) : await remote.updateProfile(version, data);
     if (written === null) report.again = true;
     else remember(written, next);
   };

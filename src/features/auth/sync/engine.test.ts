@@ -692,6 +692,26 @@ describe('short links', () => {
 });
 
 describe('what leaves the browser', () => {
+  it('is text the database takes, also where an emoji was cut in half', async () => {
+    const half = '🍝'.slice(0, 1);
+    const device = createDevice(cloud, clock);
+    device.trips.getState().createTrip(florence({ title: `Pasta ${half}`, notes: 'pasted\0text \\ud83d' }));
+    device.profile.getState().addMemory({ text: `Loves ${half}pasta`, kind: 'like' });
+    const report = await device.sync();
+    expect(report).toMatchObject({ rejected: 0, failure: null });
+    expect(rowFor('trip-florence').data).toMatchObject({ title: 'Pasta ', notes: 'pastedtext \\ud83d' });
+    expect(JSON.stringify(cloud.profiles.get('user-a')?.data)).toContain('Loves pasta');
+    // Both sides agree: nothing is sent again, and another device's edit is not taken for a conflict.
+    const writes = cloud.writes().length;
+    const phone = createDevice(cloud, clock);
+    await phone.sync();
+    phone.rename('trip-florence', 'Pasta');
+    await phone.sync();
+    expect((await device.sync()).conflicts).toEqual([]);
+    expect(device.titles()).toEqual(['Pasta']);
+    expect(cloud.writes()).toHaveLength(writes + 1);
+  });
+
   it('contains nothing from Google Maps', async () => {
     const trip = florence();
     const stop = trip.days[0]!.activities[0]!;

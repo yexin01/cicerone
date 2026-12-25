@@ -5,10 +5,23 @@ import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
 import { isRecord, parseJson } from '../../../lib/stores/persistence.ts';
 
+/**
+ * The value without what PostgreSQL's jsonb refuses, which would refuse the whole document: a NUL
+ * (pasted text) and half of a surrogate pair (an emoji where a text was cut to length). In JSON
+ * text both are always written as an escape, and nothing else that starts like them is.
+ */
+export function storable<T>(value: T): T {
+  const json = JSON.stringify(value);
+  const clean = json.replace(/\\(?:u0000|ud[89a-f][0-9a-f]{2}|.)/g, (escape) =>
+    escape.length === 6 ? '' : escape,
+  );
+  return clean === json ? value : (JSON.parse(clean) as T);
+}
+
 /** The stored copy of a trip. Google content never leaves the browser, however fresh it is. */
 export function uploadDocument(trip: Itinerary, id: string, updatedAt: string, now: string): Itinerary {
   const clean = sanitizeForSharing(sanitizeForStorage(trip, { now }));
-  return { ...clean, id, updatedAt };
+  return storable({ ...clean, id, updatedAt });
 }
 
 /** JSON with sorted keys: the database does not keep the order keys were written in. */
