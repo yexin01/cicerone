@@ -44,7 +44,8 @@ export function sse<E extends { type: string }>(
     const heartbeat = setInterval(() => void stream.write(': ping\n\n'), heartbeatMs);
     try {
       await stream.write(': open\n\n'); // flush headers through proxies early
-      await run(send, abort.signal);
+      // a client that already left must not start (and pay for) any work
+      if (!abort.signal.aborted) await run(send, abort.signal);
     } catch (err) {
       if (!abort.signal.aborted) {
         const error = toAppError(err);

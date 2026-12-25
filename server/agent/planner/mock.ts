@@ -22,6 +22,7 @@ interface DraftPayload {
   preferences: { pace?: 'relaxed' | 'balanced' | 'packed' };
   days: { date: string; weekday: number }[];
   candidates: Candidate[];
+  mustVisit: string[];
 }
 
 type Slot = [time: string, kind: 'sight' | 'food', minutes: number];
@@ -64,6 +65,8 @@ function draft(payload: Partial<DraftPayload>) {
   const rate = PER_EUR[currency] ?? 1;
   const slots = SLOTS[payload.preferences?.pace ?? 'balanced'] ?? SLOTS.balanced;
   const used = new Set<string>();
+  const musts = (payload.mustVisit ?? []).map((name) => name.toLowerCase());
+  const isMust = (c: Candidate) => musts.some((name) => c.name.toLowerCase().includes(name));
 
   const days = (payload.days ?? []).map(({ weekday }, dayIndex) => {
     let here: LatLng | undefined;
@@ -80,6 +83,7 @@ function draft(payload: Partial<DraftPayload>) {
       const from = here;
       // a café or gelato counter is a poor lunch or dinner
       const rank = (c: Candidate) =>
+        (isMust(c) ? -1_000_000 : 0) +
         (kind === 'food' && !MEAL_TYPES.includes(c.type ?? '') ? 100_000 : 0) +
         (from && c.location ? haversineMeters(from, c.location) : 0);
       const pick = [...open].sort((a, b) => rank(a) - rank(b))[0];
