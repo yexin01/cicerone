@@ -68,6 +68,24 @@ describe('check_opening', () => {
     });
   });
 
+  it('has a stop that another map service matched looked up again', async () => {
+    const itinerary = romeTrip();
+    const stop = itinerary.days[0]?.activities[0];
+    if (stop) stop.place = { provider: 'google', id: 'ChIJ1' };
+    const getDetails = vi.fn();
+    const h = harness(chatRequest('open?', { itinerary }), {
+      places: { ...withHours().provider, getDetails },
+    });
+    for (const which of [{ activityId: 'colosseum' }, { placeId: 'ChIJ1' }]) {
+      const result = await h.call('check_opening', { ...which, date: '2026-05-05' });
+      expect(result).toMatchObject({
+        open: 'unknown',
+        error: expect.stringMatching(/lookup_places/) as string,
+      });
+    }
+    expect(getDetails).not.toHaveBeenCalled();
+  });
+
   it('reports a place that has closed down', async () => {
     const places = stubPlaces({ details: () => ({ businessStatus: 'closed_permanently' }) });
     const result = await setup(places.provider).call('check_opening', {
@@ -251,8 +269,8 @@ describe('what a tool line quotes', () => {
         attribution: () => 'Powered by Google, ©2026 Google · Walking routes are in beta',
       }) as never;
     for (const [source, line] of [
-      ['google', '9 min by drive · Powered by Google, ©2026 Google'],
-      ['estimate', '9 min by drive'],
+      ['google', '9 min by car · Powered by Google, ©2026 Google'],
+      ['estimate', 'about 9 min by car'],
     ] as const) {
       const h = harness(chatRequest('how far?', { itinerary: romeTrip() }), {
         env: { mock: false },
