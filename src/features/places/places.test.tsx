@@ -36,7 +36,7 @@ describe('PlaceAutocomplete', () => {
     render(<Harness />, { wrapper: createQueryWrapper() });
     await userEvent.type(screen.getByRole('combobox', { name: 'Destination' }), 'Oslo');
     expect(onSelect).toHaveBeenLastCalledWith({ name: 'Oslo' });
-    await userEvent.click(await screen.findByRole('option', { name: /Oslo/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Oslo' }));
     expect(onSelect).toHaveBeenLastCalledWith(
       expect.objectContaining({ name: 'Oslo', placeId: 'osm:node/1' }),
     );
