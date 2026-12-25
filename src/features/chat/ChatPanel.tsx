@@ -12,7 +12,7 @@ import { useProposals, useTrip } from '../../lib/stores/trips.ts';
 import { useUiStore, type ChatRequestSeed } from '../../lib/stores/ui.ts';
 import { Announcer } from './Announcer.tsx';
 import { isStreaming, useChatStore, useThread } from './chatStore.ts';
-import { Composer } from './Composer.tsx';
+import { Composer, type ComposerProps } from './Composer.tsx';
 import {
   NOTHING_DISMISSED,
   requestContext,
@@ -39,9 +39,26 @@ function useSecondsUntil(time: number): number {
   return useSyncExternalStore(subscribe, () => Math.max(0, Math.ceil((time - Date.now()) / 1000)));
 }
 
+type DraftComposerProps = Omit<ComposerProps, 'value' | 'onChange' | 'onSend'> & {
+  tripId: string;
+  onSend: (text: string) => void;
+};
+
+/** Reads the draft here, so that typing does not redraw the conversation above. */
+function DraftComposer({ tripId, onSend, ...props }: DraftComposerProps) {
+  const draft = useChatStore((s) => s.drafts[tripId] ?? '');
+  return (
+    <Composer
+      {...props}
+      value={draft}
+      onChange={(text) => useChatStore.getState().setDraft(tripId, text)}
+      onSend={() => onSend(draft)}
+    />
+  );
+}
+
 function Conversation({ tripId }: { tripId: string }) {
   const entries = useThread(tripId);
-  const draft = useChatStore((s) => s.drafts[tripId] ?? '');
   const pinned = useChatStore((s) => s.pinned[tripId] ?? null);
   const wait = useSecondsUntil(useChatStore((s) => s.waitUntil));
   const trip = useTrip(tripId);
@@ -276,7 +293,7 @@ function Conversation({ tripId }: { tripId: string }) {
                       tripId={tripId}
                       reply={entry}
                       dayInView={context.dayNumber}
-                      wait={wait}
+                      wait={latest ? wait : 0}
                       onRetry={latest && !offline && !unavailable ? retry : undefined}
                       onAsk={latest && !unavailable ? ask : undefined}
                     />
@@ -334,10 +351,9 @@ function Conversation({ tripId }: { tripId: string }) {
         </div>
       ) : null}
 
-      <Composer
-        value={draft}
-        onChange={(text) => useChatStore.getState().setDraft(tripId, text)}
-        onSend={() => send(draft)}
+      <DraftComposer
+        tripId={tripId}
+        onSend={send}
         onStop={() => {
           useChatStore.getState().stop(tripId);
           rest();
@@ -366,7 +382,7 @@ function Conversation({ tripId }: { tripId: string }) {
             });
           }}
         />
-      </Composer>
+      </DraftComposer>
       <Announcer reply={lastReply} />
     </div>
   );

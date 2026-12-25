@@ -1,5 +1,5 @@
 import { Compass, RotateCcw } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, memo, Suspense } from 'react';
 import { Button, Callout, SandboxedHtml, Spinner } from '../../components/ui/index.ts';
 import { GroundedBlock } from './GroundedBlock.tsx';
 import { MemoryChips } from './MemoryChips.tsx';
@@ -81,7 +81,9 @@ function Retry({ onRetry, wait, label }: { onRetry: () => void; wait: number; la
   );
 }
 
-export function ReplyView({ tripId, reply, dayInView, onRetry, wait, onAsk }: ReplyViewProps) {
+/** Memoised: while a reply streams in, the ones before it are not parsed again. */
+export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
+  const { tripId, reply, dayInView, onRetry, wait, onAsk } = props;
   const { status } = reply;
   const streaming = status === 'streaming';
   const last = reply.parts.at(-1);
@@ -193,4 +195,4 @@ export function ReplyView({ tripId, reply, dayInView, onRetry, wait, onAsk }: Re
       ) : null}
     </li>
   );
-}
+});
