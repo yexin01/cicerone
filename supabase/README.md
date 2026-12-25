@@ -40,7 +40,9 @@ In the dashboard, under Authentication:
 2. **Email.** Enabled by default and needs nothing else for the link. The app also offers typing a
    code, which works when the email is opened on another device: add the code to the _Magic Link_ and
    _Confirm signup_ email templates, for example `<p>Or enter this code: {{ .Token }}</p>`.
-   Supabase's built-in mail server sends only a few messages an hour; set up SMTP for real use.
+   Supabase's built-in mail server sends only a few messages an hour, and only to members of your
+   Supabase team; set up SMTP for real use. Accounts made with the app's first version have a
+   password, which the sign-in dialog still accepts, so they get in without an email.
 3. **Providers.** Turn on Google (and, if wanted, Apple or GitHub) under _Sign In / Providers_,
    with the client id and secret from that provider. The app shows a button only for providers that
    are turned on.

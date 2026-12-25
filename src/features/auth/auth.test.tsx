@@ -28,7 +28,7 @@ import { setSyncController, useCloudStore } from './runtime.ts';
 import { shortLinks } from './shortLinks.ts';
 import { RemoteError } from './sync/remote.ts';
 import { FakeCloud } from './testing/fakeCloud.ts';
-import { EMAIL_CODE, createFakeSupabase, session } from './testing/fakeSupabase.ts';
+import { EMAIL_CODE, PASSWORD, createFakeSupabase, session } from './testing/fakeSupabase.ts';
 import type { FakeSupabase } from './testing/fakeSupabase.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -159,6 +159,30 @@ describe('signing in', () => {
       token: EMAIL_CODE,
       type: 'email',
     });
+  });
+
+  it('takes the password of an account made with the first version', async () => {
+    withAccounts();
+    const user = renderApp();
+    const dialog = await openSignIn(user);
+    await user.type(within(dialog).getByRole('textbox', { name: 'Email address' }), 'ann@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'Use a password instead' }));
+    const password = within(dialog).getByLabelText('Password');
+    expect(password).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+    expect(password).toBeInvalid();
+    expect(supabase.auth.signInWithPassword).not.toHaveBeenCalled();
+
+    await user.type(password, 'wrong{Enter}');
+    expect(await within(dialog).findByText(/do not match/)).toBeInTheDocument();
+    await user.clear(password);
+    await user.type(password, `${PASSWORD}{Enter}`);
+    await signedIn();
+    expect(supabase.auth.signInWithPassword).toHaveBeenLastCalledWith({
+      email: 'ann@example.com',
+      password: PASSWORD,
+    });
+    expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled();
   });
 
   it('hands over to a provider and comes back to the same page', async () => {

@@ -176,6 +176,10 @@ export function verifyEmailCode(code: string): Promise<Outcome> {
   return attempt((client) => client.auth.verifyOtp({ email, token: code, type: 'email' }));
 }
 
+/** For accounts made with the first version of the app, which all have a password. */
+export const signInWithPassword = (email: string, password: string): Promise<Outcome> =>
+  attempt((client) => client.auth.signInWithPassword({ email, password }));
+
 /** Leaves the page for the provider; returns only if that could not start. */
 export function signInWithProvider(provider: OAuthProvider['id']): Promise<Outcome> {
   return attempt((client) =>
