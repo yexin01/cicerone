@@ -307,7 +307,10 @@ const US_STATES = new Map(
   }),
 );
 
-const expandState = (part: string) => US_STATES.get(part) ?? part;
+/** After a comma, "tx" is a code as much as "TX". */
+const asCode = (part: string) => (part.length === 2 ? part.toUpperCase() : part);
+const stateName = (part: string) => US_STATES.get(asCode(part));
+const expandState = (part: string) => stateName(part) ?? part;
 const STATE_NAMES = new Set([...US_STATES.values()].map((name) => name.toLowerCase()));
 
 /** Names the English edition files under another title. Only used when the qualifiers agree. */
@@ -363,8 +366,9 @@ function countryName(code: string, lang: string): string | undefined {
 /** Everything that may stand for `qualifier` in an article written in `lang`. */
 function spellings(qualifier: string, lang: string): string[] {
   // "CA" is California and Canada; either will do
-  const codes = [countryCodeFor(qualifier), /^[A-Z]{2}$/.test(qualifier) ? qualifier : null];
-  const names = [qualifier, US_STATES.get(qualifier)];
+  const code = asCode(qualifier);
+  const codes = [countryCodeFor(qualifier), /^[A-Z]{2}$/.test(code) ? code : null];
+  const names = [qualifier, stateName(qualifier)];
   for (const code of codes) {
     if (code) names.push(countryName(code, 'en'), countryName(code, lang));
   }
@@ -383,7 +387,7 @@ function spellings(qualifier: string, lang: string): string[] {
  */
 export function mentionsQualifier(guide: ParsedGuide, qualifiers: string[], lang: string): boolean {
   const opening = ` ${foldWords(guide.opening)} `;
-  const states = qualifiers.filter((q) => US_STATES.has(q) || STATE_NAMES.has(q.toLowerCase()));
+  const states = qualifiers.filter((q) => stateName(q) !== undefined || STATE_NAMES.has(q.toLowerCase()));
   return (states.length > 0 ? states : qualifiers).some((qualifier) =>
     spellings(qualifier, lang).some((word) => opening.includes(` ${word} `)),
   );
