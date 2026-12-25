@@ -591,6 +591,18 @@ function startDate(text: string, today: string): string | null {
   return `${year}-${String(month).padStart(2, '0')}-10`;
 }
 
+const PARTY = ['two', 'three', 'four', 'five', 'six'];
+
+/** "for two", "for 4": a party size that is not followed by a length of stay. */
+function partyOf(text: string): number | null {
+  const said = /\bfor\s+(\d{1,2}|two|three|four|five|six)\b(?!\s*(?:-|days?|nights?|weeks?))/i.exec(
+    text,
+  )?.[1];
+  if (!said) return null;
+  const word = PARTY.indexOf(said.toLowerCase());
+  return word >= 0 ? word + 2 : Number(said);
+}
+
 function parse(ctx: MockLlmContext): Parsed {
   const { today = '2027-03-01' } = readPayload<{ today: string }>(ctx);
   const text = fenced<{ text: string }>(ctx).text ?? '';
@@ -609,7 +621,7 @@ function parse(ctx: MockLlmContext): Parsed {
     startDate: startDate(text, today),
     endDate: null,
     durationDays: days ? Number(days) : /\bweekend\b/i.test(text) ? 3 : /\ba week\b/i.test(text) ? 7 : null,
-    travelers: people ? Number(people) : couple ? 2 : solo ? 1 : null,
+    travelers: people ? Number(people) : (partyOf(text) ?? (couple ? 2 : solo ? 1 : null)),
     budgetAmount: money?.[2] ? Number(money[2].replaceAll(',', '')) : null,
     currency: money?.[1] ? (symbols[money[1]] ?? null) : null,
     interests: KEYWORDS.filter(([pattern]) => pattern.test(text)).map(([, id]) => id),
