@@ -5,7 +5,12 @@
  */
 
 import { currencyFromSymbol, detectCurrency, extractAmounts, parseLegacyBudget } from './currency.ts';
-import { MemoryItemSchema, TravelerProfileSchema, createDefaultProfile } from './profile.ts';
+import {
+  INTEREST_OPTIONS,
+  MemoryItemSchema,
+  TravelerProfileSchema,
+  createDefaultProfile,
+} from './profile.ts';
 import type { MemoryItem, TravelerProfile } from './profile.ts';
 import {
   ActivityLinkSchema,
@@ -91,6 +96,13 @@ const httpUrl = (value: unknown) => {
 function stringList(value: unknown): string[] | undefined {
   const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : undefined;
   return list?.map((v) => nonEmpty(v)).filter((v): v is string => v !== undefined);
+}
+
+/** v1 stored the form labels ("Food & Dining"); v2 stores the stable ids. */
+function interests(value: unknown): string[] | undefined {
+  return stringList(value)?.map(
+    (v) => INTEREST_OPTIONS.find((o) => o.label.toLowerCase() === v.toLowerCase())?.id ?? v,
+  );
 }
 
 function coordinates(value: unknown): LatLng | undefined {
@@ -404,6 +416,7 @@ function upgrade(input: unknown, opts: MigrateOptions): Itinerary | null {
   const currency =
     (rawCurrency && (currencyFromSymbol(rawCurrency) ?? detectCurrency(rawCurrency))) ||
     budgetText.currency ||
+    parseLegacyBudget(text(raw.totalBudget)).currency ||
     'USD';
   const totalBudget =
     typeof raw.totalBudget === 'string' ? parseLegacyBudget(raw.totalBudget).amount : amount(raw.totalBudget);
@@ -427,7 +440,7 @@ function upgrade(input: unknown, opts: MigrateOptions): Itinerary | null {
       startDate: knownStart,
       durationDays: positiveInt(raw.durationDays) ?? (planDays.length || undefined),
       travelers: positiveInt(raw.travelers),
-      interests: stringList(raw.interests),
+      interests: interests(raw.interests),
       preferences: preferences(raw.preferences),
       notes: nonEmpty(raw.notes),
       center,
@@ -503,7 +516,7 @@ export function migrateProfile(raw: unknown): TravelerProfile {
       preferences: preferences(input.preferences) ?? {},
       memories: memories(input.memories),
       affinities: affinities(input.affinities),
-      interests: stringList(input.interests) ?? [],
+      interests: interests(input.interests) ?? [],
     };
     const scalars = [
       'displayName',
