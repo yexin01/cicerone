@@ -335,6 +335,8 @@ export interface PlacesProvider {
       sessionToken?: string;
       /** The caller's own name for the place; lets `reference` providers look up open data (hours) for it. */
       nameHint?: string;
+      /** `YYYY-MM-DD` the visit is planned for; providers use it for date-specific hours when they can. */
+      forDate?: string;
       signal?: AbortSignal;
     },
   ): Promise<PlaceDetails | null>;
