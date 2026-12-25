@@ -188,7 +188,7 @@ function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
                 onAnswered();
               }}
             >
-              Remove it
+              Remove
             </Button>
             <Button
               size="sm"
@@ -199,7 +199,7 @@ function Items({ suggestions, outdated, memories, onAnswered }: ItemsProps) {
                 onAnswered();
               }}
             >
-              Keep it
+              Keep
             </Button>
           </div>
         </li>

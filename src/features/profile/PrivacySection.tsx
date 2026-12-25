@@ -44,6 +44,8 @@ export function PrivacySection() {
   const learning = useProfileStore((s) => s.learningEnabled);
   const pending = useProfileStore((s) => s.pendingSignals);
   const rejected = useProfileStore((s) => s.rejected);
+  // this tab is older than the data: it cannot read it, so it must not offer a partial copy
+  const outdated = useProfileStore((s) => s.persistError?.kind === 'newer_version');
   const { cloud } = useCapabilities();
 
   return (
@@ -108,13 +110,15 @@ export function PrivacySection() {
       <div className="flex flex-col gap-2">
         <h3 className="text-subheading">Download my data</h3>
         <p className="text-sm text-muted-foreground">
-          Your profile, memories and everything waiting to be learned from. Trips and conversations are not
-          included.
+          {outdated
+            ? 'Reload the page first: a newer version of Cicerone has saved your data.'
+            : 'Your profile, memories and everything waiting to be learned from. Trips and conversations are not included.'}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             leadingIcon={<Download aria-hidden="true" />}
+            disabled={outdated}
             onClick={() => downloadExport('markdown')}
           >
             Readable document
@@ -122,6 +126,7 @@ export function PrivacySection() {
           <Button
             variant="outline"
             leadingIcon={<Download aria-hidden="true" />}
+            disabled={outdated}
             onClick={() => downloadExport('json')}
           >
             JSON file

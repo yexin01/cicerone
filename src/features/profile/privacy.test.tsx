@@ -193,6 +193,23 @@ describe('download my data', () => {
   });
 });
 
+describe('data from a newer version of the app', () => {
+  it('is not offered as a partial download, and can still be deleted', async () => {
+    const newer = '{"version":99,"rev":1,"profile":{"displayName":"Sam"}}';
+    localStorage.setItem('cicerone.profile.v2', newer);
+    state().rehydrate();
+    open();
+    expect(button('JSON file')).toBeDisabled();
+    expect(button('Readable document')).toBeDisabled();
+
+    await userEvent.click(button(DELETE));
+    await screen.findByRole('button', { name: 'Undo delete' });
+    expect(localStorage.getItem('cicerone.profile.v2') ?? '').not.toContain('Sam');
+    await userEvent.click(button('Undo delete'));
+    expect(localStorage.getItem('cicerone.profile.v2')).toBe(newer);
+  });
+});
+
 describe('delete everything', () => {
   it('leaves nothing behind', async () => {
     fill();
