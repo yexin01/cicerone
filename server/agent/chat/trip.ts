@@ -21,6 +21,7 @@ import type {
 } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { PlacesProvider } from '../../types.ts';
+import { dayWindow, travelDayWindow, windowPreferences } from '../planner/context.ts';
 import { oneLine } from './text.ts';
 
 export function findStop(
@@ -73,6 +74,8 @@ export interface TripViewOptions {
 }
 
 const clean = (text: string, max: number) => oneLine(text, max).replaceAll('|', '/');
+/** Said of what the trip leaves open, so that the model does not fill it in. */
+const NOT_KNOWN = 'not known';
 
 function stopLine(activity: Activity, currency: string, detailed: boolean, openData: boolean): string {
   const start = tryParseTime(activity.time);
@@ -101,7 +104,12 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
   const budget = computeBudget(itinerary);
   const money = (amount: number) => formatMoney(amount, budget.currency, 'en-US');
   const { arrival, departure, accommodation } = itinerary.logistics;
-  const transfer = (t: typeof arrival) => [t.type, clean(t.location, 60), t.time].filter(Boolean).join(' ');
+  // every trip has a kind of transfer; without a place or a time it is only the default
+  const transfer = ({ type, location, time }: typeof arrival) => {
+    const where = clean(location, 60);
+    if (!where && !time) return NOT_KNOWN;
+    return time ? [type, where, time].filter(Boolean).join(' ') : `${type} ${where}, time ${NOT_KNOWN}`;
+  };
   const stay = [accommodation.name, accommodation.address]
     .map((text) => clean(text, 80))
     .filter(Boolean)
@@ -117,7 +125,7 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
       ? `Budget: ${money(itinerary.totalBudget)} · planned ${money(budget.total)} · remaining ${money(budget.remaining)}`
       : `Budget: none set · planned ${money(budget.total)}`,
     `Arrival: ${transfer(arrival)} · Departure: ${transfer(departure)}`,
-    stay ? `Stay: ${stay}` : '',
+    `Stay: ${stay || NOT_KNOWN}`,
     itinerary.interests?.length ? `Interests: ${clean(itinerary.interests.join(', '), 200)}` : '',
     itinerary.notes ? `Trip brief: ${clean(itinerary.notes, 300)}` : '',
     opts.selectedDayNumber ? `Selected day: ${opts.selectedDayNumber}` : '',
@@ -134,41 +142,93 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
   return lines.filter(Boolean);
 }
 
+/** The hours of a day nothing is planned in, within the traveler's day, arrival and departure. */
+function freeTime(itinerary: Itinerary, day: DayPlan, opts: TripViewOptions): string {
+  const { now } = opts;
+  if (now && day.date < now.date) return '';
+  const window = travelDayWindow(dayWindow(opts.preferences ?? {}), itinerary.logistics, {
+    isFirst: day === itinerary.days[0],
+    isLast: day === itinerary.days.at(-1),
+  });
+  if (now && day.date === now.date) window.start = Math.max(window.start, tryParseTime(now.time) ?? 0);
+  if (window.start >= window.end) return '';
+  return findFreeSlots(day, { ...windowPreferences(window), minMinutes: 60 })
+    .slice(0, 3)
+    .map((slot) => `${slot.start}-${slot.end}`)
+    .join(', ');
+}
+
+/** How much is said of a day: its stops with all we know, its stops alone, or how many there are. */
+type Detail = 'full' | 'stops' | 'count';
+
+function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: TripViewOptions): string[] {
+  const stops = day.activities.length;
+  const heading = [
+    `Day ${day.dayNumber}`,
+    isValidDate(day.date) ? `${formatDate(day.date, 'en-US', { weekday: 'short' })} ${day.date}` : day.date,
+    day.city ? `in ${clean(day.city, 40)}` : '',
+    day.title ? clean(day.title, 80) : '',
+    detail === 'count' && stops > 0 ? `${stops} ${stops === 1 ? 'stop' : 'stops'}, not listed here` : '',
+  ];
+  const lines = ['', heading.filter(Boolean).join(' · ')];
+  if (detail === 'count') return lines;
+
+  for (const activity of day.activities) {
+    lines.push(stopLine(activity, itinerary.currency, detail === 'full', opts.openData));
+  }
+  const free = detail === 'full' && stops > 0 ? freeTime(itinerary, day, opts) : '';
+  if (free) lines.push(`  Free: ${free}`);
+  return lines;
+}
+
+/** The day a question is most likely about. */
+function dayInView({ days }: Itinerary, opts: TripViewOptions): DayPlan | undefined {
+  return (
+    days.find((day) => day.dayNumber === opts.selectedDayNumber) ??
+    days.find((day) => day.activities.some((a) => a.id === opts.selectedActivityId)) ??
+    days.find((day) => day.date === opts.now?.date) ??
+    days[0]
+  );
+}
+
 /**
- * The trip as prompt text. Days other than the selected one lose their detail first when the whole
- * does not fit.
+ * The trip as prompt text. When the whole does not fit, the days that are not in view lose their
+ * detail first. In a very long trip only the days around the one in view list their stops; the others
+ * say how many they have, so that the model knows what it cannot see.
  */
 export function renderTrip(itinerary: Itinerary, opts: TripViewOptions): string {
   const result = validateItinerary(itinerary, { preferences: opts.preferences, now: opts.now });
   const checked = mergeWarnings(itinerary, result);
   const maxChars = opts.maxChars ?? 24_000;
+  const { days } = checked;
 
-  const render = (detailAll: boolean) => {
-    const lines = header(checked, opts);
-    for (const day of checked.days) {
-      const detailed = detailAll || day.dayNumber === opts.selectedDayNumber;
-      const weekday = isValidDate(day.date) ? `${formatDate(day.date, 'en-US', { weekday: 'short' })} ` : '';
-      const title = day.title ? ` · ${clean(day.title, 80)}` : '';
-      lines.push('', `Day ${day.dayNumber} · ${weekday}${day.date}${title}`);
-      for (const activity of day.activities) {
-        lines.push(stopLine(activity, checked.currency, detailed, opts.openData));
-      }
-      if (detailed && day.activities.length > 0) {
-        const free = findFreeSlots(day, { minMinutes: 60 })
-          .slice(0, 3)
-          .map((slot) => `${slot.start}-${slot.end}`);
-        if (free.length > 0) lines.push(`  Free: ${free.join(', ')}`);
-      }
-    }
-    if (result.trip.length > 0) {
-      lines.push('', 'Trip warnings:');
-      for (const warning of result.trip.slice(0, 8)) lines.push(`* ${modelWarning(warning, opts.openData)}`);
-    }
-    return lines.join('\n');
-  };
+  const before = header(checked, opts);
+  const after =
+    result.trip.length > 0
+      ? ['', 'Trip warnings:', ...result.trip.slice(0, 8).map((w) => `* ${modelWarning(w, opts.openData)}`)]
+      : [];
+  const text = (shown: string[][]) => [...before, ...shown.flat(), ...after].join('\n');
 
-  const full = render(true);
-  return full.length <= maxChars ? full : clip(render(false), maxChars);
+  const full = text(days.map((day) => dayLines(checked, day, 'full', opts)));
+  if (full.length <= maxChars) return full;
+
+  const inView = dayInView(checked, opts);
+  const listed = days.map((day) => dayLines(checked, day, day === inView ? 'full' : 'stops', opts));
+  const allStops = text(listed);
+  if (allStops.length <= maxChars) return allStops;
+
+  const size = (lines: string[]) => lines.reduce((sum, line) => sum + line.length + 1, 0);
+  const shown = days.map((day) => dayLines(checked, day, 'count', opts));
+  const at = days.findIndex((day) => day === inView);
+  const nearestFirst = days.map((_, i) => i).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  let used = text(shown).length;
+  for (const i of nearestFirst) {
+    const [now = [], next = []] = [shown[i], listed[i]];
+    used += size(next) - size(now);
+    if (used > maxChars) break;
+    shown[i] = next;
+  }
+  return clip(text(shown), maxChars);
 }
 
 export interface ViewedStop {
@@ -213,7 +273,7 @@ export function readTripView(text: string): ViewedTrip {
       continue;
     }
     if (line.startsWith('Destination: ')) trip.destination = line.slice('Destination: '.length);
-    if (line.startsWith('Stay: ')) trip.stay = line.slice('Stay: '.length);
+    if (line.startsWith('Stay: ') && line !== `Stay: ${NOT_KNOWN}`) trip.stay = line.slice('Stay: '.length);
     const selectedDay = /^Selected day: (\d+)/.exec(line);
     if (selectedDay) trip.selectedDayNumber = Number(selectedDay[1]);
     const selectedStop = /^Selected stop: \[(.+?)\]/.exec(line);
