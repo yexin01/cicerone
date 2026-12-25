@@ -18,12 +18,12 @@ async function act(page: Page, name: string, action: string): Promise<void> {
 test('a deleted trip can be brought back', async ({ page }) => {
   const name = await plannedTrip(page);
   await act(page, name, 'Delete');
-  await expect(page.getByRole('link', { name })).toHaveCount(0);
+  await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('link', { name })).toBeFocused();
+  await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 
   await page.reload();
-  await expect(page.getByRole('link', { name })).toBeVisible();
+  await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
 });
 
 test('a trip can be renamed and duplicated', async ({ page }) => {
@@ -32,7 +32,7 @@ test('a trip can be renamed and duplicated', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Trip name' }).fill('Honeymoon');
   await page.getByRole('button', { name: 'Save name' }).click();
   await act(page, 'Honeymoon', 'Duplicate');
-  await expect(page.getByRole('link', { name: 'Honeymoon (copy)' })).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Honeymoon (copy)', exact: true })).toBeFocused();
 
   await page.reload();
   await expect(page.getByRole('link', { name: /^Honeymoon/ })).toHaveCount(2);
@@ -50,7 +50,7 @@ test('a backup file brings trips back', async ({ page }) => {
   await page.getByLabel('Backup file').setInputFiles(file);
   await expect(page.getByText('Restored 1 trip')).toBeVisible();
 
-  await page.getByRole('link', { name }).click();
+  await page.getByRole('link', { name, exact: true }).click();
   await expect(stopList(page, 1)).toBeVisible();
 });
 

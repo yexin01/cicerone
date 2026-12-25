@@ -62,5 +62,5 @@ test('plan, rearrange, ask for a change, share and save a copy', async ({ page, 
   await friend.waitForURL(/\/trip\//);
   await expect(friend.getByRole('button', { name: `Move ${changed[0]} down`, exact: true })).toBeEnabled();
   await friend.goto('/trips');
-  await expect(friend.getByRole('link', { name: tripName })).toBeVisible();
+  await expect(friend.getByRole('link', { name: tripName, exact: true })).toBeVisible();
 });
