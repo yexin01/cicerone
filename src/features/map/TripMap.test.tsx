@@ -187,18 +187,20 @@ describe('TripMap on OpenStreetMap', () => {
     await pin('Day 1, stop 1: Duomo');
     await waitFor(() => expect(calls('fit')).toHaveLength(1));
     const host = screen.getByTestId('leaflet-map').parentElement!;
+    // The first look measures the box itself: it may have changed shape since the map was made.
+    expect(calls('resize')).toHaveLength(1);
 
     act(() => resizeElement(host, 700, 500));
-    expect(calls('resize')).toHaveLength(1);
+    expect(calls('resize')).toHaveLength(2);
     expect(calls('fit')).toHaveLength(2);
 
     // Hidden altogether, it waits.
     act(() => resizeElement(host, 0, 0));
-    expect(calls('resize')).toHaveLength(1);
+    expect(calls('resize')).toHaveLength(2);
 
     act(() => theMap().handlers.dragstart?.());
     act(() => resizeElement(host, 600, 500));
-    expect(calls('resize')).toHaveLength(2);
+    expect(calls('resize')).toHaveLength(3);
     expect(calls('fit')).toHaveLength(2);
 
     // Asking for the whole trip is a choice too.
