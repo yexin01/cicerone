@@ -101,6 +101,8 @@ interface InboxState {
   error: PersistError | null;
   keep: (item: WishlistItem) => KeepOutcome;
   remove: (id: string) => { item: WishlistItem; restore: () => void } | null;
+  /** Forgets every kept item, and what was set aside as unreadable. Returns the way back. */
+  clear: () => () => void;
   /** Reads storage again. */
   reload: () => void;
 }
@@ -174,6 +176,31 @@ export function createInboxStore(storage: StorageLike | null = browserStorage())
             items.splice(Math.min(at, items.length), 0, item);
             commit({ ...latest, items });
           },
+        };
+      },
+
+      clear() {
+        const keys = [INBOX_STORAGE_KEY, `${INBOX_STORAGE_KEY}.corrupt`];
+        const removed = read();
+        const corrupt = storage ? readItem(storage, keys[1]!) : null;
+        for (const key of keys) {
+          try {
+            storage?.removeItem(key);
+          } catch {
+            // nothing can be stored here, so nothing is left behind
+          }
+        }
+        lastRaw = null;
+        stored = EMPTY;
+        set({ items: [], error: null });
+        return () => {
+          const latest = read();
+          const kept = new Set(latest.items.map((item) => item.id));
+          commit({
+            items: [...latest.items, ...removed.items.filter((item) => !kept.has(item.id))],
+            unreadable: [...latest.unreadable, ...removed.unreadable],
+          });
+          if (storage && corrupt) writeItem(storage, keys[1]!, corrupt);
         };
       },
 

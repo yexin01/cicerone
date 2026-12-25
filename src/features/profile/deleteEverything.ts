@@ -1,14 +1,19 @@
 /**
  * "Delete everything Cicerone knows about me": the profile with its memories and suggestions, the
- * actions waiting to be learned from, conversations, recent place searches and unfinished trip
- * forms. Saved trips stay: they are the traveler's plans, deleted one by one in "My trips".
+ * actions waiting to be learned from, conversations, recent place searches, unfinished trip forms,
+ * imports saved for later, packing lists, saved briefings and what was ticked off on the road.
+ * Saved trips stay: they are the traveler's plans, deleted one by one in "My trips". What sync
+ * remembers holds no content and stays, so that the deletion reaches the account too.
  */
 
 import { create } from 'zustand';
 import { PROFILE_STORAGE_KEY, useProfileStore } from '../../lib/stores/profile.ts';
+import { clearBriefData } from '../brief/index.ts';
 import { CHAT_STORAGE_KEY, clearChatHistory } from '../chat/index.ts';
+import { clearImportData } from '../import/index.ts';
 import { haltLearning, patchState, readState, restoreProfileData } from '../onboarding/index.ts';
 import { clearAllRecents } from '../places/index.ts';
+import { clearTodayData } from '../today/index.ts';
 
 /** How long a deletion can be taken back. */
 export const UNDO_MS = 15_000;
@@ -66,7 +71,7 @@ export async function deleteEverything(): Promise<() => void> {
   // first, so that other tabs drop their requests before they see the empty profile
   patchState({ wipedAt: Date.now() });
   clearChatHistory();
-  const restoreRecents = clearAllRecents();
+  const restoreOthers = [clearAllRecents(), clearImportData(), clearBriefData(), clearTodayData()];
   for (const key of [CORRUPT_KEY, ...DRAFT_KEYS]) write(key, null);
   // a store never writes over data from a newer version of the app, so take it out directly
   if (newer) {
@@ -90,7 +95,7 @@ export async function deleteEverything(): Promise<() => void> {
     if (restored) return;
     restored = true;
     for (const [key, value] of kept) write(key, value);
-    restoreRecents();
+    for (const restore of restoreOthers) restore();
     patchState({
       audience: before.audience,
       reviewNote: before.reviewNote,
