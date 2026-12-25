@@ -295,18 +295,48 @@ export function sseBody(events: ReadonlyArray<object | string>, heartbeat = fals
     .join('');
 }
 
+const eventStream = (stream: ReadableStream<Uint8Array>) =>
+  // Chunked, as a real server sends it. Without framing, Node's fetch trips an assertion when a
+  // test aborts a stream that is still open.
+  new HttpResponse(stream, {
+    headers: { 'content-type': 'text/event-stream', 'transfer-encoding': 'chunked' },
+  });
+
 export function sseResponse(events: ReadonlyArray<object | string>, options: SseOptions = {}) {
   const bytes = new TextEncoder().encode(sseBody(events, options.heartbeat));
   const size = options.chunkSize ?? bytes.length;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (let at = 0; at < bytes.length; at += size) controller.enqueue(bytes.slice(at, at + size));
-      if (!options.keepOpen) controller.close();
+  return eventStream(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < bytes.length; at += size) controller.enqueue(bytes.slice(at, at + size));
+        if (!options.keepOpen) controller.close();
+      },
+    }),
+  );
+}
+
+/**
+ * A stream the test drives by hand, for looking at the state in between events:
+ * `server.use(http.post(url(path), () => stream.response()))`, then `stream.send(...)`.
+ */
+export function controlledStream() {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let requested = false;
+  return {
+    response: () => {
+      requested = true;
+      return eventStream(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+          },
+        }),
+      );
     },
-  });
-  // Chunked, as a real server sends it. Without framing, Node's fetch trips an assertion when a
-  // test aborts a stream that is still open.
-  return new HttpResponse(stream, {
-    headers: { 'content-type': 'text/event-stream', 'transfer-encoding': 'chunked' },
-  });
+    /** True once the request has arrived. */
+    requested: () => requested,
+    send: (...events: ReadonlyArray<object>) =>
+      controller?.enqueue(new TextEncoder().encode(sseBody(events))),
+    end: () => controller?.close(),
+  };
 }
