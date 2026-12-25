@@ -391,6 +391,11 @@ export const ExtractedPlaceSchema = z.object({
   city: z.string().optional(),
   /** Present when a places provider matched it. */
   place: PlaceSummarySchema.optional(),
+  /**
+   * Where the source itself pins the place (a map file or a maps link), when no provider matched it.
+   * Lets an unmatched pin still appear on the map and join the plan with coordinates.
+   */
+  location: LatLngSchema.optional(),
 });
 export type ExtractedPlace = z.infer<typeof ExtractedPlaceSchema>;
 

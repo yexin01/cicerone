@@ -127,15 +127,10 @@ async function findPlace(run: Run, seed: Seed, areas: Areas, signal: AbortSignal
   return best?.place;
 }
 
-/** Coordinates from a file or link are worth keeping even when nothing matched. */
+/** A pin from a file or link stays with the place even when nothing matched. */
 function unmatched(seed: Seed): ExtractedPlace {
-  const { name, city, category, location, precision } = seed;
-  const spot =
-    location && precision === 'pin'
-      ? `At ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}.`
-      : undefined;
-  const note = [seed.note, spot].filter(Boolean).join(' ') || undefined;
-  return { name, city, category, note };
+  const { name, city, category, note, location, precision } = seed;
+  return { name, city, category, note, ...(location && precision === 'pin' ? { location } : {}) };
 }
 
 export async function matchSeeds(

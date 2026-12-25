@@ -20,6 +20,50 @@ describe('fenceUntrusted', () => {
     expect(inner(block)).toBe('a  b  c  d  e');
   });
 
+  it('leaves no fence tag however deeply one is nested', () => {
+    const depth = 40;
+    const nested = `${'<s'.repeat(depth)}<src-a>${'rc-a>'.repeat(depth)} tail`;
+    const body = inner(fenceUntrusted(nested).block);
+    expect(body).not.toMatch(/<[\s/]*src-/i);
+    expect(body).toContain('tail');
+    // what was built to survive removal is shown defused, not silently joined into a tag
+    expect(body).toContain('‹src-a>');
+    for (const tag of ['< / src-1>', '</\n\tSRC-1>', '<//src-1 x="y">', '<src->']) {
+      expect(inner(fenceUntrusted(`a ${tag} b`).block)).toBe('a  b');
+    }
+    // an opener that never closes cannot be removed as a tag, so it is defused
+    expect(inner(fenceUntrusted('a <src-1 b').block)).toBe('a ‹src-1 b');
+  });
+
+  it('leaves ordinary markup and comparisons alone', () => {
+    const text = 'if a < b and b > c: <b>bold</b> <source src="x"> 3 < 4 <srcset> </ src>';
+    expect(inner(fenceUntrusted(text).block)).toBe(text);
+  });
+
+  it('stays fast on text built to make the cleaning slow', () => {
+    const hostile = [
+      `<${' '.repeat(300_000)}`,
+      `<${'/ '.repeat(150_000)}`,
+      `${'<s'.repeat(60_000)}<src-a>${'rc-a>'.repeat(60_000)}`,
+      `<src-${'x'.repeat(300_000)}`,
+      '<src-'.repeat(60_000),
+      '< '.repeat(150_000),
+    ];
+    const started = performance.now();
+    for (const text of hostile) {
+      const { block, nonce } = fenceUntrusted(text, { maxChars: 1_000_000 });
+      expect(inner(block)).not.toMatch(/<[\s/]*src-/i);
+      expect(block.endsWith(`</src-${nonce}>`)).toBe(true);
+    }
+    // the earlier pattern needed minutes for the first of these; allow for a busy machine
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('never uses a nonce that the text contains', () => {
+    const { block, nonce } = fenceUntrusted('0123456789abcdef '.repeat(4));
+    expect(inner(block)).not.toContain(nonce);
+  });
+
   it('strips zero-width, bidi and control characters but keeps line breaks', () => {
     const { block } = fenceUntrusted('a\u200bb\u202ec\u2066d\u0007e\u{e0041}\nf\tg');
     expect(inner(block)).toBe('abcde\nf\tg');

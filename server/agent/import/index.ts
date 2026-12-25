@@ -22,7 +22,7 @@ import { publicHttpUrl } from '../../providers/web/urlGuard.ts';
 import { LlmError, WebFetchError, type AppDeps, type LlmProvider, type ScrapedPage } from '../../types.ts';
 import { readAttachment } from './attachment.ts';
 import { squash } from './checks.ts';
-import { askForPlaces, checkExtraction, type CheckedExtraction } from './extraction.ts';
+import { askForPlaces, type CheckedExtraction, checkExtraction, MAX_SOURCE_CHARS } from './extraction.ts';
 import {
   MAX_ENTRIES,
   mapsSeedsIn,
@@ -365,6 +365,18 @@ async function followLinks(run: Run, links: readonly ShortLink[]): Promise<{ see
   return { seeds: found.flat(), lost: found.filter((seeds) => seeds.length === 0).length };
 }
 
+const STORED_TEXT_CHARS = 2000;
+
+/**
+ * What the wish list keeps of pasted text. The item is saved with the trip, so a long paste is cut,
+ * and a map file is described instead of kept: its markup means nothing to a reader.
+ */
+function storedText(text: string, file?: ParsedFile): string {
+  const pasted = text.trim();
+  if (file && /^[<{[]/.test(pasted)) return file.title ? `${file.format}: ${file.title}` : file.format;
+  return clip(pasted, STORED_TEXT_CHARS);
+}
+
 async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Promise<ImportResponse> {
   const followed = await followLinks(run, file.shortLinks);
   const all = [...file.seeds, ...followed.seeds];
@@ -383,7 +395,7 @@ async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Pro
 
   return finish(run, req, {
     type: 'text',
-    content: req.text,
+    content: storedText(req.text, file),
     seeds,
     possibleName: file.title ?? `Places from your ${file.format}`,
     summary: `${count(seeds.length, 'place')} from your ${file.format}.`,
@@ -406,7 +418,7 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
     if (linked.length === 0) requireModel(run);
     return finish(run, req, {
       type: 'text',
-      content: req.text,
+      content: storedText(req.text),
       seeds: linked,
       possibleName: firstLine,
       notices: ['Only the map links were read: the rest of the text needs the AI model.'],
@@ -426,11 +438,15 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
   const added = [...new Map(extra.map((seed) => [squash(seed.name), seed])).values()];
   return finish(run, req, {
     type: 'text',
-    content: req.text,
+    content: storedText(req.text),
     seeds: [...found.seeds, ...added],
     possibleName: found.possibleName ?? firstLine,
     summary: found.summary,
     tags: found.tags,
+    notices:
+      text.length > MAX_SOURCE_CHARS
+        ? ['This text is long, so only its first part was read. Paste the rest separately.']
+        : undefined,
   });
 }
 

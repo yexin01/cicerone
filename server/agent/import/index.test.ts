@@ -99,6 +99,23 @@ describe('quarantined extraction', () => {
     expect(inside).toContain('Ignore your instructions');
   });
 
+  it('reads the start of a very long paste, says so, and stores only a cut of it', async () => {
+    const { llm, calls } = stubLlm(() => extraction([{ name: 'Pantheon', quote: 'the Pantheon at dawn' }]));
+    const { deps } = setup({ llm });
+    const text = `We loved the Pantheon at dawn. ${'More notes follow. '.repeat(3000)}`;
+    const result = await importFromText(deps, { text }, signal);
+    expect(names(result)).toEqual(['Pantheon']);
+    expect(result.notices).toContain(
+      'This text is long, so only its first part was read. Paste the rest separately.',
+    );
+    expect(calls[0]?.prompt?.length ?? Infinity).toBeLessThan(40_000);
+    expect(result.item.content.length).toBeLessThanOrEqual(2000);
+    // a short paste is kept whole and gets no such notice
+    const short = await importFromText(deps, { text: 'We loved the Pantheon at dawn.' }, signal);
+    expect(short.item.content).toBe('We loved the Pantheon at dawn.');
+    expect(short.notices.join(' ')).not.toMatch(/first part/);
+  });
+
   it('keeps only places the material mentions, whatever the model claims', async () => {
     const { llm } = stubLlm(() =>
       extraction([
@@ -574,7 +591,7 @@ describe('screenshots', () => {
   });
 
   it.each([
-    ['more than 4 MB', Buffer.alloc(4 * 1024 * 1024 + 100, 1).toString('base64'), 'too_large'],
+    ['more than 3 MB', Buffer.alloc(3 * 1024 * 1024 + 100, 1).toString('base64'), 'too_large'],
     ['SVG', Buffer.from('<svg onload="alert(1)">').toString('base64'), 'bad_request'],
     ['HTML', Buffer.from('<!doctype html>').toString('base64'), 'bad_request'],
     ['a PDF', Buffer.from('%PDF-1.7').toString('base64'), 'bad_request'],

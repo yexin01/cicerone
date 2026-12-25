@@ -147,7 +147,34 @@ const child = (node: XmlNode, tag: string) => childNodes(node).find((c) => tagOf
 const childText = (node: XmlNode | undefined, tag: string) =>
   (node && child(node, tag)?.textContent?.trim()) || undefined;
 
+/** Map files nest a handful of levels. The parser's work grows with depth times size beyond that. */
+const MAX_XML_DEPTH = 64;
+
+/** Whether markup nests deeper than `limit`, found in one pass without parsing it. */
+export function nestsDeeperThan(text: string, limit: number): boolean {
+  let depth = 0;
+  let at = text.indexOf('<');
+  while (at !== -1) {
+    let end: number;
+    if (text.startsWith('<!--', at)) end = text.indexOf('-->', at + 4);
+    else if (text.startsWith('<![CDATA[', at)) end = text.indexOf(']]>', at + 9);
+    else {
+      end = text.indexOf('>', at + 1);
+      const next = text.charCodeAt(at + 1);
+      const closing = next === 0x2f; // "</name>"
+      const neither = next === 0x21 || next === 0x3f; // "<!DOCTYPE …>", "<?xml …?>"
+      const selfClosing = end > at && text.charCodeAt(end - 1) === 0x2f; // "<name/>"
+      if (closing) depth = Math.max(0, depth - 1);
+      else if (end !== -1 && !neither && !selfClosing && ++depth > limit) return true;
+    }
+    if (end === -1) return false;
+    at = text.indexOf('<', end + 1);
+  }
+  return false;
+}
+
 function parseXml(text: string): XmlNode[] {
+  if (nestsDeeperThan(text, MAX_XML_DEPTH)) return [];
   // the parser does not expand entities declared in a DTD, so nothing here can blow up or read files
   const document = new DOMParser().parseFromString(text, 'text/xml') as unknown as XmlNode;
   return elements(document);
