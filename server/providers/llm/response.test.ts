@@ -5,7 +5,7 @@ import { chunk, collect, reply, setup, textReply, type ReplyExtra } from './__fi
 
 const redirect = (id: string) => `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${id}`;
 
-/** The shapes of a Search and Maps grounded answer. */
+/** The shapes of a Search grounded answer. */
 const grounding: GroundingMetadata = {
   webSearchQueries: ['colosseum opening hours', 'colosseum tickets'],
   groundingChunks: [
@@ -16,16 +16,7 @@ const grounding: GroundingMetadata = {
     { web: { uri: 'https://example.org/x', domain: 'example.com' } },
     { web: { uri: 'javascript:alert(1)', title: 'bad' } },
     { web: { title: 'no link' } },
-    {
-      maps: {
-        placeId: 'places/ChIJrRMgU7ZhLxMRxAOFkC7I8Sg',
-        title: 'Colosseum',
-        uri: 'https://maps.google.com/?cid=123',
-        text: 'Open 08:30 to 19:00',
-      },
-    },
-    { maps: { placeId: 'places/ChIJrRMgU7ZhLxMRxAOFkC7I8Sg', title: 'Colosseum again' } },
-    { maps: { title: 'Somewhere', uri: 'data:text/html,x' } },
+    {},
   ],
   searchEntryPoint: { renderedContent: '<div>Search suggestions</div>' },
 };
@@ -42,15 +33,6 @@ const expected = {
     { title: 'A page title', url: redirect('b'), kind: 'web' },
     { title: 'example.com', url: 'https://example.org/x', domain: 'example.com', kind: 'web' },
   ],
-  places: [
-    {
-      placeId: 'ChIJrRMgU7ZhLxMRxAOFkC7I8Sg',
-      title: 'Colosseum',
-      uri: 'https://maps.google.com/?cid=123',
-      text: 'Open 08:30 to 19:00',
-    },
-    { title: 'Somewhere' },
-  ],
   searchQueries: ['colosseum opening hours', 'colosseum tickets'],
   searchEntryPointHtml: '<div>Search suggestions</div>',
 };
@@ -58,12 +40,11 @@ const expected = {
 const ask = { tier: 'fast' as const, prompt: 'x', grounding: { googleSearch: true } };
 
 describe('grounding metadata', () => {
-  it('becomes de-duplicated sources, places, queries and the search entry point', async () => {
+  it('becomes de-duplicated sources, queries and the search entry point', async () => {
     const { llm } = setup(() => textReply('It opens at 08:30.', { groundingMetadata: grounding }));
     const result = await llm.generateText(ask);
     expect(result).toMatchObject(expected);
     expect(result.sources).toHaveLength(4);
-    expect(result.places).toHaveLength(2);
   });
 
   it('adds the pages URL context actually read', async () => {
@@ -88,7 +69,7 @@ describe('grounding metadata', () => {
   it('is empty without grounding', async () => {
     const { llm } = setup(() => textReply('x'));
     const result = await llm.generateText(ask);
-    expect(result).toEqual({ text: 'x', sources: [], places: [], model: 'gemini-helium', usage: undefined });
+    expect(result).toEqual({ text: 'x', sources: [], model: 'gemini-helium', usage: undefined });
   });
 });
 

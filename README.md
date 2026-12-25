@@ -116,8 +116,7 @@ Supabase.
 ### Optional extras
 
 Live web answers use Google Search grounding when the Gemini key allows it
-(`GEMINI_SEARCH_GROUNDING`, on by default). `GEMINI_MAPS_GROUNDING=1` also lets the assistant use
-Google Maps grounding. Each of these adds one more thing:
+(`GEMINI_SEARCH_GROUNDING`, on by default). Each of these adds one more thing:
 
 | Set                                        | Adds                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |

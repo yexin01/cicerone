@@ -55,18 +55,14 @@ export function groundingTools(req: Pick<LlmBaseRequest, 'grounding'>): {
 } {
   const grounding = req.grounding;
   if (!grounding) return { tools: [] };
-  const near = typeof grounding.googleMaps === 'object' ? grounding.googleMaps.near : undefined;
   const tools: Tool[] = [];
   if (grounding.googleSearch) tools.push({ googleSearch: {} });
-  if (grounding.googleMaps) tools.push({ googleMaps: {} });
   if (grounding.urlContext) tools.push({ urlContext: {} });
 
-  const retrievalConfig = {
-    ...(near ? { latLng: { latitude: near.lat, longitude: near.lng } } : {}),
-    ...(grounding.languageCode ? { languageCode: grounding.languageCode } : {}),
-  };
-  const located = tools.length > 0 && Object.keys(retrievalConfig).length > 0;
-  return { tools, toolConfig: located ? { retrievalConfig } : undefined };
+  const { languageCode } = grounding;
+  return tools.length > 0 && languageCode
+    ? { tools, toolConfig: { retrievalConfig: { languageCode } } }
+    : { tools };
 }
 
 /** The settings every request shares; callers add tools, schema and the abort signal. */

@@ -128,34 +128,19 @@ describe('request building', () => {
 });
 
 describe('grounding requests', () => {
-  const maps = { geminiMapsGrounding: true };
+  it('declares the grounding tools, with the language of the results if there is one', async () => {
+    const both = await sent({ grounding: { googleSearch: true, urlContext: true, languageCode: 'it' } });
+    expect(both.config.tools).toEqual([{ googleSearch: {} }, { urlContext: {} }]);
+    expect(both.config.toolConfig).toEqual({ retrievalConfig: { languageCode: 'it' } });
 
-  it('declares the grounding tools with the location bias', async () => {
-    const grounding = {
-      googleSearch: true,
-      googleMaps: { near: { lat: 41.9, lng: 12.5 } },
-      urlContext: true,
-      languageCode: 'it',
-    };
-    const request = await sent({ grounding }, maps);
-    expect(request.config.tools).toEqual([{ googleSearch: {} }, { googleMaps: {} }, { urlContext: {} }]);
-    expect(request.config.toolConfig).toEqual({
-      retrievalConfig: { latLng: { latitude: 41.9, longitude: 12.5 }, languageCode: 'it' },
-    });
+    const page = await sent({ grounding: { urlContext: true } });
+    expect(page.config.tools).toEqual([{ urlContext: {} }]);
+    expect(page.config).not.toHaveProperty('toolConfig');
   });
 
-  it('declares Maps without a location', async () => {
-    const request = await sent({ grounding: { googleMaps: true } }, maps);
-    expect(request.config.tools).toEqual([{ googleMaps: {} }]);
-    expect(request.config).not.toHaveProperty('toolConfig');
-  });
-
-  it.each([
-    [{ geminiSearchGrounding: false }, { googleSearch: true }],
-    [{ geminiMapsGrounding: false }, { googleMaps: true }],
-    [{ geminiMapsGrounding: false }, { googleSearch: true, googleMaps: { near: { lat: 1, lng: 2 } } }],
-  ])('refuses without calling the API when %o', async (env, grounding) => {
-    const { llm, requests } = setup(ok, { env });
+  it('refuses a search without calling the API when it is switched off', async () => {
+    const { llm, requests } = setup(ok, { env: { geminiSearchGrounding: false } });
+    const grounding = { googleSearch: true };
     await expect(llm.generateText({ tier: 'fast', prompt: 'x', grounding })).rejects.toMatchObject({
       code: 'grounding_unavailable',
     });
@@ -187,8 +172,8 @@ describe('grounding requests', () => {
   });
 
   it('reports grounding as unavailable when no model accepts it on this key', async () => {
-    const { llm, requests } = setup(() => zeroQuota(), { env: maps });
-    const grounded = { tier: 'fast' as const, prompt: 'x', grounding: { googleMaps: true } };
+    const { llm, requests } = setup(() => zeroQuota());
+    const grounded = { tier: 'fast' as const, prompt: 'x', grounding: { googleSearch: true } };
     await expect(llm.generateText(grounded)).rejects.toMatchObject({ code: 'grounding_unavailable' });
     const calls = requests.length;
     await expect(llm.generateText(grounded)).rejects.toMatchObject({ code: 'grounding_unavailable' });

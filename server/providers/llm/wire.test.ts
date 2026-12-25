@@ -91,13 +91,12 @@ describe('on the wire', () => {
   });
 
   it('sends attachments and grounding tools, and reads the grounding back', async () => {
-    const maps = { placeId: 'places/ChIJ1', title: 'Pantheon', uri: 'https://maps.google.com/?cid=1' };
     replies.push(
       respond(
         200,
         answer([{ text: 'The Pantheon.' }], {
           groundingMetadata: {
-            groundingChunks: [{ maps }],
+            groundingChunks: [{ web: { uri: 'https://pantheon.example', title: 'Pantheon' } }],
             searchEntryPoint: { renderedContent: '<div></div>' },
           },
           urlContextMetadata: {
@@ -108,14 +107,14 @@ describe('on the wire', () => {
         }),
       ),
     );
-    const { llm } = provider({ geminiMapsGrounding: true });
+    const { llm } = provider();
 
     const result = await llm.generateText({
       tier: 'fast',
       prompt: 'What is this?',
       images: [{ mimeType: 'image/png', dataBase64: 'aGVsbG8=' }],
       media: [{ fileUri: 'https://www.youtube.com/watch?v=abc' }],
-      grounding: { googleMaps: { near: { lat: 41.9, lng: 12.5 } }, urlContext: true, languageCode: 'en' },
+      grounding: { googleSearch: true, urlContext: true, languageCode: 'en' },
       maxOutputTokens: 900,
     });
 
@@ -131,12 +130,11 @@ describe('on the wire', () => {
           ],
         },
       ],
-      tools: [{ googleMaps: {} }, { urlContext: {} }],
-      toolConfig: { retrievalConfig: { latLng: { latitude: 41.9, longitude: 12.5 }, languageCode: 'en' } },
+      tools: [{ googleSearch: {} }, { urlContext: {} }],
+      toolConfig: { retrievalConfig: { languageCode: 'en' } },
       generationConfig: { maxOutputTokens: 900 },
     });
-    expect(result.places).toEqual([{ placeId: 'ChIJ1', title: 'Pantheon', uri: maps.uri }]);
-    expect(result.sources.map((s) => s.url)).toEqual(['https://rome.example']);
+    expect(result.sources.map((s) => s.url)).toEqual(['https://pantheon.example', 'https://rome.example']);
     expect(result.searchEntryPointHtml).toBe('<div></div>');
   });
 

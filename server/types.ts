@@ -44,8 +44,6 @@ export interface Env {
    * the destination brief. The provider degrades by itself when the key's tier does not include it.
    */
   geminiSearchGrounding: boolean;
-  /** `GEMINI_MAPS_GROUNDING` (default off): let the chat agent use Google Maps grounding. */
-  geminiMapsGrounding: boolean;
   /**
    * `PLANNER_GOOGLE_GROUNDING` (default off): let the planner's research step use Google Search
    * grounding. Off by default because stored itineraries would then derive from grounded results.
@@ -127,8 +125,6 @@ export interface LlmMessage {
 export interface LlmGrounding {
   /** Google Search grounding: fresh web facts with citations. */
   googleSearch?: boolean;
-  /** Google Maps grounding: real places with place ids. Optionally biased around a point. */
-  googleMaps?: boolean | { near?: LatLng };
   /** Let the model read the URLs that appear in the prompt. */
   urlContext?: boolean;
   /** BCP 47 language for grounded results. */
@@ -163,21 +159,10 @@ export interface LlmUsage {
   totalTokens?: number;
 }
 
-/** A place returned by Google Maps grounding. Coordinates are not included by the API. */
-export interface GroundedPlace {
-  /** Bare Google place id (without the `places/` prefix) when available. */
-  placeId?: string;
-  title: string;
-  uri?: string;
-  text?: string;
-}
-
 export interface LlmTextResult {
   text: string;
   /** De-duplicated web sources from search grounding / URL context. */
   sources: SourceRef[];
-  /** Places from Maps grounding. */
-  places: GroundedPlace[];
   searchQueries?: string[];
   /** Google Search Suggestions HTML that must be displayed with the answer when present. */
   searchEntryPointHtml?: string;
