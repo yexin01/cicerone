@@ -401,6 +401,7 @@ describe('before and after the trip', () => {
       withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
     );
     open('2026-05-01T12:00:00Z');
+    expect(screen.getByRole('heading', { level: 1, name: 'Getting ready' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Your trip starts in 3 days' })).toBeVisible();
     const list = within(screen.getByRole('region', { name: 'Before you go' }));
     expect(list.getByText('Bookings (0 of 1 made)')).toBeVisible();
@@ -414,6 +415,7 @@ describe('before and after the trip', () => {
     localStorage.setItem(TODAY_STORAGE_KEY, JSON.stringify({ trips: { [TRIP]: { done: ['duomo'] } } }));
     resetTodayStore();
     open('2026-05-09T12:00:00Z');
+    expect(screen.getByRole('heading', { level: 1, name: 'Trip recap' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Welcome back from Florence' })).toBeVisible();
     expect(screen.getByText('1 of 5')).toBeVisible();
     expect(screen.getByText('€18')).toBeVisible();

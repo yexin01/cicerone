@@ -55,7 +55,7 @@ function Today({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   return (
     <Page width={view.phase === 'during' ? 'default' : 'narrow'} className="gap-5 sm:gap-6">
       <PageHeader
-        title="Today"
+        title={view.phase === 'before' ? 'Getting ready' : view.phase === 'after' ? 'Trip recap' : 'Today'}
         eyebrow={tripName(trip)}
         description={`${formatDate(clock.date, undefined, { weekday: 'long', month: 'long', day: 'numeric' })}, ${clock.time} local time`}
         actions={

@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, Navigation, Pencil, Trash2 } from 'lucide-react';
+import { Copy, Ellipsis, History, ListChecks, Navigation, Pencil, Trash2 } from 'lucide-react';
 import { Link } from 'wouter';
 import { Badge, Card, IconButton, LinkButton, Menu, MenuItem } from '../../components/ui/index.ts';
 import type { TripListEntry } from '../../lib/stores/trips.ts';
@@ -15,12 +15,21 @@ export interface TripCardProps {
   onDelete: () => void;
 }
 
+/** The page about the trip itself: now and next while it runs, a checklist before, a recap after. */
+const DAY_PAGE = {
+  ongoing: { label: 'Today', named: (name: string) => `Today on ${name}`, icon: Navigation },
+  upcoming: { label: 'Get ready', named: (name: string) => `Get ready for ${name}`, icon: ListChecks },
+  past: { label: 'Recap', named: (name: string) => `Recap of ${name}`, icon: History },
+} satisfies Record<Phase, unknown>;
+
 export function TripCard({ entry, phase, now, onRename, onDuplicate, onDelete }: TripCardProps) {
   const { id, trip } = entry;
   const name = tripName(trip);
   const soon = phase === 'upcoming' ? startsIn(entry, now) : null;
   const edited = editedLabel(editedAt(entry), now);
   const place = trip.destination.trim();
+  const dayPage = DAY_PAGE[phase];
+  const DayIcon = dayPage.icon;
 
   return (
     <Card as="li" interactive className="relative flex overflow-hidden sm:flex-col">
@@ -68,17 +77,16 @@ export function TripCard({ entry, phase, now, onRename, onDuplicate, onDelete }:
             {soon}
           </Badge>
         ) : null}
-        {phase === 'ongoing' ? (
-          <LinkButton
-            to={`/trip/${id}/today`}
-            size="sm"
-            className="relative z-10 mt-2 self-start"
-            leadingIcon={<Navigation aria-hidden="true" className="size-4" />}
-            aria-label={`Today on ${name}`}
-          >
-            Today
-          </LinkButton>
-        ) : null}
+        <LinkButton
+          to={`/trip/${id}/today`}
+          size="sm"
+          variant={phase === 'ongoing' ? 'primary' : 'outline'}
+          className="relative z-10 mt-2 self-start"
+          leadingIcon={<DayIcon aria-hidden="true" className="size-4" />}
+          aria-label={dayPage.named(name)}
+        >
+          {dayPage.label}
+        </LinkButton>
         {/* above the link that covers the card, so that it can be followed */}
         <CoverCredit imageUrl={trip.coverImageUrl} className="relative z-10 mt-auto self-start pt-1" />
       </div>

@@ -80,17 +80,20 @@ describe('the list', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-05-05T23:30:00Z'));
     const now = add(on('2026-05-06', { title: 'Auckland', timeZone: 'Pacific/Auckland' }));
-    add(on('2026-05-06', { title: 'New York', timeZone: 'America/New_York' }));
-    add(on('2026-04-01', { title: 'April', timeZone: 'UTC' }));
+    const next = add(on('2026-05-06', { title: 'New York', timeZone: 'America/New_York' }));
+    const past = add(on('2026-04-01', { title: 'April', timeZone: 'UTC' }));
     open();
     expect(names('Your trips, happening now')).toEqual(['Auckland']);
     expect(names('Your trips, upcoming')).toEqual(['New York']);
     expect(names('Your trips, past')).toEqual(['April']);
     expect(screen.getByText('Tomorrow')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Today on Auckland' })).toHaveAttribute(
-      'href',
-      `/trip/${now}/today`,
-    );
+    for (const [link, id] of [
+      ['Today on Auckland', now],
+      ['Get ready for New York', next],
+      ['Recap of April', past],
+    ]) {
+      expect(screen.getByRole('link', { name: link })).toHaveAttribute('href', `/trip/${id}/today`);
+    }
   });
 
   it('can be searched and sorted', async () => {
