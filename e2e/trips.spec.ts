@@ -68,3 +68,22 @@ test('an unknown trip has a way forward', async ({ page }) => {
   await page.getByRole('main').getByRole('link', { name: 'My trips' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'My trips' })).toBeVisible();
 });
+
+// Toasts move into an open dialog; a transform left on it by its entrance would trap them there.
+test('a notice keeps to its corner while a dialog is open', async ({ page }) => {
+  const name = await plannedTrip(page);
+  await act(page, name, 'Duplicate');
+  await act(page, `${name} (copy)`, 'Delete');
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeVisible();
+  await act(page, name, 'Rename');
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  const width = page.viewportSize()?.width ?? 0;
+  await expect
+    .poll(async () => {
+      const box = await undo.boundingBox();
+      return box ? width - (box.x + box.width) : width;
+    })
+    .toBeLessThan(120);
+});

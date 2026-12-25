@@ -231,11 +231,13 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --animate-fade-in: fade-in 200ms var(--ease-standard) both;
-  --animate-pop-in: pop-in 160ms var(--ease-emphasized) both;
-  --animate-rise-in: rise-in 280ms var(--ease-emphasized) both;
-  --animate-slide-in-right: slide-in-right 280ms var(--ease-emphasized) both;
-  --animate-slide-in-left: slide-in-left 280ms var(--ease-emphasized) both;
+  /* `backwards`, not `both`: a transform held after an entrance would make the element the
+     containing block of anything fixed inside it, such as the notices moved into a dialog. */
+  --animate-fade-in: fade-in 200ms var(--ease-standard) backwards;
+  --animate-pop-in: pop-in 160ms var(--ease-emphasized) backwards;
+  --animate-rise-in: rise-in 280ms var(--ease-emphasized) backwards;
+  --animate-slide-in-right: slide-in-right 280ms var(--ease-emphasized) backwards;
+  --animate-slide-in-left: slide-in-left 280ms var(--ease-emphasized) backwards;
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-indeterminate: indeterminate 1.4s var(--ease-standard) infinite;
 
