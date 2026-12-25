@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { v1Trip } from '../../../../shared/__fixtures__/v1-trip.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
@@ -445,6 +445,26 @@ describe('failures', () => {
     await device.sync();
     expect(rowsOf()).toHaveLength(2);
     expect(device.pending()).toBe(0);
+  });
+
+  it('an unexpected error on one trip leaves the others to sync', async () => {
+    const device = createDevice(cloud, clock);
+    const real = cloud.forUser('user-a');
+    const broken = vi.spyOn(cloud, 'forUser').mockReturnValue({
+      ...real,
+      insertTrip: (rowId, clientId, upload) =>
+        clientId === 'trip-florence'
+          ? Promise.reject(new TypeError('surprise'))
+          : real.insertTrip(rowId, clientId, upload),
+    });
+    device.trips.getState().createTrip(florence());
+    device.trips.getState().createTrip(oslo());
+    const report = await device.sync();
+    expect(report.failure?.message).toBe('One trip could not be synced.');
+    expect(rowsOf().map((r) => r.destination)).toEqual(['Oslo']);
+    broken.mockRestore();
+    expect((await device.sync()).failure).toBeNull();
+    expect(rowsOf()).toHaveLength(2);
   });
 
   it('one refused trip does not block the others, and is retried after it changes', async () => {

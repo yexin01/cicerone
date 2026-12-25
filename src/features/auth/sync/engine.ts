@@ -70,6 +70,12 @@ interface Saved {
   meta: TripMeta;
 }
 
+/** No connection, sign-in, tables or room to store: no other trip would fare better. */
+const stopsSync = (error: unknown) =>
+  error instanceof LocalStorageError ||
+  (error instanceof DOMException && error.name === 'AbortError') ||
+  (error instanceof RemoteError && !['rejected', 'server'].includes(error.kind));
+
 const own = <T>(map: Record<string, T>, id: string): T | undefined =>
   Object.hasOwn(map, id) ? map[id] : undefined;
 
@@ -560,11 +566,10 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     try {
       await syncTrip(id);
     } catch (error) {
-      // A problem with one row must not stop the others; losing the connection stops everything.
-      if (!(error instanceof RemoteError) || !['rejected', 'server'].includes(error.kind)) {
-        throw error;
-      }
-      report.failure = error;
+      // A problem with one trip must not stop the others.
+      if (stopsSync(error)) throw error;
+      report.failure =
+        error instanceof RemoteError ? error : new RemoteError('rejected', 'One trip could not be synced.');
     }
   }
 
