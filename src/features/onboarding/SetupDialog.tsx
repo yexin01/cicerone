@@ -105,7 +105,7 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
         <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground">
           <li>About a minute, and you can skip any question</li>
           <li>You can see, change and delete everything on your profile</li>
-          <li>No account needed: it stays in this browser</li>
+          <li>No account needed: it is saved in this browser</li>
         </ul>
       </div>
     );
