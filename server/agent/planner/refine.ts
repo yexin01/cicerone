@@ -38,7 +38,7 @@ import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { CITY_RADIUS_METERS, type Area } from './research.ts';
-import { createResolver, type Resolver } from './resolve.ts';
+import { createResolver, readStay, type Resolver } from './resolve.ts';
 import { holdFor, slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChange } from './text.ts';
@@ -134,10 +134,10 @@ async function refreshPlaces(
     },
   );
   let stay = logistics.accommodation;
-  if (stay.place?.provider === 'google' && deps.places.id === 'google') {
-    const details = await resolver.details(stay.place.id, stay.name, undefined, 'basic');
-    if (details) fresh.add(stay.place.id);
-    if (details?.location) stay = { ...stay, coordinates: details.location };
+  const position = await readStay(deps, resolver, stay);
+  if (position && stay.place) {
+    fresh.add(stay.place.id);
+    stay = { ...stay, coordinates: position };
   }
 
   return {

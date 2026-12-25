@@ -295,6 +295,8 @@ export const VerifyResponseSchema = z.object({
   checkedAt: z.string(),
   /** Set only when every place in the trip was looked up in this run: copy to `itinerary.verifiedAt`. */
   verifiedAt: z.string().optional(),
+  /** A Google hotel's position as read in this run: copy to `itinerary.logistics.accommodation`. */
+  stayCoordinates: LatLngSchema.optional(),
   provider: z.string(),
 });
 export type VerifyResponse = z.infer<typeof VerifyResponseSchema>;

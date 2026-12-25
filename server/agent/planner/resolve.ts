@@ -6,9 +6,11 @@ import { haversineMeters } from '../../../shared/engine/index.ts';
 import {
   LatLngSchema,
   type ActivityType,
+  type LatLng,
   type PlaceDetails,
   type PlaceRef,
   type PlaceSummary,
+  type TripLogistics,
 } from '../../../shared/schemas.ts';
 import type { AppDeps, PlaceDetailLevel } from '../../types.ts';
 import { attempt, busyClock } from './async.ts';
@@ -55,6 +57,20 @@ export interface Resolver {
   ): Promise<PlaceDetails | null | undefined>;
   /** How many lookups could not be completed. */
   failures(): number;
+}
+
+/**
+ * A Google hotel's position as the provider gives it now; absent when it was not read. Stored hotel
+ * coordinates expire like any other, so whatever dates the trip has to read them too.
+ */
+export async function readStay(
+  deps: AppDeps,
+  resolver: Resolver,
+  stay: TripLogistics['accommodation'],
+): Promise<LatLng | undefined> {
+  if (stay.place?.provider !== 'google' || deps.places.id !== 'google') return undefined;
+  const details = await resolver.details(stay.place.id, stay.name, undefined, 'basic');
+  return LatLngSchema.safeParse(details?.location).data;
 }
 
 export function distanceFrom(area: Area, place: { location?: { lat: number; lng: number } }): number | null {

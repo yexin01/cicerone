@@ -22,7 +22,7 @@ import { forecast } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { CITY_RADIUS_METERS } from './research.ts';
-import { createResolver, placeRef, type Resolver } from './resolve.ts';
+import { createResolver, placeRef, readStay, type Resolver } from './resolve.ts';
 
 /** Entries of the traveler's own that name no place, unless a place was picked for them. */
 const NOT_A_PLACE = new Set<Activity['type']>(['logistics', 'blocked', 'transport', 'custom']);
@@ -197,24 +197,19 @@ export async function verifyTrip(
 
   // only a run that looked up every place may date the trip's stored place data
   const placed = looked.filter((l) => l.activity.place);
+  const stay = itinerary.logistics.accommodation;
+  const stayCoordinates = await readStay(deps, resolver, stay);
   const complete =
-    placed.length > 0 && placed.every((l) => l.checked) && (await stayChecked(deps, resolver, itinerary));
+    placed.length > 0 &&
+    placed.every((l) => l.checked) &&
+    (stay.place?.provider !== 'google' || stayCoordinates !== undefined);
   const checkedAt = deps.now().toISOString();
   return {
     checks,
     tripWarnings: judged.tripWarnings,
     checkedAt,
     ...(complete ? { verifiedAt: checkedAt } : {}),
+    ...(stayCoordinates ? { stayCoordinates } : {}),
     provider: deps.places.id,
   };
-}
-
-/** A Google place picked as the accommodation counts towards the trip's place data too. */
-async function stayChecked(deps: AppDeps, resolver: Resolver, itinerary: Itinerary): Promise<boolean> {
-  const stay = itinerary.logistics.accommodation;
-  if (stay.place?.provider !== 'google') return true;
-  return (
-    deps.places.id === 'google' &&
-    Boolean(await resolver.details(stay.place.id, stay.name, undefined, 'basic'))
-  );
 }

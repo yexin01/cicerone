@@ -4,7 +4,7 @@
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
 import { dateRange } from '../../../shared/engine/index.ts';
-import type { ActivityWarning, DayPlan, Itinerary, LatLng } from '../../../shared/schemas.ts';
+import type { ActivityWarning, DayPlan, Itinerary, LatLng, TripLogistics } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
@@ -30,7 +30,7 @@ import { judge } from './judge.ts';
 import { LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
-import { createResolver } from './resolve.ts';
+import { createResolver, readStay, type Resolver } from './resolve.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
 
@@ -197,7 +197,7 @@ export async function generateTrip(
     totalBudget: request.budget ?? 0,
     currency,
     days,
-    logistics: input.logistics,
+    logistics: await freshStay(deps, resolver, input.logistics),
     wishlist: input.wishlist ?? [],
     startDate: input.startDate,
     durationDays: input.durationDays,
@@ -306,6 +306,23 @@ export async function generateTrip(
     warnings: [...finished.warnings, ...providerWarnings(resolver.failures(), legs.estimated())],
     grounding: research.grounded?.grounding,
   });
+}
+
+/**
+ * `verifiedAt` will also date a Google hotel's position, so it is read again like every other place,
+ * or left out.
+ */
+async function freshStay(
+  deps: AppDeps,
+  resolver: Resolver,
+  logistics: TripLogistics,
+): Promise<TripLogistics> {
+  if (logistics.accommodation.place?.provider !== 'google') return logistics;
+  const position = await readStay(deps, resolver, logistics.accommodation);
+  const accommodation = { ...logistics.accommodation };
+  delete accommodation.coordinates;
+  if (position) accommodation.coordinates = position;
+  return { ...logistics, accommodation };
 }
 
 const currencyOf = (research: Research) => {

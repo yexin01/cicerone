@@ -78,6 +78,31 @@ describe('verifyTrip', () => {
     expect(response.checks[1]?.warnings.map((w) => w.code)).toContain('unverified_place');
   });
 
+  it('reads a Google hotel again before dating the trip, and hands its position back', async () => {
+    const places = fakePlaces(romePlaces(), { provider: 'google' });
+    const hotel: Itinerary = {
+      ...expired,
+      logistics: {
+        ...expired.logistics,
+        accommodation: { name: 'Hotel Aurora', address: '', place: { provider: 'google', id: 'hotel-1' } },
+      },
+    };
+    const withHotel = (location: ReturnType<typeof near> | null) => ({
+      ...places,
+      getDetails: (id: string) =>
+        id !== 'hotel-1'
+          ? places.getDetails(id)
+          : Promise.resolve(location && { provider: 'google' as const, id, name: '', location }),
+    });
+    const read = await verify(hotel, withHotel(near(0.3)));
+    expect(read.stayCoordinates).toEqual(near(0.3));
+    expect(read.verifiedAt).toBe(read.checkedAt);
+
+    const gone = await verify(hotel, withHotel(null));
+    expect(gone.stayCoordinates).toBeUndefined();
+    expect(gone.verifiedAt).toBeUndefined();
+  });
+
   it('changes nothing about a stop whose lookup failed, and does not date the trip', async () => {
     const places = fakePlaces(romePlaces(), { provider: 'google' });
     const flaky = {

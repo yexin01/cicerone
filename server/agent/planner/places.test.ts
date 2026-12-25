@@ -290,3 +290,38 @@ describe('research from the encyclopaedia and the guide', () => {
     expect(summary).toEqual(['Rome']);
   });
 });
+
+describe('a hotel picked from Google', () => {
+  const stay = {
+    name: 'Hotel Aurora',
+    address: '',
+    coordinates: near(0.5),
+    place: { provider: 'google' as const, id: 'hotel-1' },
+  };
+  const logistics = {
+    arrival: { type: 'flight' as const, location: '', time: '' },
+    departure: { type: 'flight' as const, location: '', time: '' },
+    accommodation: stay,
+  };
+
+  it('has its position read again in the run that dates it, or left out', async () => {
+    const llm = scriptedModel(drafts([[stop('Pantheon')]]));
+    const places = fakePlaces(romePlaces(), { provider: 'google' });
+    const planned = async (getDetails: PlacesProvider['getDetails']) =>
+      (await plan({ logistics }, { deps: testDeps({ llm, places: { ...places, getDetails } }) })).itinerary;
+
+    const fresh = await planned((id, opts) =>
+      id === 'hotel-1'
+        ? Promise.resolve({ provider: 'google', id, name: '', location: near(0.001) })
+        : places.getDetails(id, opts),
+    );
+    expect(fresh.logistics.accommodation.coordinates).toEqual(near(0.001));
+    expect(fresh.verifiedAt).toBeDefined();
+
+    const unread = await planned((id, opts) =>
+      id === 'hotel-1' ? Promise.reject(new Error('down')) : places.getDetails(id, opts),
+    );
+    expect(unread.logistics.accommodation.coordinates).toBeUndefined();
+    expect(unread.logistics.accommodation.place?.id).toBe('hotel-1');
+  });
+});
