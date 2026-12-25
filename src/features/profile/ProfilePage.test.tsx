@@ -203,7 +203,10 @@ describe('what the planner is told', () => {
     await click(screen.getByRole('radio', { name: 'Chat' }));
     expect(shown()).toBe(renderProfileForPrompt(profile(), undefined, { maxMemories: 15 }));
 
+    const learns = () => screen.queryByText(/learning also sends your memories/);
+    expect(learns()).toBeInTheDocument();
     await click(screen.getByRole('switch', { name: 'Learn from what I do' }));
+    expect(learns()).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Text sent about you')).not.toBeInTheDocument();
     const summary = region('How Cicerone sees you');
     expect(summary.getByText(/the chat is told nothing about you\.$/)).toBeInTheDocument();

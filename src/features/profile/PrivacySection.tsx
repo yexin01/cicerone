@@ -100,7 +100,8 @@ export function PrivacySection() {
           {cloud
             ? 'In this browser. If you sign in, a copy is also kept in your account so that your devices match.'
             : 'In this browser only: accounts are not set up here, so no copy is kept anywhere else.'}{' '}
-          When you plan or chat, your profile is sent along with the request and not stored by the server.
+          When you plan or chat, and when Cicerone learns, your profile is sent along with the request and not
+          stored by the server.
         </p>
       </div>
 

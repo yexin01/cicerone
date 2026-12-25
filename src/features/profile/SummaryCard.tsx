@@ -95,6 +95,9 @@ function Disclosure() {
           Your home currency sets how prices are shown. Destination ideas also use your home city and
           interests, and briefings use at most 8 memories.
         </li>
+        {learning ? (
+          <li>To word new suggestions, learning also sends your memories and a digest of recent actions.</li>
+        ) : null}
         <li>Your profile travels with each request and is not kept on the server.</li>
       </ul>
     </div>
