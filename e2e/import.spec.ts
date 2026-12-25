@@ -88,6 +88,20 @@ test('a booking is checked and then fills in the trip', async ({ page }) => {
   await expect(stopList(page, 1).getByRole('heading', { name: /AZ 611 arrives/ })).toBeVisible();
 });
 
+test('a booking read before there is a trip fills in trip setup', async ({ page }) => {
+  await page.goto('/import');
+  await page.getByRole('button', { name: 'Add a booking' }).click();
+  await page
+    .getByRole('textbox', { name: 'Confirmation text' })
+    .fill('Flight AZ 611 JFK - FCO departs 5 April 2027 18:00, arrives 6 April 2027 08:05.');
+  await page.getByRole('button', { name: 'Read booking' }).click();
+  await page.getByRole('link', { name: 'Plan a trip with this' }).click();
+
+  await expect(page).toHaveURL(/\/plan$/);
+  await expect(page.getByLabel('Arrival time')).toHaveValue('08:05');
+  await expect(page.getByLabel('Start date')).toHaveValue('2027-04-06');
+});
+
 /** Serious and critical WCAG violations on the page, one line each. */
 async function violations(page: Page, where: string): Promise<string[]> {
   await settled(page);

@@ -21,6 +21,7 @@ import {
   sseResponse,
   url,
 } from '../../test/msw/server.ts';
+import { leaveForSetup, takeForSetup } from '../import/handoff.ts';
 import { useInboxStore } from '../import/inbox.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
 
@@ -212,6 +213,19 @@ describe('the planner form', () => {
     await ask(user);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.input.logistics.arrival).toMatchObject({ location: 'FLR', time: '11:15' });
+  });
+
+  it('takes over a booking that was read before there was a trip, once', async () => {
+    leaveForSetup({
+      logistics: { arrival: { type: 'flight', location: 'FLR', time: '10:40' } },
+      startDate: '2026-06-03',
+      kind: 'flight',
+      found: ['Arrival flight'],
+    });
+    open();
+    expect(await screen.findByLabelText('Arrival time')).toHaveValue('10:40');
+    expect(screen.getByLabelText('Start date')).toHaveValue('2026-06-03');
+    expect(takeForSetup()).toBeUndefined();
   });
 
   it('never writes a booking into a trip that already exists', async () => {

@@ -35,6 +35,7 @@ import {
   reviewedResponse,
   type BookingDraft,
 } from './bookingDraft.ts';
+import { leaveForSetup } from './handoff.ts';
 import { BookingReview } from './BookingReview.tsx';
 import { describeProblem } from './problems.ts';
 
@@ -242,12 +243,16 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
                 tone="info"
                 title="There is no trip to add this to yet"
                 action={
-                  <LinkButton size="sm" to="/plan">
-                    Plan a trip
+                  <LinkButton
+                    size="sm"
+                    to="/plan"
+                    onClick={() => leaveForSetup(reviewedResponse(read.draft, read.response))}
+                  >
+                    Plan a trip with this
                   </LinkButton>
                 }
               >
-                Trip setup can read the same confirmation and fill in your dates and arrival.
+                What you see here is filled into the new trip, so you do not have to read it again.
               </Callout>
             )
           ) : null}

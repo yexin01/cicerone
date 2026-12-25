@@ -17,6 +17,7 @@ import {
   url,
 } from '../../test/msw/server.ts';
 import { INBOX_STORAGE_KEY, useInboxStore } from './inbox.ts';
+import { takeForSetup } from './handoff.ts';
 import { BookingImportDialog, ImportInbox, ImportPage } from './index.ts';
 import { useImportJobs } from './jobs.ts';
 
@@ -587,6 +588,17 @@ describe('BookingImportDialog', () => {
         logistics: { arrival: { type: 'flight', location: 'FLR', time: '10:40', reference: 'AZ 1' } },
       }),
     );
+  });
+
+  it('keeps the reading for trip setup when there is no trip to add it to', async () => {
+    booking({ ...flight, startDate: '2027-05-04' });
+    show(<BookingImportDialog open onOpenChange={() => {}} />);
+    await read();
+    await user().click(screen.getByRole('link', { name: 'Plan a trip with this' }));
+    expect(takeForSetup()).toMatchObject({
+      startDate: '2027-05-04',
+      logistics: { arrival: { location: 'FLR', time: '10:40' } },
+    });
   });
 
   it('never writes into an existing trip when it is filling in a new one', async () => {

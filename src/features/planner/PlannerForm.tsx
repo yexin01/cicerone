@@ -1,4 +1,14 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Button, Callout, Card, Collapsible, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
@@ -6,6 +16,7 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import type { ImportBookingResponse } from '../../../shared/api.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import { AuthDialog, useSession } from '../auth/index.ts';
+import { takeForSetup } from '../import/handoff.ts';
 import { bookingFill } from './form/booking.ts';
 import { DailyNeeds } from './form/DailyNeeds.tsx';
 import { Enjoy } from './form/Enjoy.tsx';
@@ -138,6 +149,20 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     change(patch);
     toast.success('Added to your trip details', { description: filled.join(', ') });
   };
+
+  // a booking read on /import while there was no trip to add it to
+  const takeWaiting = useEffectEvent(() => {
+    const booking = takeForSetup();
+    if (!booking) return;
+    takeBooking(booking);
+    // show what it filled in
+    setOpen((before) => new Set([...before, ...filledSections(latest.current)]));
+  });
+  // on the next tick: the form is complete, and a mount that is thrown away takes nothing
+  useEffect(() => {
+    const timer = setTimeout(() => takeWaiting(), 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const answer = (field: IntakeField) => {
     const target = element.current?.querySelector<HTMLElement>(`[data-field="${field}"]`);
