@@ -29,8 +29,8 @@ export function weatherRoutes(deps: AppDeps): Hono {
       hourly: hourly === 'true',
       signal: c.req.raw.signal,
     });
-    // may be Google content: only the person's own browser may keep it, and only briefly
-    c.header('Cache-Control', 'private, max-age=600');
+    // Google content may not be kept at all; open data may stay briefly in the person's own browser
+    c.header('Cache-Control', deps.weather.id === 'google' ? 'no-store' : 'private, max-age=600');
     return jsonReply(c, WeatherResponseSchema, {
       days,
       provider: deps.weather.id,

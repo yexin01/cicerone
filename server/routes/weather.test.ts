@@ -13,6 +13,16 @@ function setup() {
 const url = '/api/weather?lat=41.89&lng=12.49&start=2027-03-01&end=2027-03-03';
 
 describe('GET /weather', () => {
+  it('lets nothing keep a Google forecast', async () => {
+    const weather: WeatherProvider = {
+      id: 'google',
+      getDaily: () => Promise.resolve([]),
+      attribution: () => '',
+    };
+    const res = await createApp(createTestDeps({ weather })).request(url);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('passes the query on and lets only the browser keep the answer, briefly', async () => {
     const { app, getDaily } = setup();
     const res = await app.request(`${url}&hourly=true`);
