@@ -18,7 +18,7 @@
  */
 
 import { z } from 'zod';
-import { TravelPreferencesSchema } from './schemas';
+import { TravelPreferencesSchema } from './schemas.ts';
 
 export const PROFILE_VERSION = 1 as const;
 

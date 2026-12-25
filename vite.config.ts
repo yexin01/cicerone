@@ -1,27 +1,39 @@
-import { defineConfig, loadEnv } from 'vite';
+import { getRequestListener } from '@hono/node-server';
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import type { Hono } from 'hono';
+import { defineConfig, isRunnableDevEnvironment, loadEnv, type Plugin } from 'vite';
+
+/** Serves the Hono app on /api/* inside the Vite dev server (same port, HMR intact). */
+function honoDev(entry: string): Plugin {
+  return {
+    name: 'cicerone:hono-dev',
+    apply: 'serve',
+    configureServer(server) {
+      const ssr = server.environments.ssr;
+      if (!isRunnableDevEnvironment(ssr)) throw new Error('ssr environment is not runnable');
+      // Registered directly (no returned hook), so it runs before Vite's SPA fallback.
+      server.middlewares.use((req, res, next) => {
+        if (!/^\/api(?:[/?]|$)/.test(req.url ?? '')) return next();
+        void (async () => {
+          // runner.import() is cached and invalidated on file change
+          const mod = await ssr.runner.import<{ default: Hono }>(entry);
+          await getRequestListener(mod.default.fetch, { overrideGlobalObjects: false })(req, res);
+        })().catch(next);
+      });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
-  // Load env file based on `mode` in the current working directory.
-  // Use a safe cast for process.cwd() to avoid TypeScript issues in some environments
-  const env = loadEnv(mode, (process as any).cwd(), '');
-
-  // Helper to resolve env value from loaded .env or system process.env (Vercel)
-  const getEnv = (key: string) => JSON.stringify(env[key] || process.env[key] || '');
+  // Make .env* values visible to server code in dev; real environment variables win.
+  // Only VITE_* names are ever exposed to the browser bundle.
+  for (const [key, value] of Object.entries(loadEnv(mode, process.cwd(), ''))) {
+    process.env[key] ??= value;
+  }
 
   return {
-    plugins: [react()],
-    build: {
-      outDir: 'dist',
-      sourcemap: true
-    },
-    define: {
-      // Define global constants for environment variables to be injected during build
-      'process.env.API_KEY': getEnv('API_KEY'),
-      'process.env.SUPABASE_URL': getEnv('SUPABASE_URL'),
-      'process.env.SUPABASE_ANON_KEY': getEnv('SUPABASE_ANON_KEY'),
-      'process.env.NEXT_PUBLIC_SUPABASE_URL': getEnv('NEXT_PUBLIC_SUPABASE_URL'),
-      'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
-    }
+    plugins: [react(), tailwindcss(), honoDev('/server/app.ts')],
+    server: { port: 5173 },
   };
 });

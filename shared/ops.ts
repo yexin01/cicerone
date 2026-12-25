@@ -22,7 +22,7 @@ import {
   TimeSchema,
   TravelPreferencesSchema,
   TripLogisticsSchema,
-} from './schemas';
+} from './schemas.ts';
 
 /** Fields a caller may provide for a brand-new activity. Server/engine fills in the rest. */
 export const NewActivitySchema = z.object({
@@ -32,7 +32,11 @@ export const NewActivitySchema = z.object({
   type: ActivityTypeSchema,
   /** Desired start time. Omit to let the scheduler place it. */
   time: TimeSchema.optional(),
-  durationMinutes: z.number().int().min(5).max(24 * 60),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(5)
+    .max(24 * 60),
   estimatedCost: z.number().nonnegative().optional(),
   priceDetail: PriceDetailSchema.optional(),
   coordinates: LatLngSchema.optional(),

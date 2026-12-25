@@ -1,0 +1,9 @@
+dist
+coverage
+playwright-report
+test-results
+.vitest
+.vercel
+.claude
+package-lock.json
+vercel.json

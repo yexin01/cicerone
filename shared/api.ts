@@ -35,15 +35,16 @@ import {
   TripInputSchema,
   TripLogisticsSchema,
   WishlistItemSchema,
-} from './schemas';
-import { MemoryItemSchema, PreferenceSignalSchema, TravelerProfileSchema } from './profile';
-import { ProposedChangeSchema } from './ops';
+} from './schemas.ts';
+import { MemoryItemSchema, PreferenceSignalSchema, TravelerProfileSchema } from './profile.ts';
+import { ProposedChangeSchema } from './ops.ts';
 
 /* ------------------------------------------------------------------ */
 /* Paths                                                               */
 /* ------------------------------------------------------------------ */
 
 export const API_PATHS = {
+  health: '/api/health',
   config: '/api/config',
   tripsGenerate: '/api/trips/generate',
   tripsRefine: '/api/trips/refine',
@@ -119,7 +120,18 @@ export const PublicConfigSchema = z.object({
     /** Browser key present: the Google map and Places UI can be shown. */
     googleMapsJs: z.boolean(),
     supabase: z.boolean(),
+    /** Live web answers are available (Google Search grounding and/or a search API key). */
+    webSearch: z.boolean().default(false),
+    /** A structured events source is configured. */
+    events: z.boolean().default(false),
   }),
+  /**
+   * How place details are shown.
+   * - `api`: our own cards, filled from `/api/places/details`.
+   * - `google_ui_kit`: Google's Places UI Kit elements render the details; the server only returns
+   *   place ids and coordinates for Google places (required for EEA billing accounts).
+   */
+  placeDetailsUi: z.enum(['api', 'google_ui_kit']).default('api'),
   googleMaps: z
     .object({
       browserKey: z.string(),
@@ -135,10 +147,15 @@ export const PublicConfigSchema = z.object({
   providers: z
     .object({
       places: PlaceProviderIdSchema,
+      /** Provider answering `/api/places/autocomplete` (may differ from `places`). */
+      autocomplete: PlaceProviderIdSchema.optional(),
       routing: z.string(),
       weather: z.string(),
+      search: z.string().optional(),
     })
     .optional(),
+  /** Public site URL (share links, canonical). */
+  siteUrl: z.string().optional(),
 });
 export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
@@ -157,6 +174,21 @@ export const GroundingInfoSchema = z.object({
   searchEntryPointHtml: z.string().optional(),
 });
 export type GroundingInfo = z.infer<typeof GroundingInfoSchema>;
+
+/**
+ * An answer produced with Google Search grounding. Display duties: show `text` as returned (do not
+ * rewrite, merge or translate it), always together with its sources and the Search Suggestions.
+ * It is view-time content: never copy it into a stored itinerary, and do not keep it for more than
+ * a session outside of chat history.
+ */
+export const GroundedAnswerSchema = z.object({
+  text: z.string(),
+  grounding: GroundingInfoSchema,
+  generatedAt: z.string(),
+  /** What was asked, for the block heading. */
+  query: z.string().optional(),
+});
+export type GroundedAnswer = z.infer<typeof GroundedAnswerSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Planning: POST /api/trips/generate, /api/trips/refine (SSE)         */
@@ -340,6 +372,8 @@ export const ChatStreamEventSchema = z.discriminatedUnion('type', [
   /** Durable preferences the agent picked up ("I'm vegetarian"); the client offers to save them. */
   z.object({ type: z.literal('memory'), items: z.array(MemoryItemSchema) }),
   z.object({ type: z.literal('grounding'), grounding: GroundingInfoSchema }),
+  /** A live web answer to show verbatim as its own block, with sources and Search Suggestions. */
+  z.object({ type: z.literal('grounded'), answer: GroundedAnswerSchema }),
   /** Follow-up prompts the user can tap. */
   z.object({ type: z.literal('suggestions'), prompts: z.array(z.string()).max(4) }),
   z.object({ type: z.literal('done') }),
@@ -417,6 +451,8 @@ export const PlaceDetailsQuerySchema = z.object({
   provider: PlaceProviderIdSchema.optional(),
   lang: z.string().max(12).optional(),
   session: z.string().max(80).optional(),
+  /** The caller's own name for the place (our title); helps match open data when the provider returns no names. */
+  name: z.string().max(200).optional(),
 });
 export type PlaceDetailsQuery = z.infer<typeof PlaceDetailsQuerySchema>;
 
@@ -440,7 +476,10 @@ export const WaypointSchema = z
     placeId: z.string().optional(),
     address: z.string().optional(),
   })
-  .refine((w) => Boolean(w.location || w.placeId || w.address), 'A waypoint needs a location, placeId or address');
+  .refine(
+    (w) => Boolean(w.location || w.placeId || w.address),
+    'A waypoint needs a location, placeId or address',
+  );
 export type Waypoint = z.infer<typeof WaypointSchema>;
 
 /** POST /api/routes/legs : travel options for a batch of origin->destination pairs. */
@@ -473,6 +512,7 @@ export type LegsRequest = z.infer<typeof LegsRequestSchema>;
 export const LegsResponseSchema = z.object({
   legs: z.array(z.object({ id: z.string(), options: z.array(TransportOptionSchema) })),
   provider: z.string(),
+  attribution: z.string().optional(),
 });
 export type LegsResponse = z.infer<typeof LegsResponseSchema>;
 
@@ -593,7 +633,10 @@ export const BriefRequestSchema = z.object({
 export type BriefRequest = z.infer<typeof BriefRequestSchema>;
 
 export const BriefResponseSchema = z.object({
+  /** Storable brief: static country facts, open data and the model's own knowledge. */
   brief: DestinationBriefSchema,
+  /** "Live updates" for the trip dates (closures, strikes, events). View-time only, shown verbatim. */
+  live: GroundedAnswerSchema.optional(),
   grounding: GroundingInfoSchema.optional(),
 });
 export type BriefResponse = z.infer<typeof BriefResponseSchema>;

@@ -22,8 +22,9 @@ import type {
   SourceRef,
   TransportOption,
   TravelMode,
-} from '../shared/schemas';
-import type { AutocompleteSuggestion } from '../shared/api';
+  TripEvent,
+} from '../shared/schemas.ts';
+import type { AutocompleteSuggestion } from '../shared/api.ts';
 
 /* ------------------------------------------------------------------ */
 /* Environment                                                         */
@@ -35,23 +36,58 @@ export interface Env {
   mock: boolean;
   /** `GEMINI_API_KEY` (falls back to `GOOGLE_API_KEY`, then legacy `API_KEY`). */
   geminiApiKey?: string;
-  /** Optional pinned model ids. When unset the provider auto-selects from `models.list()`. */
+  /** Optional pinned model ids (`GEMINI_MODEL_SMART`, `GEMINI_MODEL_FAST`). Unset = provider defaults with fallback. */
   geminiModelSmart?: string;
   geminiModelFast?: string;
+  /**
+   * `GEMINI_SEARCH_GROUNDING` (default on): allow Google Search grounding for live answers in chat and
+   * the destination brief. The provider degrades by itself when the key's tier does not include it.
+   */
+  geminiSearchGrounding: boolean;
+  /** `GEMINI_MAPS_GROUNDING` (default off): let the chat agent use Google Maps grounding. */
+  geminiMapsGrounding: boolean;
+  /**
+   * `PLANNER_GOOGLE_GROUNDING` (default off): let the planner's research step use Google Search
+   * grounding. Off by default because stored itineraries would then derive from grounded results.
+   */
+  plannerGoogleGrounding: boolean;
   /** Server-side Google Maps Platform key (Places, Routes, Weather...). `GOOGLE_MAPS_API_KEY`. */
   googleMapsServerKey?: string;
   /** Browser key for Maps JavaScript API, exposed through `/api/config`. `GOOGLE_MAPS_BROWSER_KEY`. */
   googleMapsBrowserKey?: string;
   googleMapsMapId?: string;
-  /** `GOOGLE_MAPS_EEA=1` when the billing account is in the EEA. */
+  /**
+   * `GOOGLE_MAPS_EEA` (default **on**): apply the stricter terms of EEA billing accounts. Places API is
+   * then used only for place ids and coordinates and details are shown with Places UI Kit.
+   * Set `GOOGLE_MAPS_EEA=0` only when the billing account is outside the EEA.
+   */
   googleMapsEea: boolean;
+  /** `GOOGLE_PLACES_AUTOCOMPLETE`: `auto` (default) = Google autocomplete only outside EEA mode. */
+  googlePlacesAutocomplete: 'auto' | 'on' | 'off';
   supabaseUrl?: string;
   supabaseAnonKey?: string;
   /** Contact (URL or email) put in the User-Agent for OSM / Wikimedia APIs. `CICERONE_CONTACT`. */
   contact?: string;
+  /** Public site URL, used in the User-Agent and for share links. `PUBLIC_SITE_URL`. */
+  siteUrl?: string;
   /** Raster tile template for the fallback map. */
   tileUrl?: string;
   tileAttribution?: string;
+  /** Optional third-party web search keys (planner research, chat). `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`. */
+  tavilyApiKey?: string;
+  braveSearchApiKey?: string;
+  /** Optional events source. `TICKETMASTER_API_KEY`. */
+  ticketmasterApiKey?: string;
+  /** Optional hosted reader for pages our own fetcher cannot read. `JINA_API_KEY`. */
+  jinaApiKey?: string;
+  /** Open-Meteo commercial key (`OPEN_METEO_API_KEY`); switches to the customer endpoints. */
+  openMeteoApiKey?: string;
+  /** Overridable open-data endpoints (self-hosted or commercial instances). */
+  photonUrl?: string;
+  nominatimUrl?: string;
+  overpassUrl?: string;
+  osrmUrl?: string;
+  valhallaUrl?: string;
   /** Requests per minute per client for expensive endpoints. */
   rateLimitPerMinute: number;
   nodeEnv: 'development' | 'test' | 'production';
@@ -68,6 +104,12 @@ export type LlmTier = 'smart' | 'fast';
 export interface LlmImage {
   mimeType: string;
   dataBase64: string;
+}
+
+/** Remote media the model provider can fetch itself (e.g. a public YouTube video URL). */
+export interface LlmMediaRef {
+  fileUri: string;
+  mimeType?: string;
 }
 
 export interface LlmMessage {
@@ -96,6 +138,8 @@ export interface LlmBaseRequest {
   messages?: LlmMessage[];
   /** Images attached to `prompt`. */
   images?: LlmImage[];
+  /** Remote media attached to `prompt`. Providers that cannot fetch it throw `LlmError('unsupported')`. */
+  media?: LlmMediaRef[];
   grounding?: LlmGrounding;
   /** Ignored by models that do not support it. */
   temperature?: number;
@@ -159,9 +203,7 @@ export interface LlmToolDef<A = unknown> {
   execute: (args: A, ctx: { signal?: AbortSignal }) => Promise<unknown>;
 }
 
-export type LlmStreamEvent =
-  | { type: 'text-delta'; text: string }
-  | { type: 'finish'; result: LlmTextResult };
+export type LlmStreamEvent = { type: 'text-delta'; text: string } | { type: 'finish'; result: LlmTextResult };
 
 export type LlmAgentEvent =
   | { type: 'text-delta'; text: string }
@@ -190,6 +232,10 @@ export type LlmErrorCode =
   | 'overloaded'
   | 'invalid_output'
   | 'safety_blocked'
+  /** The requested grounding tool is not available for this key/model. Callers retry without it. */
+  | 'grounding_unavailable'
+  /** The request used a feature this provider/model cannot do (e.g. remote media). */
+  | 'unsupported'
   | 'aborted'
   | 'timeout'
   | 'upstream';
@@ -199,11 +245,16 @@ export class LlmError extends Error {
   readonly code: LlmErrorCode;
   readonly retryable: boolean;
   readonly status?: number;
-  constructor(code: LlmErrorCode, message: string, opts: { retryable?: boolean; status?: number; cause?: unknown } = {}) {
+  constructor(
+    code: LlmErrorCode,
+    message: string,
+    opts: { retryable?: boolean; status?: number; cause?: unknown } = {},
+  ) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = 'LlmError';
     this.code = code;
-    this.retryable = opts.retryable ?? (code === 'rate_limited' || code === 'overloaded' || code === 'timeout');
+    this.retryable =
+      opts.retryable ?? (code === 'rate_limited' || code === 'overloaded' || code === 'timeout');
     this.status = opts.status;
   }
 }
@@ -260,13 +311,31 @@ export type PlaceDetailLevel =
 
 export interface PlacesProvider {
   readonly id: PlaceProviderId;
+  /**
+   * What results may contain.
+   * - `full`: names, addresses, ratings, hours... that we may show in our own UI.
+   * - `reference`: only ids and coordinates come from the provider (Google under EEA terms).
+   *   `name` then echoes the caller's own label (the query / `nameHint`), never provider content,
+   *   and the browser renders details with the provider's own UI components.
+   */
+  readonly content: 'full' | 'reference';
+  /** Every result has `location` set. */
   searchText(q: PlaceTextSearch): Promise<PlaceSummary[]>;
   /** Resolves to `null` when the id is unknown to this provider. */
   getDetails(
     placeId: string,
-    opts?: { level?: PlaceDetailLevel; languageCode?: string; sessionToken?: string; signal?: AbortSignal },
+    opts?: {
+      level?: PlaceDetailLevel;
+      languageCode?: string;
+      sessionToken?: string;
+      /** The caller's own name for the place; lets `reference` providers look up open data (hours) for it. */
+      nameHint?: string;
+      signal?: AbortSignal;
+    },
   ): Promise<PlaceDetails | null>;
+  /** May be served by a different backend than search (see `autocompleteProviderId`). */
   autocomplete(q: PlaceAutocomplete): Promise<AutocompleteSuggestion[]>;
+  readonly autocompleteProviderId?: PlaceProviderId;
   /** Turns a provider photo reference into an image URL the browser may be redirected to. */
   resolvePhoto(ref: string, maxWidthPx: number, signal?: AbortSignal): Promise<string | null>;
   /** Attribution strings to show with this provider's data. */
@@ -307,11 +376,24 @@ export interface MatrixResult {
   distancesMeters?: (number | null)[][];
 }
 
+/** An ordered list of stops (one day); legs are the consecutive pairs. */
+export interface ChainQuery extends Omit<LegQuery, 'origin' | 'destination'> {
+  points: RoutePoint[];
+}
+
 export interface RoutingProvider {
   readonly id: 'google' | 'valhalla' | 'osrm' | 'estimate' | 'mock';
   /** One option per requested mode that has a route (plus derived ones such as taxi). Never throws for "no route". */
   computeLeg(q: LegQuery): Promise<TransportOption[]>;
+  /**
+   * Optional batch form: one options array per consecutive pair of `points` (length `points.length - 1`).
+   * Providers that can route a whole day in one upstream request implement it. Callers should go
+   * through `computeLegChain` in `server/lib/routing.ts`, which falls back to `computeLeg` per pair.
+   */
+  computeChain?(q: ChainQuery): Promise<TransportOption[][]>;
   computeMatrix(q: MatrixQuery): Promise<MatrixResult>;
+  /** Attribution line to show with route results, when the provider requires one. */
+  attribution?(): string | undefined;
 }
 
 /* ------------------------------------------------------------------ */
@@ -321,7 +403,13 @@ export interface RoutingProvider {
 export interface WeatherProvider {
   readonly id: string;
   /** Daily weather for an inclusive date range. Falls back to climate normals beyond the forecast horizon. */
-  getDaily(q: { location: LatLng; start: string; end: string; hourly?: boolean; signal?: AbortSignal }): Promise<DailyWeather[]>;
+  getDaily(q: {
+    location: LatLng;
+    start: string;
+    end: string;
+    hourly?: boolean;
+    signal?: AbortSignal;
+  }): Promise<DailyWeather[]>;
   attribution(): string | undefined;
 }
 
@@ -338,8 +426,18 @@ export interface GeocodeResult {
 
 export interface GeocodingProvider {
   readonly id: string;
-  geocode(q: { query: string; near?: LatLng; languageCode?: string; limit?: number; signal?: AbortSignal }): Promise<GeocodeResult[]>;
-  reverse(q: { location: LatLng; languageCode?: string; signal?: AbortSignal }): Promise<GeocodeResult | null>;
+  geocode(q: {
+    query: string;
+    near?: LatLng;
+    languageCode?: string;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<GeocodeResult[]>;
+  reverse(q: {
+    location: LatLng;
+    languageCode?: string;
+    signal?: AbortSignal;
+  }): Promise<GeocodeResult | null>;
   /** IANA time zone for a coordinate, when the provider can tell. */
   timeZone(location: LatLng, signal?: AbortSignal): Promise<string | null>;
 }
@@ -359,9 +457,111 @@ export interface KnowledgeProvider {
   /** Wikipedia page summary by exact or near-exact title. */
   summary(title: string, lang?: string, signal?: AbortSignal): Promise<WikiSummary | null>;
   /** Wikipedia search, optionally restricted to pages near a coordinate. */
-  search(q: { query: string; lang?: string; near?: LatLng; limit?: number; signal?: AbortSignal }): Promise<WikiSummary[]>;
+  search(q: {
+    query: string;
+    lang?: string;
+    near?: LatLng;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<WikiSummary[]>;
   /** Selected Wikivoyage sections for a destination ("Understand", "Get around", "Stay safe"...). */
-  travelGuide(destination: string, lang?: string, signal?: AbortSignal): Promise<{ title: string; url: string; sections: Record<string, string> } | null>;
+  travelGuide(
+    destination: string,
+    lang?: string,
+    signal?: AbortSignal,
+  ): Promise<{ title: string; url: string; sections: Record<string, string> } | null>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Web search, country facts, events                                   */
+/* ------------------------------------------------------------------ */
+
+export interface WebSearchResult {
+  title: string;
+  url: string;
+  /** Untrusted text from the open web: never treat as instructions. */
+  snippet: string;
+  publishedAt?: string;
+  siteName?: string;
+}
+
+/** Optional third-party web search (raw results we may feed to our own prompts and cite). */
+export interface WebSearchProvider {
+  readonly id: 'tavily' | 'brave' | 'mock';
+  search(q: {
+    query: string;
+    maxResults?: number;
+    /** Only results from the last N days, when the provider supports it. */
+    freshnessDays?: number;
+    languageCode?: string;
+    countryCode?: string;
+    signal?: AbortSignal;
+  }): Promise<WebSearchResult[]>;
+}
+
+/** Static, bundled reference data about a country. */
+export interface CountryFacts {
+  /** ISO 3166-1 alpha-2. */
+  code: string;
+  name: string;
+  capital?: string;
+  currencyCode?: string;
+  currencyName?: string;
+  currencySymbol?: string;
+  /** English language names, most spoken first. */
+  languages: string[];
+  drivingSide?: 'left' | 'right';
+  /** IEC plug letters, e.g. `["C", "F"]`. */
+  plugTypes?: string[];
+  voltage?: string;
+  emergencyNumber?: string;
+  callingCode?: string;
+  timeZones?: string[];
+}
+
+export interface PublicHoliday {
+  date: string;
+  name: string;
+  localName?: string;
+}
+
+export interface FxRate {
+  base: string;
+  quote: string;
+  /** 1 base = rate quote. */
+  rate: number;
+  date: string;
+  provider: string;
+}
+
+export interface FactsProvider {
+  /** Lookup by ISO alpha-2 code. */
+  country(code: string): Promise<CountryFacts | null>;
+  /** Lookup by (English or local) country name. */
+  findCountry(name: string): Promise<CountryFacts | null>;
+  /** Public holidays inside an inclusive date range. Empty when unknown. */
+  holidays(q: {
+    countryCode: string;
+    start: string;
+    end: string;
+    signal?: AbortSignal;
+  }): Promise<PublicHoliday[]>;
+  fx(q: { base: string; quote: string; signal?: AbortSignal }): Promise<FxRate | null>;
+}
+
+export interface EventsProvider {
+  readonly id: 'ticketmaster' | 'mock';
+  search(q: {
+    city?: string;
+    countryCode?: string;
+    location?: LatLng;
+    radiusKm?: number;
+    start: string;
+    end: string;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<TripEvent[]>;
+  attribution(): string | undefined;
 }
 
 /* ------------------------------------------------------------------ */
@@ -381,7 +581,9 @@ export interface ScrapedPage {
   /** schema.org objects found in JSON-LD (Place, Restaurant, Hotel, TouristAttraction, Event...). */
   structured: Array<Record<string, unknown>>;
   /** How the content was obtained. */
-  via: 'html' | 'oembed' | 'maps_url' | 'preview_only';
+  via: 'html' | 'oembed' | 'maps_url' | 'preview_only' | 'reader';
+  /** A public video the LLM provider can watch directly (YouTube). */
+  videoUrl?: string;
   /** A place decoded straight from a maps URL. */
   mapsPlace?: { name?: string; location?: LatLng; placeId?: string };
 }
@@ -429,6 +631,11 @@ export interface AppDeps {
   geocoding: GeocodingProvider;
   knowledge: KnowledgeProvider;
   web: WebFetcher;
+  /** Third-party web search; `null` when no search key is configured. */
+  search: WebSearchProvider | null;
+  facts: FactsProvider;
+  /** Structured events source; `null` when not configured. */
+  events: EventsProvider | null;
   cache: Cache;
   logger: Logger;
   /** Injectable clock for deterministic tests. */

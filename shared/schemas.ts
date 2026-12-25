@@ -607,7 +607,9 @@ export const DestinationBriefSchema = z.object({
     .array(z.object({ phrase: z.string(), translation: z.string(), pronunciation: z.string().optional() }))
     .optional(),
   /** Public holidays that fall inside the trip dates. */
-  holidays: z.array(z.object({ date: DateSchema, name: z.string(), localName: z.string().optional() })).optional(),
+  holidays: z
+    .array(z.object({ date: DateSchema, name: z.string(), localName: z.string().optional() }))
+    .optional(),
   /** What is on during the trip (from grounded web search). */
   events: z.array(TripEventSchema).optional(),
   packing: z.array(z.string()).optional(),
