@@ -87,6 +87,7 @@ export type ProviderFacts = Pick<
   | 'languages'
   | 'timeZone'
   | 'plugTypes'
+  | 'voltage'
   | 'drivingSide'
   | 'emergencyNumber'
   | 'holidays'
@@ -230,6 +231,7 @@ export async function gatherFacts(
     languages: list(country?.languages),
     timeZone: spansZones(destination, country) ? undefined : [zone ?? undefined, onlyZone].find(isTimeZone),
     plugTypes: list(country?.plugTypes),
+    voltage: text(country?.voltage),
     drivingSide: side === 'left' || side === 'right' ? side : undefined,
     emergencyNumber: text(country?.emergencyNumber),
     holidays: onDates.length > 0 ? onDates : undefined,
