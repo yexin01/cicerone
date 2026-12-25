@@ -169,7 +169,13 @@ describe('travel_time', () => {
     expect((await h.call('travel_time', { from: 'pl9', to: 'colosseum' })).error).toBeDefined();
     expect((await h.call('travel_time', { from: 'user', to: 'colosseum' })).error).toMatch(/location/);
     h.computeLeg.mockResolvedValueOnce([]);
-    expect((await h.call('travel_time', { from: 'colosseum', to: 'walk' })).error).toMatch(/No route/);
+    const located = { lat: 41.9, lng: 12.4 };
+    expect((await h.call('travel_time', { from: 'colosseum', to: located })).error).toMatch(/No route/);
+    // a stop with no position is named, so the model can look it up
+    h.computeLeg.mockResolvedValueOnce([]);
+    expect((await h.call('travel_time', { from: 'colosseum', to: 'walk' })).error).toMatch(
+      /Trastevere walk is not known.*lookup_places/,
+    );
   });
 });
 
