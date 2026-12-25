@@ -56,6 +56,17 @@ describe('rateLimit', () => {
     expect(await call({ 'x-forwarded-for': '10.0.0.2', 'x-real-ip': '10.0.0.9' })).toBe(200);
   });
 
+  it('counts the addresses of one IPv6 /64 as one client', async () => {
+    const { call } = setup(1);
+    expect(await call({ 'x-real-ip': '2001:db8:1:2::1' })).toBe(200);
+    expect(await call({ 'x-real-ip': '2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd' })).toBe(429);
+    expect(await call({ 'x-real-ip': '2001:db8:1:3::1' })).toBe(200);
+    // an IPv4 client of a dual-stack socket is still that one address
+    expect(await call({ 'x-real-ip': '::ffff:203.0.113.5' })).toBe(200);
+    expect(await call({ 'x-real-ip': '203.0.113.5' })).toBe(429);
+    expect(await call({ 'x-real-ip': '::ffff:203.0.113.6' })).toBe(200);
+  });
+
   it('keeps a bounded number of clients', async () => {
     const { call } = setup(1, 2);
     await call({ 'x-real-ip': 'a' });
