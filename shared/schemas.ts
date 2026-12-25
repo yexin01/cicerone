@@ -620,11 +620,11 @@ export const DestinationBriefSchema = z.object({
   phrases: z
     .array(z.object({ phrase: z.string(), translation: z.string(), pronunciation: z.string().optional() }))
     .optional(),
-  /** Public holidays that fall inside the trip dates. */
+  /** Public holidays that fall inside the trip dates: empty when there are none, absent when unknown. */
   holidays: z
     .array(z.object({ date: DateSchema, name: z.string(), localName: z.string().optional() }))
     .optional(),
-  /** What is on during the trip (from grounded web search). */
+  /** What is on during the trip: empty when nothing was found, absent when nobody could look. */
   events: z.array(TripEventSchema).optional(),
   packing: z.array(z.string()).optional(),
   bestAreas: z.array(z.object({ name: z.string(), why: z.string() })).optional(),

@@ -253,7 +253,7 @@ export function createMockFacts(ctx?: ProviderContext): FactsProvider {
           if (date >= start && date <= end) found.push({ date, name, ...(localName ? { localName } : {}) });
         }
       }
-      return Promise.resolve(found);
+      return Promise.resolve(info ? found : null);
     },
     fx({ base, quote }) {
       const from = PER_EUR[base.toUpperCase()];

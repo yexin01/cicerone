@@ -87,6 +87,40 @@ describe('geocode', () => {
     });
   });
 
+  it('gives a territory its own country code, whichever map finds it', async () => {
+    const tahiti = fx.photonFeature(-149.46, -17.65, {
+      osm_type: 'R',
+      osm_id: 6063103,
+      osm_key: 'place',
+      osm_value: 'island',
+      name: 'Tahiti',
+      state: 'French Polynesia',
+      country: 'France',
+      countrycode: 'FR',
+      type: 'other',
+    });
+    const lantau = {
+      osm_type: 'relation',
+      osm_id: 3676783,
+      lat: '22.2674',
+      lon: '113.9425',
+      category: 'place',
+      type: 'island',
+      addresstype: 'island',
+      name: 'Lantau Island',
+      address: { island: 'Lantau Island', state: 'Hong Kong', country: 'China', country_code: 'cn' },
+    };
+    const onPhoton = setup(byHost({ 'geocoding-api': {}, photon: fx.photonAnswer(tahiti) }));
+    const onNominatim = setup(
+      byHost({ 'geocoding-api': {}, photon: fx.photonAnswer(), nominatim: [lantau] }),
+    );
+
+    const [pacific] = await settle(onPhoton.geocoding.geocode({ query: 'Tahiti, French Polynesia' }));
+    expect(pacific).toMatchObject({ name: 'Tahiti', countryCode: 'PF' });
+    const [asia] = await settle(onNominatim.geocoding.geocode({ query: 'Lantau Island' }));
+    expect(asia).toMatchObject({ name: 'Lantau Island', countryCode: 'HK' });
+  });
+
   const hamlet = {
     results: [
       {

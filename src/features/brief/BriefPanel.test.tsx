@@ -136,6 +136,39 @@ describe('BriefPanel', () => {
     ]);
   });
 
+  const eventsSource = (events: boolean) => {
+    const config = publicConfig('openData');
+    server.use(
+      http.get(url(API_PATHS.config), () =>
+        HttpResponse.json({ ...config, features: { ...config.features, events } }),
+      ),
+    );
+  };
+
+  it('tells "none" from "nobody could check" for holidays and events', async () => {
+    eventsSource(true);
+    answer({ brief: { ...FULL.brief, holidays: [], events: [] } });
+    const { unmount } = open();
+    expect(await screen.findByText('No public holidays on your dates.')).toBeVisible();
+    expect(await screen.findByText('No events found for your dates.')).toBeVisible();
+    unmount();
+
+    resetDataLayer();
+    useTripsStore.getState().createTrip(sampleItinerary());
+    answer({ brief: { ...FULL.brief, holidays: undefined, events: undefined } });
+    open();
+    expect(await screen.findByText(/^Public holidays could not be checked\. Look them up/)).toBeVisible();
+    expect(await screen.findByText('Events could not be checked this time.')).toBeVisible();
+  });
+
+  it('does not report on a search for events that no service was there to do', async () => {
+    eventsSource(false);
+    answer({ brief: { ...FULL.brief, events: undefined } });
+    open();
+    expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+    expect(screen.queryByText('What is on')).not.toBeInTheDocument();
+  });
+
   it('does not repeat the official-source advice a note already gives', async () => {
     answer({
       brief: { ...FULL.brief, entryNote: 'Check official government sources before you book.' },

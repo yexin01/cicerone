@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { addDays } from '../../../shared/engine/time.ts';
 import { hang, json, testContext, type Call, type Reply } from '../knowledge/testContext.ts';
 import data from './countries.json' with { type: 'json' };
 import otherNames from './countryNames.json' with { type: 'json' };
@@ -420,13 +421,14 @@ describe('holidays', () => {
   const nager = (call: Call) => byYear[call.url.pathname.split('/').at(-1) ?? ''] ?? [];
   const range = { countryCode: 'it', start: '2026-12-20', end: '2027-01-05' };
 
-  it('fetches every year the range touches and keeps national public holidays in it', async () => {
+  it('fetches every year the range touches and keeps the public holidays in it', async () => {
     const { facts, calls } = provider(nager);
 
     await expect(facts.holidays(range)).resolves.toEqual([
       { date: '2026-12-25', name: 'Christmas Day' },
       { date: '2026-12-26', name: 'St. Stephen’s Day' },
       { date: '2027-01-01', name: 'New Year’s Day' },
+      { date: '2027-01-02', name: 'Regional only (not in every region)' },
       { date: '2027-01-05', name: 'Last day of the trip' },
     ]);
     expect(calls.map((c) => c.url.href)).toEqual([
@@ -436,12 +438,44 @@ describe('holidays', () => {
     expect(calls[0]?.headers.get('user-agent')).toContain('Cicerone/');
   });
 
+  it('says in which nations of the United Kingdom a holiday is one', async () => {
+    const nations = (codes: string[]) => ({
+      nationalHoliday: false,
+      subdivisionCodes: codes.map((code) => `GB-${code}`),
+    });
+    const { facts } = provider(() => [
+      holiday('2026-01-01', 'New Year’s Day', nations(['ENG', 'NIR', 'SCT', 'WLS'])),
+      holiday('2026-01-02', '2 January', nations(['SCT'])),
+      holiday('2026-04-06', 'Easter Monday', nations(['ENG', 'WLS', 'NIR'])),
+      holiday('2026-08-03', 'Summer Bank Holiday', nations(['SCT'])),
+      holiday('2026-08-31', 'Summer Bank Holiday', nations(['ENG', 'WLS', 'NIR'])),
+    ]);
+
+    const found = await facts.holidays({ countryCode: 'GB', start: '2026-01-01', end: '2026-12-31' });
+
+    expect(found?.map((h) => h.name)).toEqual([
+      'New Year’s Day',
+      '2 January (Scotland)',
+      'Easter Monday (England, Wales, and Northern Ireland)',
+      'Summer Bank Holiday (Scotland)',
+      'Summer Bank Holiday (England, Wales, and Northern Ireland)',
+    ]);
+  });
+
   it('includes both ends of the range', async () => {
     const { facts } = provider(nager);
 
     const found = await facts.holidays({ countryCode: 'IT', start: '2026-12-25', end: '2026-12-25' });
 
-    expect(found.map((h) => h.date)).toEqual(['2026-12-25']);
+    expect(found?.map((h) => h.date)).toEqual(['2026-12-25']);
+  });
+
+  it('says that there are none only when it knows', async () => {
+    const { facts } = provider(nager);
+
+    await expect(
+      facts.holidays({ countryCode: 'IT', start: '2026-12-20', end: '2026-12-24' }),
+    ).resolves.toEqual([]);
   });
 
   it('keeps each year for 30 days', async () => {
@@ -456,17 +490,17 @@ describe('holidays', () => {
     expect(calls).toHaveLength(3);
   });
 
-  it('returns nothing, not half a list, when one of the years fails, and retries later', async () => {
+  it('does not pass off half a list as all when one of the years fails, and retries later', async () => {
     let down = true;
     const { facts, calls, advance } = provider((call) =>
       down && call.url.pathname.endsWith('/2027') ? json({}, 500) : nager(call),
     );
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     down = false;
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     advance(601);
-    await expect(facts.holidays(range)).resolves.toHaveLength(4);
+    await expect(facts.holidays(range)).resolves.toHaveLength(5);
     // the year that worked was not fetched again
     expect(calls.filter((c) => c.url.pathname.endsWith('/2026'))).toHaveLength(1);
   });
@@ -475,10 +509,13 @@ describe('holidays', () => {
     ['404', () => json({ title: 'Not Found' }, 404)],
     ['an empty body', () => new Response('')],
     ['204', () => new Response(null, { status: 204 })],
-  ])('treats %s as a country without data', async (_, reply) => {
-    const { facts, warnings } = provider(reply);
+  ])('knows nothing of a country that is answered with %s', async (_, reply) => {
+    const { facts, calls, warnings } = provider(reply);
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
+    // that is an answer, and kept like one
+    await expect(facts.holidays(range)).resolves.toBeNull();
+    expect(calls).toHaveLength(2);
     expect(warnings).toEqual([]);
   });
 
@@ -486,10 +523,10 @@ describe('holidays', () => {
     ['a network error', () => new TypeError('fetch failed')],
     ['HTML', () => new Response('<html></html>')],
     ['an unexpected shape', () => ({ holidays: [] })],
-  ])('returns nothing and says so in the log on %s', async (_, reply) => {
+  ])('knows nothing and says so in the log on %s', async (_, reply) => {
     const { facts, warnings } = provider(reply);
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     expect(warnings).toContain('lookup failed');
   });
 
@@ -502,7 +539,7 @@ describe('holidays', () => {
   ])('does not ask for %j', async (q) => {
     const { facts, calls } = provider(nager);
 
-    await expect(facts.holidays(q)).resolves.toEqual([]);
+    await expect(facts.holidays(q)).resolves.toBeNull();
     expect(calls).toHaveLength(0);
   });
 
@@ -523,6 +560,60 @@ describe('holidays', () => {
     controller.abort();
 
     await expect(pending).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('Eid', () => {
+  const nothing = () => json({ title: 'Not Found' }, 404);
+
+  // the dates the calendar of Saudi Arabia gave, or gives, for the first day
+  it.each([
+    ['2024-04-10', 'Eid al-Fitr'],
+    ['2024-06-16', 'Eid al-Adha'],
+    ['2025-03-30', 'Eid al-Fitr'],
+    ['2025-06-06', 'Eid al-Adha'],
+    ['2026-03-20', 'Eid al-Fitr'],
+    ['2026-05-27', 'Eid al-Adha'],
+    ['2027-05-16', 'Eid al-Adha'],
+  ])('expects %s to be the first day of %s', async (date, name) => {
+    const { facts } = provider(nothing);
+    const start = addDays(date, -3);
+
+    const turkey = await facts.holidays({ countryCode: 'TR', start, end: addDays(date, 8) });
+    expect(turkey).toEqual(
+      [0, 1, 2].map((n) => ({ date: addDays(date, n), name: `${name} (expected date)` })),
+    );
+    // one public holiday where Muslims are a minority
+    const singapore = await facts.holidays({ countryCode: 'SG', start, end: addDays(date, 8) });
+    expect(singapore).toEqual([{ date, name: `${name} (expected date)` }]);
+    await expect(facts.holidays({ countryCode: 'JP', start, end: addDays(date, 8) })).resolves.toBeNull();
+  });
+
+  it('shows the days that are left of it to a trip that starts in the middle', async () => {
+    const found = await provider(nothing).facts.holidays({
+      countryCode: 'AE',
+      start: '2026-03-21',
+      end: '2026-03-28',
+    });
+
+    expect(found?.map((h) => h.date)).toEqual(['2026-03-21', '2026-03-22']);
+  });
+
+  it('adds it to the holidays of a country the service covers, unless it is among them', async () => {
+    const listed = (names: [string, string][]) => () =>
+      names.map(([date, name]) => ({
+        date,
+        name,
+        nationalHoliday: true,
+        subdivisionCodes: null,
+        holidayTypes: ['Public'],
+      }));
+    const range = { countryCode: 'EG', start: '2026-05-01', end: '2026-06-10' };
+
+    const without = await provider(listed([['2026-05-07', 'Labour Day']])).facts.holidays(range);
+    expect(without?.map((h) => h.date)).toEqual(['2026-05-07', '2026-05-27', '2026-05-28', '2026-05-29']);
+    const withIt = await provider(listed([['2026-05-28', 'Eid Al-Adha']])).facts.holidays(range);
+    expect(withIt).toEqual([{ date: '2026-05-28', name: 'Eid Al-Adha' }]);
   });
 });
 

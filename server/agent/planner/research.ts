@@ -233,11 +233,11 @@ export async function researchTrip(
     code
       ? tolerate(
           (s) => deps.facts.holidays({ countryCode: code, start, end, signal: s }),
-          [] as PublicHoliday[],
+          null as PublicHoliday[] | null,
           ms,
           signal,
         )
-      : [],
+      : null,
     center
       ? tolerate(
           (s) => deps.weather.getDaily({ location: center, start, end, signal: s }),
@@ -256,7 +256,7 @@ export async function researchTrip(
     country,
     timeZone: validZone(timeZone),
     guide,
-    holidays: holidays.filter((h) => h.date >= start && h.date <= end),
+    holidays: (holidays ?? []).filter((h) => h.date >= start && h.date <= end),
     weather: new Map(weather.map((day) => [day.date, day])),
     search,
     grounded,

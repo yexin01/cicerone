@@ -262,7 +262,7 @@ export async function buildBrief(
       ? judgement(composed, facts, language)
       : { entryNote: cleanEntryNote(undefined, facts, language) }),
     ...facts,
-    events: events && events.length > 0 ? events : undefined,
+    events,
     destination,
     summary: written ?? fallback?.summary ?? '',
     sources,
