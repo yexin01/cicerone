@@ -170,8 +170,9 @@ describe('toShareable by default', () => {
       tags: ['museum'],
       place: { provider: 'google', id: 'ChIJ_cap' },
       links: [{ kind: 'tickets', label: 'Tickets', url: 'https://museum.example.com/tickets' }],
-      leg: { options: [{ id: 'taxi' }] },
     });
+    // a leg holding Google route options goes whole; the viewer's app computes legs afresh
+    expect(byId(shared, 'museum')).not.toHaveProperty('leg');
     expect(byId(shared, 'museum').tips).toEqual(['Show at the desk', 'Closed Mondays']);
   });
 
@@ -542,7 +543,7 @@ describe('share payloads', () => {
     const decoded = roundTrip(privateTrip())!;
     expect(JSON.stringify(decoded)).not.toMatch(/GOOGLENAME|GOOGLEADDRESS|cid=555/);
     expect(byId(decoded, 'museum')).not.toHaveProperty('coordinates');
-    expect(byId(decoded, 'museum').leg!.options.map((o) => o.id)).toEqual(['taxi']);
+    expect(byId(decoded, 'museum')).not.toHaveProperty('leg');
   });
 
   it('estimates the length of the final URL', () => {
