@@ -11,6 +11,7 @@ import { FakeCloud } from '../testing/fakeCloud.ts';
 import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal } from './engine.ts';
 import { mergeProfiles, profileBase } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
+import { SYNC_STORAGE_KEY } from './state.ts';
 
 let cloud: FakeCloud;
 let clock: Clock;
@@ -1116,6 +1117,113 @@ describe('the traveler profile', () => {
     // Signing in elsewhere with data from before is not treated as "delete everything".
     expect((cloud.profiles.get('user-b')?.data as { wipedAt?: string }).wipedAt).toBeUndefined();
     expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Turin' });
+  });
+});
+
+describe('the profile of a shared browser', () => {
+  const homeCity = (device: Device) => device.profile.getState().profile.homeCity;
+  const homeInCloud = (user: string) =>
+    (cloud.profiles.get(user)?.data as { homeCity?: string } | undefined)?.homeCity;
+  const change = async (device: Device, user: string) => {
+    device.signOut();
+    device.signIn(user);
+    await device.sync();
+  };
+
+  it('keeps what never reached an account until its owner is back', async () => {
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    shared.profile.getState().addMemory({ text: 'Loves markets', kind: 'like' });
+    await shared.sync();
+    // Offline, then somebody else signs in; meanwhile the owner's phone changes something too.
+    shared.profile.getState().updateProfile({ homeCity: 'Milan' });
+    const phone = createDevice(cloud, clock);
+    await phone.sync();
+    phone.profile.getState().updateProfile({ displayName: 'Ann' });
+    phone.profile.getState().removeMemory(phone.profile.getState().profile.memories[0]!.id);
+    await phone.sync();
+
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBeUndefined();
+    shared.profile.getState().updateProfile({ homeCity: 'Oslo' });
+    await shared.sync();
+    expect(homeInCloud('user-b')).toBe('Oslo');
+
+    await change(shared, 'user-a');
+    expect(shared.profile.getState().profile).toMatchObject({ homeCity: 'Milan', displayName: 'Ann' });
+    expect(shared.profile.getState().profile.memories).toEqual([]);
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Milan', displayName: 'Ann' });
+    expect(homeInCloud('user-b')).toBe('Oslo');
+
+    // Both are up to date now, so each finds what the account says, and nothing old is sent.
+    phone.profile.getState().updateProfile({ homeCity: 'Rome' });
+    await phone.sync();
+    const writes = cloud.writes().length;
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBe('Oslo');
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Rome');
+    expect(cloud.writes()).toHaveLength(writes);
+    expect(JSON.stringify(shared.state.read())).not.toMatch(/Milan|Oslo|Rome/);
+  });
+
+  it('is not shown to the next account while the server cannot store profiles yet', async () => {
+    cloud.outdated = true;
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBeUndefined();
+    shared.profile.getState().updateProfile({ homeCity: 'Oslo' });
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Turin');
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBe('Oslo');
+
+    cloud.outdated = false;
+    await shared.sync();
+    await change(shared, 'user-a');
+    expect(homeInCloud('user-b')).toBe('Oslo');
+    expect(homeInCloud('user-a')).toBe('Turin');
+  });
+
+  it('stays out of the account it was deleted from, also after somebody else was here', async () => {
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    await cloud.forUser('user-a').purge();
+    const deps = { trips: shared.trips, profile: shared.profile, state: shared.state, userId: 'user-a' };
+    detachAll(deps);
+    await change(shared, 'user-b');
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Turin');
+    expect(profileStaysLocal(deps)).toBe(true);
+    expect(cloud.profiles.has('user-a')).toBe(false);
+  });
+
+  it('stays with its owner when there is no room to set it aside', async () => {
+    const storage = createMemoryStorage();
+    let full = false;
+    const shared = createDevice(cloud, clock, {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full && key === SYNC_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+          storage.setItem(key, value);
+        },
+      },
+    });
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    shared.profile.getState().updateProfile({ homeCity: 'Milan' });
+    full = true;
+    shared.signOut();
+    shared.signIn('user-b');
+    await expect(shared.sync()).rejects.toThrow(/storage is full/i);
+    full = false;
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Milan');
+    expect(cloud.profiles.has('user-b')).toBe(false);
   });
 });
 

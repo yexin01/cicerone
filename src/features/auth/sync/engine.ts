@@ -29,7 +29,8 @@ import { decide, isDirty, settledLink } from './decide.ts';
 import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
-import type { SentTrip, SyncStateStore, TripLink } from './state.ts';
+import { accountIn } from './state.ts';
+import type { ProfileBase, SentTrip, SyncStateStore, TripLink } from './state.ts';
 
 export type TripsStore = ReturnType<typeof createTripsStore>;
 export type ProfileStore = ReturnType<typeof createProfileStore>;
@@ -142,16 +143,18 @@ export function pendingChanges(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state
   }
   const owner = deps.state.read().profileOwner;
   if (owner === undefined || owner === deps.userId) {
-    const local = deps.profile.getState().profile;
     const base = account.profile;
-    // While the account holds no profile, only something to say or a "delete everything" counts.
-    const changed = base?.version
-      ? profileHash(local) !== base.hash
-      : hasSubstance(local) || (base !== undefined && local.wipedAt !== base.wipedAt);
-    if (changed && !base?.detached) pending += 1;
+    if (profileUnsent(deps.profile.getState().profile, base) && !base?.detached) pending += 1;
   }
   return pending;
 }
+
+/** Whether the profile says something its account does not hold. */
+const profileUnsent = (local: TravelerProfile, base: ProfileBase | undefined): boolean =>
+  base?.version
+    ? profileHash(local) !== base.hash
+    : // While the account holds none, only something to say or a "delete everything" counts.
+      hasSubstance(local) || (base !== undefined && local.wipedAt !== base.wipedAt);
 
 /** Saved trips that sync leaves in this browser: another account's, or kept after deleting data. */
 export function localOnlyTrips(deps: Pick<SyncDeps, 'trips' | 'state' | 'userId'>): string[] {
@@ -252,6 +255,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   checkStopped();
   refresh();
   claimTrips(deps);
+  takeOverProfile(deps);
 
   const linkOf = (id: string) => savedTrip(trips, id)?.meta.cloud?.shareToken;
   const linksBefore = new Map(trips.getState().order.map((id) => [id, linkOf(id)]));
@@ -721,16 +725,68 @@ function applyProfile(store: ProfileStore, next: TravelerProfile): void {
   });
 }
 
+/** `fresh` also forgets what was waiting to be learned or decided on: it is from before. */
+function replaceProfile(store: ProfileStore, next: TravelerProfile, fresh: boolean): TravelerProfile {
+  if (fresh) store.getState().resetProfile();
+  applyProfile(store, next);
+  // What is not saved here must not be remembered as agreed: the old data would return.
+  const error = store.getState().persistError;
+  if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+  return store.getState().profile;
+}
+
+/** Reads what another tab stored. `false`: a newer version of the app owns it. */
+function profileReadable(store: ProfileStore): boolean {
+  store.getState().syncFromStorage();
+  return store.getState().persistError?.kind !== 'newer_version';
+}
+
+/**
+ * The profile in this browser is now this account's, whether or not the cloud can be reached. One that
+ * another account left here is neither shown to this one nor sent with its requests; what its account
+ * has not received yet is set aside until it is back.
+ */
+function takeOverProfile({ userId, profile, state }: SyncDeps): void {
+  const before = state.read();
+  const owner = before.profileOwner;
+  if (owner === userId || !profileReadable(profile)) return;
+  const left = profile.getState().profile;
+  if (owner === undefined) {
+    if (hasSubstance(left)) state.update((s) => void (s.profileOwner = userId));
+    return;
+  }
+  const next = accountIn(before, userId).aside ?? createDefaultProfile();
+  const error = state.update((s) => {
+    const theirs = accountIn(s, owner);
+    delete theirs.aside;
+    if (profileUnsent(left, theirs.profile)) theirs.aside = left;
+    // This browser holds no copy any more: the account's is taken as it is, not merged with nothing.
+    else delete theirs.profile;
+    const mine = accountIn(s, userId);
+    if (!mine.aside && !mine.profile?.detached) delete mine.profile;
+    delete mine.aside;
+    s.profileOwner = userId;
+  });
+  if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
+  try {
+    replaceProfile(profile, next, true);
+  } catch (cause) {
+    state.update((s) => {
+      s.accounts = before.accounts;
+      s.profileOwner = owner;
+    });
+    profile.getState().rehydrate();
+    throw cause;
+  }
+}
+
 async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () => void) {
   const { userId, remote, profile, state } = deps;
   const row = await remote.getProfile();
   checkStopped();
-  profile.getState().syncFromStorage();
-  if (profile.getState().persistError?.kind === 'newer_version') return;
+  if (!profileReadable(profile)) return;
 
-  const owner = state.read().profileOwner;
-  const foreign = owner !== undefined && owner !== userId;
-  const stored = foreign ? undefined : state.account(userId).profile;
+  const stored = state.account(userId).profile;
   const local = profile.getState().profile;
 
   const remember = (version: string, agreed: TravelerProfile) =>
@@ -745,15 +801,6 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     if (written === null) report.again = true;
     else remember(written, next);
   };
-  const replace = (next: TravelerProfile, fresh: boolean) => {
-    // Also forgets what was waiting to be learned or decided on: it is from before.
-    if (fresh) profile.getState().resetProfile();
-    applyProfile(profile, next);
-    // What is not saved here must not be remembered as agreed: the old data would return.
-    const error = profile.getState().persistError;
-    if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
-    return profile.getState().profile;
-  };
 
   if (!row) {
     // It was here and is gone: the cloud data was deleted. It is not sent again unasked.
@@ -761,16 +808,7 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
       state.updateAccount(userId, (account) => {
         account.profile = { ...stored, version: '', detached: true };
       });
-    }
-    // A profile another account filled in is neither copied into this one nor left in front of it:
-    // this account starts with an empty one of its own, which is sent once it says something.
-    if (foreign) {
-      const fresh = replace(createDefaultProfile(), true);
-      state.updateAccount(userId, (account, s) => {
-        account.profile ??= profileBase(fresh, '');
-        s.profileOwner = userId;
-      });
-    } else if (!stored?.version && !stored?.detached) {
+    } else if (!stored?.detached) {
       // "Delete everything" since this device met the account is passed on, with nothing else to say.
       const wiped = stored !== undefined && local.wipedAt !== stored.wipedAt;
       if (hasSubstance(local) || wiped) await send(local, null);
@@ -789,7 +827,6 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     report.unreadable += 1;
     return;
   }
-  if (foreign) return remember(row.version, replace(cloud, true));
   // A detached copy starts over, as two that never met.
   const base = stored?.detached ? undefined : stored;
   if (base && row.version === base.version && profileHash(local) === base.hash) return;
@@ -798,7 +835,8 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
   const merged = !base && !hasSubstance(local) ? cloud : mergeProfiles(base, local, cloud);
   const heardOfWipe =
     merged.wipedAt !== undefined && merged.wipedAt !== local.wipedAt && merged.wipedAt !== base?.wipedAt;
-  const agreed = profileHash(merged) === profileHash(local) ? local : replace(merged, heardOfWipe);
+  const agreed =
+    profileHash(merged) === profileHash(local) ? local : replaceProfile(profile, merged, heardOfWipe);
   if (profileHash(agreed) === profileHash(cloud)) return remember(row.version, agreed);
   // This copy now holds what the account held. Should the write lose a race, or never go out, the
   // next merge has to know that: what another device removes meanwhile would otherwise return.

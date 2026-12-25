@@ -6,9 +6,10 @@
  */
 
 import { z } from 'zod';
+import { TravelerProfileSchema } from '../../../../shared/profile.ts';
 import { browserStorage, createMemoryStorage, parseJson } from '../../../lib/stores/persistence.ts';
 import { readItem, writeItem } from '../../../lib/stores/persistence.ts';
-import type { StorageLike } from '../../../lib/stores/persistence.ts';
+import type { PersistError, StorageLike } from '../../../lib/stores/persistence.ts';
 
 export const SYNC_STORAGE_KEY = 'cicerone.sync.v1';
 
@@ -63,6 +64,8 @@ const AccountSchema = z.object({
   /** Cloud row id -> version of rows this app cannot read; they are left alone. */
   unreadable: z.record(z.string(), z.string()).catch({}),
   profile: ProfileBaseSchema.optional().catch(undefined),
+  /** This account's profile, kept while another one uses the browser: it has changes not yet sent. */
+  aside: TravelerProfileSchema.optional().catch(undefined),
   lastSyncedAt: z.string().optional().catch(undefined),
 });
 export type AccountSync = z.infer<typeof AccountSchema>;
@@ -94,8 +97,11 @@ export interface SyncStateStore {
   read: () => SyncState;
   /** Who deletions made from now on belong to: the account signed in, or nobody. */
   setActive: (userId: string | null) => void;
-  /** Reads what is stored, applies the change and writes it back, so writers do not undo each other. */
-  update: (change: (state: SyncState) => void) => void;
+  /**
+   * Reads what is stored, applies the change and writes it back, so writers do not undo each other.
+   * Returns why it could not be saved, if so.
+   */
+  update: (change: (state: SyncState) => void) => PersistError | null;
   /** `update` for the part belonging to one account. */
   updateAccount: (userId: string, change: (account: AccountSync, state: SyncState) => void) => void;
   account: (userId: string) => AccountSync;
@@ -112,7 +118,7 @@ export function createSyncStateStore(
   const update = (change: (state: SyncState) => void) => {
     const state = read();
     change(state);
-    writeItem(storage, SYNC_STORAGE_KEY, JSON.stringify(state));
+    return writeItem(storage, SYNC_STORAGE_KEY, JSON.stringify(state));
   };
   return {
     read,
@@ -123,7 +129,7 @@ export function createSyncStateStore(
         state.active = userId;
       });
     },
-    updateAccount: (userId, change) => update((state) => change(accountIn(state, userId), state)),
+    updateAccount: (userId, change) => void update((state) => change(accountIn(state, userId), state)),
     account: (userId) => read().accounts[userId] ?? emptyAccount(),
   };
 }
