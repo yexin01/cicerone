@@ -92,6 +92,8 @@ function PinMarker({
 }) {
   const [face] = useState(() => document.createElement('span'));
   useLayoutEffect(() => paintPin(face, spec.face), [face, spec.face]);
+  // What the shared view looks for when focus returns to a pin.
+  useLayoutEffect(() => face.setAttribute('data-pin-key', spec.key), [face, spec.key]);
   return (
     <AdvancedMarker
       position={spec.at}

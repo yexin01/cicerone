@@ -287,8 +287,10 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
     setExtraKey(null);
     if (!hadFocus || !key || byPointer.current) return;
     const pins = host.current?.querySelectorAll<HTMLElement>('[data-pin-key]') ?? [];
+    // Leaflet marks the element that takes focus, Google's map something inside it.
     Array.from(pins)
       .find((node) => node.dataset.pinKey === key)
+      ?.closest<HTMLElement>('[tabindex], button')
       ?.focus();
   };
 

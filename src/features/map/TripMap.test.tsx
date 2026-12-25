@@ -367,6 +367,8 @@ describe('TripMap on Google Maps', () => {
     act(() => screen.getByRole('button', { name: 'Day 1, stop 1: Duomo' }).focus());
     await user.keyboard('{Enter}');
     expect(card(/Duomo/)).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Day 1, stop 1: Duomo' })).toHaveFocus();
   });
 
   it.each([
