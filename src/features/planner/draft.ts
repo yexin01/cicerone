@@ -9,11 +9,21 @@ const KEY = 'cicerone.planner.v1';
 
 let unsaved: PlannerDraft | null = null;
 
-/** Google coordinates expire, so a draft never holds them: the place id finds them again. */
+/**
+ * A draft keeps only the id of a Google place. Its coordinates expire, and its name and address may
+ * not be stored; the id finds them all again.
+ */
 export function storableDraft(draft: PlannerDraft): PlannerDraft {
   const copy = structuredClone(draft);
-  if (copy.destination.ref?.provider === 'google') delete copy.destination.location;
-  if (copy.stay.place?.provider === 'google') delete copy.stay.coordinates;
+  const { destination, stay } = copy;
+  if (destination.ref?.provider === 'google') {
+    destination.ref = { provider: 'google', id: destination.ref.id };
+    delete destination.location;
+  }
+  if (stay.place?.provider === 'google') {
+    stay.place = { provider: 'google', id: stay.place.id };
+    delete stay.coordinates;
+  }
   return copy;
 }
 

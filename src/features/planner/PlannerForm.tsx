@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Callout, Card, Collapsible } from '../../components/ui/index.ts';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Button, Callout, Card, Collapsible, toast } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
+import type { ImportBookingResponse } from '../../../shared/api.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import { AuthDialog, useSession } from '../auth/index.ts';
-import { BookingPasteDialog } from './form/BookingPasteDialog.tsx';
+import { bookingFill } from './form/booking.ts';
 import { DailyNeeds } from './form/DailyNeeds.tsx';
 import { Enjoy } from './form/Enjoy.tsx';
 import type { FormApi } from './form/formApi.ts';
@@ -23,9 +24,15 @@ import {
   type PlannerDraft,
 } from './model.ts';
 import { startPlanning } from './planning.ts';
-import { chosenWishlist, useSavedPlaces } from './savedPlaces.ts';
+import { chosenWishlist, sortForDestination, useSavedPlaces } from './savedPlaces.ts';
 import { needsSummary, placesSummary, requestSentence, staySummary, travelSummary } from './summary.ts';
 import { useDraft } from './useDraft.ts';
+
+// Loaded when first asked for. The file, not the feature's index: importing the whole index on
+// demand makes a chunk cycle and loads the inbox screens along with the dialog.
+const BookingImportDialog = lazy(() =>
+  import('../import/BookingImportDialog.tsx').then((module) => ({ default: module.BookingImportDialog })),
+);
 
 type SectionId = 'needs' | 'travel' | 'stay' | 'places' | 'notes';
 
@@ -74,6 +81,8 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
   const errors = attempted ? validate(draft, value, today) : {};
   const [open, setOpen] = useState(() => filledSections(draft));
   const [importing, setImporting] = useState(false);
+  // a booking for another day than the one chosen: said for as long as that day stays chosen
+  const [otherDay, setOtherDay] = useState<{ note: string; chosen: string } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   // A plan sent from here that has no outcome was cut off, by a reload for instance.
   const [interrupted, setInterrupted] = useState(() => draft.submitted !== undefined && !notice);
@@ -112,7 +121,22 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       setRejected((n) => n + 1);
       return;
     }
-    startPlanning(current, today, chosenWishlist(saved, current.savedPlaces));
+    // those in the destination go first: a plan has room for only so many
+    const places = sortForDestination(saved, current.destination.name);
+    startPlanning(current, today, chosenWishlist(places, current.savedPlaces));
+  };
+
+  // fills the form only: there is no trip yet, and no other trip is touched
+  const takeBooking = (booking: ImportBookingResponse) => {
+    const current = latest.current;
+    const { patch, filled, keptDates } = bookingFill(current, booking);
+    setOtherDay(keptDates ? { note: keptDates, chosen: current.startDate } : null);
+    if (filled.length === 0) {
+      toast.info('Nothing new to add from that booking');
+      return;
+    }
+    change(patch);
+    toast.success('Added to your trip details', { description: filled.join(', ') });
   };
 
   const answer = (field: IntakeField) => {
@@ -143,7 +167,13 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       id: 'travel',
       title: 'Getting there and away',
       summary: travelSummary(draft),
-      content: <Travel form={form} onImport={() => setImporting(true)} />,
+      content: (
+        <Travel
+          form={form}
+          onImport={() => setImporting(true)}
+          note={otherDay && draft.startDate === otherDay.chosen ? otherDay.note : undefined}
+        />
+      ),
     },
     {
       id: 'stay',
@@ -283,7 +313,11 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
           </Button>
         </div>
       </form>
-      <BookingPasteDialog open={importing} onOpenChange={setImporting} form={form} />
+      {importing ? (
+        <Suspense fallback={null}>
+          <BookingImportDialog open onOpenChange={setImporting} onResult={takeBooking} />
+        </Suspense>
+      ) : null}
       <AuthDialog open={signingIn} onOpenChange={setSigningIn} />
     </>
   );

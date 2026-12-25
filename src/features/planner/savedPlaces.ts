@@ -1,31 +1,37 @@
 /**
- * Places the traveler saved earlier, offered for the next plan. Today these are the saved places
- * of their trips.
+ * Places the traveler saved earlier, offered for the next plan: what waits in "Saved for later" and
+ * the saved places of their trips. Names are the ones the imported source used; a map provider's
+ * names are never read here, because the draft keeps what was chosen by name.
  */
 
 import { useMemo } from 'react';
 import { useTripList } from '../../lib/stores/trips.ts';
 import { tripName } from '../../lib/trip/labels.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
+import { useSavedForLater } from '../import/index.ts';
+
+/** The planner works with this many saved places in one plan. */
+export const MAX_PLACES_PER_PLAN = 20;
 
 export interface SavedPlace {
   key: string;
   name: string;
   city: string | undefined;
-  /** Where it was saved. */
-  from: string;
+  /** Where it is kept, in words: "saved for later", "saved in <trip>". */
+  where: string;
   item: WishlistItem;
   /** Index in `item.places`; `null` for a saved note without places. */
   index: number | null;
 }
 
-const nameOf = (item: WishlistItem) => (item.analysis?.possibleName || item.content).trim().slice(0, 120);
+/** A saved item without places is planned by the name it was given; one without a name is not. */
+const nameOf = (item: WishlistItem) => (item.analysis?.possibleName ?? '').trim().slice(0, 120);
 
 export function collectSavedPlaces(
-  sources: ReadonlyArray<{ from: string; wishlist: WishlistItem[] }>,
+  sources: ReadonlyArray<{ where: string; wishlist: WishlistItem[] }>,
 ): SavedPlace[] {
   const found = new Map<string, SavedPlace>();
-  for (const { from, wishlist } of sources) {
+  for (const { where, wishlist } of sources) {
     for (const item of wishlist) {
       const places = item.places ?? [];
       const entries = places.length > 0 ? places.map((place, index) => ({ place, index })) : [null];
@@ -34,7 +40,7 @@ export function collectSavedPlaces(
         const city = entry?.place.city;
         const key = `${name}|${city ?? ''}`.toLowerCase();
         if (name && !found.has(key)) {
-          found.set(key, { key, name, city, from, item, index: entry?.index ?? null });
+          found.set(key, { key, name, city, where, item, index: entry?.index ?? null });
         }
       }
     }
@@ -61,9 +67,14 @@ export function chosenWishlist(places: SavedPlace[], keys: readonly string[]): W
 }
 
 export function useSavedPlaces(): SavedPlace[] {
+  const later = useSavedForLater();
   const trips = useTripList();
   return useMemo(
-    () => collectSavedPlaces(trips.map(({ trip }) => ({ from: tripName(trip), wishlist: trip.wishlist }))),
-    [trips],
+    () =>
+      collectSavedPlaces([
+        { where: 'saved for later', wishlist: later },
+        ...trips.map(({ trip }) => ({ where: `saved in ${tripName(trip)}`, wishlist: trip.wishlist })),
+      ]),
+    [later, trips],
   );
 }

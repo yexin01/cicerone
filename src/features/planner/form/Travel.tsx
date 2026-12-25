@@ -1,5 +1,5 @@
 import { Ticket } from 'lucide-react';
-import { Button, Field, Input, Select } from '../../../components/ui/index.ts';
+import { Button, Callout, Field, Input, Select } from '../../../components/ui/index.ts';
 import type { TransferType } from '../../../../shared/schemas.ts';
 import type { DraftTransfer } from '../model.ts';
 import { TRANSFER_OPTIONS } from '../options.ts';
@@ -54,21 +54,39 @@ function Transfer({
   );
 }
 
-export function Travel({ form, onImport }: { form: FormApi; onImport: () => void }) {
+export function Travel({
+  form,
+  onImport,
+  note,
+}: {
+  form: FormApi;
+  onImport: () => void;
+  /** Something about an imported booking that the form could not take over. */
+  note?: string | undefined;
+}) {
   const { draft, change } = form;
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button
-          variant="outline"
-          leadingIcon={<Ticket aria-hidden="true" className="size-4" />}
-          onClick={onImport}
-        >
-          Import a booking
-        </Button>
-        <p className="text-caption text-muted-foreground">
-          The first and last day are planned around these times.
-        </p>
+      <div className="flex flex-col">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button
+            variant="outline"
+            leadingIcon={<Ticket aria-hidden="true" className="size-4" />}
+            onClick={onImport}
+          >
+            Import a booking
+          </Button>
+          <p className="text-caption text-muted-foreground">
+            The first and last day are planned around these times.
+          </p>
+        </div>
+        <div role="status">
+          {note ? (
+            <Callout tone="warning" className="mt-2">
+              {note}
+            </Callout>
+          ) : null}
+        </div>
       </div>
       <Transfer
         legend="Getting there"

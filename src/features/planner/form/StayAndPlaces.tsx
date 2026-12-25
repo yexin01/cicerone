@@ -1,7 +1,7 @@
 import { Checkbox, Field, Input, Textarea } from '../../../components/ui/index.ts';
 import { PlaceAutocomplete } from '../../places/index.ts';
 import type { DraftStay } from '../model.ts';
-import { sortForDestination, type SavedPlace } from '../savedPlaces.ts';
+import { MAX_PLACES_PER_PLAN, sortForDestination, type SavedPlace } from '../savedPlaces.ts';
 import type { FormApi } from './formApi.ts';
 
 export function Stay({ form }: { form: FormApi }) {
@@ -54,6 +54,7 @@ export function Stay({ form }: { form: FormApi }) {
 export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }) {
   const { draft, change } = form;
   const places = sortForDestination(saved, draft.destination.name);
+  const chosen = places.filter((place) => draft.savedPlaces.includes(place.key)).length;
   return (
     <div className="flex flex-col gap-4">
       <Field label="Must-sees" optional hint="Separate them with commas or new lines.">
@@ -68,7 +69,7 @@ export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }
         <legend className="mb-2 text-sm font-semibold">Saved places to include</legend>
         {places.length === 0 ? (
           <p className="text-caption text-muted-foreground">
-            Nothing saved yet. Places you save to a trip show up here, ready for the next one.
+            Nothing saved yet. Places you keep for later or save to a trip show up here.
           </p>
         ) : (
           <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto p-0.5">
@@ -76,7 +77,7 @@ export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }
               <li key={place.key}>
                 <Checkbox
                   label={place.name}
-                  description={[place.city, `saved in ${place.from}`].filter(Boolean).join(' · ')}
+                  description={[place.city, place.where].filter(Boolean).join(' · ')}
                   checked={draft.savedPlaces.includes(place.key)}
                   onCheckedChange={(on) =>
                     change({
@@ -90,6 +91,11 @@ export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }
             ))}
           </ul>
         )}
+        <p role="status" className="text-caption font-medium">
+          {chosen > MAX_PLACES_PER_PLAN
+            ? `One plan works with up to ${MAX_PLACES_PER_PLAN} saved places. Choose the ones that matter most.`
+            : ''}
+        </p>
       </fieldset>
     </div>
   );
