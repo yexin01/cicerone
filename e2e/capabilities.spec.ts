@@ -55,7 +55,9 @@ const pretend = (page: Page, config: PublicConfig) =>
   page.route('**/api/config', (route) => route.fulfill({ json: config }));
 
 for (const variant of VARIANTS) {
-  test(variant.name, async ({ page }) => {
+  test(variant.name, async ({ page, expectProblem }) => {
+    // Google's script cannot be reached from here, so the map has to manage without it.
+    if (variant.map === 'google') expectProblem(/maps\.googleapis\.com/);
     const trip = await planTrip(page);
     await pretend(page, variant.config);
     await page.goto(trip);
@@ -65,11 +67,11 @@ for (const variant of VARIANTS) {
     if (variant.credit) await expect(page.getByRole('dialog')).toContainText(variant.credit);
     await page.keyboard.press('Escape');
 
-    if (variant.map === 'google') {
-      await expect(page.getByRole('heading', { name: 'Google map not available yet' })).toBeVisible();
-    } else {
-      await expect(page.getByRole('region', { name: 'Map', exact: true })).toBeVisible();
-    }
+    const map = page.getByRole('region', { name: 'Map', exact: true });
+    await expect(map.getByRole('button', { name: /^Day 1, stop 1:/ })).toBeVisible();
+    // The demo stops did not come from Google, so OpenStreetMap may stand in, and says so.
+    const standIn = map.getByText(/This is OpenStreetMap instead/);
+    await expect(standIn).toHaveCount(variant.map === 'google' ? 1 : 0);
 
     await openView(page, 'Chat');
     const notice = page.getByText('The assistant needs a language model');
