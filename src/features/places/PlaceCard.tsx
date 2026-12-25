@@ -1,78 +1,143 @@
-// Walking-skeleton version: the places workstream (U2b) replaces this file and keeps the props.
-import type { ReactNode } from 'react';
-import { Badge, Card, ExternalLink } from '../../components/ui/index.ts';
-import { cn } from '../../components/ui/cn.ts';
-import { wikimediaImageCredit } from '../../../shared/links.ts';
-import type { PlacePhoto, PlaceSummary } from '../../../shared/schemas.ts';
+import { useState, type FocusEvent, type ReactNode } from 'react';
+import { Badge, Card, cn } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
+import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
+import { formatDistance } from '../../../shared/format.ts';
+import type { PlaceSummary } from '../../../shared/schemas.ts';
+import { GooglePlace } from './GooglePlace.tsx';
+import { Photo, PhotoCredit, PhotoImage } from './PlacePhotos.tsx';
+import { Rating, StatusBadge } from './PlaceBadges.tsx';
+import { priceLevelLabel, sourcesOf } from './placeFacts.ts';
 
 export interface PlaceCardProps {
   place: PlaceSummary;
   compact?: boolean;
   /** Buttons such as "Add to day" or "Details". */
   actions?: ReactNode;
+  /** Straight-line distance from whatever is being searched around. */
+  distanceMeters?: number;
+  /** Our own remark about this place, e.g. that it suits the traveler. */
+  note?: ReactNode;
+  /** Not matched to a real place. Assumed for a place without an id. */
+  unverified?: boolean;
+  /**
+   * Where only Google may show Google's details, put Google's component on the card. It is billed
+   * each time it appears, so ask for it only where the card cannot do without.
+   */
+  googleDetails?: boolean;
 }
 
-/** Who to credit under a photo: the authors the provider names, else the page that names them. */
-function PhotoCredit({ photo }: { photo: PlacePhoto }) {
-  const page = wikimediaImageCredit(photo.url);
-  const credits = photo.attributions?.length ? photo.attributions : page ? [page] : [];
-  if (credits.length === 0) return null;
+export function PlaceCard(props: PlaceCardProps) {
+  return props.place.provider === 'google' ? <GoogleCard {...props} /> : <OwnCard {...props} />;
+}
+
+function GoogleCard({ googleDetails = false, ...props }: PlaceCardProps) {
+  const { placeDetailsUi, googleMaps } = useCapabilities();
+  if (placeDetailsUi !== 'google_ui_kit') return <OwnCard {...props} />;
+  // Our own label and the position, whatever else may have come along.
+  const { provider, id, name, location } = props.place;
   return (
-    <figcaption className="flex flex-wrap gap-x-1 text-xs text-muted-foreground">
-      Photo:
-      {credits.map((credit) =>
-        credit.url ? (
-          <ExternalLink key={credit.name} href={credit.url}>
-            {credit.name}
-          </ExternalLink>
-        ) : (
-          <span key={credit.name}>{credit.name}</span>
-        ),
-      )}
-    </figcaption>
+    <OwnCard {...props} place={{ provider, id, name, ...(location ? { location } : {}) }}>
+      {googleDetails && googleMaps ? (
+        <GooglePlace apiKey={googleMaps.browserKey} placeId={id} label={name} variant="compact" />
+      ) : null}
+    </OwnCard>
   );
 }
 
-export function PlaceCard({ place, compact = false, actions }: PlaceCardProps) {
-  // Credits the provider requires beside its content, each once.
-  const sources = [
-    ...new Set([...(place.attributions ?? []), ...(place.provider === 'google' ? ['Google Maps'] : [])]),
-  ];
+/** Lights up this place's pin while the pointer or the focus is on its card. */
+function highlightPin(id: string, on: boolean): void {
+  const { previewPlaces, setPreviewPlaces } = useUiStore.getState();
+  if (!previewPlaces?.places.some((place) => place.id === id)) return;
+  if (!on && previewPlaces.activeId !== id) return;
+  const { source, places } = previewPlaces;
+  setPreviewPlaces({ source, places, ...(on ? { activeId: id } : {}) });
+}
+
+function OwnCard({
+  place,
+  compact = false,
+  actions,
+  distanceMeters,
+  note,
+  unverified = !place.id,
+  children,
+}: PlaceCardProps & { children?: ReactNode }) {
+  const units = useDistanceUnits();
+  const active = useUiStore((s) => s.previewPlaces?.activeId === place.id);
+  const [broken, setBroken] = useState<string | null>(null);
+  const photo = place.photo && place.photo.url !== broken ? place.photo : undefined;
+  const price = priceLevelLabel(place.priceLevel);
+  const sources = sourcesOf(place);
+  const hasFacts = Boolean(place.primaryTypeLabel || price) || place.rating !== undefined;
+  const hasStatus = place.openNow !== undefined || (place.businessStatus ?? 'operational') !== 'operational';
+
+  const leave = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) highlightPin(place.id, false);
+  };
+
   return (
-    <Card as="article" aria-label={place.name} className={cn('flex flex-col gap-2', compact ? 'p-3' : 'p-4')}>
-      {!compact && place.photo ? (
-        <figure className="flex flex-col gap-1">
-          <img
-            src={place.photo.url}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="aspect-video w-full rounded-lg bg-muted object-cover"
+    <Card
+      as="article"
+      aria-label={place.name}
+      onPointerEnter={() => highlightPin(place.id, true)}
+      onPointerLeave={() => highlightPin(place.id, false)}
+      onFocus={() => highlightPin(place.id, true)}
+      onBlur={leave}
+      className={cn(
+        'flex flex-col gap-2 transition-[border-color]',
+        compact ? 'p-3' : 'p-4',
+        unverified && 'border-dashed border-border-strong',
+        active && 'border-primary',
+      )}
+    >
+      {!compact && photo ? <Photo photo={photo} width={640} imageClassName="aspect-video w-full" /> : null}
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 font-semibold text-balance break-words">{place.name}</span>
+            {distanceMeters === undefined ? null : (
+              <span className="tabular shrink-0 text-caption text-muted-foreground">
+                {formatDistance(distanceMeters, units)}
+              </span>
+            )}
+          </p>
+          {hasFacts ? (
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-caption text-muted-foreground">
+              {place.primaryTypeLabel ? <span>{place.primaryTypeLabel}</span> : null}
+              {place.rating === undefined ? null : (
+                <Rating rating={place.rating} count={place.userRatingCount} />
+              )}
+              {price ? <span>{price}</span> : null}
+            </p>
+          ) : null}
+          {hasStatus || note || unverified ? (
+            <p className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge place={place} />
+              {unverified ? <Badge variant="outline">Not verified</Badge> : null}
+              {note}
+            </p>
+          ) : null}
+          {place.address ? (
+            <p className={cn('text-caption text-muted-foreground', compact && 'line-clamp-2')}>
+              {place.address}
+            </p>
+          ) : null}
+        </div>
+        {compact && photo ? (
+          <PhotoImage
+            photo={photo}
+            width={160}
+            className="size-16 shrink-0"
+            onBroken={() => setBroken(photo.url)}
           />
-          <PhotoCredit photo={place.photo} />
-        </figure>
-      ) : null}
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <p className="font-semibold text-balance break-words">{place.name}</p>
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
-          {place.primaryTypeLabel ? <span>{place.primaryTypeLabel}</span> : null}
-          {place.rating === undefined ? null : (
-            <span className="tabular">
-              Rated {place.rating.toFixed(1)}
-              {place.userRatingCount === undefined ? '' : ` (${place.userRatingCount})`}
-            </span>
-          )}
-          {place.openNow === undefined ? null : (
-            <Badge tone={place.openNow ? 'success' : 'warning'}>
-              {place.openNow ? 'Open now' : 'Closed now'}
-            </Badge>
-          )}
-        </p>
-        {place.address ? <p className="text-caption text-muted-foreground">{place.address}</p> : null}
-        {!compact && place.blurb ? <p className="text-sm">{place.blurb}</p> : null}
-        {sources.length > 0 ? <p className="text-xs text-muted-foreground">{sources.join(' · ')}</p> : null}
+        ) : null}
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {!compact && place.blurb ? <p className="text-sm">{place.blurb}</p> : null}
+      {children}
+      {compact && photo ? <PhotoCredit as="p" photo={photo} /> : null}
+      {sources.length > 0 ? <p className="text-xs text-muted-foreground">{sources.join(' · ')}</p> : null}
+      {actions ? <div className="flex flex-wrap gap-2 pt-0.5">{actions}</div> : null}
     </Card>
   );
 }
