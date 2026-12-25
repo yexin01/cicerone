@@ -49,6 +49,24 @@ async function guard(context: BrowserContext, origin: string, { problems }: Guar
   });
 }
 
+/**
+ * Most tests are about something else: their traveler has been here before, so the first-visit
+ * questions do not cover the start page. A test about them sets `firstVisit: true`.
+ */
+async function seenSetup(context: BrowserContext): Promise<void> {
+  await context.addInitScript(
+    `try {
+       if (!localStorage.getItem('cicerone.onboarding.v1')) {
+         localStorage.setItem('cicerone.onboarding.v1', '{"audience":"returning","reviewNote":"done"}');
+       }
+     } catch {}`,
+  );
+}
+
+interface Options {
+  firstVisit: boolean;
+}
+
 interface Fixtures {
   guardState: Guard;
   /** Lets a test name errors it causes on purpose. */
@@ -57,7 +75,8 @@ interface Fixtures {
   newTraveler: () => Promise<Page>;
 }
 
-export const test = base.extend<Fixtures>({
+export const test = base.extend<Fixtures & Options>({
+  firstVisit: [false, { option: true }],
   // Playwright requires the first argument of a fixture to be a destructuring pattern.
   // eslint-disable-next-line no-empty-pattern
   guardState: async ({}, use) => {
@@ -69,16 +88,18 @@ export const test = base.extend<Fixtures>({
   expectProblem: async ({ guardState }, use) => {
     await use((pattern) => guardState.expected.push(pattern));
   },
-  context: async ({ context, guardState, baseURL }, use) => {
+  context: async ({ context, guardState, baseURL, firstVisit }, use) => {
     await guard(context, new URL(baseURL ?? '').origin, guardState);
+    if (!firstVisit) await seenSetup(context);
     await use(context);
   },
-  newTraveler: async ({ browser, guardState, baseURL }, use) => {
+  newTraveler: async ({ browser, guardState, baseURL, firstVisit }, use) => {
     const contexts: BrowserContext[] = [];
     await use(async () => {
       const context = await browser.newContext({ baseURL: baseURL ?? '' });
       contexts.push(context);
       await guard(context, new URL(baseURL ?? '').origin, guardState);
+      if (!firstVisit) await seenSetup(context);
       return context.newPage();
     });
     for (const context of contexts) await context.close();
