@@ -82,6 +82,15 @@ describe('deriveCapabilities', () => {
     });
   });
 
+  it('adds the credits the server lists, each once', () => {
+    const config = publicConfig('openData', {
+      attributions: ['© OpenStreetMap contributors', 'Place names from GeoNames (CC BY 4.0) via Open-Meteo'],
+    });
+    const { attributions } = deriveCapabilities(config, 'ready');
+    expect(attributions).toContain('Place names from GeoNames (CC BY 4.0) via Open-Meteo');
+    expect(attributions.filter((credit) => credit === '© OpenStreetMap contributors')).toHaveLength(1);
+  });
+
   it('cannot plan without a model outside demo mode', () => {
     const config = publicConfig('openData');
     config.features.llm = false;

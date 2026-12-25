@@ -17,15 +17,18 @@ import type { AppDeps } from '../types.ts';
 export function briefRoutes(deps: AppDeps): Hono {
   const app = new Hono();
 
+  // no model needed: without one the brief holds the facts alone
   app.post('/destination/brief', jsonBody(BriefRequestSchema), async (c) => {
-    requireLlm(deps);
     const result = await buildBrief(deps, c.req.valid('json'), c.req.raw.signal);
+    // live updates and weather-based lines are for viewing now, not for keeping
+    c.header('Cache-Control', 'no-store');
     return jsonReply(c, BriefResponseSchema, result);
   });
 
   app.post('/inspire', jsonBody(InspireRequestSchema), async (c) => {
     requireLlm(deps);
     const result = await inspire(deps, c.req.valid('json'), c.req.raw.signal);
+    c.header('Cache-Control', 'no-store');
     return jsonReply(c, InspireResponseSchema, result);
   });
 

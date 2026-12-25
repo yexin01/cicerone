@@ -156,6 +156,11 @@ export const PublicConfigSchema = z.object({
       search: z.string().optional(),
     })
     .optional(),
+  /**
+   * Credits that the active data providers require (places, routes, weather, place names, events).
+   * The app shows them where that data is shown and in its footer. Map tiles carry their own.
+   */
+  attributions: z.array(z.string()).optional(),
   /** Public site URL (share links, canonical). */
   siteUrl: z.string().optional(),
 });
