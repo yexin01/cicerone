@@ -67,7 +67,10 @@ export function remoteError({ error, status }: Pick<Answer, 'error' | 'status'>)
   if (SETUP_CODES.has(code) || (code === '42501' && /permission denied/i.test(error!.message))) {
     return new RemoteError('setup', 'Cloud storage is not set up on this server yet.');
   }
-  if (status === 408 || status === 429 || status >= 500) {
+  // Only the database, whose refusals carry a code, or a size limit in front of it says no for good.
+  // A page from anything else on the way is not about this trip.
+  const refused = status === 413 || (status < 500 && code !== '');
+  if (!refused || status === 408 || status === 429) {
     return new RemoteError('server', 'The server is busy. Trying again shortly.');
   }
   return new RemoteError('rejected', 'The server did not accept this.');
@@ -216,6 +219,13 @@ export function createSupabaseRemote(
 
     async purge() {
       unwrap(await travels().delete().eq('user_id', userId).abortSignal(stop));
+      // Without a policy that allows it, the database deletes nothing and does not say so.
+      const left = await travels()
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .abortSignal(stop);
+      unwrap(left);
+      if (left.count) throw new RemoteError('setup', 'This server does not allow deleting trips.');
       const answer = await profiles().delete().eq('user_id', userId).abortSignal(stop);
       // A project that never ran the profiles migration has nothing to delete there.
       if (answer.error && remoteError(answer).kind !== 'setup') throw remoteError(answer);

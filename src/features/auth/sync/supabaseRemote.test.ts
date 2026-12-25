@@ -169,6 +169,12 @@ describe('writing', () => {
     });
   });
 
+  const left = (rows: number) =>
+    http.head(
+      TRAVELS,
+      () => new HttpResponse(null, { headers: { 'content-range': rows ? `0-0/${rows}` : '*/0' } }),
+    );
+
   it('removes all of the account, also where there is no profiles table', async () => {
     const deleted: string[] = [];
     server.use(
@@ -177,9 +183,20 @@ describe('writing', () => {
         return new HttpResponse(null, { status: 204 });
       }),
       http.delete(PROFILES, () => refusal(404, 'PGRST205', 'no such table')),
+      left(0),
     );
     await remote().purge();
     expect(deleted).toEqual(['?user_id=eq.user-a']);
+  });
+
+  it('does not take rows it may not delete for deleted ones', async () => {
+    // Without a policy for deleting, the database removes nothing and reports success.
+    server.use(
+      http.delete(TRAVELS, () => new HttpResponse(null, { status: 204 })),
+      http.delete(PROFILES, () => new HttpResponse(null, { status: 204 })),
+      left(3),
+    );
+    await expect(failureKind(remote().purge())).resolves.toBe('setup');
   });
 });
 
@@ -193,9 +210,16 @@ describe('failures', () => {
     [429, '', 'slow down', 'server'],
     [503, '', 'unavailable', 'server'],
     [400, '22P02', 'invalid input', 'rejected'],
+    [413, '', 'too large', 'rejected'],
   ] as const)('%i %s is reported as %s', async (status, code, message, kind) => {
     server.use(http.get(TRAVELS, () => refusal(status, code, message)));
     await expect(failureKind(remote().listTrips())).resolves.toBe(kind);
+  });
+
+  it.each([200, 403])('does not take a page from something in between (%i) for a refusal', async (status) => {
+    // A refusal is final until the trip is edited: only the database itself may give one.
+    server.use(http.post(TRAVELS, () => HttpResponse.html('<h1>Welcome to our Wi-Fi</h1>', { status })));
+    await expect(failureKind(remote().insertTrip('row-1', 'trip-1', upload))).resolves.toBe('server');
   });
 
   it('treats no answer as being offline', async () => {
