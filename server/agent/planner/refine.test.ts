@@ -77,10 +77,7 @@ const withFlags = (title: string, flags: { isLocked?: boolean; isMandatory?: boo
 describe('refineTrip: more stops than a trip can have', () => {
   // Re-timing a day takes time by the square of its stops and each leg of it is billed, and a request
   // may put any number of stops on a day.
-  const first = () => {
-    const { leg: _leg, ...plain } = trip.days[0]!.activities[0]!;
-    return plain;
-  };
+  const first = () => ({ ...trip.days[0]!.activities[0]!, leg: undefined });
   const crowded = (days: number, stops: number): Itinerary => ({
     ...trip,
     days: Array.from({ length: days }, (_, d) => ({

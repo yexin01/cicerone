@@ -252,7 +252,7 @@ describe('what is sent to the model', () => {
     const line = String(prompt)
       .split('\n')
       .find((l) => l.startsWith('{'));
-    expect(() => JSON.parse(line ?? '')).not.toThrow();
+    expect(() => JSON.parse(line ?? '') as unknown).not.toThrow();
     expect(String(prompt).length).toBeLessThan(30_000);
   });
 });
