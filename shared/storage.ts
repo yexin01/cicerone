@@ -104,14 +104,11 @@ const idOnly = (ref: PlaceRef): PlaceRef => ({ provider: ref.provider, id: ref.i
 
 function stripActivity(activity: Activity, keepCoordinates: boolean): void {
   const { leg } = activity;
-  if (leg) {
-    const options = leg.options.filter((o) => o.source !== 'google');
-    if (options.length === 0 && leg.options.length > 0) {
-      delete activity.leg;
-    } else if (options.length < leg.options.length) {
-      leg.options = options;
-      if (!options.some((o) => o.id === leg.selectedOptionId)) delete leg.selectedOptionId;
-    }
+  if (leg?.options.some((o) => o.source === 'google')) {
+    // A leg that loses options is incomplete, so none are kept and the next open fetches the full
+    // set again. The mode the traveler chose is their own data: it stays so it can be restored.
+    if (leg.preferredMode) activity.leg = { options: [], preferredMode: leg.preferredMode };
+    else delete activity.leg;
   }
   if (activity.imageUrl !== undefined && isGoogleImageUrl(activity.imageUrl)) delete activity.imageUrl;
 
@@ -178,8 +175,8 @@ function strip(itinerary: Itinerary, isFresh: (fetchedAt: string | undefined) =>
 /**
  * Returns a copy that is safe to write to localStorage or a database. `now` is an ISO timestamp.
  *
- * Removes Google route options (and a leg left without any), opening-hours and route warnings of
- * Google origin, Google images and the names and addresses of Google places. Coordinates of Google
+ * Removes every leg that holds Google route options (keeping only the traveler's chosen mode),
+ * opening-hours and route warnings of Google origin, Google images and the names and addresses of Google places. Coordinates of Google
  * places survive only while `verifiedAt` is at most `GOOGLE_COORDINATE_TTL_DAYS` old. Our own text,
  * times, costs, notes and open data are untouched.
  */

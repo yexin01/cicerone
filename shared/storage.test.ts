@@ -93,22 +93,28 @@ describe('sanitizeForStorage: travel legs', () => {
     expect(stop({ leg: { ...leg(googleWalk), selectedOptionId: 'walk' } })).not.toHaveProperty('leg');
   });
 
-  it('keeps the other options, and the choice only if it survives', () => {
-    const chosenSurvives = stop({
+  it('drops a leg that mixes Google options with others, so the full set is fetched again', () => {
+    const mixed = stop({
       leg: { options: [googleWalk, estimateTaxi, osrmDrive], selectedOptionId: 'taxi', computedAt: NOW },
     });
-    expect(chosenSurvives.leg).toEqual({
-      options: [estimateTaxi, osrmDrive],
-      selectedOptionId: 'taxi',
-      computedAt: NOW,
-    });
+    expect(mixed).not.toHaveProperty('leg');
+  });
 
-    const chosenRemoved = stop({ leg: { options: [googleWalk, estimateTaxi], selectedOptionId: 'walk' } });
-    expect(chosenRemoved.leg).toEqual({ options: [estimateTaxi] });
+  it('keeps the mode the traveler chose, and nothing else, when the options cannot be stored', () => {
+    const chosen = stop({
+      leg: { options: [googleWalk, googleTransit], selectedOptionId: 'transit', preferredMode: 'transit' },
+    });
+    expect(chosen.leg).toEqual({ options: [], preferredMode: 'transit' });
+    const reopened = trip([[{ ...chosen, coordinates: spot }, act('b', '10:00', { coordinates: spot })]]);
+    expect(needsRehydration(reopened, NOW).legs).toBe(true);
   });
 
   it('leaves legs without Google options exactly as they were, even empty ones', () => {
-    for (const kept of [{ options: [estimateTaxi], selectedOptionId: 'gone' }, { options: [] }]) {
+    for (const kept of [
+      { options: [estimateTaxi], selectedOptionId: 'gone' },
+      { options: [estimateTaxi, osrmDrive], selectedOptionId: 'taxi', preferredMode: 'taxi' as const },
+      { options: [] },
+    ]) {
       expect(stop({ leg: kept }).leg).toEqual(kept);
     }
   });
