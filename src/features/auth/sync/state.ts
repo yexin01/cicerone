@@ -24,8 +24,17 @@ const LinkSchema = z.object({
    * `rejected`: the server refused it; it is tried again once it changes.
    */
   state: z.enum(['live', 'deleted', 'detached', 'rejected']),
+  /** Fingerprint of the plan in the cloud at that version: a new version of the same plan is no edit. */
+  print: z.string().optional(),
 });
 export type TripLink = z.infer<typeof LinkSchema>;
+
+/** A write that has not been answered. If the answer never comes, this tells what is its result. */
+const SentSchema = LinkSchema.omit({ version: true, state: true }).extend({
+  /** Set when it was a deletion. */
+  deletedAt: z.string().optional(),
+});
+export type SentTrip = z.infer<typeof SentSchema>;
 
 /** What the profile looked like when both sides last agreed. Fingerprints only, no content. */
 const ProfileBaseSchema = z.object({
@@ -47,6 +56,8 @@ const AccountSchema = z.object({
   trips: z.record(z.string(), LinkSchema).catch({}),
   /** Local trip id -> when it was deleted here, not yet sent. */
   deletes: z.record(z.string(), z.string()).catch({}),
+  /** Local trip id -> writes on their way, latest last. */
+  sent: z.record(z.string(), z.array(SentSchema)).catch({}),
   /** Cloud row id -> version of rows this app cannot read; they are left alone. */
   unreadable: z.record(z.string(), z.string()).catch({}),
   profile: ProfileBaseSchema.optional().catch(undefined),
@@ -66,7 +77,7 @@ const StateSchema = z.object({
 export type SyncState = z.infer<typeof StateSchema>;
 
 export const emptyState = (): SyncState => ({ version: 1, active: null, owners: {}, accounts: {} });
-export const emptyAccount = (): AccountSync => ({ trips: {}, deletes: {}, unreadable: {} });
+export const emptyAccount = (): AccountSync => ({ trips: {}, deletes: {}, sent: {}, unreadable: {} });
 
 export interface SyncStateStore {
   read: () => SyncState;

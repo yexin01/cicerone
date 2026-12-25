@@ -16,13 +16,20 @@ import type { createTripsStore, TripMeta } from '../../../lib/stores/trips.ts';
 import { isRecord } from '../../../lib/stores/persistence.ts';
 import { isSafeId } from '../../../lib/stores/tripsStorage.ts';
 import { carryViewData } from '../../../lib/trip/viewData.ts';
-import { compareTrips, conflictTitle, isAfter, readRemoteTrip, uploadDocument } from './content.ts';
-import { decide, isDirty } from './decide.ts';
+import {
+  compareTrips,
+  conflictTitle,
+  isAfter,
+  planPrint,
+  readRemoteTrip,
+  uploadDocument,
+} from './content.ts';
+import { decide, isDirty, settledLink } from './decide.ts';
 import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 import { emptyAccount } from './state.ts';
-import type { SyncStateStore, TripLink } from './state.ts';
+import type { SentTrip, SyncStateStore, TripLink } from './state.ts';
 
 export type TripsStore = ReturnType<typeof createTripsStore>;
 export type ProfileStore = ReturnType<typeof createProfileStore>;
@@ -65,10 +72,19 @@ export class LocalStorageError extends Error {}
 
 const DEFAULT_UNDO_WINDOW_MS = 10_000;
 const FETCH_CHUNK = 20;
+/** Unanswered writes remembered per trip: one arriving late must be recognised as well. */
+const MAX_SENT = 5;
 
 interface Saved {
   trip: Itinerary;
   meta: TripMeta;
+}
+
+interface Cloud {
+  trip: Itinerary;
+  editedAt: string;
+  /** Fingerprint of the plan. */
+  print: string;
 }
 
 /** No connection, sign-in, tables or room to store: no other trip would fare better. */
@@ -170,6 +186,7 @@ export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | '
   deps.state.updateAccount(deps.userId, (account, s) => {
     account.trips = {};
     account.deletes = {};
+    account.sent = {};
     account.unreadable = {};
     delete account.lastSyncedAt;
     for (const id of ids) {
@@ -257,7 +274,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   /* Fetch what changed ------------------------------------------------------------------- */
 
   const unreadable = new Map<string, string>();
-  const wanted: string[] = [];
+  const wanted = new Set<string>();
   for (const [id, row] of rowFor) {
     if (row.deletedAt !== null) continue;
     if (row.schemaVersion > SCHEMA_VERSION || own(before.unreadable, row.rowId) === row.version) {
@@ -269,12 +286,12 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       link && link.rowId === row.rowId && link.version === row.version && link.state !== 'detached';
     // A trip that is missing here although nobody deleted it is fetched again.
     if (unchanged && (mine.has(id) || Object.hasOwn(before.deletes, id))) continue;
-    wanted.push(row.rowId);
+    wanted.add(row.rowId);
   }
 
   const docs = new Map<string, TripDoc>();
-  for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
-    for (const doc of await remote.getTrips(wanted.slice(i, i + FETCH_CHUNK))) {
+  for (let i = 0; i < wanted.size; i += FETCH_CHUNK) {
+    for (const doc of await remote.getTrips([...wanted].slice(i, i + FETCH_CHUNK))) {
       docs.set(doc.rowId, doc);
     }
     checkStopped();
@@ -287,10 +304,24 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     ensureWritable();
     state.updateAccount(userId, (account, s) => {
       account.trips[id] = link;
+      delete account.sent[id];
       // A deletion made while this trip was being synced must still be sent.
       if (savedTrip(trips, id)) delete account.deletes[id];
       if (link.state === 'live') s.owners[id] = userId;
     });
+  };
+
+  /** Before every write: the tab may be closed, or the connection lost, before the answer is here. */
+  const noteSent = (id: string, write: SentTrip) =>
+    state.updateAccount(userId, (account) => {
+      account.sent[id] = [...(account.sent[id] ?? []), write].slice(-MAX_SENT);
+    });
+  /** The answer: another device was first. Read again, then decide. */
+  const notDone = (id: string) => {
+    state.updateAccount(userId, (account) => {
+      account.sent[id] = (account.sent[id] ?? []).slice(0, -1);
+    });
+    report.again = true;
   };
 
   const cloudMeta = (id: string, rowId: string) => {
@@ -301,12 +332,13 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     });
   };
 
-  const liveLink = (row: Pick<TripRow, 'rowId' | 'version'>, saved: Saved): TripLink => ({
+  const liveLink = (row: Pick<TripRow, 'rowId' | 'version'>, saved: Saved, print?: string): TripLink => ({
     rowId: row.rowId,
     version: row.version,
     localUpdatedAt: saved.meta.updatedAt,
     archived: archivedOf(saved),
     state: 'live',
+    ...(print === undefined ? {} : { print }),
   });
 
   /** The saved trip, if it is still the one the decision was made from. */
@@ -325,6 +357,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       archived: archivedOf(saved),
     };
     const rowId = row?.rowId ?? newId('trip');
+    const print = planPrint(data);
+    noteSent(id, { rowId, print, localUpdatedAt: saved.meta.updatedAt, archived: archivedOf(saved) });
     let version: string | null;
     try {
       version = row
@@ -332,26 +366,24 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         : await remote.insertTrip(rowId, id, payload);
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== 'rejected') throw error;
+      const agreed = row && own(state.account(userId).trips, id)?.print;
       record(id, {
-        rowId,
-        version: row?.version ?? '',
-        localUpdatedAt: saved.meta.updatedAt,
-        archived: archivedOf(saved),
+        ...liveLink({ rowId, version: row?.version ?? '' }, saved, agreed),
         state: 'rejected',
       });
       return;
     }
     if (version === null) {
-      report.again = true;
+      notDone(id);
       return;
     }
     if (savedTrip(trips, id)) cloudMeta(id, rowId);
-    record(id, liveLink({ rowId, version }, saved));
+    record(id, liveLink({ rowId, version }, saved, print));
     report.uploaded += 1;
   }
 
-  function download(id: string, row: TripRow, cloud: Itinerary): void {
-    let incoming = cloud;
+  function download(id: string, row: TripRow, cloud: Cloud): void {
+    let incoming = cloud.trip;
     if (savedTrip(trips, id)) {
       const owner = own(state.read().owners, id);
       // It appeared here since the decision was made: decide again with it.
@@ -360,7 +392,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         return;
       }
       // Another account's trip in this browser has the same id: this one gets its own.
-      incoming = { ...cloud, id: newId('trip') };
+      incoming = { ...incoming, id: newId('trip') };
     }
     const [added] = trips.getState().importTrips([incoming], { origin: 'cloud' }).imported;
     if (!added) return;
@@ -370,37 +402,34 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     state.updateAccount(userId, (account, s) => {
       delete account.trips[id];
       delete account.deletes[id];
-      account.trips[added] = liveLink(row, savedTrip(trips, added)!);
+      delete account.sent[id];
+      account.trips[added] = liveLink(row, savedTrip(trips, added)!, cloud.print);
       s.owners[added] = userId;
     });
     report.added.push(added);
   }
 
-  function applyCloud(id: string, row: TripRow, saved: Saved, cloud: Itinerary): void {
-    const current = unchangedSince(id, saved);
-    if (!current) return;
-    if (compareTrips(current.trip, cloud) !== 'same') {
-      // Positions and journeys already looked up for unchanged stops are kept.
-      trips.getState().replaceTrip(id, carryViewData(cloud, current.trip), { history: false });
-      report.updated.push(id);
-    }
-    if (archivedOf(current) !== row.archived) {
+  /** Both sides hold the same plan now. Whether it is archived was changed here if they still differ. */
+  function linkUp(id: string, row: TripRow, cloud: Cloud, link: TripLink | null): void {
+    const met = link !== null && link.state !== 'detached' && link.state !== 'deleted';
+    if (!met && archivedOf(savedTrip(trips, id)!) !== row.archived) {
       trips.getState().setTripMeta(id, { archived: row.archived });
     }
     cloudMeta(id, row.rowId);
-    record(id, liveLink(row, savedTrip(trips, id)!));
+    const saved = savedTrip(trips, id)!;
+    record(id, { ...liveLink(row, saved, cloud.print), archived: row.archived });
+    if (archivedOf(saved) !== row.archived) report.again = true;
   }
 
-  function linkUp(id: string, row: TripRow, saved: Saved, link: TripLink | undefined): void {
-    let archived = archivedOf(saved);
-    const changedHere = link !== undefined && archived !== link.archived;
-    if (archived !== row.archived && !changedHere) {
-      trips.getState().setTripMeta(id, { archived: row.archived });
-      archived = row.archived;
+  function applyCloud(id: string, row: TripRow, saved: Saved, cloud: Cloud, link: TripLink | null): void {
+    const current = unchangedSince(id, saved);
+    if (!current) return;
+    if (compareTrips(current.trip, cloud.trip) !== 'same') {
+      // Positions and journeys already looked up for unchanged stops are kept.
+      trips.getState().replaceTrip(id, carryViewData(cloud.trip, current.trip), { history: false });
+      report.updated.push(id);
     }
-    cloudMeta(id, row.rowId);
-    record(id, { ...liveLink(row, saved), archived: row.archived });
-    if (archived !== row.archived) report.again = true;
+    linkUp(id, row, cloud, link);
   }
 
   function keepCopy(originalId: string, trip: Itinerary): void {
@@ -429,30 +458,46 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   }
 
   async function syncTrip(id: string): Promise<void> {
-    const account = state.account(userId);
-    const link = own(account.trips, id);
-    const saved = mine.has(id) ? savedTrip(trips, id) : null;
     const row = rowFor.get(id);
     if (row && unreadable.has(row.rowId)) return;
 
-    let cloud: ReturnType<typeof readRemoteTrip> = null;
-    if (row && row.deletedAt === null && wanted.includes(row.rowId)) {
+    let cloud: Cloud | null = null;
+    if (row && row.deletedAt === null && wanted.has(row.rowId)) {
       const doc = docs.get(row.rowId);
       if (!doc) {
         report.again = true;
         return;
       }
-      cloud = readRemoteTrip(doc, id);
-      if (!cloud) {
+      const readable = readRemoteTrip(doc, id);
+      if (!readable) {
         unreadable.set(row.rowId, row.version);
         return;
       }
+      cloud = { ...readable, print: planPrint(readable.trip) };
     }
+
+    const account = state.account(userId);
+    const known = own(account.trips, id) ?? null;
+    const link = row ? settledLink(known, own(account.sent, id) ?? [], row, cloud?.print) : known;
+    let saved = mine.has(id) ? savedTrip(trips, id) : null;
+    // Archiving is a change of its own: the side that did it since both last agreed is right.
+    if (
+      saved &&
+      row?.deletedAt === null &&
+      (link?.state === 'live' || link?.state === 'rejected') &&
+      archivedOf(saved) === link.archived &&
+      row.archived !== link.archived
+    ) {
+      trips.getState().setTripMeta(id, { archived: row.archived });
+      saved = savedTrip(trips, id)!;
+    }
+    if (link && link !== known)
+      record(id, row?.deletedAt === null ? { ...link, archived: row.archived } : link);
 
     const pendingDelete = own(account.deletes, id) ?? null;
     const action = decide({
       local: saved ? { updatedAt: saved.meta.updatedAt, archived: archivedOf(saved) } : null,
-      link: link ?? null,
+      link,
       remote: row
         ? {
             version: row.version,
@@ -474,7 +519,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       undoWindowMs,
     });
 
-    const needsCloud = ['download', 'apply', 'conflict'].includes(action.kind);
+    const needsCloud = ['link', 'download', 'apply', 'conflict'].includes(action.kind);
     if (needsCloud && !cloud) {
       report.again = true;
       return;
@@ -489,21 +534,21 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         return;
       }
       case 'link':
-        return linkUp(id, row!, saved!, link);
+        return linkUp(id, row!, cloud!, link);
       case 'upload':
         return upload(id, row, saved!);
       case 'download':
-        return download(id, row!, cloud!.trip);
+        return download(id, row!, cloud!);
       case 'apply':
-        return applyCloud(id, row!, saved!, cloud!.trip);
+        return applyCloud(id, row!, saved!, cloud!, link);
       case 'conflict': {
         if (action.winner === 'remote') {
           keepCopy(id, saved!.trip);
-          return applyCloud(id, row!, saved!, cloud!.trip);
+          return applyCloud(id, row!, saved!, cloud!, link);
         }
         keepCopy(id, cloud!.trip);
         // Noted before uploading, so a failed upload does not make a second copy next time.
-        record(id, { ...liveLink(row!, saved!), localUpdatedAt: '' });
+        record(id, { ...liveLink(row!, saved!, cloud!.print), localUpdatedAt: '' });
         return upload(id, row, saved!);
       }
       case 'delete-local':
@@ -512,28 +557,24 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         keepCopy(id, saved!.trip);
         return removeLocal(id, row!, saved!, false);
       case 'delete-remote': {
-        const version = await remote.deleteTrip(row!.rowId, row!.version, pendingDelete!);
-        if (version === null) {
-          report.again = true;
-          return;
-        }
+        const { rowId } = row!;
+        const localUpdatedAt = link?.localUpdatedAt ?? '';
+        noteSent(id, { rowId, localUpdatedAt, archived: false, deletedAt: pendingDelete! });
+        const version = await remote.deleteTrip(rowId, row!.version, pendingDelete!);
+        if (version === null) return notDone(id);
         state.updateAccount(userId, (next) => {
           // Restored while the request was on its way: the next pass brings it back.
           if (savedTrip(trips, id)) report.again = true;
           else delete next.deletes[id];
-          next.trips[id] = {
-            rowId: row!.rowId,
-            version,
-            localUpdatedAt: link?.localUpdatedAt ?? '',
-            archived: false,
-            state: 'deleted',
-          };
+          delete next.sent[id];
+          next.trips[id] = { rowId, version, localUpdatedAt, archived: false, state: 'deleted' };
         });
         return;
       }
       case 'forget':
         state.updateAccount(userId, (next) => {
           delete next.deletes[id];
+          delete next.sent[id];
           if (row && row.deletedAt !== null) {
             next.trips[id] = {
               rowId: row.rowId,

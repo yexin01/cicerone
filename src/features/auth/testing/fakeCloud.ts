@@ -16,6 +16,8 @@ export class FakeCloud {
   readonly sent: string[] = [];
   /** Makes a method fail until removed. */
   readonly failures = new Map<Method, RemoteError>();
+  /** Methods whose work is done, but whose answer never reaches the browser, until removed. */
+  readonly answersLost = new Set<Method>();
   /** Rows the server refuses to take, by trip id. */
   readonly refused = new Set<string>();
   offline = false;
@@ -60,7 +62,9 @@ export class FakeCloud {
       const failure = this.failures.get(method);
       if (failure) return Promise.reject(failure);
       try {
-        return Promise.resolve(action());
+        const answer = action();
+        if (this.answersLost.has(method)) throw new RemoteError('offline', 'The answer was lost.');
+        return Promise.resolve(answer);
       } catch (error) {
         return Promise.reject(error as Error);
       }

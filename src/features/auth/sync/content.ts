@@ -4,7 +4,6 @@ import { migrateItinerary } from '../../../../shared/migrate.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
 import { isRecord, parseJson } from '../../../lib/stores/persistence.ts';
-import { getSelectedOption } from '../../../../shared/engine/transport.ts';
 
 /** The stored copy of a trip. Google content never leaves the browser, however fresh it is. */
 export function uploadDocument(trip: Itinerary, id: string, updatedAt: string, now: string): Itinerary {
@@ -23,6 +22,20 @@ export function canonical(value: unknown): string {
         )
       : v,
   );
+}
+
+/** A short stable fingerprint (cyrb53): enough to notice a change. */
+export function hashOf(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
 const withoutStamps = (trip: Itinerary) => ({
@@ -52,8 +65,10 @@ function essence(trip: Itinerary) {
         verification: undefined,
         warnings: undefined,
         googleMapsUrl: undefined,
-        // Only the way the traveler chose to travel is theirs.
-        leg: activity.leg?.preferredMode ?? getSelectedOption(activity.leg)?.mode,
+        transportToNext: undefined,
+        selectedTransport: undefined,
+        // Only the way the traveler chose to travel is theirs; the other modes are suggestions.
+        leg: activity.leg?.preferredMode,
       })),
     })),
   };
@@ -69,6 +84,9 @@ export function compareTrips(a: Itinerary, b: Itinerary): Likeness {
   if (canonical(withoutStamps(a)) === canonical(withoutStamps(b))) return 'same';
   return canonical(essence(a)) === canonical(essence(b)) ? 'alike' : 'different';
 }
+
+/** Fingerprint of the plan: equal for two copies that are `same` or `alike`. */
+export const planPrint = (trip: Itinerary) => hashOf(canonical(essence(trip)));
 
 export interface RemoteTripFields {
   rowId: string;

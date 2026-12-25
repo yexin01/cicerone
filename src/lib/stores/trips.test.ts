@@ -119,6 +119,21 @@ describe('creating, listing and removing trips', () => {
     expect(open(storage).getState().trips[a]).toBeDefined();
   });
 
+  it('keeps both versions when a deleted trip has come back changed before Undo', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    const synced = tripIn(store, id);
+    editTitle(store, id, 'duomo', 'Cathedral');
+    const { restore } = store.getState().deleteTrip(id);
+    expect(store.getState().importTrips([synced]).imported).toEqual([id]);
+
+    restore();
+    expect(store.getState().order).toHaveLength(2);
+    const copy = store.getState().order.find((other) => other !== id)!;
+    expect(stopIn(store, copy, 'duomo').title).toBe('Cathedral');
+    expect(stopIn(store, id, 'duomo').title).not.toBe('Cathedral');
+  });
+
   it('duplicates a trip without its cloud link', () => {
     const store = open();
     const id = store.getState().createTrip(sampleItinerary());

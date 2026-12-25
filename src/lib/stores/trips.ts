@@ -826,8 +826,16 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             const saved = removed;
             removed = null;
             if (!saved) return;
-            commit((s) => {
-              if (Object.hasOwn(s.trips, id)) return null;
+            commit((s, now) => {
+              const back = own(s.trips, id);
+              if (back) {
+                // It came back by itself, changed on another device: neither version is dropped.
+                const { itinerary, meta } = saved.record;
+                if (sameContent(back, itinerary)) return null;
+                const copy = freeId(newId('trip'));
+                const title = `${itinerary.title || itinerary.destination} (copy)`;
+                return insert(s, copy, freshRecord({ ...itinerary, id: copy, title }, meta.origin, now));
+              }
               const rev = nextRev(Math.max(saved.record.rev, own(tombstones, id) ?? 0));
               delete tombstones[id];
               const ephemeral = saved.record.meta.ephemeral;
