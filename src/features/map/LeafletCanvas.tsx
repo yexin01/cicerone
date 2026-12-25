@@ -19,6 +19,17 @@ import { latLng, leafletCamera } from './leafletCamera.ts';
 import { paintPin } from './pinFace.ts';
 
 const PIN_SIZE = 30;
+/**
+ * OpenStreetMap asks for a link to its licence with the credit. A deployment that wrote its own
+ * markup keeps it as it is.
+ */
+const creditLine = (attribution: string) =>
+  attribution.includes('<')
+    ? attribution
+    : attribution.replace(
+        'OpenStreetMap',
+        '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">$&</a>',
+      );
 /** Failed images with none loaded before the traveler is told. */
 const TILE_FAILURES = 4;
 
@@ -195,7 +206,12 @@ export function LeafletCanvas({
       zoomControl={false}
       className="h-full w-full"
     >
-      <TileLayer url={tiles.url} attribution={tiles.attribution} maxZoom={19} eventHandlers={tileHandlers} />
+      <TileLayer
+        url={tiles.url}
+        attribution={creditLine(tiles.attribution)}
+        maxZoom={19}
+        eventHandlers={tileHandlers}
+      />
       <ZoomControl position="topright" />
       <Bridge
         onCamera={onCamera}

@@ -14,7 +14,16 @@ import {
   useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import type { CanvasProps, LineSpec, MarkerSpec } from './canvas.ts';
 import { watchGoogleAuth } from './googleAuth.ts';
 import { googleCamera } from './googleCamera.ts';
@@ -71,10 +80,12 @@ function Mount({ element }: { element: HTMLElement }) {
 
 function PinMarker({
   spec,
+  byKeyboard,
   onActivate,
   onHover,
 }: {
   spec: MarkerSpec;
+  byKeyboard: RefObject<boolean>;
   onActivate: CanvasProps['onPinActivate'];
   onHover: CanvasProps['onPinHover'];
 }) {
@@ -88,7 +99,7 @@ function PinMarker({
       anchorLeft={`calc(-50% + ${spec.offset?.dx ?? 0}px)`}
       anchorTop={`calc(-50% + ${spec.offset?.dy ?? 0}px)`}
       className="trip-pin"
-      onClick={() => onActivate(spec.key, 'pointer')}
+      onClick={() => onActivate(spec.key, byKeyboard.current ? 'keyboard' : 'pointer')}
       onMouseEnter={() => onHover(spec.key)}
       onMouseLeave={() => onHover(null)}
     >
@@ -153,57 +164,75 @@ export function GoogleCanvas({
   const [start] = useState(() => initial);
   // Stable: the loader starts over whenever this changes.
   const onError = useCallback(() => onFailure('load'), [onFailure]);
+  // A marker's click event does not say how it was made; the keys pressed before it do.
+  const byKeyboard = useRef(false);
 
   return (
-    <APIProvider apiKey={browserKey} onError={onError}>
-      <LoadWatch onFailure={onFailure} />
-      <Map
-        // The colour scheme is fixed when a map is made.
-        key={theme}
-        mapId={mapId ?? FALLBACK_MAP_ID}
-        colorScheme={theme === 'dark' ? 'DARK' : 'LIGHT'}
-        defaultCenter={start.center}
-        defaultZoom={start.zoom}
-        gestureHandling={embedded ? 'cooperative' : 'greedy'}
-        clickableIcons={false}
-        mapTypeControl={false}
-        streetViewControl={false}
-        fullscreenControl={false}
-        cameraControl={false}
-        zoomControl
-        className="h-full w-full"
-        onDragstart={onUserMove}
-        onClick={onBackgroundClick}
-        onZoomChanged={(event) => onZoom(event.detail.zoom)}
-      >
-        <Bridge onCamera={onCamera} onZoom={onZoom} />
-        {lines.map((spec) => (
-          <Polyline key={spec.key} path={spec.path} clickable={false} {...strokeOf(spec.style)} />
-        ))}
-        {here?.accuracyMeters ? (
-          <Circle
-            center={here.at}
-            radius={here.accuracyMeters}
-            clickable={false}
-            strokeColor="#2f55e8"
-            strokeOpacity={0.4}
-            strokeWeight={1}
-            fillColor="#2f55e8"
-            fillOpacity={0.12}
-          />
-        ) : null}
-        {here ? (
-          <AdvancedMarker position={here.at} title="Your location" anchorLeft="-50%" anchorTop="-50%">
-            <div className="trip-here-marker" />
-          </AdvancedMarker>
-        ) : null}
-        {/* Recreated together so that the tab order stays the plan's order. */}
-        <Fragment key={layerKey}>
-          {markers.map((spec) => (
-            <PinMarker key={spec.key} spec={spec} onActivate={onPinActivate} onHover={onPinHover} />
+    <div
+      className="h-full w-full"
+      onKeyDownCapture={(event) => {
+        byKeyboard.current = event.key === 'Enter' || event.key === ' ';
+      }}
+      onPointerDownCapture={() => {
+        byKeyboard.current = false;
+      }}
+    >
+      <APIProvider apiKey={browserKey} onError={onError}>
+        <LoadWatch onFailure={onFailure} />
+        <Map
+          // The colour scheme is fixed when a map is made.
+          key={theme}
+          mapId={mapId ?? FALLBACK_MAP_ID}
+          colorScheme={theme === 'dark' ? 'DARK' : 'LIGHT'}
+          defaultCenter={start.center}
+          defaultZoom={start.zoom}
+          gestureHandling={embedded ? 'cooperative' : 'greedy'}
+          clickableIcons={false}
+          mapTypeControl={false}
+          streetViewControl={false}
+          fullscreenControl={false}
+          cameraControl={false}
+          zoomControl
+          className="h-full w-full"
+          onDragstart={onUserMove}
+          onClick={onBackgroundClick}
+          onZoomChanged={(event) => onZoom(event.detail.zoom)}
+        >
+          <Bridge onCamera={onCamera} onZoom={onZoom} />
+          {lines.map((spec) => (
+            <Polyline key={spec.key} path={spec.path} clickable={false} {...strokeOf(spec.style)} />
           ))}
-        </Fragment>
-      </Map>
-    </APIProvider>
+          {here?.accuracyMeters ? (
+            <Circle
+              center={here.at}
+              radius={here.accuracyMeters}
+              clickable={false}
+              strokeColor="#2f55e8"
+              strokeOpacity={0.4}
+              strokeWeight={1}
+              fillColor="#2f55e8"
+              fillOpacity={0.12}
+            />
+          ) : null}
+          {here ? (
+            <AdvancedMarker position={here.at} title="Your location" anchorLeft="-50%" anchorTop="-50%">
+              <div className="trip-here-marker" />
+            </AdvancedMarker>
+          ) : null}
+          {/* Recreated together so that the tab order stays the plan's order. */}
+          <Fragment key={layerKey}>
+            {markers.map((spec) => (
+              <PinMarker
+                key={spec.key}
+                spec={spec}
+                byKeyboard={byKeyboard}
+                onActivate={onPinActivate}
+                onHover={onPinHover}
+              />
+            ))}
+          </Fragment>
+        </Map>
+      </APIProvider>
+    </div>
   );
 }
