@@ -35,7 +35,12 @@ async function guard(context: BrowserContext, origin: string, { problems }: Guar
     if (message.type() !== 'error') return;
     problems.push(`console: ${message.text()} (${message.location().url})`);
   });
-  context.on('weberror', (error) => problems.push(`uncaught: ${error.error().message}`));
+  context.on('weberror', (error) => {
+    const { message } = error.error();
+    // Playwright's own service-worker block throws this inside sandboxed frames; not the app's code
+    if (/Service worker is disabled because the context is sandboxed/.test(message)) return;
+    problems.push(`uncaught: ${message}`);
+  });
   context.on('requestfailed', (request) => {
     const reason = request.failure()?.errorText ?? '';
     // The app cancels its own requests: a finished stream, a superseded search, a page left.

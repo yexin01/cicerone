@@ -50,7 +50,11 @@ function installable() {
         { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
       // "Share to Cicerone": links and notes from other apps land in the import inbox
-      share_target: { action: '/import', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
+      share_target: {
+        action: '/import',
+        method: 'GET',
+        params: { title: 'title', text: 'text', url: 'url' },
+      },
     },
     workbox: {
       globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
