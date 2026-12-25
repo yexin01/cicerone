@@ -27,18 +27,27 @@ export function testContext(
   ctx: ProviderContext;
   calls: Call[];
   warnings: string[];
+  /** Everything that was logged, errors spelled out: for checking that no secret reaches the log. */
+  logged: () => string;
   /** Moves the clock used by `ctx.now` and by the cache. */
   advance: (seconds: number) => void;
 } {
   const calls: Call[] = [];
   const warnings: string[] = [];
+  const entries: unknown[] = [];
   let time = Date.parse('2027-03-01T09:00:00Z');
   const config = testEnv({ mock: false, contact: 'ops@example.com', ...env });
   const logger: Logger = {
-    debug: () => {},
-    info: () => {},
-    warn: (msg) => warnings.push(msg),
-    error: (msg) => warnings.push(msg),
+    debug: (msg, data) => entries.push([msg, data]),
+    info: (msg, data) => entries.push([msg, data]),
+    warn: (msg, data) => {
+      warnings.push(msg);
+      entries.push([msg, data]);
+    },
+    error: (msg, data) => {
+      warnings.push(msg);
+      entries.push([msg, data]);
+    },
   };
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
     const call: Call = {
@@ -64,6 +73,10 @@ export function testContext(
     },
     calls,
     warnings,
+    logged: () =>
+      JSON.stringify(entries, (_, value: unknown) =>
+        value instanceof Error ? { ...value, message: value.message, cause: value.cause } : value,
+      ),
     advance: (seconds) => {
       time += seconds * 1000;
     },
