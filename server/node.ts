@@ -1,5 +1,6 @@
 /** Standalone server: `node server/node.ts` (Node >= 22.18 strips the types natively). */
 import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
@@ -13,8 +14,15 @@ const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtml = readFileSync(`${dist}/index.html`, 'utf8');
 
 const server = new Hono();
-server.route('/', api); // api already has basePath('/api')
-server.all('/api/*', (c) => c.json({ error: 'Not found' }, 404)); // never fall through to the SPA
+// the API answers everything under /api, unknown paths included, so they never reach the SPA
+server.all('/api/*', (c) => {
+  const { headers } = c.req.raw;
+  if (!headers.has('x-forwarded-for') && !headers.has('x-real-ip')) {
+    // without a proxy in front, the rate limiter keys on the socket address
+    headers.set('x-real-ip', getConnInfo(c).remote.address ?? 'unknown');
+  }
+  return api.fetch(c.req.raw, c.env);
+});
 
 server.use('*', secureHeaders(securityHeaders), compress());
 server.use(
