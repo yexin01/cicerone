@@ -134,7 +134,7 @@ describe('propose_changes', () => {
       expect(result.unverified).toBeUndefined();
       expect(places.searches).toHaveLength(1);
       expect(proposedOps(h)[0]).toMatchObject({
-        activityId: expect.stringMatching(/^act-/),
+        activityId: expect.stringMatching(/^act-/) as string,
         activity: {
           title: 'MAXXI',
           place: { provider: 'mock', id: 'mock:maxxi', name: 'MAXXI Museum' },
@@ -292,7 +292,7 @@ describe('propose_changes', () => {
     ]) {
       expect(json, smuggled).not.toContain(smuggled);
     }
-    expect(proposedOps(h)[0]).toMatchObject({ activityId: expect.stringMatching(/^act-/) });
+    expect(proposedOps(h)[0]).toMatchObject({ activityId: expect.stringMatching(/^act-/) as string });
     const applied = applyOps(romeTrip(), proposedOps(h), { respectLocks: true });
     expect(applied.itinerary.verifiedAt).toBeUndefined();
     const fresh = applied.itinerary.days

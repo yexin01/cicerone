@@ -65,7 +65,7 @@ describe('web_research with search grounding', () => {
     ]);
     expect(h.of('text')).toEqual([]);
     expect(h.of('grounding')).toEqual([]);
-    expect(result).toMatchObject({ shown: true, note: expect.stringMatching(/Do not restate/) });
+    expect(result).toMatchObject({ shown: true, note: expect.stringMatching(/Do not restate/) as string });
     expect(result.text).toMatch(/^<src-/);
     expect(h.search).not.toHaveBeenCalled();
     expect(h.generateText).toHaveBeenCalledWith(
@@ -73,7 +73,7 @@ describe('web_research with search grounding', () => {
         tier: 'fast',
         purpose: 'chat.web_research',
         grounding: { googleSearch: true },
-        prompt: expect.stringContaining('Rome, 2026-05-04 to 2026-05-05'),
+        prompt: expect.stringContaining('Rome, 2026-05-04 to 2026-05-05') as string,
       }),
     );
   });

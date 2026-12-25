@@ -111,11 +111,11 @@ describe('lookup_places', () => {
       },
     });
     const some = await setup(failing(['b'])).call('lookup_places', { queries: ['a', 'b'] });
-    expect(some).toMatchObject({ incomplete: expect.any(String), results: [{}, { places: [] }] });
+    expect(some).toMatchObject({ incomplete: expect.any(String) as string, results: [{}, { places: [] }] });
 
     const h = setup(failing(['a']));
     const none = await h.call('lookup_places', { queries: ['a'] });
-    expect(none).toEqual({ error: expect.any(String) });
+    expect(none).toEqual({ error: expect.any(String) as string });
     expect(JSON.stringify(none)).not.toContain('SECRET');
     expect(h.of('places')).toEqual([]);
   });

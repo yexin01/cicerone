@@ -11,7 +11,10 @@ describe('POST /api/chat', () => {
   it('streams a whole turn ending in done, not to be cached', async () => {
     const app = createApp(createTestDeps());
     const itinerary = await generated(app);
-    const res = await app.request('/api/chat', postJson({ messages: [user('Make day 2 lighter')], itinerary }));
+    const res = await app.request(
+      '/api/chat',
+      postJson({ messages: [user('Make day 2 lighter')], itinerary }),
+    );
 
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     expect(res.headers.get('cache-control')).toBe('no-store');
@@ -33,7 +36,10 @@ describe('POST /api/chat', () => {
         throw new LlmError('rate_limited', 'slow down');
       },
     } as unknown as LlmProvider;
-    const res = await createApp(createTestDeps({ llm })).request('/api/chat', postJson({ messages: [user('hi')] }));
+    const res = await createApp(createTestDeps({ llm })).request(
+      '/api/chat',
+      postJson({ messages: [user('hi')] }),
+    );
     const events = await readSSE<ChatStreamEvent>(res);
     expect(events.map((e) => e.type)).toEqual(['text', 'error']);
   });

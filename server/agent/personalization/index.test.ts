@@ -7,7 +7,12 @@ import { learnFromSignals } from './index.ts';
 import { findPatterns } from './patterns.ts';
 
 const at = '2026-05-01T10:00:00Z';
-const did = (kind: PreferenceSignal['kind'], title: string, tags: string[] = [], type = 'food'): PreferenceSignal => ({
+const did = (
+  kind: PreferenceSignal['kind'],
+  title: string,
+  tags: string[] = [],
+  type = 'food',
+): PreferenceSignal => ({
   kind,
   activity: { title, type, tags },
   at,
@@ -29,7 +34,8 @@ function request(signals: PreferenceSignal[], profile: object = {}): LearnReques
 const learn = (req: LearnRequest, deps = createTestDeps()) =>
   learnFromSignals(deps, req, new AbortController().signal);
 
-const topics = (req: LearnRequest) => findPatterns(req.profile, req.signals).fresh.map((p) => `${p.kind}:${p.topic}`);
+const topics = (req: LearnRequest) =>
+  findPatterns(req.profile, req.signals).fresh.map((p) => `${p.kind}:${p.topic}`);
 
 /** A model that answers whatever the test says, and records what it was asked. */
 function model(answer: (req: LlmObjectRequest<unknown>) => unknown) {
@@ -50,7 +56,10 @@ describe('evidence thresholds', () => {
   it.each([
     ['one like', [did('like', 'A', ['street_food'])]],
     ['the same stop twice', [did('added', 'A', ['street_food']), did('locked', 'A', ['street_food'])]],
-    ['a like against a dislike', [did('like', 'A', ['wine']), did('like', 'B', ['wine']), did('dislike', 'C', ['wine'])]],
+    [
+      'a like against a dislike',
+      [did('like', 'A', ['wine']), did('like', 'B', ['wine']), did('dislike', 'C', ['wine'])],
+    ],
     ['questions and reactions', [said('Do I like museums?'), said('I love this plan!'), said('I like it')]],
     ['requests', [said('Make day 2 lighter'), said("I'd like to see the Colosseum"), said("I can't wait")]],
   ])('learns nothing from %s, without calling the model', async (_name, signals) => {
@@ -71,10 +80,9 @@ describe('evidence thresholds', () => {
 
   it('counts a single explicit statement', () => {
     const req = request([said("Just so you know, I'm vegetarian. We hate crowded places!")]);
-    expect(topics(req)).toEqual([
-      "constraint:Just so you know, I'm vegetarian",
-      'dislike:We hate crowded places',
-    ].reverse());
+    expect(topics(req)).toEqual(
+      ["constraint:Just so you know, I'm vegetarian", 'dislike:We hate crowded places'].reverse(),
+    );
   });
 
   it('skips what the profile already says', () => {
@@ -109,7 +117,7 @@ describe('suggestions', () => {
 
     expect(result.suggestions).toEqual([
       {
-        id: expect.stringMatching(/^mem-/),
+        id: expect.stringMatching(/^mem-/) as string,
         text: 'Loves street food markets',
         kind: 'like',
         source: 'feedback',

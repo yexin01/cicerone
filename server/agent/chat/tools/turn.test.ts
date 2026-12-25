@@ -35,7 +35,7 @@ describe('the tool runner', () => {
   it('turns a thrown error into a result without leaking its message', async () => {
     const t = run(tool(() => Promise.reject(new Error('https://api.example/?key=SECRET failed'))));
     const result = await t.call();
-    expect(result).toEqual({ error: expect.any(String) });
+    expect(result).toEqual({ error: expect.any(String) as string });
     expect(JSON.stringify(result)).not.toContain('SECRET');
   });
 
@@ -53,7 +53,7 @@ describe('the tool runner', () => {
     );
     const pending = t.call();
     await vi.advanceTimersByTimeAsync(1_001);
-    expect(await pending).toEqual({ error: expect.stringMatching(/too long/) });
+    expect(await pending).toEqual({ error: expect.stringMatching(/too long/) as string });
     await late?.();
     expect(t.events).toEqual([]);
   });
@@ -78,8 +78,8 @@ describe('the tool runner', () => {
     const t = run(tool(body));
     for (const n of [1, 1, 2, 3]) await t.call({ n });
     expect(body).toHaveBeenCalledTimes(3);
-    expect(await t.call({ n: 4 })).toEqual({ error: expect.stringMatching(/Too many/) });
-    expect(await t.call({ n: 1 })).toMatchObject({ ok: true, note: expect.any(String) });
+    expect(await t.call({ n: 4 })).toEqual({ error: expect.stringMatching(/Too many/) as string });
+    expect(await t.call({ n: 1 })).toMatchObject({ ok: true, note: expect.any(String) as string });
   });
 
   it('lets a failed call be retried', async () => {
@@ -94,7 +94,9 @@ describe('the tool runner', () => {
     const t = run(tool(body));
     await t.call({ n: 1, place: { id: 'x' } });
     expect(body).toHaveBeenCalledWith({ n: 1 }, expect.anything());
-    expect(await t.call({ n: 'one' })).toEqual({ error: expect.stringMatching(/Invalid arguments/) });
+    expect(await t.call({ n: 'one' })).toEqual({
+      error: expect.stringMatching(/Invalid arguments/) as string,
+    });
   });
 
   it('keeps large results small', async () => {

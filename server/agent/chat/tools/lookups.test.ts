@@ -250,10 +250,13 @@ describe('remember', () => {
     const h = harness(chatRequest('I hate crowds', { profile: profile as never }));
     const result = await h.call('remember', { items: [{ text: 'Dislikes crowds', kind: 'dislike' }] });
 
-    expect(result).toMatchObject({ offered: 1, note: expect.stringMatching(/asked whether to save/) });
+    expect(result).toMatchObject({
+      offered: 1,
+      note: expect.stringMatching(/asked whether to save/) as string,
+    });
     expect(h.of('memory')[0]?.items).toEqual([
       {
-        id: expect.stringMatching(/^mem-/),
+        id: expect.stringMatching(/^mem-/) as string,
         text: 'Dislikes crowds',
         kind: 'dislike',
         source: 'chat',
