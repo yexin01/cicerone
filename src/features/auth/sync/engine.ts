@@ -691,7 +691,18 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
       state.update((s) => {
         s.profileOwner = userId;
       });
-    } else if (!stored && hasSubstance(local)) await send(local, null);
+    } else if (!stored?.version && !stored?.detached) {
+      // "Delete everything" since this device met the account is passed on, with nothing else to say.
+      const wiped = stored !== undefined && local.wipedAt !== stored.wipedAt;
+      if (hasSubstance(local) || wiped) await send(local, null);
+      // Nothing on either side is an agreement too: a later "delete everything" here then also
+      // reaches what another device has put in the account meanwhile.
+      else {
+        state.updateAccount(userId, (account) => {
+          account.profile = profileBase(local, '');
+        });
+      }
+    }
     return;
   }
   const cloud = readRemoteProfile(row.data);
@@ -710,5 +721,8 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     merged.wipedAt !== undefined && merged.wipedAt !== local.wipedAt && merged.wipedAt !== base?.wipedAt;
   const agreed = profileHash(merged) === profileHash(local) ? local : replace(merged, heardOfWipe);
   if (profileHash(agreed) === profileHash(cloud)) return remember(row.version, agreed);
+  // This copy now holds what the account held. Should the write lose a race, or never go out, the
+  // next merge has to know that: what another device removes meanwhile would otherwise return.
+  remember(row.version, cloud);
   return send(agreed, row.version);
 }

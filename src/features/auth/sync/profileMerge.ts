@@ -103,8 +103,11 @@ function afterWipe(
   base: ProfileBase | undefined,
 ): TravelerProfile {
   const known = new Set(base?.memories);
+  const there = new Set(other.memories.map((m) => m.id));
   const since = other.memories.filter((m) => !known.has(m.id) && isAfter(m.createdAt, wiped.wipedAt!));
-  return { ...wiped, memories: joinMemories(wiped.memories, since) };
+  // added after the wipe, taken over by it, and deleted since on the side that has not heard of it
+  const kept = wiped.memories.filter((m) => !known.has(m.id) || there.has(m.id));
+  return { ...wiped, memories: joinMemories(kept, since) };
 }
 
 const unheard = (side: TravelerProfile, other: TravelerProfile, base: ProfileBase | undefined) =>

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { v1Trip } from '../../../../shared/__fixtures__/v1-trip.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 import { createMemoryStorage } from '../../../lib/stores/persistence.ts';
@@ -8,6 +9,7 @@ import { createClock, createDevice } from '../testing/device.ts';
 import type { Clock, Device } from '../testing/device.ts';
 import { FakeCloud } from '../testing/fakeCloud.ts';
 import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal } from './engine.ts';
+import { mergeProfiles, profileBase } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 
 let cloud: FakeCloud;
@@ -704,6 +706,67 @@ describe('the traveler profile', () => {
     device.signIn('user-b');
     await device.sync();
     expect(cloud.profiles.has('user-b')).toBe(false);
+  });
+
+  it('is emptied by "delete everything" also on a device that met the account before it had one', async () => {
+    const phone = createDevice(cloud, clock);
+    await phone.sync();
+    const laptop = createDevice(cloud, clock);
+    laptop.profile.getState().addMemory({ text: 'Allergic to nuts', kind: 'constraint' });
+    await laptop.sync();
+
+    // before the phone has seen any of it
+    phone.profile.getState().resetProfile();
+    await phone.sync();
+    await laptop.sync();
+
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ memories: [] });
+    expect(phone.profile.getState().profile.memories).toEqual([]);
+    expect(laptop.profile.getState().profile.memories).toEqual([]);
+  });
+
+  it('keeps out what was removed on a device that had not yet heard of a "delete everything"', () => {
+    const at = (day: number) => `2026-03-0${day}T09:00:00.000Z`;
+    const memory = { id: 'mem-1', text: 'Likes trains', kind: 'preference', source: 'manual' } as const;
+    const added = { ...createDefaultProfile(), updatedAt: at(3) };
+    added.memories = [{ ...memory, confidence: 1, createdAt: at(3) }];
+    // the account was wiped on day 2 and has since taken over what was added on day 3
+    const account = { ...added, wipedAt: at(2), updatedAt: at(4) };
+    // this device agreed on that addition, then removed it, and hears of the wipe only now
+    const here = { ...added, memories: [], updatedAt: at(5) };
+    expect(mergeProfiles(profileBase(added, 'v1'), here, account).memories).toEqual([]);
+  });
+
+  it('does not get back what another device took out while this one was writing', async () => {
+    const { laptop, phone } = await twoDevices();
+    const nuts = laptop.profile.getState().addMemory({ text: 'Allergic to nuts', kind: 'constraint' })!;
+    await laptop.sync();
+    phone.profile.getState().updateProfile({ displayName: 'Sam' });
+
+    // The laptop takes the memory out just after the phone has read the account's profile.
+    const forUser = cloud.forUser.bind(cloud);
+    let interrupted = false;
+    vi.spyOn(cloud, 'forUser').mockImplementation((user) => {
+      const remote = forUser(user);
+      return {
+        ...remote,
+        async getProfile() {
+          const row = await remote.getProfile();
+          if (interrupted) return row;
+          interrupted = true;
+          laptop.profile.getState().removeMemory(nuts.id);
+          await laptop.sync();
+          return row;
+        },
+      };
+    });
+    await phone.sync();
+    await laptop.sync();
+
+    for (const device of [laptop, phone]) {
+      expect(device.profile.getState().profile).toMatchObject({ displayName: 'Sam', memories: [] });
+    }
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ displayName: 'Sam', memories: [] });
   });
 
   it('of one account is not left for the next one on a shared computer', async () => {
