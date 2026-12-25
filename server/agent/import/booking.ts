@@ -3,7 +3,7 @@
  * against the text, works out which leg arrives and which one leaves, and looks the stay up.
  */
 import { z } from 'zod';
-import type { ImportBookingRequest, ImportBookingResponse } from '../../../shared/api.ts';
+import type { ImportBookingItem, ImportBookingRequest, ImportBookingResponse } from '../../../shared/api.ts';
 import { formatDate, isValidDate, normalizeTime } from '../../../shared/engine/time.ts';
 import type { PlaceRef } from '../../../shared/schemas.ts';
 import { UNTRUSTED_RULE } from '../../lib/prompt.ts';
@@ -173,6 +173,10 @@ function describeLeg(leg: Leg): string {
   return [head, departs && `departs ${departs}`, arrives && `arrives ${arrives}`].filter(Boolean).join(', ');
 }
 
+/** Without the values that were not stated. */
+const stated = <T extends object>(values: T): T =>
+  Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== '')) as T;
+
 async function assemble(run: Run, booking: Booking, read: Reader): Promise<ImportBookingResponse> {
   const logistics: ImportBookingResponse['logistics'] = {};
   const found: string[] = [];
@@ -290,6 +294,17 @@ async function assemble(run: Run, booking: Booking, read: Reader): Promise<Impor
   const reference = read.number(booking.bookingReference);
   if (reference) found.push(`Booking reference ${reference}`);
 
+  const items: ImportBookingItem[] = [
+    ...legs.map((leg): ImportBookingItem => {
+      const role = leg === landing ? 'arrival' : leg === leaving ? 'departure' : undefined;
+      const { from, to, ...rest } = leg;
+      return stated({ kind: 'transport', role, ...rest, from: stated(from), to: stated(to) });
+    }),
+    ...stays.map((s): ImportBookingItem => stated({ kind: 'stay', ...s })),
+    ...rentals.map((r): ImportBookingItem => stated({ kind: 'rental', ...r })),
+    ...activities.map((a): ImportBookingItem => stated({ kind: 'activity', ...a })),
+  ];
+
   const kinds = new Set<ImportBookingResponse['kind']>();
   for (const leg of legs) kinds.add(leg.mode === 'ferry' ? 'unknown' : leg.mode);
   if (stays.length > 0) kinds.add('hotel');
@@ -305,6 +320,8 @@ async function assemble(run: Run, booking: Booking, read: Reader): Promise<Impor
     travelers,
     kind: kinds.size > 1 ? 'mixed' : kind,
     found,
+    ...(items.length > 0 ? { items } : {}),
+    ...(reference ? { bookingReference: reference } : {}),
   };
 }
 

@@ -52,6 +52,40 @@ async function book(booking: object, text = TEXT, extra: object = {}) {
 }
 
 describe('importBooking', () => {
+  it('also reports each finding in parts, leaving out what was not stated', async () => {
+    const { result } = await book({
+      segments: [OUT, BACK],
+      stays: [STAY],
+      activities: [{ name: 'Hotel Aurora', date: '2027-04-06' }],
+      rentals: [],
+      bookingReference: 'XK4P2Q',
+    });
+    expect(result.bookingReference).toBe('XK4P2Q');
+    expect(result.items?.map((item) => item.kind)).toEqual(['transport', 'transport', 'stay', 'activity']);
+    expect(result.items?.[0]).toEqual({
+      kind: 'transport',
+      role: 'arrival',
+      mode: 'flight',
+      number: 'AZ 611',
+      from: { code: 'JFK', city: 'New York' },
+      to: { code: 'FCO', name: 'Rome Fiumicino', city: 'Rome' },
+      departDate: '2027-04-05',
+      departTime: '17:30',
+      arriveDate: '2027-04-06',
+      arriveTime: '08:10',
+    });
+    expect(result.items?.[1]).toMatchObject({ role: 'departure', departTime: '10:15' });
+    expect(result.items?.[2]).toEqual({
+      kind: 'stay',
+      name: 'Hotel Aurora',
+      address: 'Via Sistina 4',
+      city: 'Rome',
+      checkIn: '2027-04-06',
+      checkOut: '2027-04-12',
+    });
+    expect(result.items?.[3]).toEqual({ kind: 'activity', name: 'Hotel Aurora', date: '2027-04-06' });
+  });
+
   it('maps a return trip with a stay', async () => {
     const { result, model } = await book({
       segments: [OUT, BACK],
