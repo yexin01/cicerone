@@ -108,7 +108,7 @@ const LANGUAGE_ORDER: Record<string, string[]> = {
   MW: ['Chewa'],
   MY: ['Malay'],
   NA: ['English', 'Afrikaans'],
-  NO: ['Norwegian Bokmål'],
+  NO: ['Norwegian'],
   PE: ['Spanish'],
   PG: ['Tok Pisin'],
   PH: ['Filipino'],
@@ -128,7 +128,15 @@ const LANGUAGE_ORDER: Record<string, string[]> = {
   ZA: ['Zulu', 'Xhosa', 'Afrikaans', 'English'],
   ZW: ['Shona', 'Northern Ndebele', 'English'],
 };
-const LANGUAGE_RENAME: Record<string, string> = { 'Swiss German': 'German' };
+/** Plain names a traveler knows. Two that become the same are listed once. */
+const LANGUAGE_RENAME: Record<string, string> = {
+  'Austro-Bavarian German': 'German',
+  Moldavian: 'Romanian',
+  'Norwegian Bokmål': 'Norwegian',
+  'Norwegian Nynorsk': 'Norwegian',
+  'Persian (Farsi)': 'Persian',
+  'Swiss German': 'German',
+};
 
 /** The capital's (or main gateway's) zone comes first when a country has several. */
 const PRIMARY_ZONE: Record<string, string> = {

@@ -95,6 +95,16 @@ describe('bundled country data', () => {
     expect(incomplete).toEqual([]);
   });
 
+  it.each([
+    ['AT', ['German']],
+    ['CH', ['German', 'French', 'Italian', 'Romansh']],
+    ['BE', ['Dutch', 'French', 'German']],
+    ['NO', ['Norwegian', 'Sami']],
+    ['MD', ['Romanian']],
+  ])('names the languages of %s the way a traveler would', (code, languages) => {
+    expect(data.countries.find((c) => c.code === code)?.languages).toEqual(languages);
+  });
+
   it('records where it comes from and under which licence', () => {
     for (const file of [data, otherNames]) {
       expect(file.notice).toContain('ODbL 1.0');
