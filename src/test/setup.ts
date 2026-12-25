@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, vi } from 'vitest';
 import type * as ConfirmModule from '../components/ui/confirm.ts';
@@ -7,6 +7,8 @@ import { installDomEnvironment, resetDomEnvironment } from '../components/ui/tes
 import type * as ToastModule from '../components/ui/toast.ts';
 
 installDomEnvironment();
+// Lazy chunks are compiled on first use, which can take more than the default second on a busy machine.
+configure({ asyncUtilTimeout: 5000 });
 // animations finish at once, so nothing waits on frames that jsdom never paints
 MotionGlobalConfig.skipAnimations = true;
 
