@@ -445,6 +445,7 @@ describe('places', () => {
           placeSummary({ provider: 'google', id: 'ChIJ1', name: 'GOOGLE NAME', address: 'GOOGLE STREET' }),
         ],
       },
+      { type: 'text', delta: 'You could try GOOGLE NAME.' },
     );
     open();
     await ask('Find dinner');
@@ -452,6 +453,8 @@ describe('places', () => {
     const stored = JSON.stringify(trip());
     expect(stored).toContain('Dinner near the Duomo');
     expect(stored).not.toContain('GOOGLE');
+    await said('You could try GOOGLE NAME.');
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('Find dinner');
     expect(localStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('GOOGLE');
   });
 });

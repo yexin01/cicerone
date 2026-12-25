@@ -64,6 +64,9 @@ function Conversation({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
   const proposals = useProposals(tripId);
   const capabilities = useCapabilities();
+  // Google's terms: outside the EEA a reply may name places its search returned, so those are not kept.
+  const keepPlaceAnswers = !(capabilities.mode === 'google' && capabilities.placeDetailsUi === 'api');
+  useEffect(() => useChatStore.setState({ keepPlaceAnswers }), [keepPlaceAnswers]);
   const online = useOnlineStatus();
   const learning = useProfileStore((s) => s.learningEnabled);
   const workspace = useTripWorkspace();
