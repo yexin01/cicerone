@@ -254,7 +254,7 @@ export function TripsPage() {
                     type="search"
                     value={query}
                     leading={<Search aria-hidden="true" className="size-4" />}
-                    placeholder="Name or destination"
+                    placeholder="Name or place"
                     onChange={(event) => setQuery(event.target.value)}
                   />
                 </Field>
