@@ -489,6 +489,8 @@ describe('matching', () => {
     expect((await lookUp('Da Enzo al 29', { name: 'Trattoria Da Enzo al 29', km: 2 })).matched).toBe(true);
     expect((await lookUp('Pont Neuf', { name: 'Pont Alexandre III', km: 1 })).matched).toBe(false);
     expect((await lookUp('Roscioli', { name: 'Armando al Pantheon', km: 1 })).matched).toBe(false);
+    expect((await lookUp("Castel Sant'Angelo", { name: "Ponte Sant'Angelo", km: 1 })).matched).toBe(false);
+    expect((await lookUp('Colosseum', { name: 'Colosseum Gift Shop', km: 1 })).matched).toBe(false);
   });
 
   it('keeps to 30 km, allowing 100 km only for a clearly named day trip', async () => {
@@ -512,11 +514,7 @@ describe('matching', () => {
 
   it('keeps the names of the source, never those of the provider', async () => {
     const google = { id: 'google' as const };
-    const { out } = await lookUp(
-      'Pantheon',
-      { name: 'Pantheon - Basilica Santa Maria ad Martyres', km: 0 },
-      google,
-    );
+    const { out } = await lookUp('Pantheon', { name: 'Pantheon Roma', km: 0 }, google);
     expect(out.item.places?.[0]).toMatchObject({ name: 'Pantheon', place: { provider: 'google' } });
     expect(out.item.analysis?.possibleName).toBe('Rome eats');
   });

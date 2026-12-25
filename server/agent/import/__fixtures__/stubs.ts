@@ -1,3 +1,5 @@
+import type { LatLng } from '../../../../shared/schemas.ts';
+import { haversineMeters } from '../../../../shared/engine/geo.ts';
 /** Stand-ins for the model, the web and the places provider in import tests. */
 import type { PlaceSummary, SourceRef } from '../../../../shared/schemas.ts';
 import {
@@ -64,11 +66,18 @@ export function stubPlaces(
   const places: PlacesProvider = {
     id: opts.id ?? 'mock',
     content: opts.content ?? 'full',
-    searchText({ query }) {
+    searchText({ query, near, radiusMeters }) {
       queries.push(query);
-      return Promise.resolve(
-        find(query).map((p, i) => ({ provider: opts.id ?? 'mock', id: `p${i}`, name: query, ...p })),
-      );
+      const found = find(query).map((p, i) => ({
+        provider: opts.id ?? 'mock',
+        id: `p${i}`,
+        name: query,
+        ...p,
+      }));
+      // as the real providers do: a radius is a hard limit, a bare position only a preference
+      const within = (at: LatLng | undefined) =>
+        !near || !radiusMeters || !at || haversineMeters(near, at) <= radiusMeters;
+      return Promise.resolve(found.filter((place) => within(place.location)));
     },
     getDetails: () => Promise.resolve(null),
     autocomplete: () => Promise.resolve([]),

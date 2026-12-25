@@ -32,7 +32,8 @@ import {
   type ParsedFile,
   type ShortLink,
 } from './formats.ts';
-import { matchSeeds, nameSimilarity, type MatchContext, type Seed } from './match.ts';
+import { nameSimilarity } from '../../providers/places/nameMatch.ts';
+import { matchSeeds, type MatchContext, type Seed } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 export { importBooking } from './booking.ts';
