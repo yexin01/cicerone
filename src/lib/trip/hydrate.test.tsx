@@ -162,6 +162,57 @@ describe('hydrateTrip', () => {
     expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning);
   });
 
+  it('dates the stored place data only when the whole trip was looked up', async () => {
+    watch((itinerary) => ({
+      ...verifyResponse(itinerary, (a) => (a.id === 'uffizi' ? { warnings: [warning] } : {})),
+      verifiedAt: undefined,
+    }));
+    const id = create(sampleItinerary({ verifiedAt: '2026-03-01T00:00:00Z' }));
+    await hydrateTrip(id);
+    // what was checked is shown, but the old date stays: the next opening checks again
+    expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning);
+    expect(trips().trips[id]?.verifiedAt).toBe('2026-03-01T00:00:00Z');
+  });
+
+  const withHotel = (id = 'ChIJhotel') =>
+    sampleItinerary({
+      verifiedAt: '2026-05-01T00:00:00Z',
+      logistics: {
+        ...sampleItinerary().logistics,
+        accommodation: {
+          name: 'Hotel Arno',
+          address: 'Lungarno 1',
+          place: { provider: 'google', id, name: 'Hotel Arno' },
+        },
+      },
+    });
+
+  it('restores the position of the hotel, and only of the same hotel', async () => {
+    const position = { lat: 43.7687, lng: 11.2531 };
+    const { seen } = watch((itinerary) => ({ ...verifyResponse(itinerary), stayCoordinates: position }));
+    const id = create(withHotel());
+    // checked recently, but the hotel has no position: a verify call reads it again
+    await hydrateTrip(id);
+    expect(seen).toHaveLength(1);
+    expect(trips().trips[id]?.logistics.accommodation.coordinates).toEqual(position);
+
+    const hold = gate();
+    watch(
+      (itinerary) => ({ ...verifyResponse(itinerary), stayCoordinates: position }),
+      () => hold.promise,
+    );
+    const other = create(withHotel('ChIJold'));
+    const done = hydrateTrip(other);
+    trips().applyBackground(other, (it) => {
+      const copy = structuredClone(it);
+      copy.logistics.accommodation.place = { provider: 'google', id: 'ChIJnew', name: 'Another hotel' };
+      return copy;
+    });
+    hold.release();
+    await done;
+    expect(trips().trips[other]?.logistics.accommodation.coordinates).toBeUndefined();
+  });
+
   it('reports a failure and leaves the trip usable, with legs', async () => {
     server.use(http.post(url(API_PATHS.tripsVerify), () => new HttpResponse(null, { status: 502 })));
     const id = create();
@@ -183,8 +234,9 @@ describe('useTripHydration', () => {
   it('runs once per opening, also under StrictMode', async () => {
     const { seen } = watch((itinerary) => ({
       ...verifyResponse(itinerary),
-      // A provider that finds nothing leaves `verifiedAt` set all the same.
+      // Even a run that reports no stop at all is not repeated within the same opening.
       checks: [],
+      verifiedAt: undefined,
     }));
     const id = create();
     const { result, rerender } = renderHook(() => useTripHydration(id), { wrapper: StrictMode });

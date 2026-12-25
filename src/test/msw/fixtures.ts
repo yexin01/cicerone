@@ -213,6 +213,8 @@ export function verifyResponse(
     ),
     tripWarnings: [],
     checkedAt: '2026-05-01T10:00:00.000Z',
+    // every stop was looked up, so the stored place data may be dated
+    verifiedAt: '2026-05-01T10:00:00.000Z',
     provider: 'osm',
   };
 }

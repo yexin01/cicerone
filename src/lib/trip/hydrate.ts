@@ -8,7 +8,7 @@ import { useCallback, useEffect } from 'react';
 import { create } from 'zustand';
 import type { ActivityCheck } from '../../../shared/api.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
-import { isGooglePlace, needsRehydration } from '../../../shared/storage.ts';
+import { needsRehydration } from '../../../shared/storage.ts';
 import { verifyTrip } from '../api/endpoints.ts';
 import { toApiError } from '../api/errors.ts';
 import type { ApiError } from '../api/errors.ts';
@@ -56,11 +56,12 @@ const setState = (tripId: string, patch: Partial<HydrationState>) =>
 
 async function run(tripId: string, itinerary: Itinerary, signal: AbortSignal): Promise<void> {
   const inputs = verifiedInputs(itinerary);
+  const stayPlaceId = itinerary.logistics.accommodation.place?.id;
   const response = await verifyTrip({ itinerary: itineraryForRequest(itinerary) }, { signal });
   if (signal.aborted) return;
   const { applyBackground, setServerWarnings } = useTripsStore.getState();
   applyBackground(tripId, (trip, context) => {
-    const next = applyChecks(trip, inputs, response);
+    const next = applyChecks(trip, inputs, response, stayPlaceId);
     if (next === trip || !context.current) return next;
     return revalidate(next, effectivePreferences(next, getProfileForRequest().preferences));
   });
@@ -94,11 +95,7 @@ export function hydrateTrip(tripId: string, options: HydrateOptions = {}): Promi
   if (!itinerary || itinerary.days.every((d) => d.activities.length === 0)) return Promise.resolve();
 
   const needs = needsRehydration(itinerary, new Date().toISOString());
-  // `needs.coordinates` also covers the accommodation, which a verify call cannot restore.
-  const coordinates =
-    needs.coordinates &&
-    itinerary.days.some((d) => d.activities.some((a) => isGooglePlace(a.place) && !a.coordinates));
-  if (!options.force && !coordinates && !needs.verification) {
+  if (!options.force && !needs.coordinates && !needs.verification) {
     scheduleLegSync(tripId, 0);
     return Promise.resolve();
   }
