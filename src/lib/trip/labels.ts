@@ -34,3 +34,10 @@ export function warningCounts({ trip, byActivity }: TripWarnings): { attention: 
 export function countLabel(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
+
+/** "45 seconds", "9 minutes". */
+export function waitLabel(seconds: number): string {
+  return seconds < 90
+    ? countLabel(Math.max(1, Math.ceil(seconds)), 'second')
+    : countLabel(Math.ceil(seconds / 60), 'minute');
+}

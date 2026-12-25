@@ -495,18 +495,57 @@ describe('planning', () => {
     expect(destination()).toHaveValue('Rome');
   });
 
-  const refusal = (status: number, code: string, headers?: Record<string, string>) => () =>
-    HttpResponse.json(
-      { error: { code, message: 'Refused.', retryable: status === 429 } },
-      { status, ...(headers ? { headers } : {}) },
-    );
+  const refusal =
+    (status: number, code: string, headers?: Record<string, string>, message = 'Refused.') =>
+    () =>
+      HttpResponse.json(
+        { error: { code, message, retryable: status === 429 } },
+        { status, ...(headers ? { headers } : {}) },
+      );
 
-  it('says how long to wait when there were too many plans', async () => {
-    planning(refusal(429, 'rate_limited', { 'retry-after': '30' }));
+  const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+  it('says once how long to wait when there were too many plans, and when the wait is over', async () => {
+    planning(
+      refusal(429, 'rate_limited', { 'retry-after': '30' }, 'Too many requests. Try again in 30 seconds.'),
+    );
     const { user } = open();
     await ask(user);
-    expect(await screen.findByRole('alert')).toHaveTextContent('You can try again in 30 seconds.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Too many plans just now');
+    expect(alert.textContent?.match(/try again in/gi)).toHaveLength(1);
+    // counted down in silence: an alert is read out again whenever it changes
+    expect(within(alert).getByRole('timer')).toHaveTextContent('You can try again in 30 seconds.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+
+    later(30);
+    await waitFor(() => expect(alert).toHaveTextContent('You can try again now.'), { timeout: 3000 });
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('counts a wait from when the plan failed, not from when it was started', async () => {
+    const { stream } = driven();
+    const { user } = open();
+    await ask(user);
+    await requested(stream);
+    later(100);
+    stream.send({
+      type: 'error',
+      code: 'rate_limited',
+      message: 'The AI service is busy.',
+      retryable: true,
+      retryAfterSeconds: 45,
+    });
+    expect(await screen.findByRole('timer')).toHaveTextContent('You can try again in 45 seconds.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  it('gives a long wait in minutes', async () => {
+    planning(refusal(429, 'rate_limited', { 'retry-after': '540' }));
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('timer')).toHaveTextContent('You can try again in 9 minutes.');
   });
 
   it('explains a lost connection and waits for it to come back', async () => {

@@ -10,7 +10,7 @@ import type { ApiError } from '../../lib/api/errors.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useGenerationStore, type GenerateInput, type PlanRun } from '../../lib/stores/generation.ts';
-import { countLabel } from '../../lib/trip/labels.ts';
+import { waitLabel } from '../../lib/trip/labels.ts';
 import type { PlanStage } from '../../../shared/api.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import { AuthDialog } from '../auth/index.ts';
@@ -184,15 +184,22 @@ function explain(error: ApiError | null, online: boolean) {
   return { title, message: error?.message ?? 'Something went wrong.', retry: true };
 }
 
+/** Seconds until the server wants to be asked again. It counts from its answer, which ended the run. */
+function waitLeft({ error, endedAt }: PlanRun<GenerateInput>, now: Date): number {
+  const asked = error?.retryAfterSeconds;
+  if (!asked || !endedAt) return 0;
+  const passed = Math.max(0, now.getTime() - Date.parse(endedAt)) / 1000;
+  return Math.max(0, Math.ceil(asked - passed));
+}
+
 function Failed({ run }: { run: PlanRun<GenerateInput> }) {
   const online = useOnlineStatus();
   const now = useNow(1000);
   const [signingIn, setSigningIn] = useState(false);
   const { title, message, retry } = explain(run.error, online);
-  // A rate limit refuses at once, so the wait counts from when the run started.
-  const wait = run.error?.retryAfterSeconds
-    ? Math.max(0, Math.ceil(run.error.retryAfterSeconds - (now.getTime() - Date.parse(run.startedAt)) / 1000))
-    : 0;
+  const wait = waitLeft(run, now);
+  // The countdown says it all, and the server's own "try again in 30 seconds" would soon be wrong.
+  const counted = online && run.error?.code === 'rate_limited' && !!run.error.retryAfterSeconds;
 
   // The button that had the focus is gone: bring it to the explanation.
   const box = useRef<HTMLDivElement>(null);
@@ -204,8 +211,13 @@ function Failed({ run }: { run: PlanRun<GenerateInput> }) {
         title={title}
         message={
           <>
-            {message}
-            {wait > 0 ? ` You can try again in ${countLabel(wait, 'second')}.` : ''}
+            {counted ? null : `${message} `}
+            {wait > 0 ? (
+              // a timer is not read out at every change, unlike the rest of an alert
+              <span role="timer">You can try again in {waitLabel(wait)}.</span>
+            ) : counted ? (
+              'You can try again now.'
+            ) : null}
             <span className="mt-2 block">Everything you entered is still there.</span>
           </>
         }
