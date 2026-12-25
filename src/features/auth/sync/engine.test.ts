@@ -727,7 +727,7 @@ describe('the traveler profile', () => {
 
   it('keeps out what was removed on a device that had not yet heard of a "delete everything"', () => {
     const at = (day: number) => `2026-03-0${day}T09:00:00.000Z`;
-    const memory = { id: 'mem-1', text: 'Likes trains', kind: 'preference', source: 'manual' } as const;
+    const memory = { id: 'mem-1', text: 'Likes trains', kind: 'like', source: 'manual' } as const;
     const added = { ...createDefaultProfile(), updatedAt: at(3) };
     added.memories = [{ ...memory, confidence: 1, createdAt: at(3) }];
     // the account was wiped on day 2 and has since taken over what was added on day 3
