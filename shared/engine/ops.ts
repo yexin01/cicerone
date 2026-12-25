@@ -132,6 +132,13 @@ function requireUnlocked(state: State, activity: Activity, action: string): void
   }
 }
 
+/** A must-do may be rescheduled by a proposal, but it has to stay in the trip. */
+function requireOptional(state: State, activity: Activity, action: string): void {
+  if (state.options.respectLocks && activity.isMandatory) {
+    throw new OpError(`${quoted(activity.title)} is marked as a must-do, so it cannot be ${action}.`);
+  }
+}
+
 function idExists(state: State, id: string): boolean {
   return state.days.some((d) => d.activities.some((a) => a.id === id));
 }
@@ -239,6 +246,7 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
 function removeActivity(state: State, op: Extract<ItineraryOp, { op: 'remove_activity' }>): void {
   const { day, activity } = findActivity(state, op.activityId);
   requireUnlocked(state, activity, 'removed');
+  requireOptional(state, activity, 'removed');
   day.activities = day.activities.filter((a) => a !== activity);
   day.requested.delete(activity.id);
   // Should the id come back, a leg into it must not survive.
@@ -307,13 +315,24 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     }
   }
 
+  if (state.options.respectLocks && activity.isMandatory && changes.isMandatory === false) {
+    // Otherwise a proposal could drop the flag and then the stop.
+    throw new OpError(`${quoted(activity.title)} is marked as a must-do; only the traveler can change that.`);
+  }
+
   const { selectedTransportOptionId, time, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
   if (selectedTransportOptionId !== undefined) {
     if (!activity.leg?.options.some((o) => o.id === selectedTransportOptionId)) {
       throw new OpError(`${quoted(activity.title)} has no "${selectedTransportOptionId}" travel option.`);
     }
-    updated.leg = { ...activity.leg, selectedOptionId: selectedTransportOptionId };
+    const chosen = activity.leg.options.find((o) => o.id === selectedTransportOptionId);
+    // The mode is recorded as well: it outlives options that may not be stored (see `storage.ts`).
+    updated.leg = {
+      ...activity.leg,
+      selectedOptionId: selectedTransportOptionId,
+      ...(chosen ? { preferredMode: chosen.mode } : {}),
+    };
     // The v1 string would otherwise contradict the new choice.
     delete updated.selectedTransport;
   }
@@ -362,6 +381,7 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
 function replaceActivity(state: State, op: Extract<ItineraryOp, { op: 'replace_activity' }>): void {
   const { day, activity } = findActivity(state, op.activityId);
   requireUnlocked(state, activity, 'replaced');
+  requireOptional(state, activity, 'replaced');
   const replacement = buildActivity(op.activity, activity.id, op.activity.time ?? activity.time);
   replacement.isLocked = op.activity.isLocked ?? activity.isLocked;
   day.activities = day.activities.map((a) => (a === activity ? replacement : a));

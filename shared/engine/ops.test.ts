@@ -869,3 +869,66 @@ describe('previews agree with the edit', () => {
     expect(diffItineraries(base(), itinerary).summary).toBe('New dates.');
   });
 });
+
+describe('must-do stops and proposals', () => {
+  const withMustDo = () =>
+    trip([
+      [
+        act('a', '09:00', { title: 'Sagrada Familia', isMandatory: true }),
+        act('b', '12:00', { title: 'Lunch', type: 'food' }),
+      ],
+      [act('c', '10:00', { title: 'Park' })],
+    ]);
+  const cafe = { title: 'Cafe', type: 'food' as const, durationMinutes: 30 };
+
+  it('refuses a proposal that removes or replaces a must-do, or clears the flag', () => {
+    const ops: ItineraryOp[] = [
+      { op: 'remove_activity', activityId: 'a' },
+      { op: 'replace_activity', activityId: 'a', activity: cafe },
+      { op: 'update_activity', activityId: 'a', patch: { isMandatory: false } },
+    ];
+    const result = applyOps(withMustDo(), ops, { respectLocks: true });
+    expect(result.applied).toBe(0);
+    expect(result.errors.map((e) => e.index)).toEqual([0, 1, 2]);
+    expect(result.errors[0]!.message).toContain('must-do');
+    expect(find(result.itinerary, 'a')).toMatchObject({ title: 'Sagrada Familia', isMandatory: true });
+  });
+
+  it('lets a proposal reschedule a must-do and move it to another day', () => {
+    const result = applyOps(
+      withMustDo(),
+      [
+        { op: 'update_activity', activityId: 'a', patch: { time: '10:30' } },
+        { op: 'move_activity', activityId: 'a', toDayNumber: 2 },
+      ],
+      { respectLocks: true },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.itinerary.days[1]!.activities.map((x) => x.id)).toContain('a');
+    expect(find(result.itinerary, 'a')!.isMandatory).toBe(true);
+  });
+
+  it('leaves the traveler free to remove their own must-do', () => {
+    const result = applyOps(withMustDo(), [{ op: 'remove_activity', activityId: 'a' }]);
+    expect(result.errors).toEqual([]);
+    expect(find(result.itinerary, 'a')).toBeUndefined();
+  });
+});
+
+describe('the chosen travel mode', () => {
+  it('is recorded with the selection so it can outlive the options', () => {
+    const source = trip([
+      [act('a', '09:00', { leg: leg(option('walk', 20), option('taxi', 6)) }), act('b', '10:00')],
+    ]);
+    const result = applyOps(source, [
+      { op: 'update_activity', activityId: 'a', patch: { selectedTransportOptionId: 'taxi' } },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(find(result.itinerary, 'a')!.leg).toMatchObject({
+      selectedOptionId: 'taxi',
+      preferredMode: 'taxi',
+    });
+    // the input is not touched
+    expect(source.days[0]!.activities[0]!.leg).not.toHaveProperty('preferredMode');
+  });
+});
