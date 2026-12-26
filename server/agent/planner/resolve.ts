@@ -31,7 +31,11 @@ export interface PlaceQuery {
   name: string;
   /** What to search for, e.g. "Uffizi Gallery, Florence". */
   query: string;
+  /** What signs there call it, e.g. "Galleria degli Uffizi". */
+  localName?: string;
   area: Area;
+  /** The area is a pin on the very place, and not where to look for it. */
+  isPin?: boolean;
   /** Planned date of the visit, for date-specific opening hours. */
   date?: string;
   /** Words shared by everything in the area, which identify no particular place. */
@@ -108,17 +112,15 @@ function insideArea({ area, type }: Pick<PlaceQuery, 'area' | 'type'>, place: Lo
 /** Of two places with the name asked for, the one in town is meant and not the one on a day trip. */
 const FAR_PENALTY = 0.2;
 
-/** Compares the found name with the stop name and with the searched subject, keeping the better one. */
-function compare(query: PlaceQuery, found: string): NameMatch {
-  const subject = query.query.split(',')[0] ?? query.query;
-  const a = matchNames(query.name, found, query.ignore);
-  const b = matchNames(subject, found, query.ignore);
-  const best = b.score > a.score ? b : a;
+/** Compares the found name with each one that the stop goes by, keeping the best. */
+function compare({ name, query, localName, ignore }: PlaceQuery, found: string): NameMatch {
+  const names = [name, query.split(',')[0] ?? query, ...(localName ? [localName] : [])];
+  const matches = names.map((wanted) => matchNames(wanted, found, ignore));
   return {
-    score: best.score,
-    match: a.match || b.match,
-    whole: a.whole || b.whole,
-    incomparable: a.incomparable && b.incomparable,
+    score: Math.max(...matches.map((m) => m.score)),
+    match: matches.some((m) => m.match),
+    whole: matches.some((m) => m.whole),
+    incomparable: matches.every((m) => m.incomparable),
   };
 }
 
@@ -269,7 +271,9 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
     const answer = await call(lanes.search, (s) =>
       deps.places.searchText({
         query: searchPhrase(query, content),
+        localName: query.localName,
         near: query.area.center,
+        ...(query.isPin && { radiusMeters: query.area.radiusMeters }),
         // one or two results means "find this name", not "browse this kind of place"
         limit: 2,
         languageCode,
@@ -291,8 +295,10 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
   return {
     resolve(query) {
       const { center } = query.area;
-      const { name, type, placeId } = query;
-      const key = [query.query, name, type, center?.lat, center?.lng, placeId].join('|').toLowerCase();
+      const { name, localName, type, isPin, placeId } = query;
+      const key = [query.query, name, localName, type, center?.lat, center?.lng, isPin, placeId]
+        .join('|')
+        .toLowerCase();
       let pending = searches.get(key);
       if (!pending) {
         if (searches.size >= CAPS.lookupsPerRun) {
@@ -313,7 +319,7 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
 /* Where to look ---------------------------------------------------------------------------------- */
 
 export type FindStop = (
-  stop: Pick<PlaceQuery, 'name' | 'query' | 'type'>,
+  stop: Pick<PlaceQuery, 'name' | 'query' | 'localName' | 'type'>,
   day: { city: string; date: string },
 ) => Promise<Resolution>;
 
@@ -358,7 +364,7 @@ export function createStopFinder(resolver: Resolver, where: Whereabouts): FindSt
     const { id, near, pin } = saved;
     const looks: PlaceQuery[] = [
       ...(id ? [{ ...stop, area, placeId: id }] : []),
-      ...(near ? [{ ...stop, area: { center: near, radiusMeters: PIN_METERS } }] : []),
+      ...(near ? [{ ...stop, area: { center: near, radiusMeters: PIN_METERS }, isPin: true }] : []),
     ];
     let failed = false;
     for (const look of looks) {
@@ -369,10 +375,11 @@ export function createStopFinder(resolver: Resolver, where: Whereabouts): FindSt
     return pin && { status: failed ? 'failed' : 'not_found', at: pin };
   }
 
-  return async ({ name, query, type }, { city, date }) => {
+  return async ({ name, query, localName, type }, { city, date }) => {
     const town = query.split(',')[1]?.trim() ?? '';
     const ignore = new Set(words([destination, city, town].join(' ')));
-    const own = await imported({ name, query, type, date, ignore }, city);
+    const stop = { name, query, localName, type, date, ignore };
+    const own = await imported(stop, city);
     if (own) return own;
     const tried: Area[] = [];
     let answer = { status: 'not_found' } as Resolution;
@@ -381,7 +388,7 @@ export function createStopFinder(resolver: Resolver, where: Whereabouts): FindSt
     async function look(area: Area | undefined, text = query): Promise<boolean> {
       if (!area || tried.some((before) => sameLook(before, area))) return false;
       tried.push(area);
-      const found = await resolver.resolve({ name, query: text, type, area, date, ignore });
+      const found = await resolver.resolve({ ...stop, query: text, area });
       const settled = found.status !== 'not_found' && found.status !== 'elsewhere';
       // found somewhere else says more than not found
       if (settled || answer.status === 'not_found') answer = found;

@@ -7,6 +7,7 @@ import {
   type LatLng,
   type PlaceSummary,
 } from '../../../../shared/schemas.ts';
+import { anySignal } from '../../../lib/abort.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { oneLine, words } from '../text.ts';
@@ -81,7 +82,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       'Find real places. The traveler sees them as cards.',
       reference
         ? 'Results carry no names: search for particular places by name, one per query.'
-        : 'Use a specific name to find one place, or a category with an area.',
+        : 'Use a specific name to find one place, best as signs there write it, or a category with an area.',
       google
         ? "To put a particular place in the trip, search for it by its name, and never copy a result's name or address into a stop."
         : '',
@@ -99,7 +100,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
     },
     run: async ({ queries, near, type, openNow, limit = 3 }, { signal: caller, emit }) => {
       const anchor = await anchorFor(turn, near, caller);
-      const signal = AbortSignal.any([caller, AbortSignal.timeout(SEARCH_MS)]);
+      const signal = anySignal([caller, AbortSignal.timeout(SEARCH_MS)]);
       let failures = 0;
       const found = await mapLimit(
         queries,
@@ -173,7 +174,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       }
       return {
         ...(cards.size === 0
-          ? { error: 'Nothing was found. Try a more specific name, or a category with an area.' }
+          ? { error: 'Nothing was found. Try the name that signs there have, or a category with an area.' }
           : {}),
         results: answer,
         ...(anchor.note ? { note: anchor.note } : {}),

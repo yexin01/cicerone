@@ -1,5 +1,6 @@
 /** Outbound HTTP for every provider: timeouts, retries, User-Agent, abort and log redaction. */
 import type { Env, Logger } from '../types.ts';
+import { anySignal } from './abort.ts';
 import { abortedError, AppError, throwIfAborted } from './errors.ts';
 import { redactText } from './logger.ts';
 
@@ -123,7 +124,7 @@ export function createHttp(opts: {
     for (let attempt = 1; ; attempt++) {
       throwIfAborted(caller);
       const timeout = AbortSignal.timeout(timeoutMs);
-      const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+      const signal = anySignal([caller, timeout]);
       const started = Date.now();
       const backoff = () => retryBaseMs * 2 ** (attempt - 1) * (0.5 + Math.random());
 

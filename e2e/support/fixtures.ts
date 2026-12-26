@@ -1,13 +1,17 @@
 /**
  * Every end-to-end test fails on a console error, an uncaught exception, a failed request to the
- * app, a Content Security Policy violation or a request to another origin. Map tiles are the one
- * outside resource; they are answered here, so no test depends on the network.
+ * app, a Content Security Policy violation or a request to another origin. Map tiles and the pictures
+ * of Wikimedia are the only outside resources; they are answered here, so no test depends on the network.
  */
 
 import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 
 const TILE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#dfe6da"/></svg>';
+
+/** Wikimedia makes copies of a picture in these widths, and refuses all others. */
+const PICTURE =
+  /^https:\/\/thumb\.wikimedia\.org\/wikipedia\/commons\/thumb\/.+\/(20|40|60|120|250|330|500|960|1280|1920|3840)px-[^/]+$/;
 
 interface Guard {
   problems: string[];
@@ -20,7 +24,7 @@ async function guard(context: BrowserContext, origin: string, { problems }: Guar
     (url) => url.origin !== origin && url.protocol.startsWith('http'),
     (route) => {
       const url = route.request().url();
-      if (/\/\d+\/\d+\/\d+\.png$/.test(url)) {
+      if (/\/\d+\/\d+\/\d+\.png$/.test(url) || PICTURE.test(url)) {
         return route.fulfill({ contentType: 'image/svg+xml', body: TILE });
       }
       problems.push(`request to another origin: ${url}`);

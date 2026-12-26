@@ -12,6 +12,7 @@ import type { LookupFunction } from 'node:net';
 import { pipeline, type Readable, type Transform } from 'node:stream';
 import { constants, createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { Agent, buildConnector, request, type Dispatcher } from 'undici';
+import { anySignal } from '../../lib/abort.ts';
 import { abortedError } from '../../lib/errors.ts';
 import { WebFetchError } from '../../types.ts';
 import { isPublicAddress } from './address.ts';
@@ -282,7 +283,7 @@ export function createSafeClient(options: SafeFetchOptions): SafeClient {
   return {
     check,
     async get(url, req) {
-      const signal = req.signal ? AbortSignal.any([req.signal, req.deadline]) : req.deadline;
+      const signal = anySignal([req.signal, req.deadline]);
       try {
         return await raceAbort(chain(url, req, signal), signal);
       } catch (err) {

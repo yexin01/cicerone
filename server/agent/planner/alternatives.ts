@@ -104,6 +104,7 @@ export async function suggestAlternatives(
       resolution: await resolver.resolve({
         name: proposal.name,
         query: proposal.query,
+        localName: proposal.localName,
         type: proposal.type,
         area,
         date: day.date,

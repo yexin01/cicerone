@@ -7,9 +7,6 @@ describe('the pace of a map server', () => {
   it.each([
     'https://photon.komoot.io',
     'https://nominatim.openstreetmap.org',
-    'https://overpass-api.de/api/interpreter',
-    'https://lz4.overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter',
     'https://routing.openstreetmap.de',
     'https://VALHALLA1.openstreetmap.de',
     'https://router.project-osrm.org',

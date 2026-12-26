@@ -7,6 +7,7 @@ import { checkOpen, describeHoursForDate, formatDate, timelineStarts } from '../
 import { activityMapsUrl } from '../../../shared/links.ts';
 import { mergePreferences } from '../../../shared/personalization.ts';
 import type { Activity, DayPlan, Itinerary, OpeningHours, PlaceDetails } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
@@ -163,7 +164,7 @@ export async function verifyTrip(
       : locateStay(deps, resolver, accommodation, {
           destination: townOfStay(itinerary),
           near: itinerary.center,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(lookups.left())]),
+          signal: anySignal([signal, AbortSignal.timeout(lookups.left())]),
         }),
   ]);
   if (resolver.failures() > 0 && !looked.some((l) => l.checked)) {
