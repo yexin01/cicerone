@@ -51,7 +51,8 @@ export function createQueue(opts: { concurrency: number; minIntervalMs: number }
   const pump = () => {
     if (timer !== undefined || active >= concurrency || next().length === 0) return;
     const wait = lastStart + opts.minIntervalMs - Date.now();
-    if (wait > 0) {
+    // longer than the interval only when the clock has been set back
+    if (wait > 0 && wait <= opts.minIntervalMs) {
       timer = setTimeout(() => {
         timer = undefined;
         pump();

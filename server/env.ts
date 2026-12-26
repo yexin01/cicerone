@@ -120,7 +120,6 @@ export function loadEnv(source: Source = process.env): Env {
     openMeteoApiKey: read('OPEN_METEO_API_KEY'),
     photonUrl: address('PHOTON_URL'),
     nominatimUrl: address('NOMINATIM_URL'),
-    overpassUrl: address('OVERPASS_URL'),
     osrmUrl: address('OSRM_URL'),
     valhallaUrl: address('VALHALLA_URL'),
     rateLimitPerMinute,

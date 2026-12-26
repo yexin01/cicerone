@@ -7,14 +7,14 @@
   "description": "Capital and largest city of Italy",
   "lang": "en",
   "thumbnail": {
-    "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg/330px-Colosseum_in_Rome%2C_Italy_-_April_2007.jpg",
+    "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg/330px-Colosseum_in_Rome%2C_Italy_-_April_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
     "width": 330,
     "height": 220
   },
   "originalimage": {
-    "source": "https://upload.wikimedia.org/wikipedia/commons/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg",
-    "width": 2500,
-    "height": 1667
+    "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/53/Colosseum_in_Rome%2C_Italy_-_April_2007.jpg/3840px-Colosseum_in_Rome%2C_Italy_-_April_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "width": 5000,
+    "height": 3333
   },
   "coordinates": { "lat": 41.89305556, "lon": 12.48277778 },
   "content_urls": {

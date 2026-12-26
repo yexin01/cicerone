@@ -53,6 +53,14 @@ describe('createQueue', () => {
     expect(starts).toEqual([0, 1000, 2000]);
   });
 
+  it('does not stop when the clock is set back', async () => {
+    vi.useFakeTimers({ now: 3_600_000 });
+    const queue = createQueue({ concurrency: 1, minIntervalMs: 1000 });
+    await queue.run(() => Promise.resolve());
+    vi.setSystemTime(0);
+    await expect(queue.run(() => Promise.resolve('ran'))).resolves.toBe('ran');
+  });
+
   it('gives what is urgent every second turn until it is done', async () => {
     vi.useFakeTimers({ now: 0 });
     const queue = createQueue({ concurrency: 1, minIntervalMs: 1000 });

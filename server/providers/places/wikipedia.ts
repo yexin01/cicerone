@@ -3,8 +3,9 @@
  * Wikipedia or Wikidata. Photos are served by Wikimedia directly and carry their author credit.
  */
 import { z } from 'zod';
-import { clip } from '../../lib/prompt.ts';
+import { commonsFile, commonsImage, wikimediaImageCredit } from '../../../shared/links.ts';
 import type { PlacePhoto } from '../../../shared/schemas.ts';
+import { clip } from '../../lib/prompt.ts';
 import type { ProviderContext } from '../context.ts';
 import { abortable, isAbortError } from './common.ts';
 import { openData } from './openServices.ts';
@@ -19,7 +20,8 @@ export interface WikipediaInfo {
 }
 
 const LANGUAGE = /^[a-z]{2,12}(-[a-z0-9]{1,12}){0,2}$/;
-const WIDTH = 800;
+/** One of the few widths Wikimedia makes: it rounds any other up, and misreports the size then. */
+const WIDTH = 960;
 
 const Summary = z.object({
   type: z.string().optional(),
@@ -92,14 +94,10 @@ function onHost(value: string | undefined, host: string): URL | undefined {
   }
 }
 
-/** Only Commons files are free to reuse; files hosted by one Wikipedia often are not. */
-function commonsFile(source: string | undefined): string | undefined {
-  const url = onHost(source, 'upload.wikimedia.org');
-  const parts = url?.pathname.split('/').filter(Boolean) ?? [];
-  if (parts[0] !== 'wikipedia' || parts[1] !== 'commons') return undefined;
-  const name = parts[2] === 'thumb' ? parts.at(-2) : parts.at(-1);
+/** What the file of an image is called on Commons; undefined when it is not from there. */
+function fileName(source: string | undefined): string | undefined {
   try {
-    return name ? decodeURIComponent(name) : undefined;
+    return decodeURIComponent(commonsFile(source) ?? '') || undefined;
   } catch {
     return undefined;
   }
@@ -175,8 +173,7 @@ export async function wikipediaInfo(
     extract: clip(page.extract, 600),
     blurb: firstSentence(page.extract),
   };
-  const file = commonsFile(page.originalimage?.source ?? page.thumbnail?.source);
-  const fallback = onHost(page.thumbnail?.source, 'upload.wikimedia.org');
+  const file = fileName(page.originalimage?.source ?? page.thumbnail?.source);
   if (!file) return info;
 
   const params = new URLSearchParams({
@@ -192,8 +189,8 @@ export async function wikipediaInfo(
     get(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, ImageInfo),
   );
   const image = answer?.query.pages[0]?.imageinfo?.[0];
-  const thumb = onHost(image?.thumburl, 'upload.wikimedia.org');
-  const url = thumb ?? fallback;
+  const large = commonsImage(image?.thumburl);
+  const url = large ?? commonsImage(page.thumbnail?.source);
   if (!url) return info;
 
   const artist = plainText(image?.extmetadata?.Artist?.value ?? '');
@@ -201,13 +198,11 @@ export async function wikipediaInfo(
   const credit = [artist ? clip(artist, 100) : 'Wikimedia Commons', license && `(${license})`]
     .filter(Boolean)
     .join(' ');
-  const source =
-    onHost(image?.descriptionurl, 'wikimedia.org')?.href ??
-    `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file.replaceAll(' ', '_'))}`;
+  const source = onHost(image?.descriptionurl, 'wikimedia.org')?.href ?? wikimediaImageCredit(url)?.url;
   info.photo = {
-    url: url.href,
-    widthPx: thumb ? image?.thumbwidth : page.thumbnail?.width,
-    heightPx: thumb ? image?.thumbheight : page.thumbnail?.height,
+    url,
+    widthPx: large ? image?.thumbwidth : page.thumbnail?.width,
+    heightPx: large ? image?.thumbheight : page.thumbnail?.height,
     attributions: [{ name: credit, url: source }],
     source: 'wikimedia',
   };

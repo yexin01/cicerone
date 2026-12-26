@@ -39,12 +39,9 @@ const DetailsSchema = PlaceDetailsQuerySchema.refine((q) => !q.forDate || isVali
 const point = ({ lat, lng }: { lat?: number; lng?: number }) =>
   lat === undefined || lng === undefined ? undefined : { lat, lng };
 
-/** Where each provider's photos live. We never redirect anywhere else. */
-const PHOTO_HOSTS: Record<PlaceProviderId, string[]> = {
+/** Where the photos live that are looked up here. We never redirect anywhere else. */
+const PHOTO_HOSTS: Partial<Record<PlaceProviderId, string[]>> = {
   google: ['googleusercontent.com', 'ggpht.com'],
-  osm: ['upload.wikimedia.org'],
-  wikipedia: ['upload.wikimedia.org'],
-  mock: [],
 };
 
 function photoTarget(url: string, provider: PlaceProviderId): string | null {
@@ -53,7 +50,7 @@ function photoTarget(url: string, provider: PlaceProviderId): string | null {
   const parsed = URL.parse(url);
   if (parsed?.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return null;
   const { hostname } = parsed;
-  const known = PHOTO_HOSTS[provider].some((host) => hostname === host || hostname.endsWith(`.${host}`));
+  const known = PHOTO_HOSTS[provider]?.some((host) => hostname === host || hostname.endsWith(`.${host}`));
   return known ? parsed.href : null;
 }
 

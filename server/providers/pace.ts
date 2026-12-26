@@ -10,10 +10,9 @@ export interface Pace {
 }
 
 /** Whose servers are public, with all hosts below these names. */
-const PUBLIC_SERVERS =
-  'komoot.io openstreetmap.org openstreetmap.de openstreetmap.fr overpass-api.de kumi.systems private.coffee project-osrm.org'.split(
-    ' ',
-  );
+const PUBLIC_SERVERS = 'komoot.io openstreetmap.org openstreetmap.de openstreetmap.fr project-osrm.org'.split(
+  ' ',
+);
 
 const OWN_SERVER: Pace = { concurrency: 8, minIntervalMs: 0, maxWaiting: 200 };
 

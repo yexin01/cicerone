@@ -16,13 +16,13 @@ import { allMockHandlers } from '../../server/agent/mockRegistry.ts';
 import {
   CITIES,
   cityNames,
-  findCityInText,
   nearestCity,
   normalizeText,
   type DemoCity,
 } from '../../server/providers/geocoding/cities.ts';
 import type { MockLlmContext } from '../../server/providers/llm/mock.ts';
 import { MODEL_CHAINS } from '../../server/providers/llm/models.ts';
+import { askMap, type Spot } from '../../server/providers/places/__fixtures__/openMap.ts';
 import { DEMO_PLACES } from '../../server/providers/places/gazetteer.ts';
 import { haversineMeters } from '../../shared/engine/index.ts';
 import type { LatLng } from '../../shared/schemas.ts';
@@ -42,17 +42,7 @@ function faultOf(...keys: string[]): Fault | undefined {
   }
 }
 
-/* The world: OpenStreetMap as seen by Photon, Nominatim and Overpass --------------------------- */
-
-interface Feature {
-  id: number;
-  name: string;
-  at: LatLng;
-  city: DemoCity;
-  key: string;
-  value: string;
-  hours: string;
-}
+/* The world: OpenStreetMap as seen by Nominatim and Photon ------------------------------------- */
 
 const TAGS: Record<string, [string, string]> = {
   museum: ['tourism', 'museum'],
@@ -69,122 +59,38 @@ const TAGS: Record<string, [string, string]> = {
 };
 const WEEK = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-const FEATURES: Feature[] = DEMO_PLACES.flatMap((place, index) => {
-  const city = CITIES.find((c) => c.key === place.city);
-  if (!city) return [];
-  const [key, value] = TAGS[place.types[0] ?? ''] ?? ['tourism', 'attraction'];
-  const days = WEEK.filter((_, day) => !place.closedDays.includes(day)).join(',');
-  const hours = place.hours === 'always' ? '24/7' : `${days} ${place.hours.replaceAll(' ', '')}`;
-  return [{ id: 1_000_001 + index, name: place.name, at: place.location, city, key, value, hours }];
+const whereIn = (city: DemoCity) => ({
+  city: city.name,
+  country: city.country,
+  country_code: city.countryCode.toLowerCase(),
 });
 
-const words = (text: string): string[] => normalizeText(text).match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-const address = (f: Feature) => ({ road: 'Example Street', city: f.city.name, country: f.city.country });
+const MAP: Spot[] = [
+  ...CITIES.map((city, index) => ({
+    ref: `relation/${41_000 + index}`,
+    at: city.location,
+    tags: {
+      place: 'city',
+      name: city.name,
+      ...Object.fromEntries(cityNames(city).map((name, i) => [`alt_name_${i + 1}`, name])),
+    },
+    address: whereIn(city),
+    importance: 0.8,
+    reach: 0.1,
+  })),
+  ...DEMO_PLACES.flatMap((place, index) => {
+    const city = CITIES.find((c) => c.key === place.city);
+    if (!city) return [];
+    const [key, value] = TAGS[place.types[0] ?? ''] ?? ['tourism', 'attraction'];
+    const days = WEEK.filter((_, day) => !place.closedDays.includes(day)).join(',');
+    const opening_hours = place.hours === 'always' ? '24/7' : `${days} ${place.hours.replaceAll(' ', '')}`;
+    const address = { road: 'Example Street', ...whereIn(city) };
+    const tags = { [key]: value, name: place.name, opening_hours };
+    return [{ ref: `node/${1_000_001 + index}`, at: place.location, tags, address, importance: 0.4 }];
+  }),
+];
 
-/** Places whose name holds most of the words asked for, in the city that is named or nearest. */
-function search(query: string, near: LatLng | undefined, limit: number): Feature[] {
-  const city = findCityInText(query) ?? (near && nearestCity(near));
-  const known = new Set(city ? [...cityNames(city), city.country].flatMap(words) : []);
-  const wanted = words(query).filter((word) => !known.has(word));
-  const score = (f: Feature) => {
-    const name = words(f.name);
-    return wanted.filter((word) => name.includes(word)).length / Math.max(1, wanted.length);
-  };
-  return FEATURES.filter((f) => (!city || f.city === city) && score(f) >= 0.6)
-    .sort((a, b) => score(b) - score(a))
-    .slice(0, limit);
-}
-
-function photon({ searchParams: query }: URL): Response {
-  const text = query.get('q') ?? '';
-  const near = query.has('lat')
-    ? { lat: Number(query.get('lat')), lng: Number(query.get('lon')) }
-    : undefined;
-  const feature = (at: LatLng, properties: object) => ({
-    type: 'Feature',
-    geometry: { type: 'Point', coordinates: [at.lng, at.lat] },
-    properties,
-  });
-  const cities = CITIES.flatMap((c, index) =>
-    cityNames(c).includes(normalizeText(text.split(',')[0] ?? '').trim())
-      ? [
-          feature(c.location, {
-            osm_type: 'R',
-            osm_id: 41_000 + index,
-            osm_key: 'place',
-            osm_value: 'city',
-            type: 'city',
-            name: c.name,
-            country: c.country,
-            countrycode: c.countryCode,
-          }),
-        ]
-      : [],
-  );
-  const places = search(text, near, Number(query.get('limit') ?? 10)).map((f) =>
-    feature(f.at, {
-      osm_type: 'N',
-      osm_id: f.id,
-      osm_key: f.key,
-      osm_value: f.value,
-      type: 'house',
-      name: f.name,
-      street: 'Example Street',
-      city: f.city.name,
-      country: f.city.country,
-      countrycode: f.city.countryCode,
-    }),
-  );
-  return answer({ type: 'FeatureCollection', features: cities.length > 0 ? cities : places });
-}
-
-function nominatim({ pathname, searchParams: query }: URL): Response {
-  const ids = (query.get('osm_ids') ?? '').split(',').map((id) => Number(id.slice(1)));
-  const [west = 0, north = 0, east = 0, south = 0] = (query.get('viewbox') ?? '').split(',').map(Number);
-  const near = query.has('viewbox') ? { lat: (north + south) / 2, lng: (west + east) / 2 } : undefined;
-  const found = pathname.startsWith('/lookup')
-    ? FEATURES.filter((f) => ids.includes(f.id))
-    : search(query.get('q') ?? '', near, Number(query.get('limit') ?? 10));
-  return answer(
-    found.map((f) => ({
-      osm_type: 'node',
-      osm_id: f.id,
-      lat: String(f.at.lat),
-      lon: String(f.at.lng),
-      category: f.key,
-      type: f.value,
-      addresstype: f.value,
-      name: f.name,
-      display_name: `${f.name}, ${f.city.name}, ${f.city.country}`,
-      address: { ...address(f), country_code: f.city.countryCode.toLowerCase() },
-      extratags: { opening_hours: f.hours },
-      namedetails: { name: f.name },
-    })),
-  );
-}
-
-function overpass(body: string): Response {
-  const query = new URLSearchParams(body).get('data') ?? '';
-  const [, radius, lat, lng] = /around:(\d+),(-?[\d.]+),(-?[\d.]+)/.exec(query) ?? [];
-  const id = Number(/node\((\d+)\)/.exec(query)?.[1]);
-  const at = { lat: Number(lat), lng: Number(lng) };
-  const tags = [...query.matchAll(/\["([^"]+)"="([^"]+)"\]/g)].map(([, key, value]) => `${key}=${value}`);
-  const found = FEATURES.filter((f) =>
-    radius
-      ? haversineMeters(at, f.at) <= Number(radius) &&
-        (tags.length === 0 || tags.includes(`${f.key}=${f.value}`))
-      : f.id === id,
-  );
-  return answer({
-    elements: found.map((f) => ({
-      type: 'node',
-      id: f.id,
-      lat: f.at.lat,
-      lon: f.at.lng,
-      tags: { name: f.name, [f.key]: f.value, opening_hours: f.hours },
-    })),
-  });
-}
+const map = (url: URL) => answer(askMap(MAP, url));
 
 /* Routes, weather, countries ------------------------------------------------------------------- */
 
@@ -264,7 +170,14 @@ function openMeteo({ hostname, pathname, searchParams: query }: URL): Response {
 function wikimedia({ hostname, pathname, searchParams: query }: URL): Response {
   const text = 'A well-known place, described by a stand-in for the encyclopedia.';
   const title = decodeURIComponent(pathname.split('/').at(-1) ?? '').replaceAll('_', ' ');
-  if (pathname.includes('/page/summary/')) return answer({ type: 'standard', title, extract: text });
+  if (pathname.includes('/page/summary/')) {
+    const file = `${title.replaceAll(' ', '_')}.jpg`;
+    const inWidth = (width: number) =>
+      `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${file}/${width}px-${file}?utm_source=${hostname}`;
+    const thumbnail = { source: inWidth(330), width: 330, height: 220 };
+    const originalimage = { source: inWidth(3840), width: 6000, height: 4000 };
+    return answer({ type: 'standard', title, extract: text, thumbnail, originalimage });
+  }
   const page = (query.get('titles') ?? query.get('gsrsearch') ?? 'Example').split('|')[0] ?? '';
   return answer({
     query: {
@@ -392,9 +305,8 @@ async function model({ pathname }: URL, body: string): Promise<Response> {
 
 const HOSTS: Record<string, (url: URL, body: string) => Response | Promise<Response>> = {
   'generativelanguage.googleapis.com': model,
-  'photon.komoot.io': photon,
-  'nominatim.openstreetmap.org': nominatim,
-  'overpass-api.de': (_url, body) => overpass(body),
+  'photon.komoot.io': map,
+  'nominatim.openstreetmap.org': map,
   'routing.openstreetmap.de': osrm,
   'api.open-meteo.com': openMeteo,
   'archive-api.open-meteo.com': openMeteo,

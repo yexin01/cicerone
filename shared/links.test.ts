@@ -112,10 +112,14 @@ describe('wikimediaImageCredit', () => {
 
   it('links an original or a thumbnail to its file page', () => {
     const original = 'https://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg';
-    const thumb =
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/640px-Colosseo_2020.jpg';
-    expect(wikimediaImageCredit(original)).toEqual({ name: 'Wikimedia Commons', url: page });
-    expect(wikimediaImageCredit(thumb)).toEqual({ name: 'Wikimedia Commons', url: page });
+    const thumb = '/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/330px-Colosseo_2020.jpg';
+    for (const url of [
+      original,
+      `https://upload.wikimedia.org${thumb}`,
+      `https://thumb.wikimedia.org${thumb}?utm_source=en.wikipedia.org&utm_campaign=api`,
+    ]) {
+      expect(wikimediaImageCredit(url)).toEqual({ name: 'Wikimedia Commons', url: page });
+    }
     // a rendered thumbnail of a vector file keeps the file's own name
     expect(
       wikimediaImageCredit(
@@ -141,6 +145,8 @@ describe('wikimediaImageCredit', () => {
       'https://example.com/wikipedia/commons/d/de/Colosseo_2020.jpg',
       'http://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg',
       'https://upload.wikimedia.org.evil.example/wikipedia/commons/d/de/Colosseo_2020.jpg',
+      'https://thumb-wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg',
+      'https://thumb.wikimedia.org:8443/wikipedia/commons/d/de/Colosseo_2020.jpg',
       // a file that one Wikipedia hosts itself is often not free to reuse
       'https://upload.wikimedia.org/wikipedia/en/d/de/Logo.png',
       'https://upload.wikimedia.org/wikipedia/commons/d/zz/Colosseo_2020.jpg',

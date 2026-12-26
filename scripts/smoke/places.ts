@@ -16,6 +16,7 @@ import { createLogger } from '../../server/lib/logger.ts';
 import type { ProviderContext } from '../../server/providers/context.ts';
 import { createOpenGeocoding } from '../../server/providers/geocoding/open.ts';
 import { createGooglePlaces } from '../../server/providers/places/google.ts';
+import { openData, type OsmFeature } from '../../server/providers/places/openServices.ts';
 import { createOsmPlaces } from '../../server/providers/places/osm.ts';
 import { lookupOsmHours } from '../../server/providers/places/osmHours.ts';
 
@@ -78,7 +79,7 @@ function expectThat(condition: unknown, what: string): asserts condition {
 async function openChecks(ctx: ProviderContext) {
   const places = createOsmPlaces(ctx);
   const geocoding = createOpenGeocoding(ctx);
-  say('Open data (Photon, Nominatim, Overpass, Open-Meteo, Wikimedia)');
+  say('Open data (Nominatim, Photon, Open-Meteo, Wikimedia)');
   await check('geocode', async () => {
     const [city] = await geocoding.geocode({ query: 'Rome, Italy', limit: 1 });
     expectThat(city?.countryCode === 'IT', 'Rome in Italy');
@@ -100,11 +101,24 @@ async function openChecks(ctx: ProviderContext) {
       return `${place.name}; hours ${place.openingHours ? 'yes' : 'no'}; photo ${place.photo ? 'yes' : 'no'}`;
     });
   }
-  const overpassWorks = await check('nearby', async () => {
-    const found = await places.searchText({ query: '', type: 'museum', near: rome, limit: 5 });
-    expectThat(found.length > 0, 'museums near the Colosseum');
-    return found.map((p) => p.name).join(', ');
-  });
+  // the app asks one service when the other one fails, which would hide it here
+  const data = openData(ctx);
+  const point = { lat: String(rome.lat), lon: String(rome.lng) };
+  const museums = { include: 'osm.tourism.museum', limit: '20' };
+  const some = (found: OsmFeature[]) => {
+    const named = found.flatMap((museum) => museum.name ?? []);
+    expectThat(named.length >= 3, 'museums in Rome');
+    return `${named.length}, ${named.slice(0, 4).join(', ')}`;
+  };
+  const nominatimWorks = await check('closest of a kind (Nominatim)', async () =>
+    some(await data.nominatimSearch({ q: `[tourism=museum] ${rome.lat},${rome.lng}`, limit: '40' }, 'en')),
+  );
+  await check('closest of a kind (Photon)', async () =>
+    some(await data.photonReverse(new URLSearchParams({ ...point, radius: '3', ...museums }))),
+  );
+  await check('best known of a town (Photon)', async () =>
+    some(await data.photonSearch(new URLSearchParams({ bbox: '12.40,41.85,12.56,41.95', ...museums }))),
+  );
   await check('autocomplete', async () => {
     const found = await places.autocomplete({ input: 'Flore', kind: 'destination' });
     expectThat(found.length > 0, 'suggestions for "Flore"');
@@ -113,8 +127,8 @@ async function openChecks(ctx: ProviderContext) {
       .slice(0, 3)
       .join(', ');
   });
-  // this lookup never throws, so it can only be judged when Overpass answers
-  if (!overpassWorks) skip('opening hours by name', 'Overpass did not answer above');
+  // this lookup never throws, so it can only be judged when Nominatim answers
+  if (!nominatimWorks) skip('opening hours by name', 'Nominatim did not answer above');
   else {
     await check('opening hours by name', async () => {
       const found = await lookupOsmHours(ctx, {

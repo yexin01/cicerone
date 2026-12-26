@@ -180,6 +180,7 @@ function toStop(spot: Spot, city: string, money: Money, interests: readonly stri
   return {
     name: spot.name,
     placeQuery: `${spot.name}, ${city}`,
+    localName: null,
     area: null,
     type: spot.type,
     startTime: null,
@@ -410,6 +411,7 @@ function detailDay(ctx: MockLlmContext) {
     return {
       name: stop.name,
       placeQuery: `${stop.name}, ${city}`,
+      localName: null,
       area: null,
       type: stop.type,
       startTime: times[i] ?? null,

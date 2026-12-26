@@ -5,8 +5,12 @@
  * application, so every service has one queue, answers are cached for a day, and a service that is
  * down or tells us to slow down is left alone for a while. Most callers have a second service to ask,
  * so one that hangs has to be given up while there is still time for that.
+ *
+ * Overpass, which could list every place of a kind, is not among them: its public servers are no
+ * backend for applications, and refuse the clouds that these run in.
  */
 import { z } from 'zod';
+import { anySignal } from '../../lib/abort.ts';
 import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
@@ -19,6 +23,8 @@ import { abortable } from './common.ts';
 const DAY_SECONDS = 86_400;
 const REFUSAL_SECONDS = 600;
 const COOLDOWN_MS = 60_000;
+/** After a plain no: whoever keeps asking then is shut out for longer. */
+const REFUSED_MS = 15 * 60_000;
 /** The rest after an outage; twice as long each time the service is still down after it. */
 const REST_MS = 5_000;
 const LONGEST_REST_MS = 60_000;
@@ -39,7 +45,7 @@ export interface OpenService {
   /** Those of the keys that have no answer on file. */
   unknown(keys: readonly string[]): Promise<string[]>;
   /** Runs a request in this service's queue without filing its answer. */
-  request<T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
+  request<T>(signal: AbortSignal | undefined, task: () => Promise<T>, first?: boolean): Promise<T>;
 }
 
 function createService(ctx: ProviderContext, name: string, pace: Pace): OpenService {
@@ -58,7 +64,9 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
 
   function learnFrom(err: unknown) {
     const status = upstreamStatus(err);
-    const told = status === 429 || status === 403 || status === 406;
+    const isRefused = status === 403 || status === 406;
+    // Nominatim's front answers with a number of its own when it is asked too often
+    const told = isRefused || status === 429 || (status !== undefined && status >= 600);
     if (!told && !isOutage(err)) {
       // it answered: only this one request was wrong
       outages = 0;
@@ -66,7 +74,11 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
     }
     // what was already under way when the rest began says nothing new
     if (!told && Date.now() < restUntil) return;
-    const ms = told ? COOLDOWN_MS : Math.min(LONGEST_REST_MS, REST_MS * 2 ** outages);
+    const ms = isRefused
+      ? REFUSED_MS
+      : told
+        ? COOLDOWN_MS
+        : Math.min(LONGEST_REST_MS, REST_MS * 2 ** outages);
     outages++;
     restUntil = Date.now() + ms;
     // whoever still waits is better served by the next service than at the end of the rest
@@ -100,7 +112,7 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
             throw err;
           }
         },
-        signal ? AbortSignal.any([signal, turn.signal]) : turn.signal,
+        anySignal([signal, turn.signal]),
         first,
       );
     } catch (err) {
@@ -117,7 +129,7 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
       const filed = await Promise.all(keys.map((key) => ctx.cache.get(`open:${name}:${key}`)));
       return keys.filter((_, i) => filed[i] === undefined);
     },
-    request: (signal, task) => abortable(enqueue(task, signal), signal),
+    request: (signal, task, first) => abortable(enqueue(task, signal, first), signal),
     async cached<T>(
       key: string,
       signal: AbortSignal | undefined,
@@ -214,6 +226,8 @@ export interface OsmFeature {
   /** Photon's level: `city`, `street`, `house`... */
   level?: string;
   boundingBox?: BoundingBox;
+  /** From 0 to 1, how well known it is, going by its encyclopedia article. Only Nominatim tells. */
+  importance?: number;
 }
 
 function box(south: number, west: number, north: number, east: number): BoundingBox | undefined {
@@ -224,7 +238,7 @@ function box(south: number, west: number, north: number, east: number): Bounding
 }
 
 const NAME_TAGS =
-  /^(name|alt_name|official_name|int_name|short_name|loc_name|nat_name|brand)(:[a-z]{2,3}(-[a-z]+)?)?$/i;
+  /^(name|alt_name|official_name|int_name|short_name|loc_name|nat_name|brand)(_\d+)?(:[a-z]{2,3}(-[a-z]+)?)?$/i;
 
 export function knownNames(tags: Record<string, string>): string[] {
   const values = Object.entries(tags)
@@ -307,6 +321,7 @@ const NominatimItem = z.object({
   class: optionalText,
   type: optionalText,
   addresstype: optionalText,
+  importance: z.number().optional().catch(undefined),
   name: optionalText,
   address: textRecord,
   extratags: textRecord,
@@ -332,56 +347,22 @@ function fromNominatim(item: z.infer<typeof NominatimItem>, language: string): O
     tagValue: item.type,
     tags: { ...item.extratags, ...(tagKey && item.type ? { [tagKey]: item.type } : {}) },
     address: {
-      street: address.road ?? address.pedestrian,
+      street: address.road ?? address.square ?? address.pedestrian,
       housenumber: address.house_number,
       postcode: address.postcode,
       district: address.suburb ?? address.neighbourhood ?? address.city_district,
-      city: address.city ?? address.town ?? address.village ?? address.municipality,
-      county: address.county,
-      state: address.state,
+      city: address.city ?? address.town ?? address.village ?? address.hamlet ?? address.municipality,
+      // Spain has provinces within its states; Japan, Turkey and Thailand have them instead
+      county: (address.state && address.province) ?? address.county,
+      state: address.state ?? address.province ?? address.region,
       country: address.country,
       countryCode: ownCountryCode(address.country_code, { lat: item.lat, lng: item.lon }),
     },
     level: item.addresstype,
     boundingBox: box(south, west, north, east),
+    // in a list of what is closest to a point this is the distance, below zero
+    importance: item.importance !== undefined && item.importance >= 0 ? item.importance : undefined,
   };
-}
-
-/* ------------------------------------------------------------------ */
-/* Overpass                                                            */
-/* ------------------------------------------------------------------ */
-
-const OverpassElement = z.object({
-  type: z.enum(['node', 'way', 'relation']),
-  id: z.number().int().positive(),
-  lat: latitude.optional(),
-  lon: longitude.optional(),
-  center: z.object({ lat: latitude, lon: longitude }).optional(),
-  tags: textRecord,
-});
-const OverpassAnswer = z.object({ elements: z.array(z.unknown()), remark: optionalText });
-
-function fromOverpass(element: z.infer<typeof OverpassElement>): OsmFeature[] {
-  const lat = element.lat ?? element.center?.lat;
-  const lng = element.lon ?? element.center?.lon;
-  if (lat === undefined || lng === undefined) return [];
-  const tags = element.tags ?? {};
-  return [
-    {
-      ref: `${element.type}/${element.id}`,
-      location: { lat, lng },
-      name: tags.name,
-      names: knownNames(tags),
-      tags,
-      address: {
-        street: tags['addr:street'],
-        housenumber: tags['addr:housenumber'],
-        postcode: tags['addr:postcode'],
-        city: tags['addr:city'],
-        countryCode: tags['addr:country']?.toUpperCase(),
-      },
-    },
-  ];
 }
 
 /* ------------------------------------------------------------------ */
@@ -413,11 +394,12 @@ type JsonRequest = HttpInit & { timeoutMs: number };
 export interface OpenData {
   /** `first`: ahead of all who wait, see `OpenService.cached`. */
   photonSearch(params: URLSearchParams, signal?: AbortSignal, first?: boolean): Promise<OsmFeature[]>;
-  photonReverse(params: URLSearchParams, signal?: AbortSignal): Promise<OsmFeature[]>;
+  photonReverse(params: URLSearchParams, signal?: AbortSignal, first?: boolean): Promise<OsmFeature[]>;
   nominatimSearch(
     query: Record<string, string>,
     language: string,
     signal?: AbortSignal,
+    first?: boolean,
   ): Promise<OsmFeature[]>;
   /** One object by its `ref`, or `null` when Nominatim does not list it. */
   nominatimLookup(
@@ -427,8 +409,22 @@ export interface OpenData {
     first?: boolean,
   ): Promise<OsmFeature | null>;
   /** Files the answers to many such lookups with one request for each fifty of them. */
-  nominatimPrefetch(refs: readonly string[], language: string, signal?: AbortSignal): Promise<void>;
-  overpass(query: string, signal?: AbortSignal): Promise<OsmFeature[]>;
+  nominatimPrefetch(
+    refs: readonly string[],
+    language: string,
+    signal?: AbortSignal,
+    first?: boolean,
+  ): Promise<void>;
+  /**
+   * What Photon found, with all that Nominatim knows about it: Photon tells one name of a place and
+   * no hours. As it is when Nominatim does not answer.
+   */
+  completed(
+    features: readonly OsmFeature[],
+    language: string,
+    signal?: AbortSignal,
+    first?: boolean,
+  ): Promise<OsmFeature[]>;
   cities(params: URLSearchParams, signal?: AbortSignal): Promise<City[]>;
   city(id: string, language: string | undefined, signal?: AbortSignal): Promise<City | null>;
   wikimedia: OpenService;
@@ -440,11 +436,8 @@ const base = (value: string | undefined, fallback: string, endpoint?: RegExp) =>
   return endpoint ? url.replace(endpoint, '') : url;
 };
 
-/**
- * Each answers within a second as a rule. Photon and the city table are asked first and have others
- * behind them, so they get the least; an Overpass query may itself take ten seconds.
- */
-const TIMEOUTS = { photon: 4_000, openMeteo: 4_000, nominatim: 6_000, overpass: 15_000 };
+/** Each answers within a second as a rule. Photon and the city table have others behind them. */
+const TIMEOUTS = { photon: 4_000, openMeteo: 4_000, nominatim: 6_000 };
 
 /** Objects that Nominatim looks up in one request. */
 const LOOKUPS_AT_ONCE = 50;
@@ -458,14 +451,12 @@ function createOpenData(ctx: ProviderContext): OpenData {
   const { env } = ctx;
   const photonUrl = base(env.photonUrl, 'https://photon.komoot.io', /\/api$/);
   const nominatimUrl = base(env.nominatimUrl, 'https://nominatim.openstreetmap.org', /\/search$/);
-  const overpassUrl = base(env.overpassUrl, 'https://overpass-api.de/api/interpreter');
   const meteoHost = env.openMeteoApiKey ? 'customer-geocoding-api' : 'geocoding-api';
   const meteoUrl = `https://${meteoHost}.open-meteo.com/v1`;
 
   // still one a second, but a slow answer does not hold up the others
   const photon = createService(ctx, 'photon', paceFor(photonUrl, { ...POLITE, concurrency: 3 }));
   const nominatim = createService(ctx, 'nominatim', paceFor(nominatimUrl, POLITE));
-  const overpass = createService(ctx, 'overpass', paceFor(overpassUrl, POLITE));
   // Open-Meteo and Wikimedia publish far higher limits
   const openMeteo = createService(ctx, 'open-meteo', { concurrency: 3, minIntervalMs: 150, maxWaiting: 40 });
   const wikimedia = createService(ctx, 'wikimedia', { concurrency: 2, minIntervalMs: 250, maxWaiting: 40 });
@@ -517,16 +508,18 @@ function createOpenData(ctx: ProviderContext): OpenData {
     });
   };
 
-  return {
+  const api: OpenData = {
     photonSearch: (params, signal, first) => photonCall('api', params, signal, first),
-    photonReverse: (params, signal) => photonCall('reverse', params, signal),
-    nominatimSearch: (query, language, signal) =>
-      nominatim.cached(`search ${language} ${JSON.stringify(query)}`, signal, async () => {
+    photonReverse: (params, signal, first) => photonCall('reverse', params, signal, first),
+    nominatimSearch(query, language, signal, first) {
+      const call = async () => {
         const found = await nominatimCall('search', query, language, signal);
         // the details of a place are asked for right after it was found
         await Promise.all(found.map((f) => nominatim.remember(`${language} ${f.ref}`, f)));
         return found;
-      }),
+      };
+      return nominatim.cached(`search ${language} ${JSON.stringify(query)}`, signal, call, first);
+    },
     nominatimLookup(ref, language, signal, first) {
       const call = async () => {
         const [found] = await nominatimCall('lookup', { osm_ids: osmId(ref) }, language, signal);
@@ -534,37 +527,33 @@ function createOpenData(ctx: ProviderContext): OpenData {
       };
       return nominatim.cached(`${language} ${ref}`, signal, call, first);
     },
-    async nominatimPrefetch(refs, language, signal) {
+    async nominatimPrefetch(refs, language, signal, first) {
       const keyOf = (ref: string) => `${language} ${ref}`;
       const wanted = new Map([...new Set(refs)].map((ref) => [keyOf(ref), ref]));
       const missing = (await nominatim.unknown([...wanted.keys()])).map((key) => wanted.get(key) ?? '');
       // a single one gains nothing
       for (let i = 0; i < missing.length - 1; i += LOOKUPS_AT_ONCE) {
         const some = missing.slice(i, i + LOOKUPS_AT_ONCE);
-        const found = await nominatim.request(signal, () =>
-          nominatimCall('lookup', { osm_ids: some.map(osmId).join(',') }, language, signal),
+        const found = await nominatim.request(
+          signal,
+          () => nominatimCall('lookup', { osm_ids: some.map(osmId).join(',') }, language, signal),
+          first,
         );
         const byRef = new Map(found.map((feature) => [feature.ref, feature]));
         await Promise.all(some.map((ref) => nominatim.remember(keyOf(ref), byRef.get(ref) ?? null)));
       }
     },
-    overpass: (query, signal) =>
-      overpass.cached(query, signal, async () => {
-        const data = await getJson(overpassUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ data: query }).toString(),
-          signal,
-          timeoutMs: TIMEOUTS.overpass,
-          label: 'overpass.query',
-        });
-        const { elements, remark } = parseAnswer(OverpassAnswer, data, 'overpass');
-        // a query that ran out of time still answers 200, with a partial or empty list
-        if (remark && /runtime error/i.test(remark)) {
-          throw new AppError('upstream_error', 'A map data service could not finish the search.');
-        }
-        return parseEach(OverpassElement, elements).flatMap(fromOverpass);
-      }),
+    async completed(features, language, signal, first) {
+      try {
+        const refs = features.map((feature) => feature.ref);
+        await api.nominatimPrefetch(refs, language, signal, first);
+        const known = refs.map((ref) => api.nominatimLookup(ref, language, signal, first));
+        return (await Promise.all(known)).map((feature, i) => feature ?? features[i]!);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return [...features];
+      }
+    },
     cities: (params, signal) => cityCall('search', params, signal),
     async city(id, language, signal) {
       const params = new URLSearchParams({ id, ...(language ? { language } : {}) });
@@ -574,6 +563,7 @@ function createOpenData(ctx: ProviderContext): OpenData {
     wikimedia,
     getJson,
   };
+  return api;
 }
 
 const instances = new WeakMap<ProviderContext, OpenData>();

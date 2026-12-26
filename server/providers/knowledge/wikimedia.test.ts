@@ -28,7 +28,8 @@ describe('summary', () => {
       url: 'https://en.wikipedia.org/wiki/Rome',
       lang: 'en',
       thumbnailUrl: summaryRome.thumbnail.source,
-      imageUrl: summaryRome.originalimage.source,
+      // not the original, which can be tens of megabytes
+      imageUrl: summaryRome.thumbnail.source.replace('/330px-', '/960px-'),
       location: { lat: 41.89305556, lng: 12.48277778 },
     });
     expect(calls.map((c) => c.url.href)).toEqual(['https://en.wikipedia.org/api/rest_v1/page/summary/Rome']);
@@ -87,6 +88,23 @@ describe('summary', () => {
 
     expect(summary).toMatchObject({ url: 'https://en.wikipedia.org/wiki/Rome' });
     expect(summary).toMatchObject({ thumbnailUrl: undefined, imageUrl: undefined, location: undefined });
+  });
+
+  it.each([
+    // smaller than a cover: there is no larger copy, only the original
+    ['/9/91/Porto.jpg', 640, '330px-Porto.jpg', 'upload.wikimedia.org/wikipedia/commons/9/91/Porto.jpg'],
+    ['/a/a1/Map.svg', 1500, '330px-Map.svg.png', 'commons/thumb/a/a1/Map.svg/960px-Map.svg.png'],
+    // its pages have a name of their own, and no browser shows the original
+    ['/b/b2/Old.tif', 4000, 'lossy-page1-330px-Old.tif.jpg', 'Old.tif/lossy-page1-330px-Old.tif.jpg'],
+  ])('gives %s, %i wide, as a cover', async (file, width, small, cover) => {
+    const { knowledge } = provider(() => ({
+      ...summaryRome,
+      thumbnail: { source: `https://upload.wikimedia.org/wikipedia/commons/thumb${file}/${small}` },
+      originalimage: { source: `https://upload.wikimedia.org/wikipedia/commons${file}`, width },
+    }));
+    const summary = await knowledge.summary('Rome');
+    expect(summary?.thumbnailUrl?.endsWith(small)).toBe(true);
+    expect(summary?.imageUrl?.endsWith(cover)).toBe(true);
   });
 
   it('caches for a week and a failure for ten minutes, returning null rather than throwing', async () => {
@@ -185,7 +203,7 @@ describe('summary', () => {
 });
 
 describe('search', () => {
-  it('asks for pages, images, extracts and coordinates in one request', async () => {
+  it('asks for pages, extracts and coordinates in one request', async () => {
     const { knowledge, calls } = provider(() => searchPantheon);
 
     await knowledge.search({ query: 'Pantheon', limit: 4 });
@@ -200,15 +218,11 @@ describe('search', () => {
       gsrsearch: 'Pantheon',
       gsrlimit: '4',
       gsrnamespace: '0',
-      prop: 'extracts|pageimages|coordinates|pageprops|info',
+      prop: 'extracts|coordinates|pageprops|info',
       exintro: '1',
       explaintext: '1',
       exsentences: '3',
       exlimit: 'max',
-      piprop: 'thumbnail|original',
-      pithumbsize: '500',
-      pilimit: 'max',
-      pilicense: 'free',
       colimit: 'max',
       ppprop: 'disambiguation',
       inprop: 'url',
@@ -224,16 +238,14 @@ describe('search', () => {
       'Pantheon, Rome',
       'Pantheon (religion)',
       'Panthéon',
-      'Fair use logo',
+      'Pantheon Books',
     ]);
     expect(found[1]?.extract).toBe(
       'A pantheon is the particular set of all gods of any polytheistic religion & mythology.',
     );
     expect(found[0]).toMatchObject({ location: { lat: 41.8986, lng: 12.4768 }, lang: 'en' });
-    expect(found[0]?.imageUrl).toContain('/wikipedia/commons/');
-    // not from Commons, not http, and a link to another host
-    expect(found[3]).toMatchObject({ thumbnailUrl: undefined, imageUrl: undefined });
-    expect(found[3]?.url).toBe('https://en.wikipedia.org/wiki/Fair_use_logo');
+    // its own link led to another host
+    expect(found[3]?.url).toBe('https://en.wikipedia.org/wiki/Pantheon_Books');
   });
 
   it('leaves out places far from `near`, but keeps pages that are not places', async () => {
@@ -241,7 +253,7 @@ describe('search', () => {
 
     const found = await knowledge.search({ query: 'Pantheon', near: ROME, limit: 3 });
 
-    expect(found.map((f) => f.title)).toEqual(['Pantheon, Rome', 'Pantheon (religion)', 'Fair use logo']);
+    expect(found.map((f) => f.title)).toEqual(['Pantheon, Rome', 'Pantheon (religion)', 'Pantheon Books']);
     expect(query(calls[0]).gsrlimit).toBe('9');
   });
 

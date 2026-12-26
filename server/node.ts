@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isGoogleMode, loadEnv, setting } from './env.ts';
 import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
-import { standaloneDefaults } from './lib/standalone.ts';
+import { readToEnd, standaloneDefaults } from './lib/standalone.ts';
 import { securityHeaders } from './security.ts';
 
 // Opening-hours rules are evaluated on the process clock. UTC keeps the results identical on every
@@ -26,7 +26,7 @@ const trustedHops = parseTrustedHops(setting(process.env, 'TRUST_PROXY'));
 
 const server = new Hono();
 // the API answers everything under /api, unknown paths included, so they never reach the SPA
-server.all('/api/*', (c) => {
+server.all('/api/*', async (c) => {
   const { headers } = c.req.raw;
   // The rate limiter keys on x-real-ip. Whatever the client sent is replaced by what this server
   // observed: the socket address, or the trusted part of the proxy chain (TRUST_PROXY).
@@ -37,7 +37,9 @@ server.all('/api/*', (c) => {
   });
   headers.set('x-real-ip', clientIp);
   headers.delete('x-forwarded-for');
-  return api.fetch(c.req.raw, c.env);
+  const answer = await api.fetch(c.req.raw, c.env);
+  readToEnd(c.req.raw, answer);
+  return answer;
 });
 
 server.use('*', secureHeaders(securityHeaders({ googleMap: isGoogleMode(loadEnv()) })), compress());

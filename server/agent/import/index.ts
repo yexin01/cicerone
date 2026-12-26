@@ -13,6 +13,7 @@ import { countLabel } from '../../../shared/format.ts';
 import { newId } from '../../../shared/id.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
@@ -253,7 +254,7 @@ async function watch(run: Run, llm: LlmProvider, page: ScrapedPage): Promise<Rea
       label: 'video details',
       text: materialOf(page),
       video: { fileUri: videoUrl, ...(minutes ? { seconds: minutes * 60 } : {}) },
-      signal: AbortSignal.any([run.signal, patience]),
+      signal: anySignal([run.signal, patience]),
     });
   try {
     const answer = await ask(WATCHED_MINUTES).catch((err: unknown) => {

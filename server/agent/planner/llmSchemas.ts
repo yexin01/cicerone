@@ -40,6 +40,8 @@ export type Outline = z.infer<typeof OutlineSchema>;
 export const DraftStopSchema = OutlineStopSchema.extend({
   /** Name plus city, for the places search. */
   placeQuery: z.string().nullable(),
+  /** What signs there call it. Open maps do not know every name that travelers use. */
+  localName: z.string().nullable(),
   startTime: z.string().nullable(),
   description: z.string(),
   tags: z.array(z.string()),

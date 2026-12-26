@@ -18,7 +18,6 @@ const MODES: Record<'open' | 'reference' | 'full', Partial<Env>> = {
 const upstream: Responder = ({ url }) => {
   if (url.host === 'photon.komoot.io') return open.photonAnswer(open.colosseum);
   if (url.host === 'nominatim.openstreetmap.org') return [open.nominatimPantheon];
-  if (url.host === 'overpass-api.de') return open.overpassElements();
   if (url.host === 'geocoding-api.open-meteo.com') return open.openMeteoRome;
   if (url.host === 'www.wikidata.org') return open.wikidataPantheon;
   if (url.host === 'en.wikipedia.org') return open.wikipediaPantheon;

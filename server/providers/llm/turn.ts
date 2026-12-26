@@ -6,6 +6,7 @@
  * the caller's abort signal.
  */
 import type { Content, GenerateContentConfig } from '@google/genai';
+import { anySignal } from '../../lib/abort.ts';
 import { LlmError, type Cache, type LlmTier, type LlmUsage, type Logger } from '../../types.ts';
 import type { GeminiClientLike } from './client.ts';
 import {
@@ -104,7 +105,7 @@ export function createDeadline(ms: number, caller: AbortSignal | undefined) {
   const timer = setTimeout(() => controller.abort(), ms);
   const endsAt = Date.now() + ms;
   return {
-    signal: caller ? AbortSignal.any([caller, controller.signal]) : controller.signal,
+    signal: anySignal([caller, controller.signal]),
     expired: () => controller.signal.aborted,
     remaining: () => endsAt - Date.now(),
     dispose: () => clearTimeout(timer),
@@ -131,7 +132,7 @@ export function createTurnRunner(deps: {
     progress: { emitted: boolean },
   ): AsyncGenerator<TextDelta, Turn> {
     const release = new AbortController();
-    const attemptSignal = AbortSignal.any([signal, release.signal]);
+    const attemptSignal = anySignal([signal, release.signal]);
     const { contents, config } = spec.request(model);
     // a copy: the agent loop keeps appending to its history
     const params = { model, contents: [...contents], config: { ...config, abortSignal: attemptSignal } };

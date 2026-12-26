@@ -11,6 +11,7 @@ import {
   type LatLng,
   type PlaceSummary,
 } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
@@ -190,6 +191,7 @@ async function findPlace(
   const results = await places.searchText({
     // providers read what follows a comma as the town, which helps only while there is no other
     query: clip(town ? `${names[0].replace(/\s*,\s*/g, ' ')}, ${town}` : names[0], 200),
+    localName: names[1],
     near: pin ?? only?.point,
     radiusMeters: reach,
     limit: NAME_LOOKUP,
@@ -244,7 +246,7 @@ export async function matchSeeds(
   if (seeds.length === 0) return { places: [], matched: 0, incomplete, untried: 0 };
   // running out of time here keeps the list unmatched rather than losing it
   throwIfAborted(run.caller);
-  const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
+  const signal = anySignal([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
 
   /** A failed lookup keeps the place by name; a departed traveler ends the import. */
   async function attempt<T>(task: () => Promise<T>): Promise<T | undefined> {

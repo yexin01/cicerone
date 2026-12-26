@@ -5,6 +5,7 @@
  * network and answers at once.
  */
 import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import type {
@@ -65,7 +66,7 @@ async function ask(provider: ChainedProvider, q: ChainQuery): Promise<LegAnswer[
 /** The time that the routers have, on top of the caller's own signal. */
 function routerTime(signal: AbortSignal | undefined) {
   const limit = AbortSignal.timeout(ROUTERS_MS);
-  return { limit, signal: signal ? AbortSignal.any([signal, limit]) : limit };
+  return { limit, signal: anySignal([signal, limit]) };
 }
 
 export function createFallbackRouting(

@@ -284,7 +284,7 @@ describe('names', () => {
     const { searches, found } = await match([{ name: 'Fushimi Inari (伏見稲荷大社)' }], { near: KYOTO }, () =>
       only('伏見稲荷大社', at(34.9671, 135.7727)),
     );
-    expect(searches[0]?.query).toBe('Fushimi Inari');
+    expect(searches[0]).toMatchObject({ query: 'Fushimi Inari', localName: '伏見稲荷大社' });
     expect(found).toEqual(['p0']);
   });
 

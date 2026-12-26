@@ -6,6 +6,7 @@ import { createLogger } from '../../lib/logger.ts';
 import { TEST_NOW, testEnv } from '../../testing.ts';
 import type { Env } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
+import { askMap, type Spot } from './__fixtures__/openMap.ts';
 
 export interface Sent {
   method: string;
@@ -20,6 +21,30 @@ export type Responder = (request: Sent) => unknown;
 
 /** A service that takes the request and never answers. */
 export const never = () => new Promise<never>(() => {});
+
+/** A service that fails. A fresh response for every request: a body can only be read once. */
+export const down = () => new Response('down', { status: 500 });
+
+/** Answers by how host and path begin; anything not listed is unexpected. */
+export const byHost =
+  (answers: Record<string, unknown>): Responder =>
+  (request) => {
+    const address = `${request.url.host}${request.url.pathname}`;
+    const [, answer] = Object.entries(answers).find(([start]) => address.startsWith(start)) ?? [];
+    return typeof answer === 'function' ? (answer as Responder)(request) : answer;
+  };
+
+/** The map services over these places, save for what `other` answers. */
+export function onMap(spots: readonly Spot[], other: Record<string, unknown> = {}): Responder {
+  const special = byHost(other);
+  return (request) => {
+    const answer = special(request);
+    return answer === undefined ? askMap(spots, request.url) : answer;
+  };
+}
+
+/** Who was asked, in order. */
+export const hosts = (sent: readonly Sent[]) => sent.map((request) => request.url.host);
 
 /** Like a real `fetch`, which rejects with the reason as soon as its signal aborts. */
 const orAborted = <T>(work: Promise<T>, signal: AbortSignal | null | undefined) =>

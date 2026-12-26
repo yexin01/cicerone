@@ -2,6 +2,7 @@
  * One import from start to finish: its overall time budget, cancellation, and the messages a
  * traveler gets when the model cannot help.
  */
+import { anySignal } from '../../lib/abort.ts';
 import { abortedError, AppError, throwIfAborted } from '../../lib/errors.ts';
 import { LlmError, type AppDeps, type LlmProvider } from '../../types.ts';
 
@@ -125,7 +126,7 @@ export async function withRun<T>(
 ): Promise<T> {
   const all = { ...DEFAULT_LIMITS, ...limits };
   const budget = AbortSignal.timeout(all.totalMs);
-  const run: Run = { deps, caller, budget, signal: AbortSignal.any([caller, budget]), limits: all };
+  const run: Run = { deps, caller, budget, signal: anySignal([caller, budget]), limits: all };
   try {
     throwIfAborted(caller);
     const result = await work(run);

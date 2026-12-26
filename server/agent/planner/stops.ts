@@ -18,6 +18,7 @@ import { cleanList, cleanName, cleanProse, cleanTags, fold } from './text.ts';
 export interface Proposal {
   name: string;
   query: string;
+  localName?: string;
   type: StopType;
   /** Minutes of the day the model had in mind. */
   start?: number;
@@ -56,6 +57,7 @@ export function toProposal(stop: Partial<DraftStop>, city: string): Proposal | u
   return {
     name,
     query: query || [name, stop.area ? cleanName(stop.area, 60) : '', city].filter(Boolean).join(', '),
+    localName: cleanName(stop.localName) || undefined,
     type,
     start: time ? parseTime(time) : undefined,
     durationMinutes: duration(stop.durationMinutes, type),

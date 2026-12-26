@@ -2,8 +2,6 @@
  * Answers of the open-data services, shaped like their documented responses. The values are
  * illustrative, not copies of real records.
  */
-import { haversineMeters } from '../../../../shared/engine/geo.ts';
-
 interface PhotonProps {
   osm_type: 'N' | 'W' | 'R';
   osm_id: number;
@@ -152,47 +150,6 @@ export const nominatimTuscany = {
   boundingbox: ['42.2376', '44.4726', '9.6867', '12.3714'],
 };
 
-export const overpassElements = (...elements: unknown[]) => ({
-  version: 0.6,
-  generator: 'Overpass API',
-  elements,
-});
-
-export const overpassNode = (id: number, lat: number, lon: number, tags: Record<string, string>) => ({
-  type: 'node',
-  id,
-  lat,
-  lon,
-  tags,
-});
-
-/**
- * Answers a query over `nodes` as Overpass does: every list in the order of the ids, cut at its
- * limit. Knows only what our queries are made of.
- */
-export function runOverpass(body: string | undefined, nodes: ReturnType<typeof overpassNode>[]) {
-  const query = new URLSearchParams(body).get('data') ?? '';
-  const matches = (statement: string) => {
-    const [, radius, lat, lng] = /\(around:(\d+),([-\d.]+),([-\d.]+)\)/.exec(statement) ?? [];
-    const center = { lat: Number(lat), lng: Number(lng) };
-    const tags = [...statement.matchAll(/\["([^"]+)"(?:="([^"]+)")?\]/g)];
-    const moreThan = Number(/count_tags\(\)>(\d+)/.exec(statement)?.[1] ?? 0);
-    return nodes.filter(
-      (node) =>
-        haversineMeters(center, { lat: node.lat, lng: node.lon }) <= Number(radius) &&
-        Object.keys(node.tags).length > moreThan &&
-        tags.every(([, key = '', value]) => (value ? node.tags[key] === value : key in node.tags)),
-    );
-  };
-  const lists = [...query.matchAll(/\((node|way|relation)(.*?)\);out center tags (\d+);/g)];
-  return overpassElements(
-    ...lists.flatMap(([, type, statements = '', limit]) => {
-      const found = type === 'node' ? new Set(statements.split(';').filter(Boolean).flatMap(matches)) : [];
-      return [...found].sort((a, b) => a.id - b.id).slice(0, Number(limit));
-    }),
-  );
-}
-
 export const openMeteoRome = {
   results: [
     {
@@ -246,14 +203,15 @@ export const wikipediaPantheon = {
     'The Pantheon is a former Roman temple and, since 609 AD, a Catholic church in Rome. It was completed by the emperor Hadrian.',
   thumbnail: {
     source:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/330px-Pantheon_front.jpg',
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/330px-Pantheon_front.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail',
     width: 330,
     height: 220,
   },
   originalimage: {
-    source: 'https://upload.wikimedia.org/wikipedia/commons/a/aa/Pantheon_front.jpg',
-    width: 3000,
-    height: 2000,
+    source:
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/3840px-Pantheon_front.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail',
+    width: 5000,
+    height: 3333,
   },
   content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Pantheon,_Rome' } },
 };
@@ -267,9 +225,9 @@ export const commonsPantheon = {
         imageinfo: [
           {
             thumburl:
-              'https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/800px-Pantheon_front.jpg',
-            thumbwidth: 800,
-            thumbheight: 533,
+              'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Pantheon_front.jpg/960px-Pantheon_front.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail',
+            thumbwidth: 960,
+            thumbheight: 640,
             url: 'https://upload.wikimedia.org/wikipedia/commons/a/aa/Pantheon_front.jpg',
             descriptionurl: 'https://commons.wikimedia.org/wiki/File:Pantheon_front.jpg',
             extmetadata: {

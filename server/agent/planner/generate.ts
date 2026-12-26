@@ -12,6 +12,7 @@ import {
 } from '../../../shared/engine/index.ts';
 import { countLabel } from '../../../shared/format.ts';
 import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
@@ -142,7 +143,7 @@ export async function generateTrip(
 ): Promise<void> {
   const run = new AbortController();
   try {
-    await planTrip(deps, req, emit, AbortSignal.any([signal, run.signal]), limits);
+    await planTrip(deps, req, emit, anySignal([signal, run.signal]), limits);
   } finally {
     // a run that failed may have lookups under way that nobody waits for
     run.abort();
@@ -225,7 +226,7 @@ async function planTrip(
   const staying = locateStay(deps, resolver, input.logistics.accommodation, {
     destination: destination.places[0]?.name ?? destination.name,
     near: destination.center,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(limits.wishesMs)]),
+    signal: anySignal([signal, AbortSignal.timeout(limits.wishesMs)]),
   });
   // a run that fails before anyone waits for it leaves nothing behind
   staying.catch(() => undefined);
