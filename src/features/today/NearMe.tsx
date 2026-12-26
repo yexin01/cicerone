@@ -32,7 +32,7 @@ import type {
   PlaceSummary,
   TravelPreferences,
 } from '../../../shared/schemas.ts';
-import { PlaceCard } from '../places/index.ts';
+import { PlaceCard, standingOut } from '../places/index.ts';
 import { applyChange, type Change } from './actions.ts';
 import { movedText } from './format.ts';
 import { planInsert } from './replan.ts';
@@ -129,6 +129,7 @@ export function NearMe({
         Number(a.openNow === false) - Number(b.openNow === false) || step(a) - step(b) || suits(b) - suits(a),
     )
     .slice(0, SHOWN);
+  const standsOut = standingOut(results.map(suits));
 
   // Where Google's names may only be shown by Google's own component, the card says what was asked.
   const ownWords = (place: PlaceSummary) =>
@@ -272,7 +273,7 @@ export function NearMe({
                           compact
                           googleDetails
                           distanceMeters={meters(place)}
-                          {...(suits(place) >= 0.2
+                          {...(standsOut(suits(place))
                             ? { note: <Badge tone="accent">Your kind of place</Badge> }
                             : {})}
                           actions={

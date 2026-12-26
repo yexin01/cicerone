@@ -289,16 +289,14 @@ describe('where to look and in which order', () => {
     const at = (id: string, meters: number, types: string[]) =>
       placeSummary({ id, types, primaryTypeLabel: undefined, location: { lat: meters / 111_195, lng: 0 } });
     const profile = { ...createDefaultProfile(), interests: ['art' as const] };
-    const order = rankNearby(
-      [
-        at('far-gallery', 900, ['art_gallery']),
-        at('shop', 50, ['store']),
-        at('gallery', 120, ['art_gallery']),
-      ],
-      from,
-      'sights',
-      profile,
-    ).map((r) => r.place.id);
-    expect(order).toEqual(['gallery', 'shop', 'far-gallery']);
+    const galleries = [at('far-gallery', 900, ['art_gallery']), at('gallery', 120, ['art_gallery'])];
+    const ranked = rankNearby([...galleries, at('shop', 50, ['store'])], from, 'sights', profile);
+    expect(ranked.map((r) => [r.place.id, r.suits])).toEqual([
+      ['gallery', true],
+      ['shop', false],
+      ['far-gallery', true],
+    ]);
+    // Nothing but galleries: to say so of each would tell none apart.
+    expect(rankNearby(galleries, from, 'sights', profile).some((r) => r.suits)).toBe(false);
   });
 });
