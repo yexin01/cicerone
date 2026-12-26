@@ -25,6 +25,7 @@ import { CAPS } from '../../../server/agent/planner/limits.ts';
 import { mustVisitNames } from '../../../server/agent/planner/context.ts';
 import { namesOnlyAMonth, startFromDescription, startFromIdea } from './prefill.ts';
 import { MAX_PLACES_PER_PLAN } from './savedPlaces.ts';
+import { staySummary } from './summary.ts';
 
 beforeEach(resetDataLayer);
 
@@ -440,6 +441,57 @@ describe('from a description', () => {
       destination: { name: 'Lisbon' },
       notes: 'keep me',
     });
+  });
+});
+
+describe('what a description replaces', () => {
+  const describe_ = (destination: string) =>
+    startFromDescription({ draft: { destination }, missing: [], questions: [] }, destination);
+  const kept = () => loadDraft().intake?.replaced;
+
+  it.each<[string, Partial<PlannerDraft>]>([
+    ['the length', { days: 9 }],
+    ['the head count', { travelers: 4 }],
+    ['the currency', { currency: 'JPY' }],
+    ['the month', { dateMode: 'month', month: '2027-05' }],
+    ['the address of the stay', { stay: { booked: true, name: '', address: 'Rua Augusta 1' } }],
+    ['a booking code', { arrival: { type: 'flight', location: '', time: '', reference: 'ABC123' } }],
+  ])('keeps %s at hand when that is all there was', (_, patch) => {
+    saveDraft({ ...emptyDraft(), ...patch });
+    describe_('Porto');
+    expect(kept()).toMatchObject(patch);
+  });
+
+  it('is nothing when the form was as it came', () => {
+    saveDraft({ ...emptyDraft(), notes: ' ', revision: 7 });
+    describe_('Porto');
+    expect(kept()).toBeUndefined();
+  });
+
+  it('is still what was typed by hand after a second try', () => {
+    saveDraft(draftOf({ notes: 'keep me', revision: 3 }));
+    describe_('Porto');
+    describe_('Porto and the Douro');
+    expect(loadDraft().destination.name).toBe('Porto and the Douro');
+    expect(kept()).toMatchObject({ destination: { name: 'Lisbon' }, notes: 'keep me' });
+  });
+
+  it('is the description before once something was changed in it', () => {
+    saveDraft(draftOf({ notes: 'keep me', revision: 3 }));
+    describe_('Porto');
+    const described = loadDraft();
+    saveDraft({ ...described, days: 8, revision: described.revision + 1 });
+    describe_('Braga');
+    expect(kept()).toMatchObject({ destination: { name: 'Porto' }, days: 8 });
+  });
+});
+
+describe('the summary of a section', () => {
+  it('shows a stay of which only the address is known', () => {
+    const stay = { booked: true, name: '', address: 'Rua Augusta 1' };
+    expect(staySummary(draftOf({ stay }))).toBe('Rua Augusta 1');
+    expect(staySummary(draftOf({ stay: { ...stay, name: 'Casa' } }))).toBe('Casa');
+    expect(staySummary(draftOf({ stay: { ...stay, booked: false } }))).toBe('Not booked yet');
   });
 });
 

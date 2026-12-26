@@ -90,6 +90,8 @@ const Intake = z.object({
   open: z.array(z.object({ field: z.enum(INTAKE_FIELDS), question: z.string() })).catch([]),
   /** The draft this one replaced, so it can be brought back. */
   replaced: z.unknown().optional(),
+  /** The revision it was filled in at: anything later is the traveler's own work. */
+  revision: z.number().int().optional().catch(undefined),
 });
 export type Intake = z.infer<typeof Intake>;
 
@@ -129,23 +131,15 @@ export type PlannerDraft = z.infer<typeof DraftSchema>;
 
 export const emptyDraft = (): PlannerDraft => DraftSchema.parse({});
 
-/** Whether there is nothing in the draft that would be missed. */
-export function isBlank(draft: PlannerDraft): boolean {
-  return (
-    !draft.destination.name.trim() &&
-    !draft.startDate &&
-    !draft.budget.trim() &&
-    !draft.mustSee.trim() &&
-    !draft.notes.trim() &&
-    !draft.stay.name.trim() &&
-    !draft.arrival.location &&
-    !draft.arrival.time &&
-    !draft.departure.location &&
-    !draft.departure.time &&
-    draft.savedPlaces.length === 0 &&
-    Object.values(draft.overrides).every((value) => value === undefined)
+/** What the traveler put into the draft, as text: without its history and without stray spaces. */
+const contentOf = (draft: PlannerDraft): string =>
+  JSON.stringify(
+    DraftSchema.parse({ ...draft, intake: undefined, revision: 0, submitted: undefined }),
+    (_, value: unknown) => (typeof value === 'string' ? value.trim() : value),
   );
-}
+
+/** Whether there is nothing in the draft that would be missed. */
+export const isBlank = (draft: PlannerDraft): boolean => contentOf(draft) === contentOf(emptyDraft());
 
 /* ------------------------------------------------------------------ */
 /* The draft next to the profile                                       */

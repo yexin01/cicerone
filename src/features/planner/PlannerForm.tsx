@@ -58,7 +58,7 @@ function filledSections(draft: PlannerDraft): Set<SectionId> {
   const needs = ['dietary', 'mobility', 'avoid', 'transportModes', 'dayStart', 'dayEnd'] as const;
   if (needs.some((field) => overrides[field] !== undefined)) open.add('needs');
   if (travelSummary(draft)) open.add('travel');
-  if (draft.stay.name.trim()) open.add('stay');
+  if (draft.stay.name.trim() || draft.stay.address.trim()) open.add('stay');
   if (draft.mustSee.trim() || draft.savedPlaces.length > 0) open.add('places');
   if (draft.notes.trim()) open.add('notes');
   return open;

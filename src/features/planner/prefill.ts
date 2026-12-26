@@ -12,27 +12,26 @@ import {
   INTAKE_FIELDS,
   isBlank,
   withOverride,
+  type Intake,
   type IntakeField,
   type PlannerDraft,
 } from './model.ts';
 
 /** Replaces the draft, keeping the old one at hand if it held anything. */
-function replaceDraft(
-  next: PlannerDraft,
-  intake: Omit<NonNullable<PlannerDraft['intake']>, 'replaced'>,
-): void {
+function replaceDraft(next: PlannerDraft, intake: Pick<Intake, 'source' | 'open'>): void {
   // a plan that came to nothing was about the details that are replaced here
   const { generation, dismiss } = useGenerationStore.getState();
   if (generation?.status === 'failed' || generation?.status === 'cancelled') dismiss();
-  const previous = loadDraft();
-  saveDraft({
-    ...next,
-    revision: previous.revision + 1,
-    intake: {
-      ...intake,
-      ...(isBlank(previous) ? {} : { replaced: storableDraft({ ...previous, intake: undefined }) }),
-    },
-  });
+  const { intake: before, ...previous } = loadDraft();
+  const revision = previous.revision + 1;
+  // Trying again with other words: what was typed by hand before the first try is what counts.
+  const replaced =
+    before?.replaced !== undefined && before.revision === previous.revision
+      ? before.replaced
+      : isBlank(previous)
+        ? undefined
+        : storableDraft(previous);
+  saveDraft({ ...next, revision, intake: { ...intake, revision, replaced } });
 }
 
 const { raw } = String;

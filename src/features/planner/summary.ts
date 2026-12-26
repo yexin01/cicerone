@@ -62,8 +62,8 @@ export function travelSummary(draft: PlannerDraft): string {
     .join(', ');
 }
 
-export const staySummary = (draft: PlannerDraft): string =>
-  draft.stay.booked ? draft.stay.name.trim() : 'Not booked yet';
+export const staySummary = ({ stay }: PlannerDraft): string =>
+  stay.booked ? stay.name.trim() || stay.address.trim() : 'Not booked yet';
 
 export function placesSummary(draft: PlannerDraft, savedCount: number): string {
   const must = mustSees(draft.mustSee).length;
