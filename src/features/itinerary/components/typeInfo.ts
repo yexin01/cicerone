@@ -1,7 +1,6 @@
 import {
   Bed,
   Bus,
-  CircleDashed,
   Clock3,
   Landmark,
   MapPin,
@@ -26,8 +25,6 @@ export const TYPES: Record<ActivityType, { label: string; icon: LucideIcon }> = 
   blocked: { label: 'Blocked time', icon: Clock3 },
   custom: { label: 'Your own', icon: MapPin },
 };
-
-export const UNKNOWN_TYPE_ICON = CircleDashed;
 
 export const typeOptions = () =>
   ActivityTypeSchema.options.map((value) => ({ value, label: TYPES[value].label }));

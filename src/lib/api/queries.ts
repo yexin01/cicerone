@@ -23,12 +23,10 @@ import {
   getPlaceDetails,
   getWeather,
   importBooking,
-  importImage,
   importText,
   importUrl,
   parseTrip,
   searchPlaces,
-  verifyTrip,
 } from './endpoints.ts';
 import type { AutocompleteParams, CallOptions, PlaceSearchParams, WeatherParams } from './endpoints.ts';
 import type { ApiError } from './errors.ts';
@@ -275,10 +273,8 @@ function useAbortableMutation<V, D>(
 
 export const useImportUrl = (options?: MutationOptions) => useAbortableMutation(importUrl, options);
 export const useImportText = (options?: MutationOptions) => useAbortableMutation(importText, options);
-export const useImportImage = (options?: MutationOptions) => useAbortableMutation(importImage, options);
 export const useImportBooking = (options?: MutationOptions) => useAbortableMutation(importBooking, options);
 export const useParseTrip = (options?: MutationOptions) => useAbortableMutation(parseTrip, options);
-export const useVerifyTrip = (options?: MutationOptions) => useAbortableMutation(verifyTrip, options);
 
 /**
  * Sends the queued preference signals; suggestions appear in the profile store. Background work:

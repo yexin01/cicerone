@@ -34,7 +34,7 @@ import { formatDate, formatTime } from '../../../../shared/engine/time.ts';
 import { formatMoney } from '../../../../shared/format.ts';
 import type { NewActivity, ProposedChange } from '../../../../shared/ops.ts';
 import type { PlaceSummary } from '../../../../shared/schemas.ts';
-import { PlaceCard } from '../../places/index.ts';
+import { PlaceCard } from '../../places/PlaceCard.tsx';
 import { keepTimes } from '../../../lib/trip/keepTimes.ts';
 
 const STEERS = [

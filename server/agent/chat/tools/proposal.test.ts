@@ -182,6 +182,18 @@ describe('propose_changes', () => {
       });
     });
 
+    it('asks for the places of several handles together', async () => {
+      const prefetch = vi.fn(() => Promise.resolve());
+      const { provider } = stubPlaces({ search: (q) => [summary(`mock:${q.query}`, q.query)] });
+      const h = setup({ ...provider, prefetch });
+      await h.call('lookup_places', { queries: ['MAXXI', 'Pantheon'] });
+      await h.call('propose_changes', {
+        summary: 'Two more',
+        ops: [add('MAXXI', { placeHandle: 'pl1' }), add('Pantheon', { placeHandle: 'pl2' })],
+      });
+      expect(prefetch).toHaveBeenCalledWith(['mock:MAXXI', 'mock:Pantheon'], expect.anything());
+    });
+
     it('looks a named stop up itself, and leaves what it cannot match unverified', async () => {
       const places = stubPlaces({
         search: (q) =>

@@ -193,6 +193,7 @@ function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: Trip
     day.city ? `in ${clean(day.city, 40)}` : '',
     day.title ? clean(day.title, 80) : '',
     detail === 'count' && stops > 0 ? `${stops} ${stops === 1 ? 'stop' : 'stops'}, not listed here` : '',
+    detail === 'count' && stops === 0 ? 'nothing planned yet' : '',
   ];
   const lines = ['', heading.filter(Boolean).join(' · ')];
   if (detail === 'count') return lines;
@@ -200,8 +201,10 @@ function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: Trip
   for (const activity of day.activities) {
     lines.push(stopLine(activity, itinerary.currency, detail === 'full', opts.openData));
   }
-  const free = detail === 'full' && stops > 0 ? freeTime(itinerary, day, opts) : '';
-  if (free) lines.push(`  Free: ${free}`);
+  // an empty day is one to be filled: how much time it has is then the question
+  const free = detail === 'full' || stops === 0 ? freeTime(itinerary, day, opts) : '';
+  if (stops === 0) lines.push(`  Nothing planned yet. Free: ${free || 'none'}`);
+  else if (free) lines.push(`  Free: ${free}`);
   return lines;
 }
 

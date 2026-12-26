@@ -270,7 +270,11 @@ export type PlanStreamEvent = z.infer<typeof PlanStreamEventSchema>;
 /* POST /api/trips/verify : re-check places, hours and feasibility     */
 /* ------------------------------------------------------------------ */
 
-export const VerifyRequestSchema = z.object({ itinerary: ItinerarySchema });
+export const VerifyRequestSchema = z.object({
+  itinerary: ItinerarySchema,
+  /** Only these stops are looked up and reported; the rest of the trip is context. Default all. */
+  activityIds: z.array(z.string()).max(1000).optional(),
+});
 export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
 
 export const ActivityCheckSchema = z.object({
@@ -687,6 +691,8 @@ export const ImportBookingResponseSchema = z.object({
   kind: z.enum(['flight', 'train', 'bus', 'hotel', 'rental', 'activity', 'mixed', 'unknown']),
   /** Human-readable list of what was extracted, for the confirmation step. */
   found: z.array(z.string()).default([]),
+  /** What to check before saving: a cancelled booking, dates that can be read two ways, ... */
+  cautions: z.array(z.string()).optional(),
   /** The same findings part by part, for a review that can edit them. Absent when there are none. */
   items: z.array(ImportBookingItemSchema).optional(),
   /** Booking or confirmation code, as printed. */

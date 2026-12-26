@@ -4,7 +4,7 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
-  includesTown,
+  includesTownName,
   isPlaceholderName,
   matchNames,
   namedForChange,
@@ -58,47 +58,63 @@ describe('place names', () => {
     expect(samePlaceName('The Pantheon', 'Visit the Pantheon')).toBe(true);
     expect(includesPlaceName('Colosseum and Roman Forum', 'Roman Forum')).toBe(true);
   });
-});
 
-describe('two names', () => {
+  it.each([
+    ['New Town Hall', 'Old Town Hall'],
+    ['Old Town', 'Old Town Square'],
+    ['Central Park', 'Central Park Zoo'],
+    ['Trattoria Mario', 'Trattoria Maria'],
+    ['Palazzo Vecchio', 'Ponte Vecchio'],
+    ['Rialto Bridge', 'Rialto Market'],
+    ['St. Mark’s Square', 'St. Mark’s Basilica'],
+    ['Kinkaku-ji', 'Ginkaku-ji'],
+    ['Colosseum', 'Hotel Colosseum'],
+    ['National Gallery', 'National Museum'],
+    ['Hungarian National Museum', 'Hungarian National Gallery'],
+    ['Santa Maria del Popolo', 'Santa Maria in Trastevere'],
+    ['Basilica di San Marco', 'Piazza San Marco'],
+    ['Brooklyn Bridge', 'Brooklyn Museum'],
+    ['Lunch', 'Dinner'],
+  ])('tells %s from %s', (one, other) => {
+    expect(samePlaceName(one, other)).toBe(false);
+    expect(samePlaceName(other, one)).toBe(false);
+  });
+
   it.each([
     ['Uffizi', 'Uffizi Gallery'],
-    ['Colosseum', 'Colosseo'],
-    ['Louvre Museum', 'Musée du Louvre'],
     ['Vatican Museums', 'Musei Vaticani'],
+    ['Louvre Museum', 'Musée du Louvre'],
+    ['Jerónimos Monastery', 'Mosteiro dos Jerónimos'],
+    ['Trastevere', 'Stroll through Trastevere'],
+    ['Łazienki Park', 'Lazienki Park'],
+    ['Cologne Cathedral', 'Köln Cathedral'],
+    ['Colosseum', 'Colosseo'],
     ['Sagrada Familia', 'Basílica de la Sagrada Família'],
     ['Park Güell', 'Parc Güell'],
-  ])('are of one place: %s, %s', (a, b) => {
-    expect(samePlaceName(a, b)).toBe(true);
-    expect(includesPlaceName(`${b} and Garden`, a)).toBe(true);
+    ['The Old Town', 'Explore Old Town'],
+  ])('knows %s and %s to be one place', (one, other) => {
+    expect(samePlaceName(one, other)).toBe(true);
+    expect(samePlaceName(other, one)).toBe(true);
+    // a provider's answer is judged by the same rule
+    expect(matchNames(one, other).match).toBe(true);
   });
 
-  it.each([
-    ['Ponte Vecchio', 'Palazzo Vecchio'],
-    ["St. Peter's Basilica", "St. Peter's Square"],
-    ['Basilica di San Marco', 'Piazza San Marco'],
-    ['Ginkaku-ji', 'Kinkaku-ji'],
-    ['Brooklyn Bridge', 'Brooklyn Museum'],
-    ['Old Town Hall', 'New Town Hall'],
-    ['Central Park', 'Central Park Zoo'],
-    ['Trattoria Maria', 'Trattoria Mario'],
-  ])('are of two places: %s, %s', (a, b) => {
-    expect(samePlaceName(a, b)).toBe(false);
-    expect(samePlaceName(b, a)).toBe(false);
-    expect(includesPlaceName(a, b)).toBe(false);
+  it('leaves the name of the city out where both are in it', () => {
+    const lisbon = new Set(['lisbon', 'portugal']);
+    expect(samePlaceName('Time Out Market', 'Time Out Market Lisboa', lisbon)).toBe(true);
+    expect(samePlaceName('Lisbon Cathedral', 'Cathedral of Lisbon', lisbon)).toBe(true);
+    expect(samePlaceName('Lisbon', 'Lisbon Cathedral', lisbon)).toBe(false);
   });
 
-  it.each([
-    ['Florence', 'Florence', true],
-    ['Firenze', 'Florence', true],
-    ['Kyoto & Nara', 'Nara', true],
-    ['Via dei Neri 1, Florence', 'Florence', true],
-    ['New York', 'New York City', true],
-    ['London', 'Tower of London', false],
-    ['Edinburgh', 'Edinburgh Castle', false],
-    ['Florence', 'Florence Cathedral', false],
-  ])('tell a town from what stands in it: %s, %s', (where, name, expected) => {
-    expect(includesTown(where, name)).toBe(expected);
+  it('knows a town from what is named after it', () => {
+    expect(includesTownName('Florence', 'Firenze')).toBe(true);
+    expect(includesTownName('New York', 'New York City')).toBe(true);
+    expect(includesTownName('Kyoto & Nara', 'Nara')).toBe(true);
+    expect(includesTownName('Piazza della Signoria, Florence, Italy', 'Florence')).toBe(true);
+    expect(includesTownName('London', 'Tower of London')).toBe(false);
+    expect(includesTownName('Prague', 'Prague Castle')).toBe(false);
+    expect(includesTownName('Tokyo', 'Tokyo Tower')).toBe(false);
+    expect(includesTownName('York', 'New York')).toBe(false);
   });
 });
 

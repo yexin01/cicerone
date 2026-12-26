@@ -13,7 +13,7 @@ export function Travel({
   /** Something about an imported booking that the form could not take over. */
   note?: string | undefined;
 }) {
-  const { draft, change } = form;
+  const { draft, errors, change } = form;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col">
@@ -47,6 +47,7 @@ export function Travel({
         legend="Going home"
         noun="Departure"
         value={draft.departure}
+        timeError={errors.departure}
         onChange={(departure) => change({ departure })}
       />
     </div>

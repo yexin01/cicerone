@@ -3,7 +3,7 @@
  * the Nager.Date v4 API and exchange rates from the Frankfurter v2 API.
  */
 import { z } from 'zod';
-import { daysBetween, isValidDate } from '../../lib/dates.ts';
+import { diffDays, isValidDate } from '../../../shared/engine/time.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { CountryFacts, FactsProvider, FxRate, PublicHoliday } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
@@ -164,7 +164,7 @@ export function createOpenFacts(ctx: ProviderContext): FactsProvider {
           rate.base === base &&
           rate.quote === quote &&
           isValidDate(rate.date) &&
-          daysBetween(rate.date, today) <= MAX_RATE_AGE_DAYS;
+          diffDays(rate.date, today) <= MAX_RATE_AGE_DAYS;
         return current ? { base, quote, rate: rate.rate, date: rate.date, provider: 'Frankfurter' } : null;
       },
     );

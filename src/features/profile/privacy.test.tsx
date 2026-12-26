@@ -11,7 +11,7 @@ import { publicConfig, setupMswServer, url } from '../../test/msw/server.ts';
 import { createTestQueryClient, resetDataLayer } from '../../test/msw/state.ts';
 import { BRIEF_STORAGE_KEY, resetBriefStore, useBriefStore } from '../brief/store.ts';
 import { resetChatStore, useChatStore } from '../chat/chatStore.ts';
-import { CHAT_STORAGE_KEY } from '../chat/index.ts';
+import { CHAT_STORAGE_KEY } from '../chat/storage.ts';
 import { reloadOnboardingState, readState } from '../onboarding/state.ts';
 import { INBOX_STORAGE_KEY, useInboxStore } from '../import/inbox.ts';
 import { keepText, readText } from '../landing/describedText.ts';

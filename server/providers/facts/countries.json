@@ -50,7 +50,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F"],
       "voltage": "220 V",
-      "emergencyNumber": "119 (police), 112 (ambulance), 119 (fire)",
+      "emergencyNumber": "119 (police), 102 (ambulance), 112 (fire)",
       "callingCode": "+93",
       "timeZones": ["Asia/Kabul"]
     },
@@ -124,7 +124,7 @@
       "drivingSide": "right",
       "plugTypes": ["C"],
       "voltage": "220 V",
-      "emergencyNumber": "113 (police), 112 (ambulance), 115 (fire)",
+      "emergencyNumber": "111, 112 (ambulance), 115 (fire)",
       "callingCode": "+244",
       "timeZones": ["Africa/Luanda"]
     },
@@ -406,7 +406,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "E"],
       "voltage": "220 V",
-      "emergencyNumber": "117 (police), 118 (fire, ambulance)",
+      "emergencyNumber": "117 (police), 112 (ambulance), 118 (fire)",
       "callingCode": "+229",
       "timeZones": ["Africa/Porto-Novo"]
     },
@@ -661,7 +661,6 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D", "E"],
       "voltage": "220 V",
-      "emergencyNumber": "112 (police), 118 (fire)",
       "callingCode": "+243",
       "timeZones": ["Africa/Kinshasa", "Africa/Lubumbashi"]
     },
@@ -676,7 +675,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "E"],
       "voltage": "220 V",
-      "emergencyNumber": "117 (police), 1220 (ambulance), 118 (fire)",
+      "emergencyNumber": "117 (police), 118 (fire)",
       "callingCode": "+236",
       "timeZones": ["Africa/Bangui"]
     },
@@ -928,7 +927,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "E"],
       "voltage": "220 V",
-      "emergencyNumber": "17 (police), 18 (fire)",
+      "emergencyNumber": "17 (police), 18 (fire, ambulance)",
       "callingCode": "+253",
       "timeZones": ["Africa/Djibouti"]
     },
@@ -1196,7 +1195,7 @@
       "drivingSide": "right",
       "plugTypes": ["C"],
       "voltage": "220 V",
-      "emergencyNumber": "177 (police), 1300 (ambulance), 18 (fire)",
+      "emergencyNumber": "177 (police), 18 (fire)",
       "callingCode": "+241",
       "timeZones": ["Africa/Libreville"]
     },
@@ -1342,7 +1341,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F", "K"],
       "voltage": "220 V",
-      "emergencyNumber": "117 (police), 18 (fire, ambulance)",
+      "emergencyNumber": "117 (police), 18 (fire)",
       "callingCode": "+224",
       "timeZones": ["Africa/Conakry"]
     },
@@ -1641,7 +1640,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "104 (police), 122 (ambulance), 115 (fire)",
+      "emergencyNumber": "911 or 104 (police), 122 (ambulance), 115 (fire)",
       "callingCode": "+964",
       "timeZones": ["Asia/Baghdad"]
     },
@@ -1805,7 +1804,7 @@
       "drivingSide": "left",
       "plugTypes": ["I"],
       "voltage": "240 V",
-      "emergencyNumber": "192 (police), 994 (ambulance), 193 (fire)",
+      "emergencyNumber": "192 or 992 (police), 994 (ambulance), 193 or 993 (fire)",
       "callingCode": "+686",
       "timeZones": ["Pacific/Tarawa", "Pacific/Kanton", "Pacific/Kiritimati"]
     },
@@ -1850,7 +1849,6 @@
       "drivingSide": "right",
       "plugTypes": ["A", "C", "F"],
       "voltage": "220 V",
-      "emergencyNumber": "119",
       "callingCode": "+850",
       "timeZones": ["Asia/Pyongyang"]
     },
@@ -1933,7 +1931,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "B", "C", "E", "F"],
       "voltage": "230 V",
-      "emergencyNumber": "1191 (police), 1195 (ambulance), 1190 (fire)",
+      "emergencyNumber": "1191 (police), 1195 or 1623 (ambulance), 1190 (fire)",
       "callingCode": "+856",
       "timeZones": ["Asia/Vientiane"]
     },
@@ -2083,7 +2081,6 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D", "F", "L"],
       "voltage": "230 V",
-      "emergencyNumber": "1415",
       "callingCode": "+218",
       "timeZones": ["Africa/Tripoli"]
     },
@@ -2172,7 +2169,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D", "E", "J", "K"],
       "voltage": "220 V",
-      "emergencyNumber": "117 (police), 124 (ambulance), 118 (fire)",
+      "emergencyNumber": "117 (police, ambulance), 118 (fire)",
       "callingCode": "+261",
       "timeZones": ["Indian/Antananarivo"]
     },
@@ -2436,7 +2433,7 @@
       "drivingSide": "left",
       "plugTypes": ["C", "F", "M"],
       "voltage": "220 V",
-      "emergencyNumber": "119 (police), 117 (ambulance), 198 (fire)",
+      "emergencyNumber": "119 or 112 (police), 117 (ambulance), 198 (fire)",
       "callingCode": "+258",
       "timeZones": ["Africa/Maputo"]
     },
@@ -2653,7 +2650,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "B"],
       "voltage": "120 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "911, 104 (police), 103 (fire)",
       "callingCode": "+507",
       "timeZones": ["America/Panama"]
     },
@@ -3020,7 +3017,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D"],
       "voltage": "230 V",
-      "emergencyNumber": "999 (police)",
+      "emergencyNumber": "999 (police), 333 (ambulance), 777 (fire)",
       "callingCode": "+249",
       "timeZones": ["Africa/Khartoum"]
     },
@@ -3123,7 +3120,6 @@
       "drivingSide": "right",
       "plugTypes": ["D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "112 (police), 999 (fire, ambulance)",
       "callingCode": "+232",
       "timeZones": ["Africa/Freetown"]
     },
@@ -3301,7 +3297,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "D", "E", "F"],
       "voltage": "220 V",
-      "emergencyNumber": "17 (police), 2251-4242 (ambulance), 18 (fire)",
+      "emergencyNumber": "17 (police), 18 (fire, ambulance)",
       "callingCode": "+235",
       "timeZones": ["Africa/Ndjamena"]
     },
@@ -3728,7 +3724,7 @@
       "drivingSide": "right",
       "plugTypes": ["I"],
       "voltage": "230 V",
-      "emergencyNumber": "111 (police), 112 (ambulance), 113 (fire)",
+      "emergencyNumber": "111 (police), 112 or 115 (ambulance), 113 (fire)",
       "callingCode": "+678",
       "timeZones": ["Pacific/Efate"]
     },
@@ -3787,7 +3783,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "199",
+      "emergencyNumber": "199 or 194 (police), 191 (fire, ambulance)",
       "callingCode": "+967",
       "timeZones": ["Asia/Aden"]
     },
@@ -3843,7 +3839,7 @@
       "drivingSide": "left",
       "plugTypes": ["C", "D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "999",
+      "emergencyNumber": "999 or 991 (police), 992 (ambulance), 993 (fire)",
       "callingCode": "+260",
       "timeZones": ["Africa/Lusaka"]
     },

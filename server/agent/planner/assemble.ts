@@ -24,7 +24,7 @@ import type { StopType } from './llmSchemas.ts';
 import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
 import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
-import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
+import { includesPlaceName, includesTownName, isPlaceholderName, nameKey, words } from './text.ts';
 
 /** A must-visit, looked up before the model is asked anything. */
 export interface Wish {
@@ -323,10 +323,10 @@ function plannedStop(out: Assembled, wish: Wish, ignore: ReadonlySet<string>): A
  * wishes, and Florence is no stop of a day in Florence.
  */
 function visitsTown(out: Assembled, { name, resolution }: Wish): boolean {
-  if (out.days.some((day) => includesTown(day.city ?? '', name))) return true;
+  if (out.days.some((day) => includesTownName(day.city ?? '', name))) return true;
   const place = resolution.status === 'matched' ? resolution.place : undefined;
   const isTown = !place || place.types?.some((type) => type === 'locality' || type.startsWith('place='));
-  return isTown === true && allStops(out.days).some((a) => a.place && includesTown(a.location, name));
+  return isTown === true && allStops(out.days).some((a) => a.place && includesTownName(a.location, name));
 }
 
 /** The day a missing must-visit fits best: with time to spare, close to what is planned. */

@@ -186,19 +186,24 @@ const MOROCCO = '190 (police), 150 (fire, ambulance), 177 (police outside cities
 /**
  * Checked by hand. The source of the rest was compared with two databases that phones use (the
  * emergency number list of Android and libphonenumber) and, where they disagreed, with the travel
- * advice of governments; whatever turned out wrong or out of date in it is corrected here.
+ * advice of governments and the lists of regulators; whatever turned out wrong or out of date in it
+ * is corrected here. `null` where those contradict each other or say that there is no number: a wrong
+ * one costs more time than none.
  */
-const EMERGENCY: Record<string, string> = {
+const EMERGENCY: Record<string, string | null> = {
   ...Object.fromEntries(USES_112.map((code) => [code, '112'])),
   AE: '999 (police), 998 (ambulance), 997 (fire)',
+  AF: '119 (police), 102 (ambulance), 112 (fire)',
   AL: '129 (police), 127 (ambulance), 128 (fire)',
-  AO: '113 (police), 112 (ambulance), 115 (fire)',
+  AO: '111, 112 (ambulance), 115 (fire)',
   AR: '911 or 101 (police), 107 (ambulance), 100 (fire)',
   AU: '000',
   BI: '112',
-  BJ: '117 (police), 118 (fire, ambulance)',
+  BJ: '117 (police), 112 (ambulance), 118 (fire)',
   BR: '190 (police), 192 (ambulance), 193 (fire)',
   CA: '911',
+  CD: null,
+  CF: '117 (police), 118 (fire)',
   CI: '111 or 170 (police), 185 (ambulance), 180 (fire)',
   CK: '999 (police), 998 (ambulance), 996 (fire)',
   CL: '133 (police), 131 (ambulance), 132 (fire)',
@@ -208,33 +213,36 @@ const EMERGENCY: Record<string, string> = {
   CR: '911',
   CU: '106 (police), 104 (ambulance), 105 (fire)',
   CW: '911 (police, fire), 912 (ambulance)',
-  DJ: '17 (police), 18 (fire)',
+  DJ: '17 (police), 18 (fire, ambulance)',
   DO: '911',
   EC: '911',
   EG: '122 (police), 123 (ambulance), 180 (fire)',
   EH: MOROCCO,
   ET: '991 or 911 (police), 907 (ambulance), 939 (fire)',
-  GA: '177 (police), 1300 (ambulance), 18 (fire)',
+  GA: '177 (police), 18 (fire)',
   GB: '999',
   GE: '112',
-  GN: '117 (police), 18 (fire, ambulance)',
+  GN: '117 (police), 18 (fire)',
   GT: '110 (police), 122 or 123 (fire, ambulance)',
   GW: '117 (police), 119 (ambulance), 118 (fire)',
   HK: '999',
   ID: '110 (police), 118 or 119 (ambulance), 113 (fire)',
   IL: '100 (police), 101 (ambulance), 102 (fire)',
   IN: '112',
+  IQ: '911 or 104 (police), 122 (ambulance), 115 (fire)',
   JO: '911',
   JP: '110 (police), 119 (fire, ambulance)',
   KE: '999',
   KH: '117 (police), 119 (ambulance), 118 (fire)',
-  KI: '192 (police), 994 (ambulance), 193 (fire)',
+  KI: '192 or 992 (police), 994 (ambulance), 193 or 993 (fire)',
+  KP: null,
   KR: '112 (police), 119 (fire, ambulance)',
-  LA: '1191 (police), 1195 (ambulance), 1190 (fire)',
+  LA: '1191 (police), 1195 or 1623 (ambulance), 1190 (fire)',
   LK: '119 (police), 1990 (ambulance), 110 (fire)',
   LS: '112',
-  LY: '1415',
+  LY: null,
   MA: MOROCCO,
+  MG: '117 (police, ambulance), 118 (fire)',
   MN: '102 (police), 103 (ambulance), 101 (fire)',
   MO: '999',
   MR: '117 (police), 101 (ambulance), 118 (fire)',
@@ -242,6 +250,7 @@ const EMERGENCY: Record<string, string> = {
   MV: '119 (police), 102 (ambulance), 118 (fire)',
   MX: '911',
   MY: '999',
+  MZ: '119 or 112 (police), 117 (ambulance), 198 (fire)',
   NA: '10111 (police), 112 (from mobiles)',
   NC: '17 (police), 15 (ambulance), 18 (fire)',
   NF: '000',
@@ -249,7 +258,7 @@ const EMERGENCY: Record<string, string> = {
   NP: '100 (police), 102 (ambulance), 101 (fire)',
   NR: '110 (police), 111 (ambulance), 112 (fire)',
   NZ: '111',
-  PA: '911',
+  PA: '911, 104 (police), 103 (fire)',
   PE: '105 (police), 106 (ambulance), 116 (fire)',
   PG: '112 (police), 111 (ambulance), 110 (fire)',
   PH: '911',
@@ -259,13 +268,16 @@ const EMERGENCY: Record<string, string> = {
   RW: '112 (police), 912 (ambulance)',
   SA: '911',
   SB: '999 (police), 111 (ambulance), 988 (fire)',
+  SD: '999 (police), 333 (ambulance), 777 (fire)',
   SG: '999 (police), 995 (fire, ambulance)',
   SJ: NORWAY,
+  SL: null,
   SN: '17 (police), 1515 (ambulance), 18 (fire)',
   SO: '888 (police), 999 (ambulance), 555 (fire)',
   SR: '115 (police), 113 (ambulance), 110 (fire)',
   SS: '777 (police)',
   SZ: '999 (police), 977 (ambulance), 933 (fire)',
+  TD: '17 (police), 18 (fire, ambulance)',
   TG: '117 (police), 8200 (ambulance), 118 (fire)',
   TH: '191 (police), 1669 (ambulance), 199 (fire)',
   TJ: '102 (police), 103 (ambulance), 101 (fire)',
@@ -278,8 +290,10 @@ const EMERGENCY: Record<string, string> = {
   US: '911',
   UY: '911',
   VN: '113 (police), 115 (ambulance), 114 (fire)',
-  VU: '111 (police), 112 (ambulance), 113 (fire)',
+  VU: '111 (police), 112 or 115 (ambulance), 113 (fire)',
+  YE: '199 or 194 (police), 191 (fire, ambulance)',
   ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
+  ZM: '999 or 991 (police), 992 (ambulance), 993 (fire)',
   ZW: '999, 112 (from mobiles)',
 };
 
@@ -524,7 +538,7 @@ async function main(): Promise<void> {
       drivingSide: NO_TRAFFIC.has(code) ? undefined : LEFT_HAND_TRAFFIC.has(code) ? 'left' : 'right',
       plugTypes: plugLetters(PLUGS[code] ?? plug?.plugs ?? []) ?? plugLetters(detail?.plug_types ?? []),
       voltage: VOLTAGE[code] ?? (voltage ? `${voltage} V` : undefined),
-      emergencyNumber: EMERGENCY[code] ?? emergencyFrom(detail),
+      emergencyNumber: code in EMERGENCY ? (EMERGENCY[code] ?? undefined) : emergencyFrom(detail),
       callingCode: CALLING_CODE[code] ?? callingCode(country),
       timeZones: zones.get(code),
     });
@@ -578,15 +592,7 @@ function check(records: CountryFacts[], source: SourceCountry[]): void {
   if (records.length < MIN_COUNTRIES) throw new Error(`only ${records.length} countries`);
   if (unMembers.length < MIN_UN_MEMBERS) throw new Error(`only ${unMembers.length} UN members`);
   if (new Set(records.map((r) => r.code)).size !== records.length) throw new Error('duplicate country code');
-  const needed = [
-    'capital',
-    'currencyCode',
-    'drivingSide',
-    'plugTypes',
-    'voltage',
-    'emergencyNumber',
-    'timeZones',
-  ] as const;
+  const needed = ['capital', 'currencyCode', 'drivingSide', 'plugTypes', 'voltage', 'timeZones'] as const;
   for (const record of records.filter((r) => unMembers.includes(r.code))) {
     const missing = needed.filter((field) => record[field] === undefined);
     if (missing.length > 0) throw new Error(`${record.code} lacks ${missing.join(', ')}`);

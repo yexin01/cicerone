@@ -1,15 +1,7 @@
 /** The Cicerone UI kit. Import from here: `import { Button, toast } from '../../components/ui/index.ts'`. */
 export { cn } from './cn.ts';
-export { DAY_COLOR_HEX, dayColor, type DayColor } from './dayColors.ts';
-export { safeExternalUrl, displayHost } from './url.ts';
-export {
-  useTheme,
-  setThemePreference,
-  type Theme,
-  type ThemePreference,
-  type ResolvedTheme,
-} from './theme.ts';
-export { transitions, EASE_STANDARD, EASE_EMPHASIZED } from './motion.ts';
+export { dayColor } from './dayColors.ts';
+export { useTheme, type ResolvedTheme } from './theme.ts';
 export type { Tone, StatusTone } from './tones.ts';
 
 // actions
@@ -20,7 +12,6 @@ export { buttonClass, type ButtonVariant, type ButtonSize, type ButtonStyleOptio
 
 // inputs
 export { Field, type FieldProps } from './Field.tsx';
-export { useFieldControl, controlClass, type FieldControl } from './fieldContext.ts';
 export { Input, type InputProps } from './Input.tsx';
 export { Textarea, type TextareaProps } from './Textarea.tsx';
 export { Select, type SelectProps, type SelectOption } from './Select.tsx';

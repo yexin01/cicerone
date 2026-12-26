@@ -15,7 +15,8 @@ import {
   url,
 } from '../../test/msw/server.ts';
 import type { Session } from '../auth/index.ts';
-import { registerShareBackend, ShareDialog, type ShareBackend } from './index.ts';
+import { ShareDialog } from './index.ts';
+import { registerShareBackend, type ShareBackend } from './shareBackend.ts';
 import { forgetLink } from './model/madeLinks.ts';
 import { decodeLink, hugeTrip, PRIVATE, privateTrip } from './testing/trips.ts';
 

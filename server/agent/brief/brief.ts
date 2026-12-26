@@ -18,9 +18,25 @@ import type { AppDeps } from '../../types.ts';
 import { firstPlace, isCitable, outputLanguage } from './common.ts';
 import { compose, guideText, type ComposeInput, type Composed, type SearchPlan } from './compose.ts';
 import { attempt } from './deadline.ts';
-import { BUDGET_MS, eventsWithin, gatherFacts, locate, tripWindow, type TripWindow } from './facts.ts';
+import {
+  BUDGET_MS,
+  eventsWithin,
+  factsAcrossBorders,
+  gatherFacts,
+  locate,
+  tripWindow,
+  type TripWindow,
+} from './facts.ts';
 import { fetchLive, GROUNDING_OK_KEY } from './live.ts';
-import { cleanEntryNote, cleanList, cleanPacking, cleanProse, plain, type KnownFacts } from './text.ts';
+import {
+  cleanEntryNote,
+  cleanList,
+  cleanPacking,
+  cleanProse,
+  factsInCommon,
+  plain,
+  type KnownFacts,
+} from './text.ts';
 import { articleTitles } from './titles.ts';
 import { packingWeather } from './weather.ts';
 
@@ -251,7 +267,14 @@ export async function buildBrief(
     throwIfAborted(signal);
   }
 
-  const written = composed ? cleanProse(composed.draft.summary, facts, 700) : undefined;
+  const otherCountries = await factsAcrossBorders(
+    deps,
+    composed?.draft.otherCountries,
+    facts.countryCode,
+    signal,
+  );
+  const known = factsInCommon(facts, otherCountries);
+  const written = composed ? cleanProse(composed.draft.summary, known, 700) : undefined;
   const fallback = written
     ? undefined
     : await encyclopedia(deps, destination, await titlesPromise, language, signal);
@@ -272,9 +295,10 @@ export async function buildBrief(
 
   const brief: DestinationBrief = DestinationBriefSchema.parse({
     ...(composed
-      ? judgement(composed, facts, language)
-      : { entryNote: cleanEntryNote(undefined, facts, language) }),
+      ? judgement(composed, known, language)
+      : { entryNote: cleanEntryNote(undefined, known, language) }),
     ...facts,
+    ...(otherCountries.length > 0 ? { otherCountries } : {}),
     events,
     destination,
     summary: written ?? fallback?.summary ?? '',
