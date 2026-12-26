@@ -63,6 +63,7 @@ export function checkOpeningTool(turn: Turn): ChatTool {
     description: 'Check whether a stop or a looked-up place is open on a date, at a time if given.',
     parameters: Parameters,
     maxCalls: 8,
+    lookup: true,
     fallbackLabel: 'Checking opening hours',
     label: (args) => {
       const found = target(turn, args);

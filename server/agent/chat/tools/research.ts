@@ -142,7 +142,8 @@ export function webResearchTool(turn: Turn): ChatTool {
       'Check the live web for anything time-sensitive: closures, strikes, events, new openings, current prices.',
     parameters: Parameters,
     maxCalls: 2,
-    timeoutMs: 45_000,
+    lookup: true,
+    timeoutMs: 30_000,
     fallbackLabel: step,
     label: ({ question }) => `${step}: ${oneLine(question, 60)}`,
     run: async ({ question }, run) =>

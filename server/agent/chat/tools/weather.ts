@@ -89,6 +89,7 @@ export function weatherTool(turn: Turn): ChatTool {
       'Daily weather where each day of the trip is spent. Far-off dates return typical conditions.',
     parameters: Parameters,
     maxCalls: 3,
+    lookup: true,
     timeoutMs: 25_000,
     fallbackLabel: 'Checking the weather',
     label: ({ date }) =>

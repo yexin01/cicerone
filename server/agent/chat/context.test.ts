@@ -1,6 +1,6 @@
 /** What the model is told: the history it gets and the system prompt around it. */
 import { describe, expect, it } from 'vitest';
-import { act, trip } from '../../../shared/__fixtures__/builders.ts';
+import { act, leg, option, trip } from '../../../shared/__fixtures__/builders.ts';
 import { TravelerProfileSchema, type TravelerProfile } from '../../../shared/profile.ts';
 import type { ChatMessage } from '../../../shared/schemas.ts';
 import { createTestDeps } from '../../testing.ts';
@@ -80,6 +80,26 @@ describe('systemPrompt', () => {
     const text = renderTrip(trip([stops]), { openData: true });
     expect(text).toMatch(/\[tour\].*hour set by the traveler/);
     expect(text).not.toMatch(/\[park\].*hour set/);
+  });
+
+  it('tells the way to the next stop and which hours nobody knows, so that neither is looked up again', () => {
+    const stops = [
+      act('church', '10:00', {
+        leg: leg(option('walk', 6.2, { source: 'osrm' })),
+        warnings: [{ code: 'hours_unknown', severity: 'info', message: 'Unknown.' }],
+      }),
+      act('park', '12:00', { leg: leg(option('drive', 20)) }),
+      act('bar', '20:00'),
+    ];
+    const text = renderTrip(trip([stops]), { openData: true });
+    expect(text).toMatch(/\[church\].*opening hours not known \| then 7 min on foot$/m);
+    expect(text).toMatch(/\[park\][^|]*\| culture \| unverified \| then about 20 min by car$/m);
+    expect(text).toMatch(/\[bar\][^|]*\| culture \| unverified$/m);
+    expect(readTripView(text).days[0]?.stops.map((s) => s.id)).toEqual(['church', 'park', 'bar']);
+  });
+
+  it('sends a change straight to the tool that works it out', () => {
+    expect(prompt()).toMatch(/Nothing has to be looked up to move.*propose_changes straight away/);
   });
 
   it('keeps trip text inside the untrusted fence', () => {

@@ -6,9 +6,8 @@ import { addDays, dayOfWeek, formatDate, normalizeTime } from '../../../shared/e
 import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts';
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
-import { BY_MODE } from './tools/travel.ts';
 import type { DayWeather } from './tools/weather.ts';
-import { readTripView, type ViewedStop, type ViewedTrip } from './trip.ts';
+import { BY_MODE, readTripView, type ViewedStop, type ViewedTrip } from './trip.ts';
 
 type Outcome = Record<string, unknown>;
 type Day = ViewedTrip['days'][number];
@@ -206,8 +205,15 @@ async function guide(scene: Scene): Promise<string> {
 
 /** Asks for a proposal and says what happened to it. */
 async function propose(scene: Scene, summary: string, ...ops: unknown[]): Promise<string> {
-  const result = await scene.call('propose_changes', { summary, ops });
-  if (result.proposed === true) return `I drafted this: ${summary}. Apply it if you like it.`;
+  const draft = () => scene.call('propose_changes', { summary, ops });
+  const first = await draft();
+  // the script has no better time to offer
+  const isShut = Array.isArray(first.closed);
+  const result = isShut ? await draft() : first;
+  if (result.proposed === true) {
+    const but = isShut ? ` ${String(first.reason)}` : '';
+    return `I drafted this: ${summary}.${but} Apply it if you like it.`;
+  }
   return typeof result.reason === 'string'
     ? `I could not propose that. ${result.reason}`
     : 'I could not put that change together.';

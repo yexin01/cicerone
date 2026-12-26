@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
 import { createDefaultProfile } from '../../../../shared/profile.ts';
@@ -21,6 +21,8 @@ const add = (title: string, extra: object = {}) => ({
 function setup(places = stubPlaces().provider, text = 'change my plan', itinerary = romeTrip()) {
   return harness(chatRequest(text, { itinerary }), { places });
 }
+
+afterEach(() => vi.useRealTimers());
 
 const proposedOps = (h: ReturnType<typeof setup>): ItineraryOp[] => h.of('proposal')[0]?.change.ops ?? [];
 
@@ -45,6 +47,10 @@ describe('propose_changes', () => {
 
     expect(result).toMatchObject({ proposed: true, changedDays: [2], changes: [expect.any(String)] });
     expect(String(result.note)).toMatch(/pending/i);
+    // so that the model can say when things are, without working it out itself
+    expect(result.newSchedule).toEqual([
+      { day: 2, stops: [expect.stringMatching(/^19:30-\d\d:\d\d Dinner$/)] },
+    ]);
     const [event] = h.of('proposal');
     expect(ProposedChangeSchema.safeParse(event?.change).success).toBe(true);
     expect(event?.change).toMatchObject({ summary: 'Lighten day 2', rationale: 'Two stops are plenty' });
@@ -556,31 +562,6 @@ describe('propose_changes', () => {
     });
   });
 
-  it('computes the warnings the trip would have, including closures', async () => {
-    const places = stubPlaces({
-      search: () => [summary('mock:shut', 'Shut Museum')],
-      // open on Sundays only; day 2 is a Tuesday
-      details: () => ({
-        openingHours: {
-          periods: [{ open: { day: 0, hour: 9, minute: 0 }, close: { day: 0, hour: 17, minute: 0 } }],
-        },
-      }),
-    });
-    const before = { today: '2026-05-01' };
-    const h = harness(chatRequest('add it', { itinerary: romeTrip(), context: before }), {
-      places: places.provider,
-    });
-    await h.call('lookup_places', { queries: ['Shut Museum'] });
-    const result = await h.call('propose_changes', {
-      summary: 'x',
-      ops: [add('Shut Museum', { placeHandle: 'pl1', time: '14:00' })],
-    });
-
-    expect(result.warningsAfter).toContainEqual(
-      expect.objectContaining({ code: 'closed', stop: 'Shut Museum' }),
-    );
-  });
-
   describe('opening hours of the edited days', () => {
     /** Day 2 has a museum at 10:00, and the trip is still ahead. */
     const asked = (places: ReturnType<typeof stubPlaces>['provider']) => {
@@ -613,17 +594,70 @@ describe('propose_changes', () => {
       expect(moved.warningsAfter).toContainEqual(unknown);
     });
 
-    it('do not keep the card waiting', async () => {
+    it('keep the card waiting for no more than a moment', async () => {
+      vi.useFakeTimers();
       let answer: (() => void) | undefined;
       const h = asked({
         ...stubPlaces().provider,
         getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
       });
       const called = h.call('propose_changes', later);
-      await vi.waitFor(() => expect(answer).toBeDefined());
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(answer).toBeDefined();
+      expect(h.of('proposal')).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(2_000);
       expect(h.of('proposal')).toHaveLength(1);
       answer?.();
       expect(await called).toMatchObject({ proposed: true });
+    });
+
+    describe('of a museum that opens at 14:00 on Tuesdays', () => {
+      const tuesdays = [{ open: { day: 2, hour: 14, minute: 0 }, close: { day: 2, hour: 19, minute: 0 } }];
+      const museum = () =>
+        asked(stubPlaces({ details: () => ({ openingHours: { periods: tuesdays } }) }).provider);
+      const at = (time: string) => ({
+        summary: `At ${time}`,
+        ops: [{ op: 'update_activity', activityId: 'walk', patch: { time } }],
+      });
+      const closed = expect.objectContaining({ code: 'closed', stop: 'Shut Museum' }) as object;
+
+      it('send a visit at closed doors back to the model, which finds a better time', async () => {
+        const h = museum();
+        expect(await h.call('propose_changes', at('11:00'))).toMatchObject({
+          error: expect.stringMatching(/not been shown.*another time/) as string,
+          closed: [{ stop: 'Shut Museum', message: expect.stringMatching(/opens at 14:00/) as string }],
+          reason: 'Shut Museum is closed then.',
+        });
+        expect(h.of('proposal')).toEqual([]);
+
+        const better = await h.call('propose_changes', at('14:30'));
+        expect(better).toMatchObject({ proposed: true });
+        expect(better.warningsAfter).not.toContainEqual(closed);
+        expect(h.of('proposal').map((e) => e.change.summary)).toEqual(['At 14:30']);
+      });
+
+      it('let it through when the model asks for the same again, and say so', async () => {
+        const h = museum();
+        await h.call('propose_changes', at('11:00'));
+        const insisted = await h.call('propose_changes', { ...at('11:00'), rationale: 'As you asked' });
+        expect(insisted).toMatchObject({ proposed: true });
+        expect(insisted.warningsAfter).toContainEqual(closed);
+        expect(h.of('proposal')).toHaveLength(1);
+      });
+
+      it('do not keep the traveler from a change for ever', async () => {
+        const h = museum();
+        const times = ['09:00', '09:30', '11:00'];
+        for (const time of times) await h.call('propose_changes', at(time));
+        expect(h.of('proposal').map((e) => e.change.summary)).toEqual(['At 11:00']);
+      });
+
+      it('are not held against a change when the museum was closed before it', async () => {
+        const h = museum();
+        const [visit] = h.turn.req.itinerary!.days[1]!.activities;
+        visit!.warnings = [{ code: 'closed', severity: 'error', message: 'Closed.' }];
+        expect(await h.call('propose_changes', at('11:00'))).toMatchObject({ proposed: true });
+      });
     });
   });
 });

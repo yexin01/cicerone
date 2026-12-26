@@ -91,6 +91,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       .join(' '),
     parameters: Parameters,
     maxCalls: 6,
+    lookup: true,
     timeoutMs: 20_000,
     fallbackLabel: 'Looking up places',
     label: ({ queries }) => {

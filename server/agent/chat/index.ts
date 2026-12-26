@@ -84,9 +84,12 @@ function narrator(tools: ChatTool[], emit: ChatEmit) {
     }
     const result = isResult(event.result) ? event.result : {};
     const failed = event.error !== undefined || result.error !== undefined;
+    const cutShort = typeof result.cutShort === 'string' ? result.cutShort : undefined;
     // tool errors are written for the model; only the tool's own summary reaches the traveler
     const summary =
-      (event.error === undefined ? tool?.summarize(result) : undefined) ?? (failed ? FAILED : undefined);
+      cutShort ??
+      (event.error === undefined ? tool?.summarize(result) : undefined) ??
+      (failed ? FAILED : undefined);
     await emit({
       type: 'tool',
       id: event.id,
@@ -174,6 +177,8 @@ export async function runChat(
   try {
     const events = llm.runAgent({
       tier: 'smart',
+      // the traveler waits for every step, and the tools check what is proposed
+      thinking: 'low',
       purpose: 'chat.agent',
       system: systemPrompt(deps, req, history),
       messages: history.messages,
