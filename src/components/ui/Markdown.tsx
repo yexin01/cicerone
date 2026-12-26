@@ -20,20 +20,9 @@ const components: Components = {
   h4: ({ children }) => <h5 className={cn(heading, 'text-sm')}>{children}</h5>,
   h5: ({ children }) => <h5 className={cn(heading, 'text-sm')}>{children}</h5>,
   h6: ({ children }) => <h6 className={cn(heading, 'text-sm')}>{children}</h6>,
-  a: ({ href, children }) => {
-    const url = safeExternalUrl(href);
-    if (!url) return <span>{children}</span>;
-    return (
-      <a
-        href={url.href}
-        target="_blank"
-        rel="noopener noreferrer nofollow"
-        className="rounded-sm font-medium break-words text-primary underline"
-      >
-        {children}
-      </a>
-    );
-  },
+  // A page the model has read can make it write any address, in more spellings than a filter could
+  // know. What an answer is based on is listed beside it, as links that do not come from its text.
+  a: ({ children }) => <span>{children}</span>,
   ul: ({ children }) => <ul className="flex list-disc flex-col gap-1 pl-5">{children}</ul>,
   ol: ({ children, start }) => (
     <ol start={start} className="flex list-decimal flex-col gap-1 pl-5">
@@ -100,7 +89,7 @@ const realImage: Components['img'] = ({ alt, src }) => {
   );
 };
 
-/** Compact, safe Markdown for chat answers and briefings: no raw HTML, http(s) links only. */
+/** Compact, safe Markdown for chat answers and briefings: no raw HTML, and links stay text. */
 export function Markdown({ children, allowImages = false, className }: MarkdownProps) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-2.5 text-sm leading-relaxed break-words', className)}>

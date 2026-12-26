@@ -7,10 +7,10 @@
 import { isIP } from 'node:net';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import type { AuthEnv } from '../auth.ts';
+import type { AuthEnv } from '../types.ts';
 import { AppError, errorResponse } from './errors.ts';
 
-const WINDOW_MS = 60_000;
+const MINUTE_MS = 60_000;
 
 /** One subscriber or server usually holds a whole IPv6 /64, so its addresses count as one client. */
 function network(ip: string): string {
@@ -36,8 +36,10 @@ export function clientKey(c: Context<AuthEnv>): string {
 }
 
 export interface WindowOptions {
-  /** Units each key may spend in a minute. */
+  /** Units each key may spend within the window. */
   limit: number;
+  /** Default: a minute. */
+  windowMs?: number;
   now?: () => number;
   /** Upper bound on tracked keys. */
   maxKeys?: number;
@@ -50,19 +52,24 @@ interface Hit {
   units: number;
 }
 
-/** What each key has spent in the last minute. A refused request spends nothing. */
-export function slidingWindow({ limit, now = Date.now, maxKeys = 5000 }: WindowOptions) {
+/** What each key has spent within the window. A refused request spends nothing. */
+export function slidingWindow({
+  limit,
+  windowMs = MINUTE_MS,
+  now = Date.now,
+  maxKeys = 5000,
+}: WindowOptions) {
   const spent = new Map<string, Hit[]>();
   let nextSweep = 0;
 
   return function spend(key: string, units = 1): Spend {
     const time = now();
     if (time >= nextSweep) {
-      for (const [k, hits] of spent) if ((hits.at(-1)?.at ?? 0) <= time - WINDOW_MS) spent.delete(k);
-      nextSweep = time + WINDOW_MS;
+      for (const [k, hits] of spent) if ((hits.at(-1)?.at ?? 0) <= time - windowMs) spent.delete(k);
+      nextSweep = time + windowMs;
     }
 
-    const recent = (spent.get(key) ?? []).filter((hit) => hit.at > time - WINDOW_MS);
+    const recent = (spent.get(key) ?? []).filter((hit) => hit.at > time - windowMs);
     let total = recent.reduce((sum, hit) => sum + hit.units, 0);
     const refused = total + units > limit;
     const own = { at: time, units };
@@ -80,7 +87,7 @@ export function slidingWindow({ limit, now = Date.now, maxKeys = 5000 }: WindowO
     for (const hit of recent) {
       if (total + units <= limit) break;
       total -= hit.units;
-      free = hit.at + WINDOW_MS;
+      free = hit.at + windowMs;
     }
     return { refused, retryAfter: Math.max(1, Math.ceil((free - time) / 1000)) };
   };
@@ -88,15 +95,12 @@ export function slidingWindow({ limit, now = Date.now, maxKeys = 5000 }: WindowO
 
 function tooMany(c: Context, retryAfter: number): Response {
   c.header('Retry-After', String(retryAfter));
-  return errorResponse(
-    c,
-    new AppError('rate_limited', `Too many requests. Try again in ${retryAfter} seconds.`),
-  );
+  const wait = retryAfter < 100 ? `${retryAfter} seconds` : `${Math.ceil(retryAfter / 60)} minutes`;
+  return errorResponse(c, new AppError('rate_limited', `Too many requests. Try again in ${wait}.`));
 }
 
-export function rateLimit(opts: Omit<WindowOptions, 'limit'> & { perMinute: number; keyPrefix: string }) {
-  const { perMinute, keyPrefix, ...rest } = opts;
-  const spend = slidingWindow({ ...rest, limit: perMinute });
+export function rateLimit({ keyPrefix, ...window }: WindowOptions & { keyPrefix: string }) {
+  const spend = slidingWindow(window);
 
   return createMiddleware<AuthEnv>(async (c, next) => {
     const spent = spend(`${keyPrefix}:${clientKey(c)}`);

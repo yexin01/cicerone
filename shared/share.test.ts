@@ -1,5 +1,5 @@
 import lzString from 'lz-string';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ItinerarySchema } from './schemas.ts';
 import type { Activity, Itinerary, TripLogistics } from './schemas.ts';
 import { act, leg, option, random, trip } from './__fixtures__/builders.ts';
@@ -8,8 +8,10 @@ import {
   MAX_SHARE_PAYLOAD_LENGTH,
   decodeSharePayload,
   encodeSharePayload,
-  estimateShareUrlLength,
+  isSharePayload,
+  packSharePayload,
   toShareable,
+  unpackSharePayload,
 } from './share.ts';
 
 const hotel = { lat: 41.9009, lng: 12.4943 };
@@ -45,7 +47,7 @@ function privateTrip(): Itinerary {
           feedback: 'dislike',
           userNotes: 'MYSECRETNOTE',
           why: 'WHYFORYOU you love statues',
-          tags: ['museum'],
+          tags: ['museum', 'STEPFREETAG', 'indoor'],
           tips: ['Show PNR XKQPLM at the desk', 'Closed Mondays'],
           transportToNext: 'LEGACYTRANSPORT',
           selectedTransport: 'LEGACYSELECTED',
@@ -130,6 +132,7 @@ describe('toShareable by default', () => {
     ['user notes', /MYSECRETNOTE/],
     ['trip brief', /ANNIVERSARYBRIEF/],
     ['personal reasons', /WHYFORYOU/],
+    ['what the traveler needs', /STEPFREETAG/],
     ['actual cost', /4321|actualCost/],
     ['feedback', /dislike/],
     ['wishlist', /WISHCONTENT/],
@@ -167,7 +170,7 @@ describe('toShareable by default', () => {
       description: 'Your flight landed, so take it easy.',
       estimatedCost: 30,
       feedback: 'neutral',
-      tags: ['museum'],
+      tags: ['indoor'],
       place: { provider: 'google', id: 'ChIJ_cap' },
       links: [{ kind: 'tickets', label: 'Tickets', url: 'https://museum.example.com/tickets' }],
     });
@@ -188,13 +191,30 @@ describe('toShareable by default', () => {
     for (const id of ['checkin', 'breakfast', 'free']) {
       const stop = byId(shared, id);
       expect(stop.location).toBe('Rome');
-      for (const field of ['coordinates', 'place', 'imageUrl', 'links', 'sources', 'verification']) {
+      for (const field of ['coordinates', 'place', 'imageUrl', 'links', 'sources', 'verification', 'leg']) {
         expect(stop).not.toHaveProperty(field);
       }
     }
     expect(byId(shared, 'checkin').title).toBe('Check in at the accommodation');
-    expect(byId(shared, 'checkin').leg!.options[0]!.summary).toBe('Walk from the accommodation');
     expect(byId(shared, 'breakfast').title).toBe('Coffee at the accommodation');
+  });
+
+  it('does not say how far the accommodation is from known places', () => {
+    const walk = () => leg(option('walk', 12, { distanceMeters: 1437, source: 'osrm' }));
+    const away = { lat: 41.89, lng: 12.47 };
+    const day = [
+      act('out', '09:00', { title: 'Leave the hotel', type: 'logistics', coordinates: hotel, leg: walk() }),
+      act('forum', '10:00', { title: 'Forum', coordinates: away, leg: walk() }),
+      act('lunch', '13:00', { title: 'Lunch', type: 'food', coordinates: away, leg: walk() }),
+      act('rest', '15:00', { title: 'Rest', type: 'leisure', coordinates: hotel }),
+    ];
+    const plan = trip([day], {
+      logistics: { ...trip([]).logistics, accommodation: { name: 'X', address: '', coordinates: hotel } },
+    });
+    const distances = (itinerary: Itinerary) =>
+      stops(itinerary).map((a) => a.leg?.options[0]?.distanceMeters);
+    expect(distances(toShareable(plan))).toEqual([undefined, 1437, undefined, undefined]);
+    expect(distances(toShareable(plan, { includeLogistics: true }))).toEqual([1437, 1437, 1437, undefined]);
   });
 
   it('does not touch the input and is idempotent', () => {
@@ -308,6 +328,72 @@ describe('toShareable redaction judgement', () => {
 
   it('does not invent an address for a trip without a stay', () => {
     expect(toShareable(trip([])).logistics.accommodation).toEqual({ name: '', address: '' });
+  });
+
+  it.each([
+    ['Hôtel Régina', 'Walk back to Hotel Regina to rest'],
+    ['Hotel Regina', 'Walk back to HÔTEL RÉGINA to rest'],
+    ['Hôtel Régina', 'Walk back to Ho\u0302tel Re\u0301gina to rest'],
+    ["L'Hôtel du Moulin", 'Walk back to L’Hôtel du Moulin to rest'],
+    ['Saint-Germain Suites', 'Walk back to Saint Germain Suites to rest'],
+    ['Smith & Sons Inn', 'Walk back to Smith and Sons Inn to rest'],
+    ['St. Regis Hotel', 'Walk back to St Regis Hotel to rest'],
+    ['The Savoy Hotel', 'Walk back to Hotel Savoy to rest'],
+    ['Hotel Artemide', 'Walk back to Artemide Hotel to rest'],
+    ['Gästehaus Weiß', 'Walk back to Gastehaus Weiss to rest'],
+  ])('finds the stay %j however it is written in %j', (name, title) => {
+    expect(shareStop({ title }, stay({ name })).title).toBe('Walk back to the accommodation to rest');
+  });
+
+  it.each([
+    [{ name: '京都タワーホテル' }, '京都タワーホテルに荷物を預ける'],
+    [{ name: '上海和平饭店' }, '在上海和平饭店办理入住'],
+    [{ name: 'โรงแรมสุโขทัย' }, 'พักที่โรงแรมสุโขทัยคืนนี้'],
+    [{ name: '신라호텔 서울' }, '신라호텔 서울에서 아침 식사'],
+    [{ address: '東塩小路町901' }, '東塩小路町901で朝食'],
+    [{ address: '10 Rue du Four, Paris' }, 'Coffee at Rue du Four 10'],
+  ])('finds the stay %j between words that no space sets apart', (accommodation, title) => {
+    const shared = shareStop({ title }, stay(accommodation)).title;
+    expect(shared).toContain('ccommodation');
+    expect(shared).not.toMatch(/京都|和平|สุโขทัย|신라|東塩|Four/);
+  });
+
+  it('knows the stay by the name the map has for it, too', () => {
+    const place = {
+      provider: 'osm' as const,
+      id: 'osm:way/1',
+      name: 'Palazzo Artemide',
+      address: 'Via Uno 1',
+    };
+    const logistics = stay({ name: 'our base', address: '', place });
+    expect(shareStop({ description: 'Back to Palazzo Artemide, Via Uno 1.' }, logistics).description).toBe(
+      'Back to the accommodation.',
+    );
+  });
+
+  it('hides a breakfast in the same building, but not a sight around the corner', () => {
+    const logistics = stay({ name: 'Hotel Artemide', coordinates: hotel });
+    const at = (meters: number) => ({ lat: hotel.lat + meters / 111_195, lng: hotel.lng });
+    const hidden = (overrides: Partial<Activity>) =>
+      shareStop(overrides, logistics).coordinates === undefined;
+    expect(hidden({ title: 'Breakfast', type: 'food', coordinates: at(10) })).toBe(true);
+    expect(hidden({ title: 'Hotel breakfast', type: 'food', coordinates: at(90) })).toBe(true);
+    const description = 'In the courtyard of Hotel Artemide.';
+    expect(hidden({ title: 'Breakfast', type: 'food', description, coordinates: at(90) })).toBe(true);
+    expect(hidden({ title: 'Baths of Diocletian', type: 'culture', coordinates: at(90) })).toBe(false);
+    expect(hidden({ title: 'Baths of Diocletian', type: 'culture', description, coordinates: at(600) })).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ['Booking reference XK9Q2L', ''],
+    ['Booking reference HMQWPLKJ', ''],
+    ['Bring ID. Booking reference 4455', 'Bring ID.'],
+    ['Booking reference needed at the door', 'Booking reference needed at the door'],
+  ])('takes the reference out of the note %j that an import wrote', (userNotes, expected) => {
+    const plan = trip([[act('a', '09:00', { userNotes })]], { logistics: stay({}) });
+    expect(stops(toShareable(plan, { includeNotes: true }))[0]!.userNotes).toBe(expected);
   });
 
   it('finds the street behind a building name in an address', () => {
@@ -545,11 +631,83 @@ describe('share payloads', () => {
     expect(byId(decoded, 'museum')).not.toHaveProperty('coordinates');
     expect(byId(decoded, 'museum')).not.toHaveProperty('leg');
   });
+});
 
-  it('estimates the length of the final URL', () => {
-    const length = payload.length;
-    expect(estimateShareUrlLength(shared, 'https://c.example/s')).toBe(19 + 1 + length);
-    expect(estimateShareUrlLength(shared, 'https://c.example/s#')).toBe(20 + length);
-    expect(estimateShareUrlLength(shared, 'https://c.example/?t=')).toBe(21 + length);
+describe('payloads compressed by the browser', () => {
+  const shared = toShareable(privateTrip());
+  const valid = JSON.parse(JSON.stringify(trip([[act('a', '09:00')]]))) as Itinerary;
+
+  it('carry any trip there and back, in less than half the length for a real one', async () => {
+    expect(await unpackSharePayload(await packSharePayload(shared))).toEqual(shared);
+    const next = random(5);
+    for (let run = 0; run < 40; run++) {
+      const stop = act('a', '09:00', { title: randomText(next), description: randomText(next).repeat(run) });
+      const itinerary = trip([[stop]], { destination: randomText(next) });
+      expect(await unpackSharePayload(await packSharePayload(itinerary))).toEqual(itinerary);
+    }
+    const week = trip(
+      Array.from({ length: 7 }, (_, d) =>
+        Array.from({ length: 6 }, (_, i) =>
+          act(`d${d}a${i}`, `${9 + i}:00`.padStart(5, '0'), {
+            title: `Museum ${Math.floor(next() * 1e6)}`,
+            location: `Via ${Math.floor(next() * 1e6)}, Rome`,
+            coordinates: { lat: 41 + next(), lng: 12 + next() },
+            leg: leg(
+              option('walk', 9, { distanceMeters: 632 }),
+              option('transit', 7),
+              option('taxi', 4, { cost: 12 }),
+            ),
+          }),
+        ),
+      ),
+    );
+    expect((await packSharePayload(week)).length).toBeLessThan(encodeSharePayload(week).length / 2);
+  });
+
+  it('are safe in an address and never end in a hyphen', async () => {
+    for (let n = 0; n < 60; n++) {
+      expect(await packSharePayload({ ...valid, title: 'x'.repeat(n) })).toMatch(/^d1\.[\w-]+[a-z]$/);
+    }
+  });
+
+  it('survive what apps do to links', async () => {
+    const payload = await packSharePayload(shared);
+    for (const mangled of [
+      `  ${payload}\n`,
+      payload.replace(/(.{60})/g, '$1\r\n'),
+      encodeURIComponent(payload),
+      ...['.', ')', '>', '*', '_', '-', '_)', ' and more', '?utm_source=chat'].map((tail) => payload + tail),
+    ]) {
+      expect(await unpackSharePayload(mangled), mangled.slice(-12)).toEqual(shared);
+    }
+  });
+
+  it('are refused when anything in them was lost or changed', async () => {
+    const payload = await packSharePayload(shared);
+    for (const cut of [3, 4, 40, Math.floor(payload.length / 2), payload.length - 2]) {
+      expect(await unpackSharePayload(payload.slice(0, cut))).toBeNull();
+    }
+    const next = random(9);
+    for (let run = 0; run < 200; run++) {
+      const at = 3 + Math.floor(next() * (payload.length - 6));
+      const other = payload[at] === 'A' ? 'B' : 'A';
+      expect(await unpackSharePayload(payload.slice(0, at) + other + payload.slice(at + 1))).toBeNull();
+    }
+  });
+
+  it('cannot be made to fill the memory', async () => {
+    const summary = 'a'.repeat(20 * MAX_SHARE_JSON_LENGTH);
+    const bomb = await packSharePayload({ ...valid, summary });
+    expect(bomb.length).toBeLessThan(20_000);
+    expect(await unpackSharePayload(bomb)).toBeNull();
+    expect(await unpackSharePayload(`d1.${'A'.repeat(MAX_SHARE_PAYLOAD_LENGTH)}x`)).toBeNull();
+  });
+
+  it('do not lock out old links, nor browsers that cannot compress', async () => {
+    const old = encodeSharePayload(shared);
+    expect(await unpackSharePayload(old)).toEqual(shared);
+    vi.stubGlobal('CompressionStream', undefined);
+    expect(await packSharePayload(shared)).toBe(old);
+    expect([old, 'd1.x', 'main', ''].map(isSharePayload)).toEqual([true, true, false, false]);
   });
 });

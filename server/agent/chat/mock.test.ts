@@ -61,7 +61,7 @@ describe('the demo agent', () => {
   it('times a journey, looking the hotel up when its position is unknown', async () => {
     const turn = await ask('How long from my hotel to the Colosseum?');
     expect(turn.tools).toEqual(['lookup_places', 'travel_time', 'lookup_places', 'travel_time']);
-    expect(turn.said).toMatch(/\d+ min by walk/);
+    expect(turn.said).toMatch(/\d+ min on foot/);
   });
 
   it('adds, moves and replaces stops through proposals', async () => {

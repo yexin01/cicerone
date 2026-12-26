@@ -1,16 +1,15 @@
 /**
- * What counts as a pattern, decided in code: an explicit statement, or at least two different stops
- * that point the same way with nothing against. The model only phrases what passes.
+ * What counts as a pattern, decided in code: at least two different stops that point the same way with
+ * nothing against. The model only phrases what passes.
  */
 import { updateAffinities } from '../../../shared/personalization.ts';
-import type { MemoryItem, MemoryKind, PreferenceSignal, TravelerProfile } from '../../../shared/profile.ts';
+import type { MemoryKind, PreferenceSignal, TravelerProfile } from '../../../shared/profile.ts';
 import { oneLine, withoutUrls, words } from '../chat/text.ts';
 
 export interface Pattern {
   id: string;
-  source: 'signals' | 'statement';
-  kind: MemoryKind;
-  /** The tag or type for behaviour, the sentence for a statement. */
+  kind: 'like' | 'dislike';
+  /** The tag or type the stops share. */
   topic: string;
   count: number;
   evidence: string;
@@ -26,7 +25,6 @@ export interface Findings {
 const MAX_PATTERNS = 8;
 
 // every pattern is compared with every memory and preference, so all of them are bounded
-const MAX_STATEMENTS = 40;
 const MAX_COMPARED = 500;
 const MAX_TAGS = 20;
 
@@ -71,7 +69,6 @@ const VERBS: Record<PreferenceSignal['kind'], string> = {
   dislike: 'disliked',
   removed: 'removed',
   replaced: 'replaced',
-  chat: 'mentioned',
 };
 
 interface Tally {
@@ -123,121 +120,42 @@ function behaviourPatterns(signals: PreferenceSignal[]): Omit<Pattern, 'id'>[] {
         p.isTag || !found.some((tag) => tag.isTag && tag.kind === p.kind && isSubset(p.stops, tag.stops)),
     )
     .sort((a, b) => b.count - a.count)
-    .map(({ topic, kind, count, evidence }) => ({
-      source: 'signals' as const,
-      topic,
-      kind,
-      count,
-      evidence,
-    }));
-}
-
-/* Statements ----------------------------------------------------------------------------------- */
-
-const WHO = String.raw`\b(?:i|we)\s+(?:(?:really|absolutely|generally|always|usually|just|also)\s+)?`;
-const AM = String.raw`\b(?:i am|i'm|we are|we're)\s+(?:(?:a|an|very|strictly|strict)\s+)?`;
-
-const STATEMENTS: [RegExp, MemoryKind][] = [
-  [
-    new RegExp(
-      `${AM}(?:vegetarian|vegan|pescatarian|halal|kosher|gluten|lactose|dairy|allergic|diabetic|pregnant|afraid|scared|claustrophobic)\\b`,
-      'i',
-    ),
-    'constraint',
-  ],
-  [
-    new RegExp(
-      `${WHO}(?:have|has)\\s+(?:(?:a|an)\\s+)?(?:[\\w-]+\\s+)?(?:allergy|intolerance|bad knees?|bad back)\\b`,
-      'i',
-    ),
-    'constraint',
-  ],
-  [
-    new RegExp(`${WHO}(?:can't|cannot|don't|do not|never)\\s+(?:eat|drink|walk|climb|handle|manage)\\b`, 'i'),
-    'constraint',
-  ],
-  [
-    new RegExp(
-      `${WHO}(?:hate|dislike|avoid|can't stand|don't like|do not like|don't enjoy|do not enjoy)\\b`,
-      'i',
-    ),
-    'dislike',
-  ],
-  [new RegExp(`${AM}not (?:a )?(?:fan|keen)\\b`, 'i'), 'dislike'],
-  [new RegExp(`${WHO}(?:love|like|enjoy|prefer|adore)\\b`, 'i'), 'like'],
-];
-
-/** A reaction to the plan on screen is not a lasting taste. */
-const REACTION =
-  /\b(?:love|like|enjoy|prefer|hate|dislike)d?\s+(?:this|that|it\b|these|those|them\b|your|day \d|the (?:plan|idea|look|sound|change|suggestion))/i;
-
-function statementPatterns(signals: PreferenceSignal[]): Omit<Pattern, 'id'>[] {
-  const found = new Map<string, Omit<Pattern, 'id'>>();
-  for (const signal of signals) {
-    if (signal.kind !== 'chat' || !signal.text) continue;
-    for (const raw of signal.text.replaceAll('’', "'").split(/(?<=[.!?])\s+|\n+/)) {
-      const sentence = oneLine(withoutUrls(raw), 200);
-      if (sentence.endsWith('?') || REACTION.test(sentence)) continue;
-      const kind = STATEMENTS.find(([pattern]) => pattern.test(sentence))?.[1];
-      if (!kind) continue;
-      const topic = sentence.replace(/[.!]+$/, '');
-      found.set(words(topic).join(' '), {
-        source: 'statement',
-        kind,
-        topic,
-        count: 1,
-        evidence: oneLine(`You said: "${topic}"`, 300),
-      });
-    }
-  }
-  // the most recent statements matter most
-  return [...found.values()].reverse().slice(0, MAX_STATEMENTS);
+    .map(({ topic, kind, count, evidence }) => ({ topic, kind, count, evidence }));
 }
 
 /* Against the profile --------------------------------------------------------------------------- */
 
-function inPreferences(pattern: Omit<Pattern, 'id'>, profile: TravelerProfile): boolean {
-  const about = contentWords(pattern.topic);
-  const { preferences, interests } = profile;
-  if (pattern.kind === 'constraint') {
-    // option ids start with the word that names them: gluten_free, nut_allergy
-    const dietary = (preferences.dietary ?? []).slice(0, MAX_COMPARED);
-    return dietary.some((id) => about.has(words(id.split('_')[0] ?? '')[0] ?? ''));
-  }
-  const listed =
-    pattern.kind === 'like' ? [...(preferences.loves ?? []), ...interests] : (preferences.avoid ?? []);
-  return listed.slice(0, MAX_COMPARED).some((value) => {
-    const known = contentWords(value.replaceAll('_', ' '));
-    return isSubset(known, about) && isSubset(about, known);
-  });
-}
-
-const inMemories = (pattern: Omit<Pattern, 'id'>, memories: MemoryItem[]) =>
-  memories.some(
-    (memory) =>
-      polarity(memory.kind) === polarity(pattern.kind) &&
-      isSubset(contentWords(pattern.topic), contentWords(memory.text)),
-  );
-
-function goesAgainst(pattern: Omit<Pattern, 'id'>, memory: MemoryItem): boolean {
-  if (!opposes(pattern.kind, memory.kind)) return false;
-  return pattern.source === 'signals'
-    ? isSubset(contentWords(pattern.topic), contentWords(memory.text))
-    : similarity(pattern.topic, memory.text) >= 0.5;
-}
-
 export function findPatterns(profile: TravelerProfile, signals: PreferenceSignal[]): Findings {
-  const ordered = signals.toSorted((a, b) => a.at.localeCompare(b.at));
+  const { preferences, interests } = profile;
+  // what each line is about is read once: every pattern is held against all of them
+  const read = (values: string[] = []) =>
+    values.slice(0, MAX_COMPARED).map((value) => contentWords(value.replaceAll('_', ' ')));
+  const stated = {
+    like: read([...(preferences.loves ?? []), ...interests]),
+    dislike: read(preferences.avoid),
+  };
   // the newest memories are last
-  const memories = profile.memories.slice(-MAX_COMPARED);
-  const all = [...statementPatterns(ordered), ...behaviourPatterns(ordered)];
+  const memories = profile.memories
+    .slice(-MAX_COMPARED)
+    .map(({ id, kind, text }) => ({ id, kind, about: contentWords(text) }));
+  const found = behaviourPatterns(signals.toSorted((a, b) => a.at.localeCompare(b.at))).map((pattern) => ({
+    pattern,
+    about: contentWords(pattern.topic),
+  }));
+
+  const fresh = found.filter(
+    ({ pattern: { kind }, about }) =>
+      !stated[kind].some((known) => isSubset(known, about) && isSubset(about, known)) &&
+      !memories.some((memory) => memory.kind === kind && isSubset(about, memory.about)),
+  );
   return {
-    fresh: all
-      .filter((p) => !inPreferences(p, profile) && !inMemories(p, memories))
-      .slice(0, MAX_PATTERNS)
-      .map((p, i) => ({ id: `p${i + 1}`, ...p })),
+    fresh: fresh.slice(0, MAX_PATTERNS).map(({ pattern }, i) => ({ id: `p${i + 1}`, ...pattern })),
     contradicted: memories
-      .filter((memory) => all.some((p) => goesAgainst(p, memory)))
+      .filter((memory) =>
+        found.some(
+          ({ pattern, about }) => opposes(pattern.kind, memory.kind) && isSubset(about, memory.about),
+        ),
+      )
       .map((memory) => memory.id),
   };
 }

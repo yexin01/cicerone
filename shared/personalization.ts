@@ -126,7 +126,7 @@ export function renderProfileForPrompt(
   );
   const kids = prefs.kidsAges?.length ? ` with children aged ${prefs.kidsAges.join(', ')}` : '';
   add(
-    'Travelling as',
+    'Traveling as',
     prefs.companions ? `${prefs.companions}${kids}` : kids.replace(/^ with /, '') || undefined,
   );
   add('Interests', promptList(profile?.interests.map(interestLabel)));
@@ -169,7 +169,6 @@ const SIGNAL_WEIGHTS: Readonly<Record<PreferenceSignal['kind'], number>> = {
   dislike: -0.3,
   removed: -0.15,
   replaced: -0.15,
-  chat: 0,
 };
 
 /** The activity type says less about taste than a specific tag does. */
@@ -209,8 +208,8 @@ export function updateAffinities(
   signal: PreferenceSignal,
 ): Record<string, number> {
   const next: Record<string, number> = { ...affinities };
+  if (!signal.activity) return next;
   const weight = SIGNAL_WEIGHTS[signal.kind];
-  if (!signal.activity || weight === 0) return next;
 
   for (const [key, share] of itemKeys(signal.activity)) {
     const old = clampScore(Object.hasOwn(next, key) ? (next[key] ?? 0) : 0);

@@ -1,9 +1,12 @@
 /** Plain-language labels for a trip, shared by the app shell and the features that list trips. */
 
 import { formatDate } from '../../../shared/engine/time.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
+import { countLabel } from '../../../shared/format.ts';
+import type { ActivityWarning, Itinerary } from '../../../shared/schemas.ts';
 import type { TripWarnings } from '../stores/trips.ts';
 import { tripDateRange } from './selectors.ts';
+
+export { countLabel };
 
 export const tripName = (trip: Itinerary): string =>
   trip.title.trim() || trip.destination.trim() || 'Untitled trip';
@@ -20,17 +23,24 @@ export function formatTripDates(trip: Itinerary, locale?: string): string | null
   return `${formatDate(start, locale, sameYear ? short : full)} – ${formatDate(end, locale, full)}`;
 }
 
+/** A clash with a locked stop is reported on it twice in the same words; it is one finding. */
+export const distinctWarnings = (warnings: readonly ActivityWarning[]): ActivityWarning[] =>
+  warnings.filter((w, i) => warnings.findIndex((other) => other.message === w.message) === i);
+
 /**
  * How many findings need the traveler (problems and warnings), and how many are only worth knowing
- * ("book ahead"): the second kind should not look like something is wrong.
+ * ("book ahead"): the second kind should not look like something is wrong. Counted as the Health
+ * panel lists them.
  */
 export function warningCounts({ trip, byActivity }: TripWarnings): { attention: number; notes: number } {
-  const all = [...trip, ...Object.values(byActivity).flat()];
+  const all = [...trip, ...Object.values(byActivity).flatMap(distinctWarnings)];
   const notes = all.filter((warning) => warning.severity === 'info').length;
   return { attention: all.length - notes, notes };
 }
 
-/** "1 traveler", "3 travelers". */
-export function countLabel(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
+/** "45 seconds", "9 minutes". */
+export function waitLabel(seconds: number): string {
+  return seconds < 90
+    ? countLabel(Math.max(1, Math.ceil(seconds)), 'second')
+    : countLabel(Math.ceil(seconds / 60), 'minute');
 }

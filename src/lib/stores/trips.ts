@@ -254,23 +254,26 @@ function updateHints(
   return { modes: newest(modes), pinned: newest(pinned) };
 }
 
+/** Without `errors` those of the last time it was applied stay: a redo brings the same result back. */
 const withStatus = (
   all: Record<string, TripProposal[]>,
   tripId: string,
   proposalId: string,
   status: ProposalStatus,
-  errors: OpFailure[] = [],
+  errors?: OpFailure[],
 ): Record<string, TripProposal[]> => ({
   ...all,
-  [tripId]: (own(all, tripId) ?? []).map((p) => (p.id === proposalId ? { ...p, status, errors } : p)),
+  [tripId]: (own(all, tripId) ?? []).map((p) =>
+    p.id === proposalId ? { ...p, status, errors: errors ?? p.errors } : p,
+  ),
 });
 
-/** Runs a proposal's operations without storing anything. */
+/** Runs a proposal's operations without storing anything. Returns `trip` itself if nothing changes. */
 function dryRun(trip: Itinerary, proposal: TripProposal) {
   const plan = planProposal(trip, proposal);
   const preferences = preferencesFor(trip);
   const result = reduceOps(trip, plan.ops, { respectLocks: true, preferences });
-  const itinerary = result.itinerary === trip ? trip : revalidate(result.itinerary, preferences);
+  const itinerary = sameContent(result.itinerary, trip) ? trip : revalidate(result.itinerary, preferences);
   const errors = [
     ...plan.stale,
     ...result.errors.map((e) => ({ index: plan.indices[e.index] ?? e.index, message: e.message })),

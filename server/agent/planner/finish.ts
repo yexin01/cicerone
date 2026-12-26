@@ -1,15 +1,22 @@
 /** What generate and refine share when they hand a plan back. */
-import { computeBudget } from '../../../shared/engine/index.ts';
+import { computeBudget, haversineMeters } from '../../../shared/engine/index.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import {
   ItinerarySchema,
   type ActivityWarning,
   type DailyWeather,
+  type DayPlan,
   type Itinerary,
+  type LatLng,
 } from '../../../shared/schemas.ts';
+import { knownTimeZone } from '../../../shared/storage.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
-import type { AppDeps } from '../../types.ts';
+import type { AppDeps, WikiSummary } from '../../types.ts';
+import { DAY_TRIP_METERS, middleOf, townLocator, type Destination, type FindArea } from './areas.ts';
 import { tolerate } from './async.ts';
+import { CAPS } from './limits.ts';
+import { nameKey, withoutStops } from './text.ts';
 
 /** Whether places were matched by a provider that gives no names (Google strict mode). */
 export const namesUnconfirmed = (content: 'full' | 'reference', itinerary: Itinerary): boolean =>
@@ -72,35 +79,139 @@ export const plannedCost = (itinerary: Itinerary) => computeBudget(itinerary).to
 /** A picture of the destination, from the knowledge provider only. */
 export async function coverImage(
   deps: AppDeps,
-  name: string,
+  { name, center, places, wide }: Destination,
   lang: string | undefined,
   ms: number,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const summary = await tolerate((s) => deps.knowledge.summary(name, lang, s), null, ms, signal);
-  const url = summary?.imageUrl ?? summary?.thumbnailUrl;
+  // pages are found by exact title: "Rome, Italy" has none, "Rome" does
+  const [title = '', region] = (places[0]?.name ?? name).split(',').map((part) => part.trim());
+  const read = (page: string) => tolerate((s) => deps.knowledge.summary(page, lang, s), null, ms, signal);
+  // the page called "Paris" is not about the one in Texas
+  const isNamesake = (page: WikiSummary | null) =>
+    Boolean(!wide && center && page?.location && haversineMeters(page.location, center) > DAY_TRIP_METERS);
+  let page = await read(title);
+  if (isNamesake(page)) page = region ? await read(`${title}, ${region}`) : null;
+  const url = isNamesake(page) ? undefined : (page?.imageUrl ?? page?.thumbnailUrl);
   // a root-relative path is an asset of this app
   return url && (isSafeHttpUrl(url) || /^\/(?![/\\])/.test(url)) ? url : undefined;
 }
 
-/** The forecast for the trip's dates, or `undefined` when there is none to go by. */
+/** Where some of the days are spent: close enough together to share a forecast. */
+interface Base {
+  location: LatLng;
+  city?: string;
+  dates: string[];
+}
+
+const SAME_WEATHER_METERS = 60_000;
+
+/**
+ * Where the days are spent, most of them first. A day nothing says that of is spent where the last
+ * one was.
+ */
+function basesOf(days: readonly DayPlan[], center: LatLng | undefined): Base[] {
+  const middles = days.map(middleOf);
+  const bases: Base[] = [];
+  let last = middles.find((middle) => middle) ?? center;
+  days.forEach((day, i) => {
+    last = middles[i] ?? last;
+    if (!last) return;
+    const location = last;
+    const base = bases.find((b) => haversineMeters(b.location, location) <= SAME_WEATHER_METERS);
+    if (base) base.dates.push(day.date);
+    else bases.push({ location, city: day.city, dates: [day.date] });
+  });
+  return bases.sort((a, b) => b.dates.length - a.dates.length);
+}
+
+/** The weather of each day where it is spent, or `undefined` when there is none to go by. */
 export async function forecast(
   deps: AppDeps,
-  itinerary: Itinerary,
+  { days, center }: Pick<Itinerary, 'days' | 'center'>,
   ms: number,
   signal: AbortSignal,
+  /** The days it is wanted for; all of them when absent. */
+  only?: ReadonlySet<number>,
 ): Promise<Map<string, DailyWeather> | undefined> {
-  const { center } = itinerary;
-  const start = itinerary.days[0]?.date;
-  const end = itinerary.days.at(-1)?.date;
-  if (!center || !start || !end) return undefined;
-  const days = await tolerate(
-    (s) => deps.weather.getDaily({ location: center, start, end, signal: s }),
-    [] as DailyWeather[],
-    ms,
+  const wanted = new Set(days.filter((d) => !only || only.has(d.dayNumber)).map((d) => d.date));
+  const found = await mapLimit(
+    basesOf(days, center)
+      .map((base) => ({ ...base, dates: base.dates.filter((date) => wanted.has(date)).sort() }))
+      .filter((base) => base.dates.length > 0)
+      .slice(0, CAPS.forecasts),
+    CAPS.lookupConcurrency,
+    async ({ location, dates }) => {
+      const [start = '', end = start] = [dates[0], dates.at(-1)];
+      const daily = await tolerate(
+        (s) => deps.weather.getDaily({ location, start, end, signal: s }),
+        [] as DailyWeather[],
+        ms,
+        signal,
+      );
+      return daily.filter((d) => dates.includes(d.date));
+    },
     signal,
   );
-  return days.length > 0 ? new Map(days.map((d) => [d.date, d])) : undefined;
+  const weather = found.flat();
+  return weather.length > 0 ? new Map(weather.map((d) => [d.date, d])) : undefined;
+}
+
+/**
+ * The centre, time zone and country a trip goes by. A trip through a country, or to a place the map
+ * is not sure of, goes by where most of its days are spent.
+ */
+export async function whereabouts(
+  deps: AppDeps,
+  trip: { destination: Destination; findArea: FindArea; timeZone?: string },
+  days: readonly DayPlan[],
+  ms: number,
+  signal: AbortSignal,
+): Promise<Pick<Itinerary, 'center' | 'timeZone' | 'countryCode'>> {
+  const { destination, findArea, timeZone } = trip;
+  const { center, wide, sure } = destination;
+  const [countryCode] = destination.countryCodes;
+  const [base] = basesOf(days, undefined);
+  const within = (point: LatLng | undefined) =>
+    base && point && haversineMeters(point, base.location) <= DAY_TRIP_METERS ? point : undefined;
+  if (!base || (!wide && within(center))) return { center, timeZone, countryCode };
+
+  const town = await townLocator(findArea, destination)(base.city ?? '');
+  // Google positions expire, and so does the middle of several of them
+  const location = within(town?.center) ?? (deps.places.id === 'google' ? center : base.location);
+  const [zone, place] = await Promise.all([
+    tolerate((s) => deps.geocoding.timeZone(base.location, s), null, ms, signal),
+    sure
+      ? null
+      : tolerate((s) => deps.geocoding.reverse({ location: base.location, signal: s }), null, ms, signal),
+  ]);
+  return {
+    center: location,
+    timeZone: knownTimeZone(zone ?? undefined) ?? timeZone,
+    countryCode: place?.countryCode ?? countryCode,
+  };
+}
+
+export const tripTitle = (days: number, destination: string) =>
+  `${days} ${days === 1 ? 'day' : 'days'} in ${destination}`;
+export const dayTitle = (dayNumber: number, city: string) => `Day ${dayNumber} in ${city}`;
+
+/**
+ * A plan's own words were written for the stops it had then. A title or a sentence that names one
+ * which has been moved away or left out since is no longer true, so it goes.
+ */
+export function withTrueWords<T extends { title?: string; summary?: string }>(
+  written: T,
+  { then, now, title }: { then: readonly string[]; now: readonly DayPlan[]; title: string },
+): T {
+  const stops = new Set(now.flatMap((day) => day.activities.map((a) => nameKey(a.title))));
+  const gone = then.filter((name) => !stops.has(nameKey(name)));
+  if (gone.length === 0) return written;
+  return {
+    ...written,
+    ...(written.title && !withoutStops(written.title, gone) ? { title } : {}),
+    ...(written.summary ? { summary: withoutStops(written.summary, gone) } : {}),
+  };
 }
 
 /** Last check before a plan leaves the server. */

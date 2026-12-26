@@ -5,6 +5,7 @@
  */
 
 import { bestDayForPlace, sameName } from '../../../shared/engine/bestDay.ts';
+import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
 import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
@@ -13,6 +14,7 @@ import type {
   ActivityType,
   ExtractedPlace,
   Itinerary,
+  LatLng,
   PlaceSummary,
   WishlistItem,
 } from '../../../shared/schemas.ts';
@@ -32,6 +34,7 @@ export function withMatch(extracted: ExtractedPlace, chosen: PlaceSummary): Extr
   const matched = { ...extracted, place };
   // the match says where it is now, not the source's own pin
   delete matched.location;
+  delete matched.around;
   return matched;
 }
 
@@ -57,6 +60,19 @@ export function isSaved(wishlist: readonly WishlistItem[], extracted: ExtractedP
   return wishlist.some((item) => item.places?.some((place) => samePlace(place, extracted)) ?? false);
 }
 
+/** Further than this from every stop of a trip is another journey. */
+const ELSEWHERE_METERS = 300_000;
+
+/** Tells places of other journeys apart: people keep all their maps favorites in one list. */
+function elsewhere(trip: Itinerary | undefined): (extracted: ExtractedPlace) => boolean {
+  const stops = (trip?.days ?? []).flatMap((day) => day.activities.flatMap((a) => a.coordinates ?? []));
+  return (extracted) => {
+    const at: LatLng | undefined = coordinatesOf(extracted) ?? extracted.around;
+    if (!at || stops.length === 0) return false;
+    return stops.every((stop) => haversineMeters(stop, at) > ELSEWHERE_METERS);
+  };
+}
+
 export interface ReviewRow {
   row: number;
   /** With the traveler's own match applied. */
@@ -64,6 +80,8 @@ export interface ReviewRow {
   chosen: boolean;
   /** Why it starts unticked. */
   already?: { kind: 'saved' } | { kind: 'planned'; day: number };
+  /** Nowhere near this trip: starts unticked as well. */
+  far: boolean;
 }
 
 export function reviewRows(
@@ -71,6 +89,7 @@ export function reviewRows(
   edits: { choices: Readonly<Record<number, boolean>>; fixed: Readonly<Record<number, PlaceSummary>> },
   trip?: Itinerary,
 ): ReviewRow[] {
+  const isFar = elsewhere(trip);
   return (item.places ?? []).map((original, row) => {
     const match = edits.fixed[row];
     const extracted = match ? withMatch(original, match) : original;
@@ -81,9 +100,10 @@ export function reviewRows(
         : trip && isSaved(trip.wishlist, extracted)
           ? { kind: 'saved' }
           : undefined;
+    const far = already === undefined && isFar(extracted);
     // a choice made stays made, whichever trip it is then compared with
-    const chosen = edits.choices[row] ?? already === undefined;
-    return { row, extracted, chosen, ...(already ? { already } : {}) };
+    const chosen = edits.choices[row] ?? !(already || far);
+    return { row, extracted, chosen, far, ...(already ? { already } : {}) };
   });
 }
 

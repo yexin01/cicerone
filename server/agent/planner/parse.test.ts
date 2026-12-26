@@ -39,7 +39,7 @@ describe('parseTripText', () => {
     });
     expect(result.draft).toEqual({ destination: 'Lisbon', startDate: '2027-03-05', durationDays: 3 });
     expect(result.missing).toEqual(['travelers']);
-    expect(result.questions).toEqual(['How many people are travelling?']);
+    expect(result.questions).toEqual(['How many people are traveling?']);
     expect(result.prompt).toContain('"today":"2027-03-01"');
   });
 
@@ -85,6 +85,24 @@ describe('parseTripText', () => {
   it('keeps a budget the text states', async () => {
     const result = await parsed('Rome, about €1500', { budgetAmount: 1500, currency: 'eur' });
     expect(result.draft).toMatchObject({ budgetAmount: 1500, currency: 'EUR' });
+  });
+
+  it.each([
+    ['3 days in Rome for 2 people in 2027', 1500, undefined],
+    ['3 days at the Grand Canyon from 12 May', 1000, undefined],
+    ['Rome, 1.500 euros', 1500, 1500],
+    ['Rome, 1,500.00 euros', 1500, 1500],
+    ['Rome, 1 500 euros', 1500, 1500],
+    ['Rome with $2.5k', 2500, 2500],
+    ['Rome, 2 thousand euros', 2000, 2000],
+    ['Rome for 2, €900 each', 1800, 1800],
+    ['3 days in Rome, 150 a day', 450, 450],
+    ['Rome, between 1000 and 1500 euros', 1250, 1250],
+    ['3 days in Rome for two thousand euros', 2000, 2000],
+  ])('checks the budget against the text: %s', async (text, budgetAmount, expected) => {
+    const travelers = text.includes('2') ? 2 : 1;
+    const result = await parsed(text, { budgetAmount, travelers, durationDays: 3, currency: 'EUR' });
+    expect(result.draft.budgetAmount).toBe(expected);
   });
 
   it('understands a typical sentence in demo mode', async () => {

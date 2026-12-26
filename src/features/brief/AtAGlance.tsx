@@ -19,11 +19,15 @@ function difference(zone: string, start: string | undefined, now: Date): string 
   return `${formatDuration(Math.abs(minutes))} ${minutes > 0 ? 'ahead of' : 'behind'} your device`;
 }
 
-/** Each number in the text becomes something a phone can dial. */
+/** Each number in the text becomes something a phone can dial, "2251-4242" as the one number it is. */
 function Dialable({ text }: { text: string }) {
-  return text.split(/(\d{2,6})/).map((part, i) =>
+  return text.split(/(\d[\d-]*\d)/).map((part, i) =>
     i % 2 === 1 ? (
-      <a key={i} href={`tel:${part}`} className="touch-target font-semibold text-primary underline">
+      <a
+        key={i}
+        href={`tel:${part.replaceAll('-', '')}`}
+        className="touch-target font-semibold text-primary underline"
+      >
         {part}
       </a>
     ) : (

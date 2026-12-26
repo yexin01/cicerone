@@ -23,11 +23,12 @@ describe('toAppError', () => {
   });
 
   it.each([
-    [400, 'API key not valid. Please pass a valid API key.', 'rejected the server credentials'],
-    [429, 'Quota exceeded for metric x, limit: 0', 'quota of this server does not cover'],
-    [500, 'Internal error', 'had an internal error'],
-    [404, 'models/x is not found', 'No usable AI model was found'],
-  ])('says what is wrong when the AI service answers %i', (status, message, said) => {
+    [400, 'API key not valid. Please pass a valid API key.', 'did not accept the key or the billing'],
+    [429, 'Quota exceeded for metric x, limit: 0', 'plan of this site does not cover this'],
+    [429, 'Quota exceeded for metric x. Please retry in 31s.', 'try again in a minute'],
+    [500, 'Internal error', 'had a problem'],
+    [404, 'models/x is not found', 'No AI model is available'],
+  ])('says what to do when the AI service answers %i "%s"', (status, message, said) => {
     const upstream = Object.assign(new Error(JSON.stringify({ error: { message } })), {
       name: 'ApiError',
       status,

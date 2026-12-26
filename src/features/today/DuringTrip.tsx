@@ -52,7 +52,7 @@ export function DuringTrip({
   const [wrappingUp, setWrappingUp] = useState(false);
   const [change, setChange] = useState<Change | null>(null);
   // Re-read on every edit, so that the undo offer disappears once something else has changed.
-  useTripsStore((s) => s.history[tripId]?.past.at(-1));
+  useTripsStore((s) => s.versions[tripId]?.rev);
 
   const stops = useMemo(() => (day ? dayStops(day, nowMin, done, booked) : []), [day, nowMin, done, booked]);
   const { current, next } = nowAndNext(stops);

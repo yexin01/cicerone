@@ -2,14 +2,21 @@
  * The pipeline against the ways a real places service behaves: Google without names (reference
  * mode), outages, a full request queue and slow answers.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
+import { nominatimPantheon, photonAnswer, photonFeature } from '../../providers/places/__fixtures__/open.ts';
+import { createOsmPlaces } from '../../providers/places/osm.ts';
+import { fakeClock, settle, testContext } from '../../providers/places/testkit.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import { CAPS, LIMITS } from './limits.ts';
 import { verifyTrip } from './recheck.ts';
+import { createResolver, pickPlace, type PlaceQuery } from './resolve.ts';
 import {
   drafts,
   fakePlaces,
+  live,
   near,
   plan,
   romePlaces,
@@ -248,7 +255,105 @@ describe('the time budget of the lookups', () => {
   });
 });
 
+describe('several trips planned at once on one server', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('take turns with the free services, and each gets its places confirmed', async () => {
+    fakeClock();
+    let id = 0;
+    const { ctx } = testContext({}, ({ url }) => {
+      const name = url.searchParams.get('q')?.split(',')[0] ?? '';
+      const place = { osm_key: 'tourism', osm_value: 'museum', city: 'Rome', countrycode: 'IT' };
+      return url.host === 'photon.komoot.io'
+        ? photonAnswer(photonFeature(12.48, 41.9, { osm_type: 'N', osm_id: ++id, name, ...place }))
+        : [];
+    });
+    const deps = testDeps({ places: createOsmPlaces(ctx) });
+    const area = { center: near(0), radiusMeters: 75_000 };
+    const checkTrip = async (trip: string) => {
+      const resolver = createResolver(deps, { limits: LIMITS, signal: live() });
+      const names = 'Aurora Borealis Celeste Diamante Eterna Fontana Gloriosa Harmonia'.split(' ');
+      const found = await mapLimit(names, CAPS.lookupConcurrency, (name) =>
+        resolver.resolve({ name: `${name} ${trip}`, query: `${name} ${trip}, Rome`, area }),
+      );
+      return found.filter((r) => r.status === 'matched').length;
+    };
+    const confirmed = await settle(Promise.all(['Alta', 'Bassa', 'Chiara', 'Dolce'].map(checkTrip)));
+    expect(confirmed).toEqual([8, 8, 8, 8]);
+  });
+});
+
+describe('a saved trip on the open map', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const saved = async (ids: string[]) => {
+    const { itinerary } = await plan({}, { deps: testDeps({ places: fakePlaces(romePlaces()) }) });
+    const [day] = itinerary.days;
+    const [like] = day?.activities ?? [];
+    if (!day || !like) throw new Error('the plan has no stops');
+    const activities = ids.map((id, i) => ({
+      ...like,
+      id: `stop-${i}`,
+      title: `Museum ${i}`,
+      place: { provider: 'osm' as const, id, name: `Museum ${i}` },
+      coordinates: near(0),
+    }));
+    return { ...itinerary, days: [{ ...day, activities }] };
+  };
+
+  it.each([
+    ['in one request', true, 1],
+    ['one by one when the server takes fewer', false, 7],
+  ])('is checked %s', async (_how, together, requests) => {
+    const itinerary = await saved([1, 2, 3, 4, 5, 6].map((n) => `osm:way/${n}`));
+    fakeClock();
+    const { ctx, sent } = testContext({}, ({ url }) => {
+      const ids = (url.searchParams.get('osm_ids') ?? '').split(',');
+      if (ids.length > 1 && !together) return new Response('too many ids', { status: 400 });
+      return ids.map((id) => ({ ...nominatimPantheon, osm_id: Number(id.slice(1)) }));
+    });
+    const deps = testDeps({ places: createOsmPlaces(ctx) });
+    const { checks, verifiedAt } = await settle(verifyTrip(deps, { itinerary }, live()));
+    expect(checks.map((c) => c.verification)).toEqual(Array(6).fill('verified'));
+    expect(verifiedAt).toBeDefined();
+    expect(sent).toHaveLength(requests);
+  });
+});
+
 describe('what a provider returns is not taken on trust', () => {
+  const pick = (name: string, type: PlaceQuery['type'], found: { name: string; types: string[] }) => {
+    const place = { provider: 'osm' as const, id: 'x', location: near(0.001), ...found };
+    const area = { center: near(0), radiusMeters: 10_000 };
+    const picked = pickPlace([place], { name, query: name, type, area }, 'full');
+    return picked !== null;
+  };
+
+  it('tells a place to eat or drink from a sight by whole words of its type', () => {
+    expect(
+      pick('Szechenyi Baths', 'leisure', { name: 'Szechenyi Thermal Baths', types: ['public_bath'] }),
+    ).toBe(true);
+    expect(
+      pick('Grand Hotel', 'food', { name: 'Grand Hotel Barber', types: ['barber', 'shop=barber'] }),
+    ).toBe(false);
+    const cafe = { name: 'Armando al Pantheon', types: ['restaurant', 'food', 'amenity=restaurant'] };
+    expect(pick('Pantheon', 'culture', cafe)).toBe(false);
+    expect(pick('Armando Pantheon', 'food', cafe)).toBe(true);
+    // the key of a map tag is not what the place is
+    expect(pick('Pantheon', 'culture', { name: 'Forno al Pantheon', types: ['bakery', 'shop=bakery'] })).toBe(
+      false,
+    );
+  });
+
+  it('lets a shop sell food', () => {
+    const eataly = { name: 'Eataly Roma Ostiense', types: ['food_store', 'store', 'food'] };
+    expect(pick('Eataly', 'shopping', eataly)).toBe(true);
+    expect(pick('Eataly', 'culture', eataly)).toBe(false);
+  });
+
   it('ignores a position that cannot exist', async () => {
     const places = fakePlaces([
       { name: 'Pantheon', location: near(0) },

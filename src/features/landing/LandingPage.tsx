@@ -17,7 +17,7 @@ const PROMISES: Array<{ icon: ReactNode; title: string; text: string }> = [
   {
     icon: <Clock />,
     title: 'Hours and travel times',
-    text: 'Days are fitted around opening hours and the way between stops. Estimates are labelled.',
+    text: 'Days are fitted around opening hours and the way between stops. Estimates are labeled.',
   },
   { icon: <Pencil />, title: 'Yours to change', text: 'Move, swap, lock or remove any stop, and undo.' },
   {

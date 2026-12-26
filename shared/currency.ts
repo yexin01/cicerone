@@ -55,6 +55,9 @@ const KNOWN_CODES = new Set<string>([
   ...(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : []),
 ]);
 
+/** Every currency this runtime knows, in alphabetical order. */
+export const CURRENCY_CODES: readonly string[] = [...KNOWN_CODES].sort();
+
 /** Longest symbols first so that "US$" wins over "$". */
 const SYMBOLS: ReadonlyArray<readonly [string, string]> = [
   ['us$', 'USD'],

@@ -312,6 +312,31 @@ describe('useTripHydration', () => {
     expect(trips().trips[id]?.verifiedAt).toBeUndefined();
   });
 
+  it('checks again on new dates, also when they are taken back', async () => {
+    const { seen } = watch();
+    const id = create();
+    const { result } = renderHook(() => useTripHydration(id), { wrapper: StrictMode });
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    const patch = { startDate: '2026-05-11' };
+    act(() => void trips().applyOps(id, [{ op: 'update_trip', patch }], { source: 'user', label: 'x' }));
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1]!.days.map((d) => d.date)).toEqual(['2026-05-11', '2026-05-12']);
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    act(() => void trips().undo(id));
+    await waitFor(() => expect(seen).toHaveLength(3));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    // days that are over have no opening hours worth asking for
+    const past = { startDate: '2026-04-01' };
+    act(
+      () => void trips().applyOps(id, [{ op: 'update_trip', patch: past }], { source: 'user', label: 'x' }),
+    );
+    await delay(50);
+    expect(seen).toHaveLength(3);
+  });
+
   it('starts when a trip appears', async () => {
     const { seen } = watch();
     const { result } = renderHook(() => useTripHydration('trip-florence'));

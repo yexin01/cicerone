@@ -109,6 +109,15 @@ describe('postSSE', () => {
     expect(events).toEqual([delta('partial')]);
   });
 
+  it('keeps the wait that an in-band error asks for', async () => {
+    serve([{ type: 'error', code: 'rate_limited', message: 'Slow down.', retryAfterSeconds: 12 }]);
+    await expect(run()).rejects.toMatchObject({
+      code: 'rate_limited',
+      retryable: false,
+      retryAfterSeconds: 12,
+    });
+  });
+
   it('treats an early end as a retryable network failure', async () => {
     serve([delta('half an ans')]);
     await expect(run()).rejects.toMatchObject({ code: 'network', retryable: true });

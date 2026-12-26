@@ -31,6 +31,12 @@ export interface Call {
   body: unknown;
 }
 
+/** Like a real `fetch`, which rejects with the reason as soon as its signal aborts. */
+const aborted = (signal: AbortSignal | null | undefined) =>
+  new Promise<never>((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+  });
+
 /** Answers every request from `handler` (a JSON value or a `Response`) and records what was sent. */
 export function stubFetch(handler: (call: Call, index: number) => unknown): Call[] {
   const calls: Call[] = [];
@@ -42,7 +48,7 @@ export function stubFetch(handler: (call: Call, index: number) => unknown): Call
       body: typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
     };
     calls.push(call);
-    const answer = await handler(call, calls.length - 1);
+    const answer = await Promise.race([handler(call, calls.length - 1), aborted(init.signal)]);
     return answer instanceof Response
       ? answer
       : new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } });

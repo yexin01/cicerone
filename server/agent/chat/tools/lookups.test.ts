@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, trip } from '../../../../shared/__fixtures__/builders.ts';
+import { TravelerProfileSchema, type TravelerProfile } from '../../../../shared/profile.ts';
 import type { DailyWeather, OpeningHours } from '../../../../shared/schemas.ts';
 import { createMockKnowledge } from '../../../providers/knowledge/mock.ts';
 import type { KnowledgeProvider, RoutingProvider, WeatherProvider } from '../../../types.ts';
@@ -66,6 +67,24 @@ describe('check_opening', () => {
     expect(await h.call('check_opening', { activityId: 'colosseum', date: '2026-05-04' })).toMatchObject({
       open: 'unknown',
     });
+  });
+
+  it('has a stop that another map service matched looked up again', async () => {
+    const itinerary = romeTrip();
+    const stop = itinerary.days[0]?.activities[0];
+    if (stop) stop.place = { provider: 'google', id: 'ChIJ1' };
+    const getDetails = vi.fn();
+    const h = harness(chatRequest('open?', { itinerary }), {
+      places: { ...withHours().provider, getDetails },
+    });
+    for (const which of [{ activityId: 'colosseum' }, { placeId: 'ChIJ1' }]) {
+      const result = await h.call('check_opening', { ...which, date: '2026-05-05' });
+      expect(result).toMatchObject({
+        open: 'unknown',
+        error: expect.stringMatching(/lookup_places/) as string,
+      });
+    }
+    expect(getDetails).not.toHaveBeenCalled();
   });
 
   it('reports a place that has closed down', async () => {
@@ -192,13 +211,16 @@ describe('travel_time', () => {
 });
 
 describe('weather', () => {
-  function setup(kind: DailyWeather['kind'] = 'forecast') {
+  function setup(kind: DailyWeather['kind'] = 'forecast', units?: TravelerProfile['units']) {
     const getDaily = vi
       .fn<WeatherProvider['getDaily']>()
       .mockImplementation(({ start }) =>
         Promise.resolve([{ date: start, kind, condition: 'partly_cloudy', tempMaxC: 21.6, tempMinC: 12.2 }]),
       );
-    const h = harness(chatRequest('weather?', { itinerary: romeTrip() }), { weather: { getDaily } as never });
+    const profile = TravelerProfileSchema.parse({ units });
+    const h = harness(chatRequest('weather?', { itinerary: romeTrip(), profile }), {
+      weather: { getDaily } as never,
+    });
     return { ...h, getDaily };
   }
 
@@ -215,9 +237,18 @@ describe('weather', () => {
   it('says when the numbers are typical conditions rather than a forecast', async () => {
     const result = await setup('climate').call('weather', {});
     expect(result.days).toEqual([
-      { date: '2026-05-04', kind: 'climate', condition: 'partly_cloudy', tempMaxC: 22, tempMinC: 12 },
+      { date: '2026-05-04', kind: 'climate', condition: 'partly_cloudy', tempMax: 22, tempMin: 12 },
     ]);
+    expect(result.unit).toBe('°C');
     expect(result.note).toMatch(/not a forecast/);
+  });
+
+  it('speaks in the degrees the rest of the app shows', async () => {
+    const h = setup('forecast', 'imperial');
+    const result = await h.call('weather', {});
+    expect(result).toMatchObject({ unit: '°F', days: [{ tempMax: 71, tempMin: 54 }] });
+    const tool = createChatTools(h.turn).find((t) => t.name === 'weather');
+    expect(tool?.summarize(result)).toBe('partly cloudy, 71°F');
   });
 });
 
@@ -251,8 +282,8 @@ describe('what a tool line quotes', () => {
         attribution: () => 'Powered by Google, ©2026 Google · Walking routes are in beta',
       }) as never;
     for (const [source, line] of [
-      ['google', '9 min by drive · Powered by Google, ©2026 Google'],
-      ['estimate', '9 min by drive'],
+      ['google', '9 min by car · Powered by Google, ©2026 Google'],
+      ['estimate', 'about 9 min by car'],
     ] as const) {
       const h = harness(chatRequest('how far?', { itinerary: romeTrip() }), {
         env: { mock: false },

@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ExternalLink } from './ExternalLink.tsx';
+import { GroundedText } from './GroundedText.tsx';
 import { Markdown } from './Markdown.tsx';
 import { SandboxedHtml } from './SandboxedHtml.tsx';
 import { buildSandboxDocument } from './sandboxDocument.ts';
@@ -37,26 +38,30 @@ describe('safeExternalUrl', () => {
 });
 
 describe('Markdown', () => {
-  it('renders absolute web links as safe new-tab links', () => {
-    render(<Markdown>See [the operator](https://www.carris.pt/en) or https://example.com.</Markdown>);
-    const link = screen.getByRole('link', { name: 'the operator' });
-    expect(link).toHaveAttribute('href', 'https://www.carris.pt/en');
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
-    expect(screen.getAllByRole('link')).toHaveLength(2);
-  });
+  it.each(['https://evil.example/?trip=x', 'javascript:alert(1)', '/trips', '//evil.example', 'trip.html'])(
+    'keeps a link to %s as text',
+    (href) => {
+      const { container } = render(<Markdown>{`A [label](${href}) here`}</Markdown>);
+      expect(container).toHaveTextContent('A label here');
+      expect(container.querySelector('a')).toBeNull();
+    },
+  );
 
   it.each([
-    'javascript:alert(1)',
-    'data:text/html;base64,PHNjcmlwdD4=',
-    '/trips',
-    '//evil.example',
-    'trip.html',
-  ])('keeps a link to %s as text', (href) => {
-    const { container } = render(<Markdown>{`A [label](${href}) here`}</Markdown>);
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
-    expect(container).toHaveTextContent('A label here');
-    expect(container.querySelector('a')).toBeNull();
+    'https://evil.example/x',
+    '_https://evil.example/x_',
+    '**www.evil.example**',
+    '&#104;ttps://evil.example/x',
+    'https\\://evil.example/x',
+    'www&period;evil.example',
+    '<https://evil.example/x>',
+    'someone@evil.example',
+    '[label][1]\n\n[1]: https://evil.example/x',
+    '[label](\nhttps://evil.example/x)',
+  ])('makes no link of an address, however it is spelled: %s', (text) => {
+    const { container } = render(<Markdown>{text}</Markdown>);
+    expect(container.querySelector('a, [href]')).toBeNull();
+    expect(container).toHaveTextContent(/label|evil/);
   });
 
   it('never renders raw HTML', () => {
@@ -84,6 +89,15 @@ describe('Markdown', () => {
     expect(screen.getByRole('checkbox')).toBeChecked();
     expect(screen.getByRole('heading', { level: 3, name: 'Title' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+  });
+});
+
+describe('GroundedText', () => {
+  it('shows an answer with a link as it came back, with the address in sight', () => {
+    const answer = 'Closed on **Monday**, see [the notice](https://museum.example/notice).';
+    const { container } = render(<GroundedText text={answer} />);
+    expect(container).toHaveTextContent(answer);
+    expect(container.querySelector('a')).toBeNull();
   });
 });
 

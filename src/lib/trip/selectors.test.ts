@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { act as stop, trip } from '../../../shared/__fixtures__/builders.ts';
+import type { Activity, PlaceProviderId } from '../../../shared/schemas.ts';
 import {
   allStops,
   currentAndNextStop,
@@ -11,6 +12,7 @@ import {
   isTripHappeningToday,
   locatedStops,
   nextStop,
+  placesOf,
   previousStop,
   stopsForDay,
   tripDateRange,
@@ -108,5 +110,37 @@ describe('a day that runs past midnight', () => {
     const night = trip([late.days[0]!.activities], { timeZone: 'UTC' });
     expect(isTripHappeningToday(night, new Date('2026-05-05T00:40:00Z'))).toBe(true);
     expect(isTripHappeningToday(night, new Date('2026-05-05T03:00:00Z'))).toBe(false);
+  });
+});
+
+describe('placesOf', () => {
+  const at = (provider: PlaceProviderId, verification: Activity['verification'] = 'verified') => ({
+    type: 'culture' as const,
+    verification,
+    place: { provider, id: `${provider}:1` },
+  });
+
+  it('counts only the stops that are places to go to', () => {
+    const plan = trip([
+      [
+        stop('flight', '08:00', { type: 'logistics' }),
+        stop('museum', '10:00', at('osm')),
+        stop('call', '12:00', { type: 'blocked' }),
+        stop('mine', '13:00', { type: 'custom' }),
+        stop('friend', '14:00', { ...at('osm'), type: 'custom' }),
+        stop('park', '15:00', { type: 'nature' }),
+        stop('square', '16:00', at('osm', 'ambiguous')),
+      ],
+    ]);
+    expect(placesOf(plan)).toMatchObject({ total: 4, verified: 2, ambiguous: 1, sources: ['OpenStreetMap'] });
+    expect(placesOf(trip([[]]))).toMatchObject({ total: 0, verified: 0, sample: false });
+  });
+
+  it('knows when every match is one of the demo’s made-up places', () => {
+    const from = (...providers: PlaceProviderId[]) =>
+      trip([providers.map((provider, i) => stop(`s${i}`, `1${i}:00`, at(provider)))]);
+    expect(placesOf(from('mock', 'mock'))).toMatchObject({ sample: true, sources: ['demo data'] });
+    expect(placesOf(from('osm'))).toMatchObject({ sample: false });
+    expect(placesOf(from('mock', 'osm'))).toMatchObject({ sample: false });
   });
 });

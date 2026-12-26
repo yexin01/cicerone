@@ -19,5 +19,5 @@ export const MOBILITY_OPTIONS = [
   { value: 'none', label: 'No particular needs' },
   { value: 'limited_walking', label: 'Limited walking', description: 'Short distances, places to sit' },
   { value: 'wheelchair', label: 'Wheelchair access', description: 'Step-free places and routes' },
-  { value: 'stroller', label: 'With a stroller', description: 'Few stairs, room to manoeuvre' },
+  { value: 'stroller', label: 'With a stroller', description: 'Few stairs, room to maneuver' },
 ] satisfies ReadonlyArray<{ value: Mobility; label: string; description?: string }>;

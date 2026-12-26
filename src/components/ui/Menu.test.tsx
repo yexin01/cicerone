@@ -82,6 +82,16 @@ describe('Menu', () => {
     expect(item('Show on map')).toHaveFocus();
   });
 
+  it('runs an item with Space after it was found by typing', async () => {
+    const onRemove = vi.fn();
+    render(<StopMenu onRemove={onRemove} />);
+    trigger().focus();
+    await userEvent.keyboard('{ArrowDown}r');
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await userEvent.keyboard(' ');
+    expect(onRemove).toHaveBeenCalledOnce();
+  });
+
   it('runs an item, closes and returns focus', async () => {
     const onRemove = vi.fn();
     render(<StopMenu onRemove={onRemove} />);

@@ -400,6 +400,11 @@ export const ExtractedPlaceSchema = z.object({
    * Lets an unmatched pin still appear on the map and join the plan with coordinates.
    */
   location: LatLngSchema.optional(),
+  /**
+   * Which part of the world an unmatched place is in, when its source says no more (most maps links).
+   * Good for searching around there, too vague for a pin.
+   */
+  around: LatLngSchema.optional(),
 });
 export type ExtractedPlace = z.infer<typeof ExtractedPlaceSchema>;
 
@@ -484,6 +489,8 @@ export type Itinerary = z.infer<typeof ItinerarySchema>;
 /* Trip input (what the planner form produces)                         */
 /* ------------------------------------------------------------------ */
 
+export const MAX_TRIP_DAYS = 30;
+
 export const TripInputSchema = z.object({
   /** Free text; may name several cities ("Rome, Florence and Venice"). */
   destination: z.string().min(1).max(200),
@@ -497,7 +504,7 @@ export const TripInputSchema = z.object({
     })
     .optional(),
   startDate: DateSchema,
-  durationDays: z.number().int().min(1).max(30),
+  durationDays: z.number().int().min(1).max(MAX_TRIP_DAYS),
   /** On-trip budget for the whole party. Omit to let the planner propose one. */
   budgetAmount: z.number().nonnegative().optional(),
   /** ISO 4217 code for `budgetAmount`. */
@@ -624,11 +631,13 @@ export const DestinationBriefSchema = z.object({
   phrases: z
     .array(z.object({ phrase: z.string(), translation: z.string(), pronunciation: z.string().optional() }))
     .optional(),
-  /** Public holidays that fall inside the trip dates. */
+  /** BCP 47 tag of the language the phrases are in: not always the first one of the country. */
+  phrasesLanguage: z.string().optional(),
+  /** Public holidays that fall inside the trip dates: empty when there are none, absent when unknown. */
   holidays: z
     .array(z.object({ date: DateSchema, name: z.string(), localName: z.string().optional() }))
     .optional(),
-  /** What is on during the trip (from grounded web search). */
+  /** What is on during the trip: empty when nothing was found, absent when nobody could look. */
   events: z.array(TripEventSchema).optional(),
   packing: z.array(z.string()).optional(),
   bestAreas: z.array(z.object({ name: z.string(), why: z.string() })).optional(),
