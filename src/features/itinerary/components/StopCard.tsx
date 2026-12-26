@@ -380,6 +380,8 @@ const StopWarning = memo(function StopWarning({
     [fixable, asked],
   );
   const applyFix = (chosen: CardFix) => {
+    // Pressed twice, or just after another change: this one was proven for the plan before it.
+    if (asked.context.trip !== trip) return;
     if (chosen.kind === 'apply') actions.fix(id, chosen);
     else open({ kind: 'alternatives', activityId: id, hint: chosen.hint });
   };

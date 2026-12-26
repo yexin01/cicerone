@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { applyOps } from '../../../shared/engine/ops.ts';
-import { diffDays, formatTime, parseTime } from '../../../shared/engine/time.ts';
+import { addDays, diffDays, formatTime, parseTime } from '../../../shared/engine/time.ts';
 import { validateItinerary } from '../../../shared/engine/validate.ts';
 import type { Activity, ActivityWarning, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
 import { random } from '../../../shared/__fixtures__/builders.ts';
@@ -212,6 +212,37 @@ describe('closed at the planned time', () => {
     expect(offered('2026-05-05')).toEqual([]);
   });
 
+  it('finds the day a place opens, whichever of the week it is, also on a trip of a month', () => {
+    const [first] = sampleItinerary().days;
+    const date = (i: number) => addDays('2026-05-04', i);
+    const days = Array.from({ length: 30 }, (_, i) => ({ ...first!, date: date(i), dayNumber: i + 1 }));
+    for (const from of [0, 14, 29]) {
+      for (let weekday = 0; weekday < 7; weekday++) {
+        // open for four hours on one day of the week
+        const openThen: OpeningHours = {
+          periods: [
+            { open: { day: weekday, hour: 10, minute: 0 }, close: { day: weekday, hour: 14, minute: 0 } },
+          ],
+        };
+        const open = (i: number) => new Date(`${date(i)}T12:00:00Z`).getUTCDay() === weekday;
+        const visit = sampleActivity({ id: 'visit', title: 'Visit', time: '11:00', type: 'culture', place });
+        const before = sampleItinerary({
+          days: days.map((day, i) => ({ ...day, activities: i === from ? [visit] : [] })),
+        });
+        const warning = warningsOf(before, 'visit', { [place.id]: openThen }).find(
+          (w) => w.code === 'closed',
+        );
+        expect(warning === undefined).toBe(open(from));
+        if (!warning) continue;
+        const offered = changes(fixes(before, 'visit', warning, { hours: { [place.id]: openThen } }));
+        const nearest = days
+          .flatMap((d, i) => (open(i) ? [d.dayNumber] : []))
+          .sort((a, b) => Math.abs(a - from - 1) - Math.abs(b - from - 1))[0];
+        expect(offered[0]?.text).toContain(`Move to day ${nearest}`);
+      }
+    }
+  });
+
   it('can always take out a place that has closed for good, unless it is locked', () => {
     const warning: ActivityWarning = {
       code: 'closed',
@@ -333,10 +364,14 @@ describe('on random days', () => {
           list.filter((w) => w.severity !== 'info').map((w) => `${id} ${w.code} ${w.severity}`),
         );
       const known = problems(before);
+      const together = context(before, { hours, moment });
       const { byActivity } = validateItinerary(before, { hoursByPlaceId: hours, now: moment });
       for (const [id, list] of Object.entries(byActivity)) {
         for (const warning of list.filter((w) => w.severity !== 'info')) {
-          for (const fix of changes(fixes(before, id, warning, { hours, moment }))) {
+          const found = fixes(before, id, warning, { hours, moment });
+          // what is remembered from one finding to the next changes no answer
+          expect(fixesFor({ warning, activityId: id }, together)).toEqual(found);
+          for (const fix of changes(found)) {
             tried++;
             const { itinerary: result, errors } = applyOps(before, fix.ops);
             const said = `${JSON.stringify(before.days)} at ${moment.date} ${moment.time}: ${fix.text}`;

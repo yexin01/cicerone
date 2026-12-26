@@ -14,7 +14,7 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta, useTripWarnings } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
-import { fixesFor, type Fix, type FixContext } from '../../lib/trip/fixes.ts';
+import type { Fix, FixContext } from '../../lib/trip/fixes.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
 import { allStops, placesOf, type Stop } from '../../lib/trip/selectors.ts';
@@ -78,15 +78,10 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const preferences = useMemo(() => effectivePreferences(trip, profile), [trip, profile]);
   const items = useMemo(() => findingsOf(trip, warnings), [trip, warnings]);
   const moment = useMoment(trip);
-  const fixes = useMemo(() => {
-    const found = new Map<string, Fix[]>();
-    if (readOnly) return found;
-    const context: FixContext = { trip, preferences, hours, canPlan: suggest, moment };
-    for (const { key, warning, stop } of items) {
-      found.set(key, fixesFor({ warning, ...(stop ? { activityId: stop.activity.id } : {}) }, context));
-    }
-    return found;
-  }, [items, trip, preferences, hours, suggest, moment, readOnly]);
+  const context = useMemo<FixContext | null>(
+    () => (readOnly ? null : { trip, preferences, hours, canPlan: suggest, moment }),
+    [readOnly, trip, preferences, hours, suggest, moment],
+  );
 
   const stops = allStops(trip);
   if (stops.length === 0) {
@@ -159,8 +154,8 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   };
 
   const actions: FindingActions = {
-    fixesFor: (item) =>
-      (fixes.get(item.key) ?? []).filter((fix) => fix.kind !== 'budget' || workspace !== null),
+    context,
+    offers: (fix) => fix.kind !== 'budget' || workspace !== null,
     apply,
     show,
   };

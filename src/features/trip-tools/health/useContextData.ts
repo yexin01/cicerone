@@ -73,7 +73,7 @@ export function useHoursOfStopsToMove(
   warnings: TripWarnings,
 ): Record<string, OpeningHours> | undefined {
   const wanted = useMemo(() => stopsToMove(trip, warnings), [trip, warnings]);
-  const answers = useQueries({
+  return useQueries({
     queries: wanted.map(({ activity, date }) => {
       // The same question the stop card asks, so the answer is shared.
       const ref = activity.place!;
@@ -86,11 +86,14 @@ export function useHoursOfStopsToMove(
         gcTime: 30 * 60_000,
       };
     }),
+    // Combined here, the same answers stay the same object, and nothing is worked out again for them.
+    combine: (answers) => {
+      const found: Record<string, OpeningHours> = {};
+      wanted.forEach(({ activity }, i) => {
+        const hours = answers[i]?.data?.place.openingHours;
+        if (hours && activity.place) found[activity.place.id] = hours;
+      });
+      return Object.keys(found).length > 0 ? found : undefined;
+    },
   });
-  const found: Record<string, OpeningHours> = {};
-  wanted.forEach(({ activity }, i) => {
-    const hours = answers[i]?.data?.place.openingHours;
-    if (hours && activity.place) found[activity.place.id] = hours;
-  });
-  return Object.keys(found).length > 0 ? found : undefined;
 }

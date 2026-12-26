@@ -47,10 +47,23 @@ export interface ValidationContext {
   preferences?: TravelPreferences;
   /** Local date and time at the destination; days before `now.date` are not checked. */
   now?: { date: string; time: string };
+  /**
+   * What was found on each day, kept by whoever checks many versions of one plan: a day that is still
+   * the same object is not checked again. Only for versions that differ in nothing but their days, with
+   * the same context.
+   */
+  checked?: WeakMap<DayPlan, DayFindings>;
+}
+
+type WarningsByActivity = Record<string, ActivityWarning[]>;
+
+export interface DayFindings {
+  byActivity: WarningsByActivity;
+  advice: ActivityWarning[];
 }
 
 export interface ValidationResult {
-  byActivity: Record<string, ActivityWarning[]>;
+  byActivity: WarningsByActivity;
   trip: ActivityWarning[];
   /** 0..100, 100 = no problems found. */
   score: number;
@@ -391,13 +404,10 @@ function healthScore(warnings: ActivityWarning[], days: number): number {
   return Math.max(0, Math.round(100 - penalty / Math.max(1, Math.sqrt(days / 3))));
 }
 
-export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext = {}): ValidationResult {
-  const prefs = mergePreferences(itinerary.preferences, ctx.preferences);
-  const byActivity: Record<string, ActivityWarning[]> = {};
-  const trip: ActivityWarning[] = [];
-
-  // One warning per code and activity: the most severe, first found on a tie.
-  const warn: Warn = (id, warning) => {
+/** One warning per code and activity: the most severe, first found on a tie. */
+const warnInto =
+  (byActivity: WarningsByActivity): Warn =>
+  (id, warning) => {
     const list = Object.hasOwn(byActivity, id) ? byActivity[id]! : (byActivity[id] = []);
     const existing = list.findIndex((w) => w.code === warning.code);
     if (existing === -1) list.push(warning);
@@ -405,17 +415,37 @@ export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext =
       list[existing] = warning;
   };
 
+function checkDay(
+  itinerary: Itinerary,
+  day: DayPlan,
+  prefs: TravelPreferences,
+  hoursByPlaceId: ValidationContext['hoursByPlaceId'],
+): DayFindings {
+  const byActivity: WarningsByActivity = {};
+  const warn = warnInto(byActivity);
+  const times = timedDay(day.activities);
+  const items = times.filter((t): t is Timed => t !== null);
+  checkOverlaps(items, warn);
+  checkConnections(day.activities, times, prefs, warn);
+  checkTravelDays(itinerary, day, items, warn);
+  checkDayWindow(items, prefs, warn);
+  checkHours(day.date, items, hoursByPlaceId, warn);
+  checkVenues(day.activities, warn);
+  return { byActivity, advice: dayAdvice(day, items, prefs) };
+}
+
+export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext = {}): ValidationResult {
+  const prefs = mergePreferences(itinerary.preferences, ctx.preferences);
+  const byActivity: WarningsByActivity = {};
+  const warn = warnInto(byActivity);
+  const trip: ActivityWarning[] = [];
+
   for (const day of itinerary.days) {
     if (ctx.now && day.date < ctx.now.date) continue;
-    const times = timedDay(day.activities);
-    const items = times.filter((t): t is Timed => t !== null);
-    checkOverlaps(items, warn);
-    checkConnections(day.activities, times, prefs, warn);
-    checkTravelDays(itinerary, day, items, warn);
-    checkDayWindow(items, prefs, warn);
-    checkHours(day.date, items, ctx.hoursByPlaceId, warn);
-    checkVenues(day.activities, warn);
-    trip.push(...dayAdvice(day, items, prefs));
+    const found = ctx.checked?.get(day) ?? checkDay(itinerary, day, prefs, ctx.hoursByPlaceId);
+    ctx.checked?.set(day, found);
+    for (const [id, warnings] of Object.entries(found.byActivity)) for (const w of warnings) warn(id, w);
+    trip.push(...found.advice);
   }
 
   const budget = computeBudget(itinerary);

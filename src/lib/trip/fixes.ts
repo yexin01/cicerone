@@ -64,6 +64,8 @@ const CLOSES_AT = /closes at (\d{1,2}:\d{2})/;
 const MIN_VISIT_MINUTES = 15;
 /** At most this many changes per warning, so that the choice stays quick. */
 const MOST_CHANGES = 2;
+/** The nearest days a stop is tried on. They hold every day of the week, whatever a place closes on. */
+const MOST_DAYS = 10;
 /** Times a fix proposes are on the five minutes. */
 const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
 
@@ -165,6 +167,7 @@ function otherDays(context: FixContext, at: Located, note = '', hours?: OpeningH
   return context.trip.days
     .filter((d) => d.dayNumber !== day.dayNumber && d.date >= today && opens(d.date))
     .sort((a, b) => Math.abs(a.dayNumber - day.dayNumber) - Math.abs(b.dayNumber - day.dayNumber))
+    .slice(0, MOST_DAYS)
     .map((d) => ({
       text: `Move to day ${d.dayNumber}${note}`,
       label: `Move ${activity.title} to day ${d.dayNumber}`,

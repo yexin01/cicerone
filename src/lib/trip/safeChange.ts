@@ -22,6 +22,7 @@ import {
   ARRIVAL_BUFFER_MINUTES,
   departureLimit,
   validateItinerary,
+  type DayFindings,
   type ValidationResult,
 } from '../../../shared/engine/validate.ts';
 import type { ItineraryOp } from '../../../shared/ops.ts';
@@ -84,22 +85,32 @@ export function locate(trip: Itinerary, activityId: string): Located | null {
   return null;
 }
 
-/** Fills journeys that have no travel data with straight-line estimates, for checking only. */
-export function withEstimatedLegs(trip: Itinerary, preferences: TravelPreferences): Itinerary {
+/**
+ * Fills journeys that have no travel data with straight-line estimates, for checking only. `filled`
+ * remembers the days this was done for.
+ */
+export function withEstimatedLegs(
+  trip: Itinerary,
+  preferences: TravelPreferences,
+  filled = new WeakMap<DayPlan, DayPlan>(),
+): Itinerary {
   const modes = legPreferences(preferences, trip.logistics.arrival.type);
-  return {
-    ...trip,
-    days: trip.days.map((day) => ({
-      ...day,
-      activities: day.activities.map((activity, i) => {
-        const next = day.activities[i + 1];
-        if (activity.leg?.options.length || !next?.coordinates || !activity.coordinates) return activity;
-        const options = estimateLegOptions(activity.coordinates, next.coordinates);
-        const selected = pickDefaultOption(options, modes);
-        return { ...activity, leg: { options, ...(selected ? { selectedOptionId: selected.id } : {}) } };
-      }),
-    })),
-  };
+  const fill = (day: DayPlan): DayPlan => ({
+    ...day,
+    activities: day.activities.map((activity, i) => {
+      const next = day.activities[i + 1];
+      if (activity.leg?.options.length || !next?.coordinates || !activity.coordinates) return activity;
+      const options = estimateLegOptions(activity.coordinates, next.coordinates);
+      const selected = pickDefaultOption(options, modes);
+      return { ...activity, leg: { options, ...(selected ? { selectedOptionId: selected.id } : {}) } };
+    }),
+  });
+  const days = trip.days.map((day) => {
+    const done = filled.get(day) ?? fill(day);
+    filled.set(day, done);
+    return done;
+  });
+  return { ...trip, days };
 }
 
 /** Problems and warnings, identified so that "before" and "after" can be compared. */
@@ -112,16 +123,35 @@ function serious(result: ValidationResult): Set<string> {
   return keys;
 }
 
-const known = new WeakMap<ChangeContext, Set<string>>();
+interface DryRun {
+  check: (trip: Itinerary) => { trip: Itinerary; result: ValidationResult };
+  /** What is wrong with the plan as it is. */
+  before: Set<string>;
+}
 
-/** What is wrong with the plan as it is: looked at once for all the changes tried on it. */
-function seriousNow(context: ChangeContext): Set<string> {
-  const { trip, preferences, hours } = context;
-  const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
-  const found =
-    known.get(context) ?? serious(validateItinerary(withEstimatedLegs(trip, preferences), options));
-  known.set(context, found);
-  return found;
+const dryRuns = new WeakMap<ChangeContext, DryRun>();
+
+/**
+ * What the many changes tried on one plan share. Each of them leaves most days alone, and those are
+ * checked once for all: on a long trip that is nearly all of the work.
+ */
+function dryRunOf(context: ChangeContext): DryRun {
+  const known = dryRuns.get(context);
+  if (known) return known;
+  const { preferences, hours } = context;
+  const filled = new WeakMap<DayPlan, DayPlan>();
+  const options = {
+    preferences,
+    ...(hours ? { hoursByPlaceId: { ...hours } } : {}),
+    checked: new WeakMap<DayPlan, DayFindings>(),
+  };
+  const check = (version: Itinerary) => {
+    const trip = withEstimatedLegs(version, preferences, filled);
+    return { trip, result: validateItinerary(trip, options) };
+  };
+  const made = { check, before: serious(check(context.trip).result) };
+  dryRuns.set(context, made);
+  return made;
 }
 
 interface Window {
@@ -166,7 +196,8 @@ export interface Trial {
 /**
  * Applies the change to a copy and returns it only if it helps the stop and harms nothing: the
  * stop as it would be, the other stops whose time changes, and the ops to apply (which include the
- * ones that keep later stops at their times).
+ * ones that keep later stops at their times). Only for changes to stops and days, not to the trip
+ * itself.
  */
 export function tryChange(
   context: ChangeContext,
@@ -174,13 +205,12 @@ export function tryChange(
   code: ActivityWarningCode,
   asked: ItineraryOp[],
 ): (Trial & { ops: ItineraryOp[] }) | null {
-  const { trip, preferences, hours, moment } = context;
+  const { trip, preferences, moment } = context;
   const ops = keepTimes(trip, asked, preferences);
   const result = applyOps(trip, ops, { preferences });
   if (result.errors.length > 0 || result.applied === 0) return null;
-  const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
-  const next = withEstimatedLegs(result.itinerary, preferences);
-  const after = validateItinerary(next, options);
+  const { check, before } = dryRunOf(context);
+  const { trip: next, result: after } = check(result.itinerary);
 
   // The times the change asks for by name: it promises them, so they have to come out that way.
   const promised = new Map(
@@ -200,11 +230,11 @@ export function tryChange(
 
   const family = CLASHES.has(code) ? CLASHES : new Set([code]);
   if (after.byActivity[id]?.some((w) => family.has(w.code) && w.severity !== 'info')) return null;
-  const before = seriousNow(context);
   if ([...serious(after)].some((key) => !before.has(key))) return null;
 
   const alsoMoves: string[] = [];
   for (const day of trip.days) {
+    if (result.itinerary.days.includes(day)) continue;
     for (const activity of day.activities) {
       const was = locate(trip, activity.id);
       const now = locate(next, activity.id);

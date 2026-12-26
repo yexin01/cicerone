@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, leg, option, trip } from '../__fixtures__/builders.ts';
-import type { Activity, Itinerary, OpeningHours } from '../schemas.ts';
+import type { Activity, DayPlan, Itinerary, OpeningHours } from '../schemas.ts';
 import { mergeWarnings, validateItinerary } from './validate.ts';
-import type { ValidationContext } from './validate.ts';
+import type { DayFindings, ValidationContext } from './validate.ts';
 
 const verified = { place: { provider: 'google' as const, id: 'p1' }, verification: 'verified' as const };
 
@@ -365,6 +365,28 @@ describe('past midnight', () => {
   it('reads a day end after midnight even when no day start is set', () => {
     const result = check([act('a', '10:00', verified)], {}, { preferences: { dayEnd: '01:00' } });
     expect(result.byActivity).toEqual({});
+  });
+});
+
+describe('many versions of one plan', () => {
+  it('finds the same when the days that stay are not checked again', () => {
+    const clash = [act('a', '10:00', { durationMinutes: 120 }), act('b', '11:00')];
+    const before = trip([clash, [act('c', '10:00', verified)], clash.map((a) => ({ ...a, id: `${a.id}3` }))]);
+    const plain = { hoursByPlaceId: { p1: mondayHours } };
+    const ctx = { ...plain, checked: new WeakMap<DayPlan, DayFindings>() };
+    expect(validateItinerary(before, ctx)).toEqual(validateItinerary(before, plain));
+    const first = ctx.checked.get(before.days[0]!);
+
+    const [monday, tuesday, wednesday] = before.days;
+    const moved = {
+      ...tuesday!,
+      activities: [act('c', '10:00', { durationMinutes: 90 }), act('d', '11:00')],
+    };
+    const after = { ...before, days: [monday!, moved, wednesday!] };
+    const result = validateItinerary(after, ctx);
+    expect(result).toEqual(validateItinerary(after, plain));
+    expect(codes(result, 'd')).toContain('overlap');
+    expect(ctx.checked.get(monday!)).toBe(first);
   });
 });
 
