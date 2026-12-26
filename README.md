@@ -90,9 +90,9 @@ server adds it only when both Google keys are set. `vercel.json` cannot depend o
 and always carries it: remove it there if you do not use a Google map.
 
 **Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops per
-visitor and per server instance, but those limits still let one visitor cause about 1,000 place lookups
-and 1,250 route elements a minute (a plan of a month alone may look up 250 places), and the photo
-endpoint (global mode only) is billed and cannot require sign-in.
+visitor and per server instance, but those limits still let one visitor who tries cause tens of
+thousands of place lookups and route elements an hour (a plan of a month alone may look up 250 places),
+and the photo endpoint (global mode only) is billed and cannot require sign-in.
 
 `GOOGLE_MAPS_EEA` follows your **billing account's** country, not your visitors'. In the European
 mode, only place ids and positions come from Google's place search: names are not compared, so a

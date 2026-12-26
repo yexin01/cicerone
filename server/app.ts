@@ -10,7 +10,7 @@ import { createAuth } from './auth.ts';
 import { buildDeps, publicConfig } from './deps.ts';
 import { isGoogleMode, loadEnv } from './env.ts';
 import { AppError, errorResponse, toAppError } from './lib/errors.ts';
-import { rateLimit } from './lib/rateLimit.ts';
+import { COSTLY_WINDOW_MS, rateLimit } from './lib/rateLimit.ts';
 import { briefRoutes } from './routes/brief.ts';
 import { chatRoutes } from './routes/chat.ts';
 import { configRoutes } from './routes/config.ts';
@@ -39,8 +39,9 @@ const COSTLY = [
   { keyPrefix: 'import', paths: ['/import/*'], share: 1 },
   // Every briefing pays for a web search.
   { keyPrefix: 'brief', paths: ['/destination/*'], share: 1 },
+  // Google bills each of these. A long trip with much to mend asks for the hours of every stop.
+  { keyPrefix: 'places', paths: ['/places/search', '/places/details'], share: 10 },
 ];
-const COSTLY_WINDOW_MS = 10 * 60_000;
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
 // Lookups billed by Google Maps Platform. Photos are left out: an <img> cannot send a token.
 const PAID_DATA_PATHS = [

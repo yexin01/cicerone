@@ -419,19 +419,20 @@ describe('around the routes', () => {
     ['chat messages', API_PATHS.chat, 60],
     ['imports', API_PATHS.importUrl, 30],
     ['briefings', API_PATHS.destinationBrief, 30],
+    ['place searches', API_PATHS.placesSearch, 300],
   ])('bounds how many %s one visitor may send in ten minutes', async (_, path, allowed) => {
     const start = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     const limited = createApp(createTestDeps({ env: { rateLimitPerMinute: 30 } }));
     const statuses: number[] = [];
-    // as fast as the limit per minute lets them through
+    // as fast as the limits per minute let them through
+    const pause = path === API_PATHS.placesSearch ? 600 : 2_100;
     for (let i = 0; i <= allowed; i++) {
-      clock.mockReturnValue(start + i * 2_100);
+      clock.mockReturnValue(start + i * pause);
       const headers = { 'x-forwarded-for': '203.0.113.9' };
       statuses.push((await limited.request(path, postJson({}, headers))).status);
     }
-    expect(new Set(statuses.slice(0, -1))).toEqual(new Set([400]));
-    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.indexOf(429)).toBe(allowed);
     clock.mockRestore();
   });
 

@@ -30,9 +30,7 @@ export function tripsRoutes(deps: AppDeps): Hono {
   const { logger } = deps;
   // a verification is one request but a paid lookup for every stop in it and for the stay, so those
   // are counted too
-  const lookups = workLimit({
-    limit: Math.max(2 * (CAPS.verifyActivities + 1), deps.env.rateLimitPerMinute * 20),
-  });
+  const lookups = workLimit(Math.max(2 * (CAPS.verifyActivities + 1), deps.env.rateLimitPerMinute * 20));
 
   app.post('/trips/generate', jsonBody(GenerateRequestSchema), (c) => {
     requireLlm(deps);
