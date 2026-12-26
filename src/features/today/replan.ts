@@ -27,7 +27,14 @@ import type {
   TravelPreferences,
 } from '../../../shared/schemas.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
-import { dayStops, fixedReason, followingDay, type DayStop, type FixedReason } from './dayModel.ts';
+import {
+  dayStops,
+  fixedReason,
+  followingDay,
+  staysOnDay,
+  type DayStop,
+  type FixedReason,
+} from './dayModel.ts';
 import { estimate } from './leave.ts';
 
 /** The reducer would otherwise re-time the day by its own rules, which know nothing of bookings. */
@@ -877,9 +884,8 @@ export function planWrapUp(request: WrapUpRequest): WrapUp | null {
   const { itinerary, dayNumber, ids, bookedIds, hours, preferences } = request;
   const day = dayNumbered(itinerary, dayNumber);
   if (!day) return null;
-  const held: Held = (a) => fixedReason(a, bookedIds) !== undefined;
   const slots = slotsOf(day);
-  const chosen = slots.filter(({ activity }) => ids.has(activity.id) && !held(activity));
+  const chosen = slots.filter(({ activity: a }) => ids.has(a.id) && !staysOnDay(fixedReason(a, bookedIds)));
   if (chosen.length === 0) return null;
 
   const next = followingDay(itinerary, dayNumber);

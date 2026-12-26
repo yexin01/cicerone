@@ -22,6 +22,10 @@ export function fixedReason(activity: Activity, booked: ReadonlySet<string>): Fi
   return undefined;
 }
 
+/** Whether a stop has to stay on its day. With a booking nobody has made yet, that is the traveler's call. */
+export const staysOnDay = (reason: FixedReason | undefined): boolean =>
+  reason !== undefined && reason !== 'to-book';
+
 export type StopStatus = 'done' | 'current' | 'earlier' | 'upcoming';
 
 export interface DayStop {

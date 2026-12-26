@@ -179,7 +179,9 @@ export function DuringTrip({
             <Button
               variant="outline"
               leadingIcon={<CalendarCheck aria-hidden="true" />}
-              onClick={() => setWrappingUp(true)}
+              aria-disabled={openStops.length === 0 || undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => setWrappingUp(openStops.length > 0)}
             >
               I'm done for today
             </Button>
