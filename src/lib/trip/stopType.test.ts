@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guessStopType } from './stopType.ts';
+import { guessStopType, mealTime } from './stopType.ts';
 
 describe('guessStopType', () => {
   it.each([
@@ -17,5 +17,19 @@ describe('guessStopType', () => {
     ['amenity=parking', null],
   ])('takes %s for %s', (words, type) => {
     expect(guessStopType(words)).toBe(type);
+  });
+});
+
+describe('mealTime', () => {
+  it.each([
+    ['dinner near the river', '19:30'],
+    ['Lunch', '12:30'],
+    ['breakfast with a view', '08:30'],
+    ['coffee', undefined],
+    ['', undefined],
+  ])('for "%s" is %s', (searched, time) => {
+    expect(mealTime('food', searched).time).toBe(time);
+    // a museum near the lunch spot is none
+    expect(mealTime('culture', searched)).toEqual({});
   });
 });

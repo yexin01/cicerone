@@ -1,6 +1,7 @@
 /** Putting a place from a chat card into the plan. Pure. */
 
 import { haversineMeters, centroid } from '../../../shared/engine/geo.ts';
+import { mealTime } from '../../lib/trip/stopType.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
 import type { ActivityType, DayPlan, Itinerary, PlaceSummary } from '../../../shared/schemas.ts';
 
@@ -56,6 +57,7 @@ export function activityFor(
   return {
     title: (keepName ? place.name : own.charAt(0).toUpperCase() + own.slice(1)).slice(0, 200),
     type: kind?.type ?? 'custom',
+    ...(kind ? mealTime(kind.type, options.searched) : {}),
     durationMinutes: kind?.minutes ?? 60,
     ...(place.provider !== 'google' && place.address ? { location: place.address.slice(0, 300) } : {}),
     place: { provider: place.provider, id: place.id },

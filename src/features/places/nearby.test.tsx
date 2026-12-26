@@ -145,6 +145,21 @@ describe('nearby search', () => {
     expect(activities()).not.toContain('Caffè Gilli');
   });
 
+  it.each([
+    ['Lunch', '12:30'],
+    ['Dinner', '19:30'],
+  ])('plans a place found with %s for %s, not for the first gap', async (words, time) => {
+    const restaurant = { name: 'Da Enzo', primaryType: 'restaurant', types: ['restaurant'] };
+    searches([placeSummary({ ...restaurant, location: { lat: 43.7715, lng: 11.2554 } })]);
+    const trip = sampleItinerary();
+    trip.days[0]!.activities = trip.days[0]!.activities.filter((a) => a.type !== 'food');
+    open(trip);
+    await userEvent.click(chip(words));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Da Enzo' }));
+    const day = useTripsStore.getState().trips['trip-florence']?.days[0]?.activities;
+    expect(day?.find((a) => a.title === 'Da Enzo')).toMatchObject({ type: 'food', time });
+  });
+
   it('adds to another day when asked', async () => {
     searches();
     open();
