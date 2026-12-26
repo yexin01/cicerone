@@ -5,16 +5,21 @@ import { useState, type ReactNode } from 'react';
 import { Button, Callout, Checkbox, Field, Input, Select } from '../../components/ui/index.ts';
 import type { Itinerary, TransferType, TripLogistics } from '../../../shared/schemas.ts';
 import {
+  dayOf,
   differs,
+  fitOf,
   hasLeg,
   hasStay,
+  isAnotherStay,
   legFrom,
-  otherDay,
   spokenDate,
+  stayFrom,
   type Block,
   type BookingDraft,
   type LegForm,
+  type Role,
   type StayForm,
+  type StayItem,
   type TransportItem,
 } from './bookingDraft.ts';
 
@@ -44,6 +49,15 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
   const showArrival = hasLeg(draft.arrival) || opened.has('arrival');
   const showDeparture = hasLeg(draft.departure) || opened.has('departure');
   const showStay = hasStay(draft.stay) || opened.has('stay');
+  const otherStays = draft.stays.filter((stay) => stay !== draft.stay.item);
+
+  // asked for by hand, they count whatever day they are on
+  const takeLeg = (leg: TransportItem, role: Role) => {
+    const form = legFrom(leg, role);
+    const anyDay = trip !== undefined && fitOf(trip, role, form) === 'apart';
+    onChange({ ...draft, [role]: { ...form, anyDay } });
+  };
+  const takeStay = (item: StayItem) => onChange({ ...draft, stay: { ...stayFrom(item), anyDay: true } });
 
   return (
     <>
@@ -92,7 +106,9 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
           form={draft.stay}
           current={current?.accommodation}
           onChange={(stay) => onChange({ ...draft, stay })}
-        />
+        >
+          <StayMismatch trip={trip} form={draft.stay} onChange={(stay) => onChange({ ...draft, stay })} />
+        </Stay>
       ) : null}
 
       {!showArrival || !showDeparture || !showStay ? (
@@ -110,9 +126,19 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
               <OtherLeg
                 key={index}
                 leg={leg}
-                onArrival={() => onChange({ ...draft, arrival: legFrom(leg, 'arrival') })}
-                onDeparture={() => onChange({ ...draft, departure: legFrom(leg, 'departure') })}
+                onArrival={() => takeLeg(leg, 'arrival')}
+                onDeparture={() => takeLeg(leg, 'departure')}
               />
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
+      {otherStays.length > 0 ? (
+        <Section legend="Other stays on this booking">
+          <ul className="flex flex-col gap-2">
+            {otherStays.map((stay, index) => (
+              <OtherStay key={index} stay={stay} onUse={() => takeStay(stay)} />
             ))}
           </ul>
         </Section>
@@ -165,7 +191,7 @@ export function BookingReview({ draft, onChange, trip, blocks, ticked, onTick }:
   );
 }
 
-/** Says so when a leg is not dated the trip's first or last day, and keeps its time out. */
+/** Says so when a leg is not dated the trip's first or last day, and what is kept off the trip. */
 function DateMismatch({
   trip,
   role,
@@ -173,28 +199,61 @@ function DateMismatch({
   onChange,
 }: {
   trip: Itinerary | undefined;
-  role: 'arrival' | 'departure';
+  role: Role;
   form: LegForm;
   onChange: (form: LegForm) => void;
 }) {
-  const day = trip ? otherDay(trip, role, form) : undefined;
-  if (!day) return null;
-  const arriving = role === 'arrival';
-  const which = arriving ? 'first' : 'last';
+  const day = trip && dayOf(trip, role);
+  const fit = trip ? fitOf(trip, role, form) : 'same';
+  if (!day || fit === 'same') return null;
+  const [starts, arrives, first] =
+    role === 'arrival' ? ['starts', 'arrives', 'first'] : ['ends', 'leaves', 'last'];
+  const when = form.date ? spokenDate(form.date) : `after ${spokenDate(form.item?.departDate ?? '')}`;
+  const [unused, anyway] =
+    fit === 'apart'
+      ? [`It is not used as your ${role}.`, `Use it as your ${role} anyway`]
+      : form.time
+        ? [`The time is not set for your ${first} day.`, `Use the time for the ${first} day anyway`]
+        : ['', ''];
   return (
     <Callout tone="warning">
       <p>
-        Your trip {arriving ? 'starts' : 'ends'} {spokenDate(day)}, and this {arriving ? 'arrives' : 'leaves'}{' '}
-        {spokenDate(form.date)}.
-        {form.time && !form.anyDay ? ` The time is not set for your ${which} day.` : ''}
+        Your trip {starts} {spokenDate(day)}, and this {arrives} {when}. {form.anyDay ? '' : unused}
       </p>
-      {form.time ? (
+      {anyway ? (
         <Checkbox
-          label={`Use the time for the ${which} day anyway`}
+          label={anyway}
           checked={Boolean(form.anyDay)}
           onCheckedChange={(anyDay) => onChange({ ...form, anyDay })}
         />
       ) : null}
+    </Callout>
+  );
+}
+
+/** The same for a stay with no night in the trip, such as the hotel of another one. */
+function StayMismatch({
+  trip,
+  form,
+  onChange,
+}: {
+  trip: Itinerary | undefined;
+  form: StayForm;
+  onChange: (form: StayForm) => void;
+}) {
+  if (!trip || !isAnotherStay(trip, form)) return null;
+  const [first = '', last = ''] = [dayOf(trip, 'arrival'), dayOf(trip, 'departure')];
+  return (
+    <Callout tone="warning">
+      <p>
+        Your trip is {spokenDate(first)} to {spokenDate(last)}, and this stay is at another time.{' '}
+        {form.anyDay ? '' : 'It is not used.'}
+      </p>
+      <Checkbox
+        label="Use it for this trip anyway"
+        checked={Boolean(form.anyDay)}
+        onCheckedChange={(anyDay) => onChange({ ...form, anyDay })}
+      />
     </Callout>
   );
 }
@@ -282,22 +341,27 @@ function Leg({
   );
 }
 
+const nights = ({ checkIn, checkOut }: Pick<StayItem, 'checkIn' | 'checkOut'>): string[] => [
+  ...(checkIn ? [`check-in ${spokenDate(checkIn)}`] : []),
+  ...(checkOut ? [`check-out ${spokenDate(checkOut)}`] : []),
+];
+
 function Stay({
   form,
   current,
   onChange,
+  children,
 }: {
   form: StayForm;
   current: TripLogistics['accommodation'] | undefined;
   onChange: (form: StayForm) => void;
+  children?: ReactNode;
 }) {
-  const dates = [
-    form.checkIn && `Check-in ${spokenDate(form.checkIn)}`,
-    form.checkOut && `check-out ${spokenDate(form.checkOut)}`,
-  ].filter(Boolean);
+  const dates = nights(form).join(', ');
   return (
     <Section legend="Where you stay">
-      {dates.length > 0 ? <p className="font-medium">{dates.join(', ')}</p> : null}
+      {dates ? <p className="font-medium first-letter:uppercase">{dates}</p> : null}
+      {children}
       <Field label="Name" hint={form.name ? undefined : stays(current?.name)}>
         <Input
           value={form.name}
@@ -347,6 +411,18 @@ function OtherLeg({
           Use as departure
         </Button>
       </span>
+    </li>
+  );
+}
+
+function OtherStay({ stay, onUse }: { stay: StayItem; onUse: () => void }) {
+  const label = [stay.name ?? stay.address, ...nights(stay)].filter(Boolean).join(', ');
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2">
+      <span className="min-w-0 break-words">{label}</span>
+      <Button size="sm" variant="ghost" aria-label={`Use this stay: ${label}`} onClick={onUse}>
+        Use this stay
+      </Button>
     </li>
   );
 }
