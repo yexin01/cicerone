@@ -12,7 +12,7 @@ import { readAttachment } from './attachment.ts';
 import { fold, plain } from './checks.ts';
 import { evidenceIn, TRUSTING, type Evidence } from './evidence.ts';
 import { quarantine } from './extraction.ts';
-import { findAddress } from './match.ts';
+import { findStay } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 const Said = z.string().optional();
@@ -313,24 +313,18 @@ async function assemble(
 
   const stay = there.find((s) => s.name || s.address);
   if (stay) {
-    const match = await findAddress(run, {
-      name: stay.name,
-      address: stay.address,
-      city: stay.city ?? destination,
-    });
-    let place: PlaceRef | undefined;
-    if (match) {
+    const { place, location } = (await findStay(run, stay, destination)) ?? {};
+    let ref: PlaceRef | undefined;
+    if (place) {
       // the document's own words fill the logistics; a Google name or address is never copied
-      place =
-        match.provider === 'google'
-          ? { provider: match.provider, id: match.id }
-          : { provider: match.provider, id: match.id, name: match.name, address: match.address };
+      const { provider, id, name, address } = place;
+      ref = provider === 'google' ? { provider, id } : { provider, id, name, address };
     }
     logistics.accommodation = {
       ...(stay.name ? { name: stay.name } : {}),
       ...(stay.address ? { address: stay.address } : {}),
-      ...(match?.location ? { coordinates: match.location } : {}),
-      ...(place ? { place } : {}),
+      ...(location ? { coordinates: location } : {}),
+      ...(ref ? { place: ref } : {}),
     };
   }
   for (const s of stays) {

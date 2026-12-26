@@ -15,7 +15,8 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
-import { fold } from './checks.ts';
+import { townIn } from '../../providers/web/mapsLabel.ts';
+import { fold, keyWords } from './checks.ts';
 import type { Run } from './run.ts';
 
 export interface Seed {
@@ -385,42 +386,96 @@ const couldBeAStay = (place: PlaceSummary) => {
   return types.some((t) => LODGING.test(t)) || !types.some((t) => NOT_A_BED.test(t));
 };
 
+/** What can be a street with its number: "Palazzo Rossi, Via Roma 12, Lucca", "Calle Mayor, 5". */
+function streetsIn(address = ''): string[] {
+  const parts = address.split(/\s*[,;]\s*/);
+  const streets = parts.flatMap((part, i) => {
+    const next = parts[i + 1] ?? '';
+    if (!/\p{L}{3}/u.test(part)) return [];
+    if (/\d/.test(part)) return [part];
+    return /^(?:n[°º.]? ?)?\d{1,5}(?: ?[-/]? ?\p{L})?$/iu.test(next) ? [`${part} ${next}`] : [];
+  });
+  return streets.slice(0, 2);
+}
+
+/** Whether a found address is that street and number, in whichever order the country writes them. */
+function isStreet(found: string, street: string, town: string): boolean {
+  const numbers = (text: string): string[] => text.match(/\d+/g) ?? [];
+  const own = numbers(found);
+  const inTown = fold(town).split(' ');
+  const [name = ''] = keyWords(street)
+    .filter((word) => !/\d/.test(word) && !inTown.includes(word))
+    .sort((a, b) => b.length - a.length);
+  return (
+    name !== '' &&
+    // "Hauptstr." is short for "Hauptstraße"
+    ` ${fold(found)}`.includes(` ${name.slice(0, 5)}`) &&
+    own.length > 0 &&
+    own.every((number) => numbers(street).includes(number))
+  );
+}
+
 /**
- * Where the stay a document names is. `undefined` when the lookup fails or nothing fits: the
- * document's own words are still used.
+ * Where the stay a document names is: the place the map knows by that name in its town, or else its
+ * street address, as for a rented flat. `undefined` when neither is found: the document's own words are
+ * still used.
  */
-export async function findAddress(
+export async function findStay(
   run: Run,
-  wanted: { name?: string; address?: string; city?: string },
-): Promise<PlaceSummary | undefined> {
-  const label = wanted.name ?? wanted.address;
-  if (!label) return undefined;
+  { name, address, city }: { name?: string; address?: string; city?: string },
+  destination: string | undefined,
+): Promise<{ location: LatLng; place?: PlaceSummary } | undefined> {
+  const where = city ?? townIn(address) ?? destination;
+  if (!where || (!name && !address)) return undefined;
   throwIfAborted(run.caller);
   const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
-  const { places } = run.deps;
-  try {
-    const town = wanted.city ? await areaOf(run, wanted.city, signal) : undefined;
-    const named = places.content === 'full' && wanted.name !== undefined;
-    if (!named && !town) return undefined;
-    throwIfAborted(run.caller);
-    const context = wanted.name ? (wanted.address ?? wanted.city) : wanted.city;
-    const results = await places.searchText({
-      query: clip([label, context].filter(Boolean).join(', '), 200),
-      near: town?.point,
-      limit: 3,
-      signal,
-    });
-    return results
-      .slice(0, named ? 3 : 1)
-      .find(
-        (place) =>
-          couldBeAStay(place) &&
-          (!named || nameSimilarity(label, place.name) >= SAME_PLACE) &&
-          (!town || (place.location !== undefined && town.has(place.location))),
-      );
-  } catch (err) {
-    if (run.caller.aborted) throw err;
-    run.deps.logger.debug('import: an address lookup failed', { error: errorName(err) });
-    return undefined;
+  const { geocoding, places } = run.deps;
+  async function attempt<T>(task: () => Promise<T>): Promise<T | undefined> {
+    if (signal.aborted) return undefined;
+    try {
+      return await task();
+    } catch (err) {
+      if (run.caller.aborted) throw err;
+      run.deps.logger.debug('import: a stay lookup failed', { error: errorName(err) });
+      return undefined;
+    }
   }
+
+  const town = await attempt(() => areaOf(run, where, signal));
+  if (!town) return undefined;
+  const { has, point } = town;
+
+  let spot: LatLng | undefined;
+  for (const street of streetsIn(address)) {
+    const query = clip(`${street}, ${town.name}`, 200);
+    const hits = await attempt(() => geocoding.geocode({ query, near: point, limit: 3, signal }));
+    spot = hits?.find(
+      ({ location, displayName }) =>
+        has(location) &&
+        // the next town has a street of that name as well
+        ` ${fold(displayName)} `.includes(` ${fold(town.name)} `) &&
+        isStreet(displayName, street, `${where} ${town.name}`),
+    )?.location;
+    if (spot) break;
+  }
+
+  const found = await attempt(async () =>
+    name
+      ? places.searchText({
+          query: clip(`${name.replace(/\s*,\s*/g, ' ')}, ${town.name}`, 200),
+          near: spot ?? point,
+          radiusMeters: spot && PIN_RADIUS,
+          limit: NAME_LOOKUP,
+          signal,
+        })
+      : [],
+  );
+  const named = places.content === 'full';
+  for (const place of (found ?? []).slice(0, named ? NAME_LOOKUP : 1)) {
+    const right = !named || nameSimilarity(name ?? '', place.name) >= SAME_PLACE;
+    if (right && couldBeAStay(place) && place.location && has(place.location)) {
+      return { location: place.location, place };
+    }
+  }
+  return spot && { location: spot };
 }
