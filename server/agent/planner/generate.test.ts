@@ -6,7 +6,7 @@ import { createMockLlm, type MockLlmContext } from '../../providers/llm/mock.ts'
 import { LlmError, type LlmProvider } from '../../types.ts';
 import { readRequest } from './context.ts';
 import { generateTrip } from './generate.ts';
-import { LIMITS } from './limits.ts';
+import { CAPS, LIMITS } from './limits.ts';
 import { mockHandlers } from './mock.ts';
 import {
   collect,
@@ -832,23 +832,22 @@ describe('generateTrip: failing providers', () => {
     expect(titlesOf(itinerary)).toEqual([['Pantheon'], ['Colosseum']]);
   });
 
-  it('stops asking for day details once the quota is used up', async () => {
+  // each time, the calls that were already running may still fail as well
+  it.each([
+    ['once the quota is used up', new LlmError('rate_limited', 'daily quota', { retryable: false }), 3],
+    ['when it stays overloaded', new LlmError('overloaded', 'busy'), CAPS.breakerFailures + 2],
+  ])('stops asking for day details %s', async (_when, error, most) => {
     const spy = spyModel(
       scriptedModel({
-        ...drafts(
-          romePlaces()
-            .slice(0, 7)
-            .map((p) => [stop(p.name)]),
-        ),
+        ...drafts(Array.from({ length: 14 }, (_, i) => [stop(`Stop ${i + 1}`)])),
         'planner.day': () => {
-          throw new LlmError('rate_limited', 'daily quota', { retryable: false });
+          throw error;
         },
       }),
     );
-    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()) });
-    await plan({ durationDays: 7 }, { deps });
-    // at most the calls already running when the first one failed
-    expect(spy.calls.filter((p) => p === 'planner.day').length).toBeLessThanOrEqual(3);
+    const { itinerary } = await plan({ durationDays: 14 }, { deps: testDeps({ llm: spy.llm }) });
+    expect(spy.calls.filter((p) => p === 'planner.day').length).toBeLessThanOrEqual(most);
+    expect(titlesOf(itinerary)[13]).toEqual(['Stop 14']);
   });
 
   it.each([
