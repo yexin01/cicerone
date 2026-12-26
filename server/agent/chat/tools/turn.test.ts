@@ -2,17 +2,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ChatStreamEvent } from '../../../../shared/api.ts';
 import { chatRequest, harness, stubPlaces, summary } from '../testkit.ts';
-import { capResult, defineTool, MAX_RESULT_CHARS, toLlmTools, type ChatTool } from './turn.ts';
+import {
+  capResult,
+  defineTool,
+  LOOKUP_MS,
+  MAX_LOOKUPS,
+  MAX_RESULT_CHARS,
+  toLlmTools,
+  type ChatTool,
+} from './turn.ts';
 
-function run(tool: ChatTool) {
+/** Runs the tools of one reply; `call` is for the first of them. */
+function run(...tools: ChatTool[]) {
   const h = harness(chatRequest('x'));
   const events: ChatStreamEvent[] = [];
-  const [llmTool] = toLlmTools(h.turn, [tool], (event) => {
+  const calls = toLlmTools(h.turn, tools, (event) => {
     events.push(event);
-  });
-  const call = (args: unknown = {}) =>
-    llmTool!.execute(args, { signal: h.abort.signal }) as Promise<Record<string, unknown>>;
-  return { ...h, events, call };
+  }).map(
+    (llmTool) =>
+      (args: unknown = {}) =>
+        llmTool.execute(args, { signal: h.abort.signal }) as Promise<Record<string, unknown>>,
+  );
+  return { ...h, events, calls, call: calls[0]! };
 }
 
 const tool = (
@@ -24,6 +35,7 @@ const tool = (
     description: 'd',
     parameters: z.object({ n: z.number().optional() }),
     maxCalls: 3,
+    lookup: true,
     fallbackLabel: 'Working',
     run: body,
     ...extra,
@@ -53,7 +65,10 @@ describe('the tool runner', () => {
     );
     const pending = t.call();
     await vi.advanceTimersByTimeAsync(1_001);
-    expect(await pending).toEqual({ error: expect.stringMatching(/too long/) as string });
+    expect(await pending).toEqual({
+      error: expect.stringMatching(/too long/) as string,
+      cutShort: 'Took too long',
+    });
     await late?.();
     expect(t.events).toEqual([]);
   });
@@ -78,8 +93,37 @@ describe('the tool runner', () => {
     const t = run(tool(body));
     for (const n of [1, 1, 2, 3]) await t.call({ n });
     expect(body).toHaveBeenCalledTimes(3);
-    expect(await t.call({ n: 4 })).toEqual({ error: expect.stringMatching(/Too many/) as string });
+    expect(await t.call({ n: 4 })).toMatchObject({ error: expect.stringMatching(/Too many/) as string });
     expect(await t.call({ n: 1 })).toMatchObject({ ok: true, note: expect.any(String) as string });
+  });
+
+  const ok = () => Promise.resolve({ ok: true });
+  const enough = { cutShort: 'Left out, to answer sooner' };
+
+  it('looks nothing more up once the traveler has waited long enough, but still drafts the change', async () => {
+    vi.useFakeTimers();
+    const t = run(
+      tool(ok),
+      tool(ok, { name: 'change', lookup: false }),
+      tool(ok, { name: 'note', lookup: false }),
+    );
+    await vi.advanceTimersByTimeAsync(LOOKUP_MS);
+    expect(await t.call({ n: 1 })).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await t.call({ n: 2 })).toMatchObject({
+      ...enough,
+      error: expect.stringMatching(/no time left.*propose the change/) as string,
+    });
+    // what is known already costs no time
+    expect(await t.call({ n: 1 })).toMatchObject({ ok: true });
+    for (const call of t.calls.slice(1)) expect(await call()).toEqual({ ok: true });
+  });
+
+  it('still drafts the change after as many look-ups as one reply may make', async () => {
+    const t = run(tool(ok, { maxCalls: MAX_LOOKUPS + 1 }), tool(ok, { name: 'change', lookup: false }));
+    for (let n = 0; n < MAX_LOOKUPS; n++) expect(await t.call({ n })).toEqual({ ok: true });
+    expect(await t.call({ n: MAX_LOOKUPS })).toMatchObject(enough);
+    expect(await t.calls[1]?.()).toEqual({ ok: true });
   });
 
   it('lets a failed call be retried', async () => {

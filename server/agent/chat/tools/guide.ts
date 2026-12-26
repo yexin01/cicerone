@@ -88,6 +88,7 @@ export function guideTool(turn: Turn): ChatTool {
     description: 'Read the travel guide (Wikivoyage) for the destination about a topic.',
     parameters: Parameters,
     maxCalls: 3,
+    lookup: true,
     fallbackLabel: 'Reading the travel guide',
     label: ({ destination }) => {
       const name = guideNames(turn, destination)[0]?.split(',')[0];

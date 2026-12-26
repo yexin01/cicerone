@@ -146,6 +146,14 @@ describe('the demo agent', () => {
     expect(turn.events).toContainEqual(expect.objectContaining({ type: 'tool', status: 'error' }));
   });
 
+  it('says when a place is closed at the hour that was asked for', async () => {
+    const stop = itinerary.days.flatMap((d) => d.activities).find((a) => a.type === 'culture' && a.place);
+    const turn = await ask(`Move ${stop?.title} to 06:30`);
+    expect(turn.tools).toEqual(['propose_changes', 'propose_changes']);
+    expect(turn.said).toContain(`${stop?.title} is closed then.`);
+    expect(turn.ops).toHaveLength(1);
+  });
+
   it('remembers a taste and still answers the request that came with it', async () => {
     const turn = await ask('I love street food, find me some lunch');
     expect(turn.tools).toEqual(['remember', 'lookup_places', 'suggest_followups']);

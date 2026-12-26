@@ -10,6 +10,7 @@ import {
 } from '../../../shared/engine/index.ts';
 import { addMinutesToTime, formatDate, isValidDate, tryParseTime } from '../../../shared/engine/time.ts';
 import { centroid, haversineMeters } from '../../../shared/engine/geo.ts';
+import { getSelectedOption } from '../../../shared/engine/transport.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import type {
   Activity,
@@ -17,6 +18,7 @@ import type {
   DayPlan,
   Itinerary,
   LatLng,
+  TransportOption,
   TravelPreferences,
 } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
@@ -99,9 +101,37 @@ const clean = (text: string, max: number) => oneLine(text, max).replaceAll('|', 
 /** Said of what the trip leaves open, so that the model does not fill it in. */
 const NOT_KNOWN = 'not known';
 
-function stopLine(activity: Activity, currency: string, detailed: boolean, openData: boolean): string {
-  const start = tryParseTime(activity.time);
-  const end = start === null ? activity.time : addMinutesToTime(activity.time, activity.durationMinutes);
+/** A way of traveling in a sentence: "12 min on foot". */
+export const BY_MODE: Record<TransportOption['mode'], string> = {
+  walk: 'on foot',
+  transit: 'by public transport',
+  drive: 'by car',
+  taxi: 'by taxi',
+  bicycle: 'by bike',
+  other: 'by other means',
+};
+
+export const endOf = ({ time, durationMinutes }: Activity) =>
+  tryParseTime(time) === null ? time : addMinutesToTime(time, durationMinutes);
+
+/** The way to the next stop, as the plan has it. */
+function onward({ leg }: Activity): string {
+  const option = getSelectedOption(leg);
+  if (!option) return '';
+  const about = option.source === 'estimate' ? 'about ' : '';
+  return `then ${about}${Math.ceil(option.durationMinutes)} min ${BY_MODE[option.mode]}`;
+}
+
+interface StopView {
+  currency: string;
+  /** All that is known of the stop, or only what and when it is. */
+  detailed: boolean;
+  openData: boolean;
+  /** The last check of its opening hours found none, so there is no use in looking again. */
+  hoursUnknown: boolean;
+}
+
+function stopLine(activity: Activity, { currency, detailed, openData, hoursUnknown }: StopView): string {
   const flags = [
     activity.isLocked ? 'locked' : '',
     activity.isMandatory ? 'must-visit' : '',
@@ -109,9 +139,10 @@ function stopLine(activity: Activity, currency: string, detailed: boolean, openD
     activity.verification === 'verified' ? '' : 'unverified',
     activity.feedback === 'neutral' ? '' : `${activity.feedback}d`,
     detailed && activity.bookingRequired ? 'booking required' : '',
+    detailed && hoursUnknown ? 'opening hours not known' : '',
   ].filter(Boolean);
   const parts = [
-    `- [${oneLine(activity.id, 120)}] ${activity.time}-${end} ${clean(activity.title, 100)}`,
+    `- [${oneLine(activity.id, 120)}] ${activity.time}-${endOf(activity)} ${clean(activity.title, 100)}`,
     activity.type,
     flags.join(', '),
     detailed && activity.estimatedCost > 0 ? formatMoney(activity.estimatedCost, currency, 'en-US') : '',
@@ -120,6 +151,7 @@ function stopLine(activity: Activity, currency: string, detailed: boolean, openD
   if (detailed && warnings.length > 0) {
     parts.push(`! ${warnings.map((w) => `${w.code}: ${modelWarning(w, openData)}`).join('; ')}`);
   }
+  if (detailed) parts.push(onward(activity));
   return parts.filter((part, index) => index < 2 || part).join(' | ');
 }
 
@@ -186,7 +218,12 @@ function freeTime(itinerary: Itinerary, day: DayPlan, opts: TripViewOptions): st
 /** How much is said of a day: its stops with all we know, its stops alone, or how many there are. */
 type Detail = 'full' | 'stops' | 'count';
 
-function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: TripViewOptions): string[] {
+function dayLines(
+  itinerary: Itinerary,
+  day: DayPlan,
+  detail: Detail,
+  opts: TripViewOptions & { withoutHours: ReadonlySet<string> },
+): string[] {
   const stops = day.activities.length;
   const heading = [
     `Day ${day.dayNumber}`,
@@ -200,7 +237,14 @@ function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: Trip
   if (detail === 'count') return lines;
 
   for (const activity of day.activities) {
-    lines.push(stopLine(activity, itinerary.currency, detail === 'full', opts.openData));
+    lines.push(
+      stopLine(activity, {
+        currency: itinerary.currency,
+        detailed: detail === 'full',
+        openData: opts.openData,
+        hoursUnknown: opts.withoutHours.has(activity.id),
+      }),
+    );
   }
   // an empty day is one to be filled: how much time it has is then the question
   const free = detail === 'full' || stops === 0 ? freeTime(itinerary, day, opts) : '';
@@ -227,7 +271,10 @@ export function dayInView(
  * detail first. In a very long trip only the days around the one in view list their stops; the others
  * say how many they have, so that the model knows what it cannot see.
  */
-export function renderTrip(itinerary: Itinerary, opts: TripViewOptions): string {
+export function renderTrip(itinerary: Itinerary, options: TripViewOptions): string {
+  const isUnknown = (a: Activity) => a.warnings?.some((w) => w.code === 'hours_unknown') ?? false;
+  const stops = itinerary.days.flatMap((day) => day.activities);
+  const opts = { ...options, withoutHours: new Set(stops.filter(isUnknown).map((a) => a.id)) };
   const result = validateItinerary(itinerary, { preferences: opts.preferences, now: opts.now });
   const checked = mergeWarnings(itinerary, result);
   const maxChars = opts.maxChars ?? 24_000;

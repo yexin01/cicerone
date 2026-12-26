@@ -26,6 +26,7 @@ export function rememberTool(turn: Turn): ChatTool {
       'Offer to remember a lasting preference or constraint the traveler just stated about themselves. They decide whether it is saved.',
     parameters: Parameters,
     maxCalls: 2,
+    lookup: false,
     fallbackLabel: 'Noting a preference',
     run: async ({ items }, { emit }) => {
       const said = oneLine(turn.req.messages.at(-1)?.text ?? '', 200);

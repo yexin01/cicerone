@@ -14,6 +14,7 @@ export function suggestFollowupsTool(turn: Turn): ChatTool {
       'Offer up to four short next messages, written as the traveler would type them. Call it together with your final answer, after the text.',
     parameters: Parameters,
     maxCalls: 1,
+    lookup: false,
     closing: true,
     fallbackLabel: 'Suggesting what to ask next',
     run: async ({ prompts }, { emit }) => {
