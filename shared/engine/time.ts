@@ -60,6 +60,9 @@ export function normalizeTime(loose: string): string | null {
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
     hour = (hour % 12) + (meridiem.startsWith('p') ? 12 : 0);
+  } else if (hour === 24 && minute === 0) {
+    // the end of one day is the start of the next
+    hour = 0;
   } else if (hour > 23) {
     return null;
   }
@@ -164,6 +167,8 @@ export function dateRange(start: string, days: number): string[] {
 /* ------------------------------------------------------------------ */
 
 const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+/** More than there are zones: ids come from requests too, in any mix of capitals. */
+const MAX_FORMATTERS = 700;
 
 function zoneFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
   const key = timeZone ?? '';
@@ -181,6 +186,7 @@ function zoneFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
       minute: '2-digit',
       second: '2-digit',
     });
+    if (zoneFormatters.size >= MAX_FORMATTERS) zoneFormatters.clear();
     zoneFormatters.set(key, formatter);
   }
   return formatter;

@@ -209,6 +209,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     },
     {
       id: 'travel',
+      field: 'departure',
       title: 'Getting there and away',
       summary: travelSummary(draft),
       content: (
@@ -246,6 +247,13 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       <form
         ref={element}
         onSubmit={submit}
+        onKeyDown={(event) => {
+          // Next to a list of suggestions Enter means "this place", not "plan it now".
+          const { target } = event;
+          if (event.key === 'Enter' && target instanceof HTMLInputElement && target.role === 'combobox') {
+            event.preventDefault();
+          }
+        }}
         noValidate
         aria-label="Trip details"
         // Keeps a focused field clear of the button pinned to the bottom of a phone screen.

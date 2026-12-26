@@ -134,6 +134,8 @@ export async function generateTrip(
     throw new AppError('bad_request', 'Tell us where you want to go.');
   }
   const dates = dateRange(input.startDate, input.durationDays);
+  // a trip into the year 10000 has days that no calendar here can hold
+  requireRealDates(dates);
   const lang = languageCode(preferences);
   const { stage, progress, waiting } = stageEvents(emit, signal);
   const lookups = {

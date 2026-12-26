@@ -10,7 +10,7 @@ import { toast } from '../../components/ui/index.ts';
 import { setAuthTokenProvider, setUnauthorizedListener } from '../../lib/api/client.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
-import { registerShareBackend } from '../share/index.ts';
+import { registerShareBackend } from '../share/shareBackend.ts';
 import { AuthDialog } from './AuthDialog.tsx';
 import {
   REQUIRED_TOKEN_WAIT_MS,

@@ -2,8 +2,8 @@
  * One pass of local-first sync: the browser's trips and profile against the cloud. `decide.ts` says
  * what to do; this carries it out, one trip at a time, so one bad row cannot hold up the others.
  *
- * The traveler keeps working while it runs, so every change to their data is preceded, in the same
- * tick, by a check that it is still what the decision was made from.
+ * The traveler keeps working while it runs, here and in other tabs. So after every answer the storage
+ * is read again, and each decision is carried out in the same tick as it is made.
  */
 
 import { newId } from '../../../../shared/id.ts';
@@ -14,6 +14,7 @@ import type { TravelerProfile } from '../../../../shared/profile.ts';
 import type { createProfileStore } from '../../../lib/stores/profile.ts';
 import type { createTripsStore, TripMeta } from '../../../lib/stores/trips.ts';
 import { isRecord } from '../../../lib/stores/persistence.ts';
+import type { PersistError } from '../../../lib/stores/persistence.ts';
 import { isSafeId } from '../../../lib/stores/tripsStorage.ts';
 import { carryViewData } from '../../../lib/trip/viewData.ts';
 import {
@@ -29,7 +30,7 @@ import { decide, isDirty, settledLink } from './decide.ts';
 import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { Refusal, RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
-import { accountIn } from './state.ts';
+import { accountIn, unsavedIn } from './state.ts';
 import type { ProfileBase, SentTrip, SyncStateStore, TripLink } from './state.ts';
 
 export type TripsStore = ReturnType<typeof createTripsStore>;
@@ -44,8 +45,8 @@ export interface SyncDeps {
   now?: () => Date;
   /** How long a deletion stays local, so that Undo does not have to travel. */
   undoWindowMs?: number;
-  /** Send what the server refused before again: the reason may be gone. */
-  retryRefused?: boolean;
+  /** Try again what the server refused and what this app could not read: the reason may be gone. */
+  retryFailed?: boolean;
   signal?: AbortSignal | undefined;
 }
 
@@ -70,11 +71,17 @@ export interface SyncReport {
   /** A deletion is waiting out its undo window. */
   wakeInMs: number | null;
   /** Part of the pass failed in a way worth retrying; the rest was synced. */
-  failure: RemoteError | null;
+  failure: RemoteError | LocalStorageError | null;
 }
 
-/** This browser cannot store what would be downloaded, so nothing is overwritten. */
-export class LocalStorageError extends Error {}
+/** This has to wait until this browser can store something again, or runs the newest version. */
+export class LocalStorageError extends Error {
+  readonly kind: PersistError['kind'];
+  constructor(error: PersistError) {
+    super(error.message);
+    this.kind = error.kind;
+  }
+}
 
 const DEFAULT_UNDO_WINDOW_MS = 10_000;
 const FETCH_CHUNK = 20;
@@ -100,9 +107,9 @@ interface Cloud {
   print: string;
 }
 
-/** No connection, sign-in, tables or room to store: no other trip would fare better. */
+/** No connection, sign-in or tables, or not our data any more: no other trip would fare better. */
 const stopsSync = (error: unknown) =>
-  error instanceof LocalStorageError ||
+  (error instanceof LocalStorageError && error.kind === 'newer_version') ||
   (error instanceof DOMException && error.name === 'AbortError') ||
   (error instanceof RemoteError && !['rejected', 'server'].includes(error.kind));
 
@@ -242,20 +249,19 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const checkStopped = () => {
     if (signal?.aborted) throw new DOMException('Sync was stopped.', 'AbortError');
   };
-  const notSaved = () => {
-    const error = trips.getState().persistError;
-    return error && error.kind !== 'unavailable' ? new LocalStorageError(error.message) : null;
-  };
-  /** After writing to this browser: what is not saved must not be remembered as synced. */
-  const ensureWritable = () => {
-    const error = notSaved();
-    if (error) throw error;
-  };
   const refresh = () => {
     trips.getState().syncFromStorage();
     const error = trips.getState().persistError;
-    // A newer app version owns the stored data. (A full storage is found out by writing.)
-    if (error?.kind === 'newer_version') throw new LocalStorageError(error.message);
+    // A newer app version owns the stored data. (With a full storage this tab goes on in memory.)
+    if (error?.kind === 'newer_version') throw new LocalStorageError(error);
+  };
+  /** The answer to a write. Another tab may have changed or deleted something in the meantime. */
+  const answerTo = async <T>(write: Promise<T>): Promise<T> => {
+    try {
+      return await write;
+    } finally {
+      refresh();
+    }
   };
 
   checkStopped();
@@ -302,7 +308,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const wanted = new Set<string>();
   for (const [id, row] of rowFor) {
     if (row.deletedAt !== null) continue;
-    if (row.schemaVersion > SCHEMA_VERSION || own(before.unreadable, row.rowId) === row.version) {
+    const failedBefore = !deps.retryFailed && own(before.unreadable, row.rowId) === row.version;
+    if (row.schemaVersion > SCHEMA_VERSION || failedBefore) {
       unreadable.set(row.rowId, row.version);
       continue;
     }
@@ -325,8 +332,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
 
   /* Carrying out ------------------------------------------------------------------------- */
 
-  const record = (id: string, link: TripLink) => {
-    ensureWritable();
+  const record = (id: string, link: TripLink) =>
     state.updateAccount(userId, (account, s) => {
       account.trips[id] = link;
       delete account.sent[id];
@@ -334,7 +340,6 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       if (savedTrip(trips, id)) delete account.deletes[id];
       if (link.state === 'live') s.owners[id] = userId;
     });
-  };
 
   /** Before every write: the tab may be closed, or the connection lost, before the answer is here. */
   const noteSent = (id: string, write: SentTrip) =>
@@ -366,14 +371,6 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     ...(print === undefined ? {} : { print }),
   });
 
-  /** The saved trip, if it is still the one the decision was made from. */
-  const unchangedSince = (id: string, saved: Saved): Saved | null => {
-    const current = savedTrip(trips, id);
-    if (current && current.meta.updatedAt === saved.meta.updatedAt) return current;
-    report.again = true;
-    return null;
-  };
-
   async function upload(id: string, row: TripRow | undefined, saved: Saved, cloud?: Cloud): Promise<void> {
     if (readOnly) {
       if (row && cloud) record(id, { ...liveLink(row, saved, cloud.print), localUpdatedAt: '' });
@@ -390,9 +387,9 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     noteSent(id, { rowId, print, localUpdatedAt: saved.meta.updatedAt, archived: archivedOf(saved) });
     let version: string | null;
     try {
-      version = row
-        ? await remote.updateTrip(row.rowId, row.version, payload)
-        : await remote.insertTrip(rowId, id, payload);
+      version = await answerTo(
+        row ? remote.updateTrip(row.rowId, row.version, payload) : remote.insertTrip(rowId, id, payload),
+      );
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== 'rejected') throw error;
       const agreed = row && own(state.account(userId).trips, id)?.print;
@@ -426,7 +423,6 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     }
     const [added] = trips.getState().importTrips([incoming], { origin: 'cloud' }).imported;
     if (!added) return;
-    ensureWritable();
     if (row.archived) trips.getState().setTripMeta(added, { archived: true });
     cloudMeta(added, row.rowId);
     // Read before: adding the trip ended its deletion.
@@ -454,11 +450,10 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   }
 
   function applyCloud(id: string, row: TripRow, saved: Saved, cloud: Cloud, link: TripLink | null): void {
-    const current = unchangedSince(id, saved);
-    if (!current) return;
-    if (compareTrips(current.trip, cloud.trip) !== 'same') {
+    if (compareTrips(saved.trip, cloud.trip) !== 'same') {
       // Positions and journeys already looked up for unchanged stops are kept.
-      trips.getState().replaceTrip(id, carryViewData(cloud.trip, current.trip), { history: false });
+      const next = carryViewData(cloud.trip, saved.trip);
+      trips.getState().replaceTrip(id, next, { history: false, editedAt: cloud.editedAt || undefined });
       report.updated.push(id);
     }
     linkUp(id, row, cloud, link);
@@ -466,10 +461,16 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
 
   function keepCopy(originalId: string, trip: Itinerary): void {
     const title = conflictTitle(trip);
+    // Not while it cannot be saved: after every reload the same conflict would add one more to the list.
+    const checkSaved = () => {
+      const error = unsavedIn(trips);
+      if (error) throw new LocalStorageError(error);
+    };
+    checkSaved();
     const copyId = trips.getState().createTrip({ ...trip, id: newId('trip'), title });
-    const error = notSaved();
-    if (error) {
-      // Each attempt would add another one to the list.
+    try {
+      checkSaved();
+    } catch (error) {
       trips.getState().deleteTrip(copyId);
       throw error;
     }
@@ -481,16 +482,13 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   }
 
   function removeLocal(id: string, row: TripRow, saved: Saved, announce: boolean): void {
-    const current = unchangedSince(id, saved);
-    if (!current) return;
     const { restore } = trips.getState().deleteTrip(id);
-    ensureWritable();
     state.updateAccount(userId, (account) => {
-      account.trips[id] = { ...liveLink(row, current), state: 'deleted' };
+      account.trips[id] = { ...liveLink(row, saved), state: 'deleted' };
       delete account.deletes[id];
     });
     if (announce) {
-      report.removed.push({ title: current.trip.title || current.trip.destination, restore });
+      report.removed.push({ title: saved.trip.title || saved.trip.destination, restore });
     }
   }
 
@@ -530,7 +528,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     }
     if (link && link !== known)
       record(id, row?.deletedAt === null ? { ...link, archived: row.archived } : link);
-    if (deps.retryRefused && link?.state === 'rejected') link = { ...link, localUpdatedAt: '' };
+    if (deps.retryFailed && link?.state === 'rejected') link = { ...link, localUpdatedAt: '' };
 
     const pendingDelete = own(account.deletes, id) ?? null;
     const action = decide({
@@ -599,7 +597,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
         const { rowId } = row!;
         const localUpdatedAt = link?.localUpdatedAt ?? '';
         noteSent(id, { rowId, localUpdatedAt, archived: false, deletedAt: pendingDelete! });
-        const version = await remote.deleteTrip(rowId, row!.version, pendingDelete!);
+        const version = await answerTo(remote.deleteTrip(rowId, row!.version, pendingDelete!));
         if (version === null) return notDone(id);
         state.updateAccount(userId, (next) => {
           // Restored while the request was on its way: the next pass brings it back.
@@ -662,7 +660,9 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       // A problem with one trip must not stop the others.
       if (stopsSync(error)) throw error;
       report.failure =
-        error instanceof RemoteError ? error : new RemoteError('rejected', 'One trip could not be synced.');
+        error instanceof RemoteError || error instanceof LocalStorageError
+          ? error
+          : new RemoteError('rejected', 'One trip could not be synced.');
     }
   }
 
@@ -747,9 +747,6 @@ function applyProfile(store: ProfileStore, next: TravelerProfile): void {
 function replaceProfile(store: ProfileStore, next: TravelerProfile, fresh: boolean): TravelerProfile {
   if (fresh) store.getState().resetProfile();
   applyProfile(store, next);
-  // What is not saved here must not be remembered as agreed: the old data would return.
-  const error = store.getState().persistError;
-  if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
   return store.getState().profile;
 }
 
@@ -774,6 +771,11 @@ function takeOverProfile({ userId, profile, state }: SyncDeps): void {
     return;
   }
   const next = accountIn(before, userId).aside ?? createDefaultProfile();
+  const undo = () =>
+    state.update((s) => {
+      s.accounts = before.accounts;
+      s.profileOwner = owner;
+    });
   const error = state.update((s) => {
     const theirs = accountIn(s, owner);
     delete theirs.aside;
@@ -785,17 +787,17 @@ function takeOverProfile({ userId, profile, state }: SyncDeps): void {
     delete mine.aside;
     s.profileOwner = userId;
   });
-  if (error && error.kind !== 'unavailable') throw new LocalStorageError(error.message);
-  try {
-    replaceProfile(profile, next, true);
-  } catch (cause) {
-    state.update((s) => {
-      s.accounts = before.accounts;
-      s.profileOwner = owner;
-    });
-    profile.getState().rehydrate();
-    throw cause;
+  if (error && error.kind !== 'unavailable') {
+    undo();
+    throw new LocalStorageError(error);
   }
+  replaceProfile(profile, next, true);
+  const unsaved = unsavedIn(profile);
+  if (!unsaved) return;
+  // A reload would bring the other profile back, and it would pass for this account's.
+  profile.getState().rehydrate();
+  undo();
+  throw new LocalStorageError(unsaved);
 }
 
 async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () => void) {

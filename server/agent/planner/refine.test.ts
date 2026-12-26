@@ -246,6 +246,28 @@ describe('refineTrip: scope and checks', () => {
     expect(result.changeSummary).toContain('Moved Trevi Fountain from day 1 to day 2.');
   });
 
+  it('does not take a stop for its neighbor of nearly the same name', async () => {
+    const places = fakePlaces([
+      ...romePlaces(),
+      { name: 'Trevi Market', location: near(0.003) },
+      { name: 'Piazza Corvo', location: near(0.002, 0.002) },
+    ]);
+    const { llm } = editing([
+      edit('remove', idOf('Trevi Fountain')),
+      edit('add', null, { dayNumber: 1, stop: stop('Trevi Market') }),
+      edit('add', null, { dayNumber: 2, stop: stop('Piazza Corvo') }),
+    ]);
+    const { itinerary, changeSummary } = await refine(
+      { itinerary: trip, instruction: 'swap the fountain for the market, and add the square' },
+      { deps: testDeps({ llm, places }) },
+    );
+    const titles = titlesOf(itinerary).flat();
+    expect(titles).not.toContain('Trevi Fountain');
+    expect(titles).toContain('Trevi Market');
+    expect(titles).toContain('Piazza Corvo');
+    expect(changeSummary).not.toContain('already in the trip');
+  });
+
   it('keeps no title or sentence about a stop that has left the day', async () => {
     const [first, ...others] = trip.days;
     const told: Itinerary = {

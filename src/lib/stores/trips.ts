@@ -128,7 +128,12 @@ export interface TripsState {
   fromStorage: boolean;
 
   createTrip: (itinerary: Itinerary, options?: { origin?: TripOrigin }) => string;
-  replaceTrip: (id: string, itinerary: Itinerary, options?: { history?: boolean; label?: string }) => boolean;
+  /** `editedAt`: when it was edited, if that was not now but on another device. */
+  replaceTrip: (
+    id: string,
+    itinerary: Itinerary,
+    options?: { history?: boolean; label?: string; editedAt?: string },
+  ) => boolean;
   /**
    * Changes the saved places of a trip as one undo step (the itinerary operations do not cover the
    * wishlist). `false` for a missing or read-only trip.
@@ -594,7 +599,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       itinerary,
       meta: {
         createdAt: itinerary.createdAt ?? now,
-        updatedAt: now,
+        // Coming from the traveler's own account is not an edit.
+        updatedAt: (origin === 'cloud' && itinerary.updatedAt) || now,
         lastOpenedAt: now,
         origin,
       },
@@ -771,7 +777,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return id;
       },
 
-      replaceTrip: (id, itinerary, { history = true, label = 'Replace trip' } = {}) => {
+      replaceTrip: (id, itinerary, { history = true, label = 'Replace trip', editedAt } = {}) => {
         let found = false;
         commit((s, now) => {
           const current = own(s.trips, id);
@@ -780,17 +786,18 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           if (!current || !meta || !version) return null;
           found = true;
           const createdAt = current.createdAt ?? itinerary.createdAt;
+          const updatedAt = editedAt ?? now;
           const next: Itinerary = {
             ...itinerary,
             id,
-            updatedAt: now,
+            updatedAt,
             ...(createdAt ? { createdAt } : {}),
           };
           if (sameContent(current, next)) return null;
           const entry: HistoryEntry = { label, itinerary: current, hints: version.hints };
           return {
             trips: { ...s.trips, [id]: next },
-            meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
+            meta: { ...s.meta, [id]: { ...meta, updatedAt } },
             versions: { ...s.versions, [id]: { ...version, rev: nextRev(version.rev) } },
             // Without an undo step, older snapshots would revert the replacement, so they go.
             history:
@@ -1159,7 +1166,11 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       setServerWarnings: (id, warnings) =>
         set((s) => ({ serverWarnings: { ...s.serverWarnings, [id]: warnings } })),
 
-      syncFromStorage,
+      syncFromStorage: () => {
+        syncFromStorage();
+        // What could not be saved before may fit by now.
+        if (get().persistError && !newer) write();
+      },
 
       rehydrate: () => {
         tombstones = {};

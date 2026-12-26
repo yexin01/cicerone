@@ -251,10 +251,13 @@ describe('persistence', () => {
     expect(store.getState().order).toEqual([b, a]);
     expect(stopIn(store, a, 'duomo').title).toBe('Cathedral');
 
+    // Looking at the storage again is enough: no further edit is needed.
     full = false;
-    editTitle(store, a, 'duomo', 'Cathedral of Santa Maria');
+    store.getState().syncFromStorage();
     expect(store.getState().persistError).toBeNull();
-    expect(open(flaky).getState().order).toEqual([b, a]);
+    const reopened = open(flaky);
+    expect(reopened.getState().order).toEqual([b, a]);
+    expect(stopIn(reopened, a, 'duomo').title).toBe('Cathedral');
   });
 
   it('works without any storage and says so', () => {

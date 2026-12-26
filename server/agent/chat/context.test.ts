@@ -203,6 +203,40 @@ describe('renderTrip', () => {
     expect(free({ preferences: { dayStart: '08:00', dayEnd: '22:00' }, now })[0]).toBe('12:15-22:00');
   });
 
+  it('says what time a day without stops has', () => {
+    const itinerary = (arrives: string, days = 3) =>
+      trip([[], [], [], ...Array.from({ length: days - 3 }, () => [])], {
+        logistics: {
+          arrival: { type: 'flight', location: 'FLR', time: arrives },
+          departure: { type: 'flight', location: 'FLR', time: '19:00' },
+          accommodation: { name: '', address: '' },
+        },
+      });
+    const preferences = { dayStart: '08:00', dayEnd: '22:00' };
+    const said = (
+      trip: ReturnType<typeof itinerary>,
+      extra: Partial<Parameters<typeof renderTrip>[1]> = {},
+    ) =>
+      renderTrip(trip, { openData: true, preferences, ...extra })
+        .split('\n')
+        .filter((line) => line.includes('othing planned'));
+
+    expect(said(itinerary('15:00'))).toEqual([
+      '  Nothing planned yet. Free: 16:00-22:00',
+      '  Nothing planned yet. Free: 08:00-22:00',
+      '  Nothing planned yet. Free: 08:00-16:00',
+    ]);
+    expect(said(itinerary('22:40'))[0]).toBe('  Nothing planned yet. Free: none');
+    const now = { date: '2026-05-05', time: '20:10' };
+    expect(said(itinerary('15:00'), { now })).toEqual([
+      '  Nothing planned yet. Free: none',
+      '  Nothing planned yet. Free: 20:10-22:00',
+      '  Nothing planned yet. Free: 08:00-16:00',
+    ]);
+    // a trip that does not fit says so of the days it only counts
+    expect(said(itinerary('15:00', 60), { maxChars: 4_000 })).toHaveLength(60);
+  });
+
   it('names the city of a day on a trip through several', () => {
     const itinerary = trip([[act('a', '10:00')], [act('b', '10:00')]], { destination: 'Rome and Florence' });
     const [first, second] = itinerary.days;

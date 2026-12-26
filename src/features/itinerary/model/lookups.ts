@@ -13,10 +13,6 @@ export function startOf(trip: Itinerary, activityId: string): string | null {
   return span ? clock(span.start) : null;
 }
 
-/** Changes whenever any stop's time does. */
-export const timesSignature = (trip: Itinerary): string =>
-  trip.days.map((d) => d.activities.map((a) => `${a.id}@${a.time}`).join(' ')).join('|');
-
 /** Changes when the travel between stops does. */
 export const legsSignature = (trip: Itinerary): string =>
   trip.days.map((d) => d.activities.map((a) => a.leg?.computedAt ?? '').join(' ')).join('|');

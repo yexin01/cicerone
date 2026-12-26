@@ -1,5 +1,5 @@
 /** Demo events spread over the requested dates. */
-import { addDays } from '../../lib/dates.ts';
+import { addDays } from '../../../shared/engine/time.ts';
 import type { EventsProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
 

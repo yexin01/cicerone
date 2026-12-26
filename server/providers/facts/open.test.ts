@@ -88,13 +88,19 @@ describe('bundled country data', () => {
         c.languages.length > 0 &&
         c.plugTypes &&
         c.voltage &&
-        c.emergencyNumber &&
         c.callingCode &&
         c.timeZones
       );
     });
 
     expect(incomplete).toEqual([]);
+    // governments contradict each other about these, or say that there is no number
+    expect(UN_MEMBERS.filter((code) => !byCode.get(code)?.emergencyNumber).sort()).toEqual([
+      'CD',
+      'KP',
+      'LY',
+      'SL',
+    ]);
   });
 
   it.each([
@@ -135,22 +141,33 @@ describe('bundled country data', () => {
 });
 
 /**
- * What a traveler dials, from the travel advice of governments and the two lists phones themselves use
- * (Android's emergency numbers and libphonenumber). A refresh of the country data must not change one
- * of these without somebody looking it up again.
+ * What a traveler dials, from the travel advice of governments, the lists of regulators and the two
+ * lists phones themselves use (Android's emergency numbers and libphonenumber). A refresh of the
+ * country data must not change one of these without somebody looking it up again. `undefined`: the
+ * sources contradict each other, so the app says that it does not know.
  */
-const EMERGENCY_NUMBERS: Record<string, string> = {
+const EMERGENCY_NUMBERS: Record<string, string | undefined> = {
   AE: '999 (police), 998 (ambulance), 997 (fire)',
+  AF: '119 (police), 102 (ambulance), 112 (fire)',
+  AO: '111, 112 (ambulance), 115 (fire)',
   AR: '911 or 101 (police), 107 (ambulance), 100 (fire)',
   AT: '112',
   AU: '000',
   AW: '911',
   BE: '112',
+  BI: '112',
+  BJ: '117 (police), 112 (ambulance), 118 (fire)',
+  BQ: '911',
   BR: '190 (police), 192 (ambulance), 193 (fire)',
   CA: '911',
+  CD: undefined,
+  CF: '117 (police), 118 (fire)',
+  CG: '117 (police), 118 (fire, ambulance)',
   CH: '112',
   CI: '111 or 170 (police), 185 (ambulance), 180 (fire)',
+  CK: '999 (police), 998 (ambulance), 996 (fire)',
   CL: '133 (police), 131 (ambulance), 132 (fire)',
+  CM: '117 (police), 119 (ambulance), 118 (fire)',
   CN: '110 (police), 120 (ambulance), 119 (fire)',
   CO: '123',
   CR: '911',
@@ -158,26 +175,36 @@ const EMERGENCY_NUMBERS: Record<string, string> = {
   CW: '911 (police, fire), 912 (ambulance)',
   CY: '112',
   DE: '112',
+  DJ: '17 (police), 18 (fire, ambulance)',
   DO: '911',
   EC: '911',
   EG: '122 (police), 123 (ambulance), 180 (fire)',
   EH: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  ER: '113 (police), 114 (ambulance), 116 (fire)',
   ES: '112',
   ET: '991 or 911 (police), 907 (ambulance), 939 (fire)',
   FJ: '917 (police), 911 (fire, ambulance)',
   FO: '112',
   FR: '112',
+  GA: '177 (police), 18 (fire)',
   GB: '999',
   GE: '112',
+  GH: '112',
   GL: '112',
+  GM: '117 (police), 116 (ambulance), 118 (fire)',
+  GN: '117 (police), 18 (fire)',
   GP: '112',
+  GQ: '113 (police), 115 (fire, ambulance)',
   GR: '112',
   GT: '110 (police), 122 or 123 (fire, ambulance)',
+  GW: '117 (police), 119 (ambulance), 118 (fire)',
   HK: '999',
+  HT: '114 (police), 116 (ambulance), 115 (fire)',
   ID: '110 (police), 118 or 119 (ambulance), 113 (fire)',
   IE: '112',
   IL: '100 (police), 101 (ambulance), 102 (fire)',
   IN: '112',
+  IQ: '911 or 104 (police), 122 (ambulance), 115 (fire)',
   IS: '112',
   IT: '112',
   JM: '119 (police), 110 (fire, ambulance)',
@@ -185,37 +212,68 @@ const EMERGENCY_NUMBERS: Record<string, string> = {
   JP: '110 (police), 119 (fire, ambulance)',
   KE: '999',
   KH: '117 (police), 119 (ambulance), 118 (fire)',
+  KI: '192 or 992 (police), 994 (ambulance), 193 or 993 (fire)',
+  KM: '17 (police), 772-03-73 (ambulance), 18 (fire)',
+  KP: undefined,
   KR: '112 (police), 119 (fire, ambulance)',
-  LA: '1191 (police), 1195 (ambulance), 1190 (fire)',
+  LA: '1191 (police), 1195 or 1623 (ambulance), 1190 (fire)',
   LK: '119 (police), 1990 (ambulance), 110 (fire)',
+  LS: '112',
+  LY: undefined,
   MA: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  MG: '117 (police, ambulance), 118 (fire)',
   MN: '102 (police), 103 (ambulance), 101 (fire)',
   MO: '999',
+  MR: '117 (police), 101 (ambulance), 118 (fire)',
   MU: '999 (police), 114 (ambulance), 115 (fire)',
   MV: '119 (police), 102 (ambulance), 118 (fire)',
   MX: '911',
   MY: '999',
+  MZ: '119 or 112 (police), 117 (ambulance), 198 (fire)',
   NA: '10111 (police), 112 (from mobiles)',
   NC: '17 (police), 15 (ambulance), 18 (fire)',
+  NF: '000',
+  NG: '112',
   NO: '112 (police), 113 (ambulance), 110 (fire)',
   NP: '100 (police), 102 (ambulance), 101 (fire)',
+  NR: '110 (police), 111 (ambulance), 112 (fire)',
   NZ: '111',
   OM: '9999',
-  PA: '911',
+  PA: '911, 104 (police), 103 (fire)',
   PE: '105 (police), 106 (ambulance), 116 (fire)',
   PF: '17 (police), 15 (ambulance), 18 (fire)',
+  PG: '112 (police), 111 (ambulance), 110 (fire)',
   PH: '911',
+  PM: '17 (police), 15 (ambulance), 18 (fire)',
   PR: '911',
   PT: '112',
   QA: '999',
+  RS: '112',
   RW: '112 (police), 912 (ambulance)',
   SA: '911',
+  SB: '999 (police), 111 (ambulance), 988 (fire)',
+  SC: '999',
+  SD: '999 (police), 333 (ambulance), 777 (fire)',
   SG: '999 (police), 995 (fire, ambulance)',
   SJ: '112 (police), 113 (ambulance), 110 (fire)',
+  SL: undefined,
   SN: '17 (police), 1515 (ambulance), 18 (fire)',
+  SO: '888 (police), 999 (ambulance), 555 (fire)',
+  SR: '115 (police), 113 (ambulance), 110 (fire)',
+  SS: '777 (police)',
+  ST: '113 (police), 112 (fire, ambulance)',
+  SV: '911',
+  SZ: '999 (police), 977 (ambulance), 933 (fire)',
+  TD: '17 (police), 18 (fire, ambulance)',
+  TG: '117 (police), 8200 (ambulance), 118 (fire)',
   TH: '191 (police), 1669 (ambulance), 199 (fire)',
+  TJ: '102 (police), 103 (ambulance), 101 (fire)',
+  TL: '112 (police), 110 (ambulance), 115 (fire)',
+  TM: '002 (police), 003 (ambulance), 001 (fire)',
   TN: '197 (police), 190 (ambulance), 198 (fire)',
+  TO: '911',
   TR: '112',
+  TT: '999 (police), 811 (ambulance), 990 (fire)',
   TW: '110 (police), 119 (fire, ambulance)',
   TZ: '112',
   US: '911',
@@ -223,9 +281,11 @@ const EMERGENCY_NUMBERS: Record<string, string> = {
   VA: '112',
   VI: '911',
   VN: '113 (police), 115 (ambulance), 114 (fire)',
-  VU: '111 (police), 112 (ambulance), 113 (fire)',
+  VU: '111 (police), 112 or 115 (ambulance), 113 (fire)',
   XK: '112',
+  YE: '199 or 194 (police), 191 (fire, ambulance)',
   ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
+  ZM: '999 or 991 (police), 992 (ambulance), 993 (fire)',
   ZW: '999, 112 (from mobiles)',
 };
 

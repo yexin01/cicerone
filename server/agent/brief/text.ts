@@ -71,6 +71,24 @@ const DIALED = [
   new RegExp(`(?:${EMERGENCY})\\p{L}*${BESIDE}${ODD_NUMBER}`, 'giu'),
   new RegExp(`${ODD_NUMBER}${BESIDE}(?:${EMERGENCY})`, 'giu'),
 ];
+/**
+ * What can be said of a trip through several countries without naming one. A plug may fit any of
+ * them, but an emergency number has to work in all.
+ */
+export function factsInCommon(first: KnownFacts, others: KnownFacts[]): KnownFacts {
+  const all = [first, ...others];
+  const numbers = all.map(({ emergencyNumber }): string[] => emergencyNumber?.match(/\d+/g) ?? []);
+  return {
+    plugTypes: all.every(({ plugTypes }) => plugTypes)
+      ? all.flatMap(({ plugTypes }) => plugTypes ?? [])
+      : undefined,
+    drivingSide: all.every(({ drivingSide }) => drivingSide === first.drivingSide)
+      ? first.drivingSide
+      : undefined,
+    emergencyNumber: numbers[0]?.filter((n) => numbers.every((known) => known.includes(n))).join(' '),
+  };
+}
+
 const DRIVING = /\b(?:driv(?:e|es|ing)|traffic (?:keeps|moves|drives))\b[^.!?]{0,40}\bon the (left|right)\b/i;
 const UTC_OFFSET = /\b(?:UTC|GMT)\s*[+\-−–]\s*\d/;
 

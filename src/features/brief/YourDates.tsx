@@ -66,7 +66,7 @@ function Holidays({ trip, brief }: { trip: Itinerary; brief: DestinationBrief })
       {impacts.length === 0 ? (
         <p className="text-muted-foreground">
           {brief.holidays
-            ? 'No public holidays on your dates.'
+            ? `No public holidays${brief.otherCountries && brief.countryName ? ` in ${brief.countryName}` : ''} on your dates.`
             : 'Public holidays could not be checked. Look them up before you go: shops, banks and museums can be closed.'}
         </p>
       ) : (

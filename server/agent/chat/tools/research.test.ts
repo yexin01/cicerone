@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LlmError, type LlmProvider, type LlmTextResult, type WebSearchProvider } from '../../../types.ts';
+import { systemPrompt } from '../prompt.ts';
 import { chatRequest, harness, romeTrip } from '../testkit.ts';
 import { createChatTools } from './index.ts';
 
@@ -132,10 +133,18 @@ describe('web_research without grounding', () => {
     expect(result.note).toMatch(/name the sources/);
   });
 
-  it('says that web search is not configured when there is none', async () => {
-    const h = setup({ grounding: false, search: null });
-    expect(await h.call('web_research', ask)).toEqual({ error: 'web search is not configured' });
-    expect(h.events).toEqual([]);
+  it('is offered only where something can search the web, and the model is told when nothing can', () => {
+    const offered = (grounding: boolean, search: WebSearchProvider['search'] | null) => {
+      const { turn } = setup({ grounding, search });
+      const told = systemPrompt(turn.deps, turn.req, { messages: [], notes: [], omitted: 0 });
+      return [
+        createChatTools(turn).some((tool) => tool.name === 'web_research'),
+        !told.includes('You cannot search the web.'),
+      ];
+    };
+    expect(offered(false, null)).toEqual([false, false]);
+    expect(offered(true, null)).toEqual([true, true]);
+    expect(offered(false, results)).toEqual([true, true]);
   });
 
   it('says it cannot check when grounding fails and there is no fallback', async () => {
