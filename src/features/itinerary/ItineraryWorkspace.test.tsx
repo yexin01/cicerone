@@ -414,6 +414,11 @@ describe('editing', () => {
     await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
     expect(ids()).toEqual(['duomo', 'uffizi']);
     expect(activity('uffizi').time).toBe('17:15');
+    // The stop says why it stays there. A locked one has said so already.
+    expect(inStop('Uffizi').getByText('Time set')).toBeVisible();
+    expect(inStop('Duomo').queryByText('Time set')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Lock Uffizi' }));
+    expect(inStop('Uffizi').queryByText('Time set')).not.toBeInTheDocument();
   });
 
   it('records locks, must-dos and reactions, and learns from the reaction', async () => {

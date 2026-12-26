@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  Clock,
   Lock,
   LockOpen,
   Pencil,
@@ -286,6 +287,9 @@ export const StopCard = memo(function StopCard({
                   </Badge>
                 ) : null}
                 {activity.isLocked ? <Badge icon={<Lock aria-hidden="true" />}>Locked</Badge> : null}
+                {activity.timeChosen && !anchored ? (
+                  <Badge icon={<Clock aria-hidden="true" />}>Time set</Badge>
+                ) : null}
                 {activity.type === 'blocked' && !activity.isLocked ? (
                   <Badge icon={<CalendarClock aria-hidden="true" />}>Blocked time</Badge>
                 ) : null}
