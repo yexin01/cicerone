@@ -199,6 +199,8 @@ export const ISSUE_WEIGHTS: Record<IssueKind, number> = {
 const graded = (kind: IssueKind, part: number) =>
   ISSUE_WEIGHTS[kind] + Math.min(1, part) * (ISSUE_WEIGHTS.closed - ISSUE_WEIGHTS[kind]);
 
+/** The validator calls a day that leaves no time to eat before then too full for dinner. */
+const LATEST_DINNER = 21 * 60 + 30;
 /** From then on a lunch is a second dinner: no more use than one that is closed. */
 const NO_LUNCH_FROM = 16 * 60 + 30;
 
@@ -247,6 +249,7 @@ export function dayIssues(
     if (slot === 'lunch' && start > 15 * 60) {
       add(activity.id, 'mealtime', 0, start >= NO_LUNCH_FROM ? ISSUE_WEIGHTS.closed : undefined);
     }
+    if (slot === 'dinner' && start > LATEST_DINNER) add(activity.id, 'mealtime');
     const hours = o.hours(activity);
     if (!hours) continue;
     const { status, closesAtMin = end } = checkOpen(hours, day.date, start, activity.durationMinutes);

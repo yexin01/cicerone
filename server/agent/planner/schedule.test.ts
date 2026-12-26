@@ -122,10 +122,10 @@ describe('scheduleDay', () => {
 });
 
 describe('dayIssues', () => {
-  const weight = (stop: Activity, slot: Slot, opening?: OpeningHours) =>
+  const weight = (stop: Activity, slot: Slot, opening?: OpeningHours, dayEnd?: string) =>
     dayIssues(
       { date: MONDAY, dayNumber: 1, activities: [stop] },
-      { window: dayWindow({}), hours: () => opening, slot: () => slot },
+      { window: dayWindow({ dayEnd }), hours: () => opening, slot: () => slot },
     ).reduce((sum, i) => sum + i.weight, 0);
 
   it('counts a visit that is hardly begun when the doors close like one that finds them closed', () => {
@@ -140,5 +140,12 @@ describe('dayIssues', () => {
     expect(lunch('14:30')).toBe(0);
     expect(lunch('15:30')).toBe(ISSUE_WEIGHTS.mealtime);
     expect(lunch('19:00')).toBe(ISSUE_WEIGHTS.closed);
+  });
+
+  it('counts a dinner after half past nine as late, however long the day goes on', () => {
+    const dinner = (time: string) =>
+      weight(at('dinner', time, { type: 'food' }), 'dinner', undefined, '01:00');
+    expect(dinner('21:30')).toBe(0);
+    expect(dinner('22:05')).toBe(ISSUE_WEIGHTS.mealtime);
   });
 });
