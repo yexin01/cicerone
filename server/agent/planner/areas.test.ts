@@ -362,12 +362,20 @@ describe('an island', () => {
   });
 
   it('has the weather of a stop, not of the heights between two', async () => {
-    const { weather } = await planDays('Tenerife', [['Puerto de la Cruz', 'Loro Parque', 'Siam Park']]);
+    const { weather } = await planDays('Tenerife', [['Adeje', 'Loro Parque', 'Siam Park']]);
     expect([at('Loro Parque'), at('Siam Park')]).toContainEqual(weather.at(-1));
   });
 });
 
 describe('a single city', () => {
+  it('asks for one weather, the same before and after planning', async () => {
+    const { weather } = await planDays('Rome', [
+      ['Rome', 'Pantheon'],
+      ['Rome', 'Colosseum'],
+    ]);
+    expect(weather).toEqual([rome, rome]);
+  });
+
   it('includes the sights of a day trip, but not a restaurant that far away', async () => {
     const { itinerary, changeSummary } = await planDays('Rome', [
       ['Rome', 'Pantheon', 'Trattoria Mario'],
