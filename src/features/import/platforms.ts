@@ -102,4 +102,14 @@ export function readLimit(url: string): string | undefined {
   return note.message;
 }
 
+/** A Google Maps link, short or long. The server finds the place in it, and reads any number at once. */
+export function isMapsLink(url: string): boolean {
+  const { hostname = '', pathname = '' } = parse(url) ?? {};
+  if (/^(?:maps\.app\.goo\.gl|share\.google)$/.test(hostname)) return true;
+  if (/^goo\.gl\/maps\/|^g\.co\/kgs\//.test(`${hostname}${pathname}`)) return true;
+  return (
+    /^maps\.google\./.test(hostname) || (/^(?:www\.)?google\./.test(hostname) && /^\/maps\b/.test(pathname))
+  );
+}
+
 export const isLoginWalled = (url: string): boolean => platformNote(url)?.kind === 'login_wall';

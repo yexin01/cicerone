@@ -1,7 +1,7 @@
 /** What the traveler pasted or shared: links, or text to read. Pure, so it can be shown first. */
 
-import { isSafeHttpUrl } from '../../../shared/links.ts';
-import { isLoginWalled } from './platforms.ts';
+import { isSafeHttpUrl, linksInText } from '../../../shared/links.ts';
+import { isLoginWalled, isMapsLink } from './platforms.ts';
 
 /** The most the text endpoint accepts. */
 export const MAX_TEXT = 200_000;
@@ -18,7 +18,6 @@ export interface Detected {
 }
 
 const BARE_HOST = /^(?:www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\/)/i;
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"']+/gi;
 
 /** `value` as an address to read, or null. Only http and https. */
 export function asLink(value: string): string | null {
@@ -33,20 +32,13 @@ export function asLink(value: string): string | null {
   return address;
 }
 
-const TRAILING = new Set('.,;:!?)]}');
-
-/** A link at the end of a sentence drags its punctuation along. */
-function withoutPunctuation(url: string): string {
-  // by hand: an end-anchored pattern takes seconds on a long run of dots
-  let end = url.length;
-  while (end > 0 && TRAILING.has(url.charAt(end - 1))) end -= 1;
-  return url.slice(0, end);
-}
-
-export function linksIn(text: string): string[] {
-  const found = (text.match(URL_IN_TEXT) ?? []).map(withoutPunctuation).filter((url) => isSafeHttpUrl(url));
-  return [...new Set(found)];
-}
+export const linksIn = (text: string): string[] => [
+  ...new Set(
+    linksInText(text)
+      .map(({ url }) => url)
+      .filter(isSafeHttpUrl),
+  ),
+];
 
 /** A map file or a sheet of saved places: always text, whatever links it holds. */
 function looksStructured(text: string): boolean {
@@ -78,17 +70,22 @@ export function detect(raw: string): Detected {
   const each = lines.map(asLink);
   if (each.every((url) => url !== null)) {
     const unique = [...new Set(each)];
+    // a list of map links is one list of places, not a page for each
+    const maps = unique.filter(isMapsLink);
+    const pages = maps.length > 1 ? unique.filter((url) => !isMapsLink(url)) : unique;
+    const list: PastedInput[] = maps.length > 1 ? [{ kind: 'text', text: maps.join('\n') }] : [];
     return {
-      inputs: unique.slice(0, MAX_LINKS).map((url) => ({ kind: 'link', url })),
-      rest: unique.slice(MAX_LINKS).join('\n'),
+      inputs: [...list, ...pages.slice(0, MAX_LINKS).map((url): PastedInput => ({ kind: 'link', url }))],
+      rest: pages.slice(MAX_LINKS).join('\n'),
     };
   }
 
   if (!looksStructured(text)) {
     const links = linksIn(text);
     const [only] = links;
-    if (links.length === 1 && only) {
-      const words = text.replace(URL_IN_TEXT, ' ').trim();
+    // the words beside a map link may name its place, and the server opens the link itself
+    if (links.length === 1 && only && !isMapsLink(only)) {
+      const words = text.split(only).join(' ').trim();
       if (isChatter(words, only) && only.length <= MAX_URL) {
         return { inputs: [{ kind: 'link', url: only }], rest: '' };
       }
@@ -102,13 +99,18 @@ export function detect(raw: string): Detected {
 export function describeDetected({ inputs, rest }: Detected): string | null {
   const [first] = inputs;
   if (!first) return null;
+  const left = rest ? ' The rest stay in the box.' : '';
   if (first.kind === 'link') {
     if (inputs.length === 1) return 'Will read the page behind this link.';
-    return `Will read ${inputs.length} links, each on its own.${rest ? ' The rest stay in the box.' : ''}`;
+    return `Will read ${inputs.length} links, each on its own.${left}`;
   }
-  return first.sourceUrl
-    ? 'Will read your words. The link is kept as their source but not opened.'
-    : 'Will read your text.';
+  if (inputs.length > 1) return `Will read the map links as one list, and each other link on its own.${left}`;
+  if (first.sourceUrl) return 'Will read your words. The link is kept as their source but not opened.';
+  const maps = linksIn(first.text).filter(isMapsLink);
+  if (maps.length === 0) return 'Will read your text.';
+  return first.text === maps.join('\n')
+    ? 'Will read the places behind these map links.'
+    : 'Will read your text and the map links in it.';
 }
 
 /* Shared into the app ------------------------------------------------------------------------- */

@@ -4,6 +4,7 @@
  */
 import { DOMParser } from 'linkedom';
 import { z } from 'zod';
+import { linksInText } from '../../../shared/links.ts';
 import type { ActivityType, LatLng } from '../../../shared/schemas.ts';
 import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
 import { townIn } from '../../providers/web/mapsLabel.ts';
@@ -501,23 +502,8 @@ function csv(text: string): ParsedFile | null {
 
 /* Maps links in lists and in running text -------------------------------------------------------- */
 
-/** A copied link holds no brackets or quotes, nor the punctuation of scripts without spaces. */
-const LINK = /https?:\/\/[^\s<>"“”„«»[\]{}|\\^`「」『』（）【】《》、。，；：！？]+/gi;
-/** The sentence around a link goes on right behind it. */
-const PUNCTUATION = new Set("'’*,.;:!?…");
 const LIST_NUMBER = /^\s*\d{1,3}[.)]\s+/;
 const PHONE = /^\+?[\d\s()./-]{6,25}$/;
-
-function trimLink(text: string): string {
-  // a bracket is part of the link only when it was opened there
-  let loose = text.split(')').length - text.split('(').length;
-  let end = text.length;
-  for (; end > 0; end--) {
-    const last = text[end - 1] as string;
-    if (last === ')' ? loose-- <= 0 : !PUNCTUATION.has(last)) break;
-  }
-  return text.slice(0, end);
-}
 
 /** Words beside a link, without list markers, emoji and separators at both ends. */
 function beside(text: string): string {
@@ -536,11 +522,11 @@ const isProse = (text: string) => text.length > 80 || text.split(/\s+/).length >
 
 /** The maps links of a line with the words that belong to each. */
 function linksOn(line: string): { links: MapsLink[]; prose: boolean } {
-  const found = [...line.matchAll(LINK)].flatMap((match) => {
-    const text = trimLink(match[0]);
-    if (parseMapsUrl(text).kind === 'unknown') return [];
-    return [{ url: shortLink(text) ?? text, from: match.index, to: match.index + text.length }];
-  });
+  const found = linksInText(line).flatMap(({ url, index }) =>
+    parseMapsUrl(url).kind === 'unknown'
+      ? []
+      : [{ url: shortLink(url) ?? url, from: index, to: index + url.length }],
+  );
   if (found.length === 0) return { links: [], prose: false };
   const gaps = Array.from({ length: found.length + 1 }, (_, i) =>
     line.slice(found[i - 1]?.to ?? 0, found[i]?.from),

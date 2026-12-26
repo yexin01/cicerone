@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asLink, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
+import { asLink, describeDetected, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
 import { platformNote, readLimit } from './platforms.ts';
 
 const kinds = (value: string) => detect(value).inputs.map((input) => input.kind);
@@ -31,6 +31,38 @@ describe('detect', () => {
     const { inputs, rest } = detect([...links, links[0]].join('\n'));
     expect(inputs).toHaveLength(MAX_LINKS);
     expect(rest.split('\n')).toEqual(links.slice(MAX_LINKS));
+  });
+
+  it('reads any number of map links as one list, beside the pages', () => {
+    const maps = Array.from({ length: 30 }, (_, i) => `https://maps.app.goo.gl/a${i}`);
+    const blog = 'https://blog.example/rome';
+    const all = detect([maps[0], blog, ...maps.slice(1)].join('\n'));
+    expect(all).toEqual({
+      inputs: [
+        { kind: 'text', text: maps.join('\n') },
+        { kind: 'link', url: blog },
+      ],
+      rest: '',
+    });
+    expect(describeDetected(all)).toBe(
+      'Will read the map links as one list, and each other link on its own.',
+    );
+    const two = 'https://goo.gl/maps/a\nhttps://www.google.com/maps/place/Pantheon';
+    expect(describeDetected(detect(two))).toBe('Will read the places behind these map links.');
+    // one alone is a link like any other
+    expect(kinds(maps[0]!)).toEqual(['link']);
+  });
+
+  it('keeps the words beside a map link: they may name the place', () => {
+    const shared = 'Pantheon\nhttps://maps.app.goo.gl/abc';
+    expect(detect(shared)).toEqual({ inputs: [{ kind: 'text', text: shared }], rest: '' });
+    expect(describeDetected(detect(shared))).toBe('Will read your text and the map links in it.');
+  });
+
+  it('takes a link as it was copied, brackets and apostrophes included', () => {
+    const page = "https://en.wikipedia.org/wiki/St_Peter's_Basilica_(Rome)";
+    expect(detect(`This one (${page}).`).inputs).toEqual([{ kind: 'link', url: page }]);
+    expect(detect(`'${page}'`).inputs).toEqual([{ kind: 'link', url: page }]);
   });
 
   it('reads the page when the words around a link are only sharing chatter', () => {
