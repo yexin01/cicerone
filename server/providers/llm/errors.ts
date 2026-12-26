@@ -38,7 +38,7 @@ export type FailureKind =
   | 'timeout'
   | 'unknown';
 
-export type GroundingTool = 'googleSearch' | 'googleMaps' | 'urlContext';
+export type GroundingTool = 'googleSearch' | 'urlContext';
 
 /**
  * What the upstream message talks about, read from the full text before it is discarded. `unspecified`
@@ -189,7 +189,6 @@ const ACCOUNT_WORDS =
   /api key (not valid|expired)|reported as leaked|unregistered callers|has been (suspended|denied access)|credits? (is|are|have been) depleted|spend(ing)? cap/i;
 
 const TOPICS: Record<Topic, RegExp> = {
-  googleMaps: /google[ _]?maps|maps grounding/i,
   urlContext: /url[ _]?context|url_retrieval/i,
   googleSearch: /google[ _]?search|search grounding|grounding with search|search[ _-]as[ _-](a[ _-])?tool/i,
   grounding: /grounding|\btools?\b[^.]*\b(not supported|unsupported|not enabled|not available)/i,
@@ -366,5 +365,5 @@ export function toLlmError(err: unknown): LlmError {
 }
 
 export function requestedTools(grounding: LlmGrounding | undefined): GroundingTool[] {
-  return (['googleSearch', 'googleMaps', 'urlContext'] as const).filter((tool) => Boolean(grounding?.[tool]));
+  return (['googleSearch', 'urlContext'] as const).filter((tool) => Boolean(grounding?.[tool]));
 }

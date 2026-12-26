@@ -8,10 +8,10 @@ import {
   type Part,
 } from '@google/genai';
 import type { SourceRef } from '../../../shared/schemas.ts';
-import type { GroundedPlace, LlmTextResult, LlmUsage } from '../../types.ts';
+import type { LlmTextResult, LlmUsage } from '../../types.ts';
 import { Failure } from './errors.ts';
 
-export type Grounded = Pick<LlmTextResult, 'sources' | 'places' | 'searchQueries' | 'searchEntryPointHtml'>;
+export type Grounded = Pick<LlmTextResult, 'sources' | 'searchQueries' | 'searchEntryPointHtml'>;
 
 export interface Turn extends Grounded {
   /** Every part exactly as received: thought signatures must be sent back unchanged. */
@@ -43,7 +43,6 @@ function domainOf(url: URL, title: string | undefined): string | undefined {
 
 function createGroundingCollector() {
   const sources = new Map<string, SourceRef>();
-  const places = new Map<string, GroundedPlace>();
   const queries = new Set<string>();
   let html: string | undefined;
 
@@ -62,20 +61,8 @@ function createGroundingCollector() {
   return {
     add(candidate: Candidate): void {
       const metadata = candidate.groundingMetadata;
-      for (const chunk of metadata?.groundingChunks ?? []) {
-        if (chunk.web) addSource(chunk.web.uri, chunk.web.title, chunk.web.domain);
-        const maps = chunk.maps;
-        if (!maps) continue;
-        const placeId = maps.placeId?.replace(/^places\//, '') || undefined;
-        const uri = webUrl(maps.uri) ? maps.uri : undefined;
-        const key = placeId ?? uri ?? maps.title;
-        if (!key || places.has(key)) continue;
-        places.set(key, {
-          title: maps.title ?? 'Place on Google Maps',
-          ...(placeId ? { placeId } : {}),
-          ...(uri ? { uri } : {}),
-          ...(maps.text ? { text: maps.text } : {}),
-        });
+      for (const { web } of metadata?.groundingChunks ?? []) {
+        if (web) addSource(web.uri, web.title, web.domain);
       }
       for (const query of metadata?.webSearchQueries ?? []) queries.add(query);
       html = metadata?.searchEntryPoint?.renderedContent || html;
@@ -88,7 +75,6 @@ function createGroundingCollector() {
     result(): Grounded {
       return {
         sources: [...sources.values()],
-        places: [...places.values()],
         ...(queries.size > 0 ? { searchQueries: [...queries] } : {}),
         ...(html ? { searchEntryPointHtml: html } : {}),
       };

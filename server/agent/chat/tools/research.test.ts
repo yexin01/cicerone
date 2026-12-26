@@ -12,7 +12,6 @@ const answer: LlmTextResult = {
   sources: [{ title: 'ATAC', url: 'https://atac.example/strike', domain: 'atac.example', kind: 'web' }],
   searchQueries: ['rome strike may 2026'],
   searchEntryPointHtml: '<div class="chips"><a href="https://google.example/s">rome strike</a></div>',
-  places: [],
   model: 'm',
 };
 

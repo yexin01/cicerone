@@ -6,6 +6,7 @@ import { addDays, dayOfWeek, formatDate } from '../../../shared/engine/time.ts';
 import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts';
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
+import { BY_MODE } from './tools/travel.ts';
 import { readTripView, type ViewedStop, type ViewedTrip } from './trip.ts';
 
 type Outcome = Record<string, unknown>;
@@ -140,8 +141,8 @@ async function travelTime(scene: Scene): Promise<string> {
     if (hotel) result = await scene.call('travel_time', { from: hotel.handle, to: b });
   }
   if (failed(result)) return 'I could not work out that journey.';
-  const options = result.options as { mode: string; minutes: number }[];
-  const list = options.map((o) => `${o.minutes} min by ${o.mode}`).join(', ');
+  const options = result.options as { mode: keyof typeof BY_MODE; minutes: number }[];
+  const list = options.map((o) => `${o.minutes} min ${BY_MODE[o.mode]}`).join(', ');
   return `From ${String(result.from)} to ${String(result.to)}: ${list}.`;
 }
 

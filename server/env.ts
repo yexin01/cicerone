@@ -64,7 +64,6 @@ export function loadEnv(source: Source = process.env): Env {
     geminiModelSmart: read('GEMINI_MODEL_SMART'),
     geminiModelFast: read('GEMINI_MODEL_FAST'),
     geminiSearchGrounding: flag('GEMINI_SEARCH_GROUNDING', true),
-    geminiMapsGrounding: flag('GEMINI_MAPS_GROUNDING', false),
     plannerGoogleGrounding: flag('PLANNER_GOOGLE_GROUNDING', false),
     googleMapsServerKey: read('GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_SERVER_KEY'),
     googleMapsBrowserKey: read(

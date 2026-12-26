@@ -132,14 +132,6 @@ describe('generateObject', () => {
     expect(native).toEqual([true, false, true, true, false, false]);
   });
 
-  it('never combines a schema with Maps', async () => {
-    const { llm, requests } = setup(() => textReply(valid), { env: { geminiMapsGrounding: true } });
-    await expect(llm.generateObject(ask({ grounding: { googleMaps: true } }))).rejects.toMatchObject({
-      code: 'unsupported',
-    });
-    expect(requests).toHaveLength(0);
-  });
-
   it('combines a schema with Search over v1beta on models that can', async () => {
     const { llm, requests } = setup(() =>
       textReply(valid, { groundingMetadata: { webSearchQueries: ['rome'] } }),

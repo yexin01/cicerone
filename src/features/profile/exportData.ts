@@ -71,7 +71,6 @@ const SIGNAL_VERBS: Record<PreferenceSignal['kind'], string> = {
   added: 'Added',
   locked: 'Locked',
   replaced: 'Replaced',
-  chat: 'Said',
   wishlist: 'Saved',
 };
 
@@ -81,7 +80,7 @@ function signalLine(signal: PreferenceSignal): string {
     ? `“${md(activity.title)}” (${md(activity.type)}${
         activity.destination ? `, ${md(activity.destination)}` : ''
       })${activity.tags?.length ? `, tagged ${activity.tags.map(md).join(', ')}` : ''}`
-    : `“${md(signal.text ?? '')}”`;
+    : 'a stop';
   return `- ${SIGNAL_VERBS[signal.kind]} ${what} on ${day(signal.at)}`;
 }
 

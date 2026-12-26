@@ -9,7 +9,7 @@ import {
   validateItinerary,
 } from '../../../shared/engine/index.ts';
 import { addMinutesToTime, formatDate, isValidDate, tryParseTime } from '../../../shared/engine/time.ts';
-import { centroid } from '../../../shared/engine/geo.ts';
+import { centroid, haversineMeters } from '../../../shared/engine/geo.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import type {
   Activity,
@@ -22,6 +22,7 @@ import type {
 import { clip } from '../../lib/prompt.ts';
 import type { PlacesProvider } from '../../types.ts';
 import { dayWindow, travelDayWindow, windowPreferences } from '../planner/context.ts';
+import { CITY_RADIUS_METERS } from '../planner/research.ts';
 import { oneLine } from './text.ts';
 
 export function findStop(
@@ -35,19 +36,40 @@ export function findStop(
   return undefined;
 }
 
-const points = (activities: Activity[]) => activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
+const located = (days: DayPlan[]) =>
+  days.flatMap((day) => day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
 
-export function dayCenter(day: DayPlan | undefined): LatLng | undefined {
-  return (day && centroid(points(day.activities))) ?? undefined;
+/** Further than this from every place it is the middle of, a point is on the way between two towns. */
+const AMONG_METERS = 15_000;
+
+/** The middle of some places, or the one nearest to it where the middle is near none. */
+function middleOf(places: LatLng[]): LatLng | undefined {
+  const middle = centroid(places);
+  if (!middle) return undefined;
+  const [nearest] = places
+    .map((place) => ({ place, meters: haversineMeters(middle, place) }))
+    .sort((a, b) => a.meters - b.meters);
+  return nearest && nearest.meters > AMONG_METERS ? nearest.place : middle;
 }
 
+const severalCities = ({ days }: Itinerary) => new Set(days.flatMap((d) => d.city ?? [])).size > 1;
+
+/** Where a trip to one city is. A trip through several is in no one place. */
 export function tripCenter(itinerary: Itinerary | undefined): LatLng | undefined {
-  if (!itinerary) return undefined;
-  return (
-    itinerary.center ??
-    centroid(points(itinerary.days.flatMap((d) => d.activities))) ??
-    itinerary.logistics.accommodation.coordinates
-  );
+  if (!itinerary || severalCities(itinerary)) return undefined;
+  const { center, days, logistics } = itinerary;
+  const stops = located(days);
+  // a trip to "Italy" that stays in Rome has its center in the middle of Italy
+  const near = (stop: LatLng) => center && haversineMeters(center, stop) <= CITY_RADIUS_METERS;
+  if (center && (stops.length === 0 || stops.some(near))) return center;
+  return middleOf(stops) ?? logistics.accommodation.coordinates;
+}
+
+/** Where a day is spent, as far as the trip tells: around its stops, or those of its city's other days. */
+export function dayCenter(itinerary: Itinerary | undefined, day: DayPlan | undefined): LatLng | undefined {
+  if (!itinerary || !day) return tripCenter(itinerary);
+  const sameCity = itinerary.days.filter((d) => d.city !== undefined && d.city === day.city);
+  return middleOf(located([day])) ?? middleOf(located(sameCity)) ?? tripCenter(itinerary);
 }
 
 /**
@@ -182,11 +204,14 @@ function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: Trip
 }
 
 /** The day a question is most likely about. */
-function dayInView({ days }: Itinerary, opts: TripViewOptions): DayPlan | undefined {
+export function dayInView(
+  { days }: Itinerary,
+  view: { selectedDayNumber?: number; selectedActivityId?: string; today?: string },
+): DayPlan | undefined {
   return (
-    days.find((day) => day.dayNumber === opts.selectedDayNumber) ??
-    days.find((day) => day.activities.some((a) => a.id === opts.selectedActivityId)) ??
-    days.find((day) => day.date === opts.now?.date) ??
+    days.find((day) => day.dayNumber === view.selectedDayNumber) ??
+    days.find((day) => day.activities.some((a) => a.id === view.selectedActivityId)) ??
+    days.find((day) => day.date === view.today) ??
     days[0]
   );
 }
@@ -212,7 +237,7 @@ export function renderTrip(itinerary: Itinerary, opts: TripViewOptions): string 
   const full = text(days.map((day) => dayLines(checked, day, 'full', opts)));
   if (full.length <= maxChars) return full;
 
-  const inView = dayInView(checked, opts);
+  const inView = dayInView(checked, { ...opts, today: opts.now?.date });
   const listed = days.map((day) => dayLines(checked, day, day === inView ? 'full' : 'stops', opts));
   const allStops = text(listed);
   if (allStops.length <= maxChars) return allStops;
