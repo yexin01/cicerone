@@ -657,6 +657,20 @@ export function repairDays(
 }
 
 /**
+ * Without the sights that are closed when the plan has them, once nothing better was found for them. What
+ * the traveler asked for stays, with its warning, and so does a meal: the day needs one.
+ */
+export function withoutShut(days: DayPlan[], rules: Rules): DayPlan[] {
+  return days.map((day) => {
+    const shut = new Set(issuesOf(day, rules).flatMap((i) => (i.kind === 'closed' ? [i.id] : [])));
+    const useless = (a: Activity) => shut.has(a.id) && droppable(rules, a) && !isMeal(rules, a);
+    return day.activities.some(useless)
+      ? { ...day, activities: day.activities.filter((a) => !useless(a)) }
+      : day;
+  });
+}
+
+/**
  * What became of the days as they were drafted, by the stop or day it is about: what was left out or
  * moved, and why, and which days are still too full. Read off the result, so it is true of it.
  */

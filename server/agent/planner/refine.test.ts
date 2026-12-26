@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
+import { createDefaultProfile } from '../../../shared/profile.ts';
 import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { cpuTimer } from '../../testing.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
@@ -710,6 +711,33 @@ describe('refineTrip: an hour in the request', () => {
     expect(asked.time).toBe('13:30');
     expect(asked.warnings?.map((w) => w.code)).toContain('closed');
     expect((await at(false)).time).toBe('16:00');
+  });
+});
+
+describe('refineTrip: what the traveler depends on', () => {
+  const adding = (instruction: string, wheelchair?: boolean) => {
+    const { llm } = editing([edit('add', null, { dayNumber: 2, stop: stop('Capitoline Museums') })]);
+    const places = romePlaces().map((p) => (p.name === 'Capitoline Museums' ? { ...p, wheelchair } : p));
+    const profile = { ...createDefaultProfile(), preferences: { mobility: 'wheelchair' as const } };
+    const deps = testDeps({ llm, places: fakePlaces(places) });
+    return refine({ itinerary: trip, instruction, profile }, { deps });
+  };
+
+  it('adds no place that they cannot get into, unless they name it', async () => {
+    const { itinerary, changeSummary } = await adding('One more museum on day 2', false);
+    expect(titlesOf(itinerary)).toEqual(titlesOf(trip));
+    expect(changeSummary).toBe(
+      'No changes were made. Capitoline Museums was left out: no wheelchair-accessible entrance.',
+    );
+    const named = await adding('Add the Capitoline Museums on day 2', false);
+    expect(titlesOf(named.itinerary)[1]).toContain('Capitoline Museums');
+    expect(named.changeSummary).toContain('Check it before you go: no wheelchair-accessible entrance.');
+  });
+
+  it('says so when nobody knows about a new stop', async () => {
+    const unknown = 'Wheelchair access is not confirmed for any new stop: ask before you go.';
+    expect((await adding('One more museum on day 2')).changeSummary).toContain(unknown);
+    expect((await adding('One more museum on day 2', true)).changeSummary).not.toContain('Wheelchair');
   });
 });
 

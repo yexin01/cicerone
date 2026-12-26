@@ -117,7 +117,12 @@ export async function repairWithModel(
     return null;
   }
   const applied = await applyEdits(itinerary, edits, {
-    guards: { named: new Set(), keep: rules.keep, frozen: rules.frozen },
+    guards: {
+      named: new Set(),
+      keep: rules.keep,
+      frozen: rules.frozen,
+      preferences: call.preferences,
+    },
     verify: call.verify,
     signal,
     nowIso: call.nowIso,

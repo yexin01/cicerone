@@ -40,7 +40,7 @@ import {
   type Moment,
   travelModes,
 } from './context.ts';
-import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
+import { applyEdits, type AppliedEdits, type EditGuards, type VerifyStop } from './edits.ts';
 import {
   dayTitle,
   forecast,
@@ -54,6 +54,7 @@ import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { EditsSchema, type Edit } from './llmSchemas.ts';
 import { askModel } from './model.ts';
+import { needsNotes } from './needs.ts';
 import { refinePrompt, type DayFacts } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
@@ -347,7 +348,15 @@ export async function refineTrip(
     finders.set(day.dayNumber, finder);
     return (await finder)(proposal, { city: day.city ?? '', date: day.date });
   };
-  const guards = { dayNumber, named, keep: new Set<string>(), frozen, now };
+  const guards: EditGuards = {
+    dayNumber,
+    named,
+    keep: new Set(),
+    frozen,
+    now,
+    preferences,
+    askedFor: isNamed,
+  };
   const apply = (list: Edit[]) => applyEdits(original, list, { guards, verify, signal, nowIso });
 
   const applied: AppliedEdits = await stage('verify', 'Checking the new stops', async () => {
@@ -435,13 +444,20 @@ export async function refineTrip(
     };
   });
 
+  const news = finished.itinerary.days.flatMap((d) => d.activities).filter((a) => applied.added.has(a.id));
+  const needs = needsNotes(
+    preferences,
+    news,
+    ({ place }) => (place ? applied.details.get(place.id) : undefined),
+    'new stop',
+  );
   const filled = toFill.every(({ dayNumber: n }) => changed.has(n));
   const later = filled ? empty.slice(toFill.length).map(({ dayNumber: n }) => `day ${n}`) : [];
   const more = later.length > 0 ? [`Not planned yet: ${listed(later, 5)}. Ask again for the rest.`] : [];
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: inBrief([...more, ...applied.notes.values()], applied.rejected),
+    changeSummary: inBrief([...more, ...applied.notes.values()], [...applied.rejected, ...needs]),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(

@@ -35,6 +35,7 @@ import {
   repairDays,
   repairNotes,
   settle,
+  withoutShut,
   type LegBook,
   type Rules,
 } from './board.ts';
@@ -49,7 +50,7 @@ import {
   type TripRequest,
 } from './context.ts';
 import { draftDays, draftOutline, hasTimeToPlan, type DraftContext, type DraftDay } from './draft.ts';
-import type { VerifyStop } from './edits.ts';
+import type { AppliedEdits, VerifyStop } from './edits.ts';
 import {
   chooseBudget,
   coverImage,
@@ -67,6 +68,7 @@ import {
 import { judge } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
+import { needsNotes } from './needs.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
 import { createResolver, tripStopFinder } from './resolve.ts';
 import { fileStop } from './schedule.ts';
@@ -350,7 +352,8 @@ async function planTrip(
 
   const itinerary = await stage('schedule', 'Fitting each day around opening hours', async () => {
     let current: Itinerary = { ...shell, days: await tidy(days) };
-    repairs = repairNotes(days, current.days, rules);
+    /** The model's changes, once they are part of the plan. */
+    let fix: AppliedEdits | undefined;
 
     const problems = findProblems(current, rules, request.budget !== undefined);
     const ms = within(limits.repairMs, limits.afterVerifyMs);
@@ -358,7 +361,7 @@ async function planTrip(
       await progress(`Fixing ${countLabel(problems.length, 'problem')} code could not solve`);
       const verify: VerifyStop = (proposal, day) =>
         plan.findStop(proposal, { city: day.city ?? '', date: day.date });
-      const fix = await repairWithModel(current, problems, {
+      const proposed = await repairWithModel(current, problems, {
         llm,
         profile: req.profile,
         preferences,
@@ -375,31 +378,44 @@ async function planTrip(
         signal,
         nowIso,
       });
-      if (fix) {
+      if (proposed) {
         const before = penalty(current, rules, request.budget !== undefined, 0);
         // a dinner it brought in is held for the evening like any other
-        for (const stop of allStops(fix.itinerary.days)) if (fix.added.has(stop.id)) fileStop(stop, plan);
-        const fixedDays = await tidy(fix.itinerary.days);
+        for (const stop of allStops(proposed.itinerary.days)) {
+          if (proposed.added.has(stop.id)) fileStop(stop, plan);
+        }
+        const fixedDays = await tidy(proposed.itinerary.days);
         const candidate = { ...current, days: fixedDays };
         const fewer = Math.max(0, allStops(current.days).length - allStops(fixedDays).length);
-        const lost = fewer + fix.unconfirmed.size;
+        const lost = fewer + proposed.unconfirmed.size;
         const after = penalty(candidate, rules, request.budget !== undefined, lost);
         const kept = [...rules.keep].every((id) => allStops(fixedDays).some((a) => a.id === id));
         if (after < before && kept) {
           current = candidate;
+          fix = proposed;
           for (const [id, reason] of fix.unconfirmed) plan.unconfirmed.set(id, reason);
-          const about = (list: DayPlan[], edited: boolean) =>
-            list.map((day) => ({
-              ...day,
-              activities: day.activities.filter((a) => fix.notes.has(a.id) === edited),
-            }));
-          repairs = new Map([
-            ...repairNotes(about(days, false), fixedDays, rules),
-            ...fix.notes,
-            ...repairNotes(about(fix.itinerary.days, true), fixedDays, rules),
-          ]);
+          for (const [id, details] of fix.details) plan.details.set(id, details);
         }
       }
+    }
+
+    const open = withoutShut(current.days, rules);
+    if (open.some((day, i) => day !== current.days[i])) current = { ...current, days: await tidy(open) };
+
+    if (fix) {
+      const { itinerary: fixed, notes: edited } = fix;
+      const about = (list: DayPlan[], byModel: boolean) =>
+        list.map((day) => ({
+          ...day,
+          activities: day.activities.filter((a) => edited.has(a.id) === byModel),
+        }));
+      repairs = new Map([
+        ...repairNotes(about(days, false), current.days, rules),
+        ...edited,
+        ...repairNotes(about(fixed.days, true), current.days, rules),
+      ]);
+    } else {
+      repairs = repairNotes(days, current.days, rules);
     }
     return current;
   });
@@ -427,15 +443,18 @@ async function planTrip(
     });
   });
 
-  const stops = allStops(finished.itinerary.days).length;
+  const stops = allStops(finished.itinerary.days);
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: inBrief([
-      `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
-      ...notes,
-      ...repairs.values(),
-    ]),
+    changeSummary: inBrief(
+      [
+        `Planned ${countLabel(stops.length, 'stop')} over ${countLabel(dates.length, 'day')}.`,
+        ...notes,
+        ...repairs.values(),
+      ],
+      needsNotes(preferences, stops, ({ place }) => (place ? plan.details.get(place.id) : undefined)),
+    ),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(

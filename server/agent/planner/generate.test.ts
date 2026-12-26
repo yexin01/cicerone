@@ -26,6 +26,7 @@ import {
   stopsOf,
   testDeps,
   titlesOf,
+  type FakePlace,
 } from './testkit.ts';
 
 const rome = (days: Parameters<typeof drafts>[0], places = fakePlaces(romePlaces())) =>
@@ -391,10 +392,29 @@ describe('generateTrip: scheduling', () => {
     expect(changeSummary).not.toContain('Left out');
   });
 
-  it('keeps a closed stop visible with its warning when the repair does not help', async () => {
-    const deps = rome([[stop('Pantheon'), stop('Borghese Gallery')]]);
-    const { itinerary } = await plan({}, { deps });
-    expect(stopNamed(itinerary, 'Borghese Gallery').warnings?.map((w) => w.code)).toContain('closed');
+  it('leaves out a sight that is closed whenever there is time for it, unless it was asked for', async () => {
+    const stops = [[stop('Pantheon'), stop('Borghese Gallery')]];
+    const { itinerary, changeSummary } = await plan({}, { deps: rome(stops) });
+    expect(titlesOf(itinerary)).toEqual([['Pantheon']]);
+    expect(changeSummary).toContain('Left out Borghese Gallery: it is closed on day 1 (Monday).');
+
+    const asked = await plan({ mustVisit: 'Borghese Gallery' }, { deps: rome(stops) });
+    expect(stopNamed(asked.itinerary, 'Borghese Gallery').warnings?.map((w) => w.code)).toContain('closed');
+    expect(asked.changeSummary).not.toContain('Left out');
+  });
+
+  it('keeps a meal with its warning when the place is closed: the day needs one', async () => {
+    const places = fakePlaces([
+      ...romePlaces().filter((p) => p.name !== 'Osteria Corvo'),
+      {
+        name: 'Osteria Corvo',
+        location: near(0.001, -0.001),
+        types: ['restaurant'],
+        hours: hours('12:00', '23:00', [1]),
+      },
+    ]);
+    const { itinerary } = await plan({}, { deps: rome([[stop('Pantheon'), lunch]], places) });
+    expect(stopNamed(itinerary, 'Osteria Corvo').warnings?.map((w) => w.code)).toContain('closed');
   });
 
   it('reads a bar after midnight as the end of the evening', async () => {
@@ -513,6 +533,64 @@ describe('generateTrip: what the plan says about itself', () => {
     });
     expect(itinerary.title).toBe('2 days in Rome');
     expect(itinerary.summary).toBe('Two slow days.');
+  });
+});
+
+describe('generateTrip: what the traveler depends on', () => {
+  const placesWith = (known: Record<string, Partial<FakePlace>>) =>
+    fakePlaces(romePlaces().map((p) => ({ ...p, ...known[p.name] })));
+  const day = [[stop('Pantheon'), lunch, stop('Colosseum')]];
+
+  it('says how many of the stops are known to be accessible, and leaves out what is not', async () => {
+    const places = placesWith({ Pantheon: { wheelchair: true }, Colosseum: { wheelchair: false } });
+    const { itinerary, changeSummary } = await plan(
+      { preferences: { mobility: 'wheelchair' } },
+      { deps: rome(day, places) },
+    );
+    expect(titlesOf(itinerary)).toEqual([['Pantheon', 'Osteria Corvo']]);
+    expect(changeSummary).toContain('Colosseum (no wheelchair-accessible entrance)');
+    expect(changeSummary).toMatch(/Wheelchair access is confirmed for 1 of 2 stops: ask the others\.$/);
+  });
+
+  it('says when nobody knows whether there is something to eat', async () => {
+    const places = placesWith({ 'Osteria Corvo': { attributes: { servesVegetarianFood: true } } });
+    const summary = async (dietary: string[]) =>
+      (await plan({ preferences: { dietary } }, { deps: rome(day, places) })).changeSummary;
+    const unknown = 'Food for your diet is not confirmed for any meal: ask before you go.';
+    expect(await summary(['vegetarian'])).not.toContain('diet');
+    expect(await summary(['vegetarian', 'nut_allergy'])).toContain(unknown);
+    expect(await summary(['vegan'])).toContain(unknown);
+    expect(await summary([])).not.toContain('diet');
+  });
+
+  it('takes no place from a repair that the traveler cannot get into', async () => {
+    const llm = scriptedModel({
+      ...drafts([[stop('Pantheon'), stop('Borghese Gallery')]]),
+      'planner.repair': () => ({
+        edits: [
+          {
+            action: 'replace',
+            activityId: 'act-2',
+            dayNumber: null,
+            startTime: null,
+            hourAsked: false,
+            durationMinutes: null,
+            stop: stop('Capitoline Museums'),
+          },
+        ],
+        summary: 'Swapped.',
+      }),
+    });
+    const titles = async (wheelchair?: boolean) => {
+      const places = placesWith({ 'Capitoline Museums': { wheelchair } });
+      const run = await plan(
+        { preferences: { mobility: 'wheelchair' } },
+        { deps: testDeps({ llm, places }) },
+      );
+      return titlesOf(run.itinerary)[0];
+    };
+    expect(await titles(false)).toEqual(['Pantheon']);
+    expect(await titles()).toEqual(['Pantheon', 'Capitoline Museums']);
   });
 });
 

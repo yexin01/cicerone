@@ -313,9 +313,9 @@ export interface PlaceAutocomplete {
 export type PlaceDetailLevel =
   /** id, name, address, location, types, business status. */
   | 'basic'
-  /** + opening hours, rating, price level, time zone. Enough for schedule validation. */
+  /** + opening hours, rating, price level, time zone, accessibility. Enough to plan with. */
   | 'planning'
-  /** + photos, summaries, website, phone, accessibility, attributes. For the details card. */
+  /** + photos, summaries, website, phone, attributes. For the details card. */
   | 'full';
 
 export interface PlacesProvider {

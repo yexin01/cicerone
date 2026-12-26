@@ -15,12 +15,12 @@ import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas, type Area } from './areas.ts';
-import { unsuitable } from './assemble.ts';
 import { runClock } from './async.ts';
 import { languageCode, requireRealDates } from './context.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { AlternativesSchema, STOP_TYPES, type StopType } from './llmSchemas.ts';
 import { askModel } from './model.ts';
+import { unsuitable } from './needs.ts';
 import { alternativesPrompt } from './prompts.ts';
 import { createResolver } from './resolve.ts';
 import { proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
@@ -124,7 +124,7 @@ export async function suggestAlternatives(
   for (const { proposal, resolution } of found) {
     if (alternatives.length >= CAPS.alternatives) break;
     if (resolution.status !== 'matched' || usedPlaces.has(resolution.place.id)) continue;
-    if (unsuitable(preferences, proposal, resolution.details)) continue;
+    if (unsuitable(preferences, proposal.type, resolution.details)) continue;
     const hours = resolution.details?.openingHours;
     if (hours) {
       const { status } = checkOpen(hours, day.date, start, length);

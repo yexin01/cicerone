@@ -61,7 +61,7 @@ const PRO_FIELDS = [
   'googleMapsUri',
   'attributions',
 ];
-/** Place Details Enterprise (`timeZone` and `utcOffsetMinutes` are Pro). */
+/** Place Details Enterprise (`timeZone`, `utcOffsetMinutes` and `accessibilityOptions` are Pro). */
 const ENTERPRISE_FIELDS = [
   'rating',
   'userRatingCount',
@@ -70,6 +70,7 @@ const ENTERPRISE_FIELDS = [
   'currentOpeningHours',
   'timeZone',
   'utcOffsetMinutes',
+  'accessibilityOptions',
 ];
 /** Place Details Enterprise + Atmosphere: yes/no facts about the place. */
 const ATTRIBUTE_FIELDS = [
@@ -86,10 +87,9 @@ const ATTRIBUTE_FIELDS = [
   'takeout',
   'delivery',
 ] as const;
-/** What a full view adds: photos (IDs Only), accessibility (Pro), contact (Enterprise), prose. */
+/** What a full view adds: photos (IDs Only), contact (Enterprise), prose. */
 const FULL_FIELDS = [
   'photos',
-  'accessibilityOptions',
   'websiteUri',
   'internationalPhoneNumber',
   'nationalPhoneNumber',

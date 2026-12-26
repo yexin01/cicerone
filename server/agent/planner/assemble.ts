@@ -17,7 +17,6 @@ import type {
   OpeningHours,
   PlaceDetails,
   PlaceSummary,
-  TravelPreferences,
 } from '../../../shared/schemas.ts';
 import { createQueue, mapLimit } from '../../lib/concurrency.ts';
 import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
@@ -27,6 +26,7 @@ import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
+import { unsuitable } from './needs.ts';
 import {
   kindWords,
   tripStopFinder,
@@ -86,6 +86,8 @@ export interface Assembled {
   slots: Map<string, Slot>;
   holds: Map<string, number>;
   hours: Record<string, OpeningHours>;
+  /** What is known about the places in it, by their id. */
+  details: Map<string, PlaceDetails>;
   unconfirmed: Map<string, Unconfirmed>;
   /** Ids of must-visit stops. */
   keep: Set<string>;
@@ -176,25 +178,6 @@ const SNACKS = kindWords('cafe|coffee|tea|bakery|ice_cream|dessert');
 const isSnackBar = ({ primaryType, types = [] }: PlaceSummary) =>
   primaryType ? SNACKS.test(primaryType) : types.some((t) => SNACKS.test(t)) && !types.includes('restaurant');
 
-/** Why a real place still cannot go into this traveler's plan. */
-export function unsuitable(
-  preferences: TravelPreferences,
-  proposal: Proposal,
-  details: PlaceDetails | null,
-): string | undefined {
-  if (
-    preferences.mobility === 'wheelchair' &&
-    details?.accessibility?.wheelchairAccessibleEntrance === false
-  ) {
-    return 'no wheelchair-accessible entrance';
-  }
-  const meatless = preferences.dietary?.some((d) => d === 'vegetarian' || d === 'vegan');
-  if (meatless && proposal.type === 'food' && details?.attributes?.['servesVegetarianFood'] === false) {
-    return 'no vegetarian food';
-  }
-  return undefined;
-}
-
 export async function assembleDays(
   ctx: AssembleContext,
   drafted: DraftDay[],
@@ -235,6 +218,7 @@ export async function assembleDays(
     slots: new Map(),
     holds: new Map(),
     hours: {},
+    details: new Map(),
     unconfirmed: new Map(),
     keep: new Set(),
     notes,
@@ -280,7 +264,7 @@ export async function assembleDays(
     }
     const matched = resolution.status === 'matched' ? resolution : undefined;
     if ((matched && seenPlaces.has(matched.place.id)) || seenNames.has(nameKey(name))) return undefined;
-    const reason = matched && unsuitable(request.preferences, proposal, matched.details);
+    const reason = matched && unsuitable(request.preferences, proposal.type, matched.details);
     if (reason && !required) {
       leaveOut(name, reason);
       return undefined;
@@ -293,6 +277,7 @@ export async function assembleDays(
     if (matched) {
       activity = withPlace(activity, matched);
       seenPlaces.add(matched.place.id);
+      if (matched.details) out.details.set(matched.place.id, matched.details);
       const hours = matched.details?.openingHours;
       if (hours) out.hours[matched.place.id] = hours;
       if (matched.confidence === 'ambiguous') out.unconfirmed.set(id, 'ambiguous');

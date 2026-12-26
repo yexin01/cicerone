@@ -12,11 +12,19 @@ import {
   timelineStarts,
 } from '../../../shared/engine/index.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
-import type { Activity, DayPlan, Itinerary, PlaceRef } from '../../../shared/schemas.ts';
+import type {
+  Activity,
+  DayPlan,
+  Itinerary,
+  PlaceDetails,
+  PlaceRef,
+  TravelPreferences,
+} from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { STRUCTURAL } from './board.ts';
 import { CAPS } from './limits.ts';
 import type { Edit } from './llmSchemas.ts';
+import { unsuitable } from './needs.ts';
 import type { Resolution } from './resolve.ts';
 import { onTimeline } from './schedule.ts';
 import { proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
@@ -34,6 +42,9 @@ export interface EditGuards {
   frozen: ReadonlySet<string>;
   /** When replanning: nothing is scheduled before this moment. */
   now?: { date: string; time: string };
+  /** No new stop goes against what the traveler needs, unless they asked for that very place. */
+  preferences: TravelPreferences;
+  askedFor?: (name: string) => boolean;
 }
 
 export type VerifyStop = (proposal: Proposal, day: DayPlan) => Promise<Resolution>;
@@ -45,6 +56,8 @@ export interface AppliedEdits {
   unconfirmed: Map<string, Unconfirmed>;
   /** Ids of new or replaced stops. */
   added: Set<string>;
+  /** What is known about their places, by the id of the place. */
+  details: Map<string, PlaceDetails>;
   /** What happened to each stop, by its id, in our own words. */
   notes: Map<string, string>;
   rejected: string[];
@@ -302,6 +315,12 @@ export async function applyEdits(
     const place = resolution.status === 'matched' ? placeKey(resolution.place) : undefined;
     const twin = place && [...places].find(([id, key]) => id !== replaced?.id && key === place)?.[0];
     if (twin) return `${proposal.name} is already in the trip as ${titles.get(twin)}.`;
+    const flaw =
+      resolution.status === 'matched'
+        ? unsuitable(guards.preferences, proposal.type, resolution.details)
+        : undefined;
+    if (flaw && !guards.askedFor?.(proposal.name)) return `${proposal.name} was left out: ${flaw}.`;
+    const caution = flaw ? ` Check it before you go: ${flaw}.` : '';
     const id = replaced?.id ?? freshId();
     titles.set(id, proposal.name);
     places.set(id, place);
@@ -317,7 +336,7 @@ export async function applyEdits(
           id,
           ops: () => [{ op: 'replace_activity', activityId: id, activity }],
           attach: { proposal, resolution },
-          note: `Swapped ${replaced.title} for ${proposal.name} on day ${day.dayNumber}.`,
+          note: `Swapped ${replaced.title} for ${proposal.name} on day ${day.dayNumber}.${caution}`,
         }
       : {
           id,
@@ -331,7 +350,7 @@ export async function applyEdits(
             },
           ],
           attach: { proposal, resolution },
-          note: `Added ${proposal.name} to day ${day.dayNumber}.`,
+          note: `Added ${proposal.name} to day ${day.dayNumber}.${caution}`,
         };
   }
 
@@ -351,6 +370,7 @@ export async function applyEdits(
   const changedDays = new Set<number>();
   const unconfirmed = new Map<string, Unconfirmed>();
   const added = new Set<string>();
+  const details = new Map<string, PlaceDetails>();
   const notes = new Map<string, string>();
 
   for (const item of planned) {
@@ -371,6 +391,9 @@ export async function applyEdits(
       const { id } = item;
       const { proposal, resolution } = item.attach;
       added.add(id);
+      if (resolution.status === 'matched' && resolution.details) {
+        details.set(resolution.place.id, resolution.details);
+      }
       if (resolution.status !== 'matched') {
         unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');
       } else if (resolution.confidence === 'ambiguous') unconfirmed.set(id, 'ambiguous');
@@ -395,7 +418,15 @@ export async function applyEdits(
     })),
   };
 
-  return { itinerary: next, changedDays, unconfirmed, added, notes, rejected: [...new Set(rejected)] };
+  return {
+    itinerary: next,
+    changedDays,
+    unconfirmed,
+    added,
+    details,
+    notes,
+    rejected: [...new Set(rejected)],
+  };
 }
 
 function decorate(itinerary: Itinerary, id: string, proposal: Proposal, resolution: Resolution): Itinerary {

@@ -41,6 +41,7 @@ import { throwIfAborted } from '../../../lib/errors.ts';
 import { isNamedIn } from '../../../providers/places/nameMatch.ts';
 import { LIMITS, type Limits } from '../../planner/limits.ts';
 import { CITY_RADIUS_METERS } from '../../planner/areas.ts';
+import { unsuitable } from '../../planner/needs.ts';
 import { createResolver, type Resolver } from '../../planner/resolve.ts';
 import { townOfStay } from '../../planner/stay.ts';
 import { fold, isPlaceholderName, words as placeWords } from '../../planner/text.ts';
@@ -530,6 +531,8 @@ const isVenue = (name: string, city: string) => nameWords(name).length > 0 && !i
 interface Attached {
   /** Titles of new stops that could not be matched to a place. */
   unverified: string[];
+  /** New stops that do not meet what the traveler needs, and why. */
+  unsuitable: string[];
   /** Opening hours read on the way, by place id. */
   hours: Record<string, OpeningHours | undefined>;
   problems: Problem[];
@@ -600,7 +603,8 @@ async function attachPlaces(
     draft.stay ? attachStay(draft.stay) : undefined,
   ]);
 
-  const attached: Attached = { unverified: [], hours: {}, problems: [] };
+  const attached: Attached = { unverified: [], unsuitable: [], hours: {}, problems: [] };
+  const preferences = effectivePreferences(turn.req);
   draft.placements.forEach(({ activity, where }, i) => {
     const match = matches[i];
     if (match === 'closed') {
@@ -611,6 +615,8 @@ async function attachPlaces(
     } else if (match) {
       Object.assign(activity, { place: match.place, coordinates: match.coordinates });
       attached.hours[match.place.id] = match.details?.openingHours;
+      const flaw = unsuitable(preferences, activity.type, match.details);
+      if (flaw) attached.unsuitable.push(`${activity.title}: ${flaw}`);
     } else if (!NOT_A_VENUE.has(activity.type)) {
       attached.unverified.push(activity.title);
     }
@@ -774,6 +780,7 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
         changes: describeOps(itinerary, change.ops).slice(0, 12),
         warningsAfter: warningsAfter(turn, edited, changedDayNumbers, visits, hours),
         ...(attached.unverified.length > 0 ? { unverified: attached.unverified } : {}),
+        ...(attached.unsuitable.length > 0 ? { notWhatTheTravelerNeeds: attached.unsuitable } : {}),
         note: 'Pending: the trip is unchanged until the traveler accepts this in the app. Do not say it is done.',
       };
     },

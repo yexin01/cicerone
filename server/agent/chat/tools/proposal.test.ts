@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
 import { createChatTools } from './index.ts';
 import { cpuTimer } from '../../../testing.ts';
@@ -246,6 +247,27 @@ describe('propose_changes', () => {
         ops: [add('Atelier Qwertz'), add('Keats House')],
       });
       expect(result.unverified).toEqual(['Atelier Qwertz', 'Keats House']);
+    });
+
+    it('says when the place does not have what the traveler needs', async () => {
+      const { provider } = stubPlaces({
+        search: () => [summary('mock:grill', 'Griglia Nera')],
+        details: () => ({ attributes: { servesVegetarianFood: false } }),
+      });
+      const propose = (dietary: string[]) =>
+        harness(
+          chatRequest('dinner on day 2', {
+            itinerary: romeTrip(),
+            profile: { ...createDefaultProfile(), preferences: { dietary } },
+          }),
+          {
+            places: provider,
+          },
+        ).call('propose_changes', { summary: 'Dinner', ops: [add('Griglia Nera', { type: 'food' })] });
+      expect((await propose(['vegan'])).notWhatTheTravelerNeeds).toEqual([
+        'Griglia Nera: no vegetarian food',
+      ]);
+      expect(await propose([])).not.toHaveProperty('notWhatTheTravelerNeeds');
     });
 
     it('does not search for a stop that names no particular place', async () => {

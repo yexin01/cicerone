@@ -482,7 +482,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       servesVegetarianFood:
         yes(tags['diet:vegetarian'], ['only']) ??
         (cuisines.some((c) => c === 'vegetarian' || c === 'vegan') || undefined),
-      servesVeganFood: yes(tags['diet:vegan'], ['only']),
+      servesVeganFood: yes(tags['diet:vegan'], ['only']) ?? (cuisines.includes('vegan') || undefined),
       outdoorSeating: yes(tags.outdoor_seating),
       reservable: yes(tags.reservation, ['required', 'recommended']),
       takeout: yes(tags.takeaway, ['only']),
