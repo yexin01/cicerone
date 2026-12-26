@@ -53,6 +53,7 @@ import { draftDays, draftOutline, hasTimeToPlan, type DraftContext, type DraftDa
 import type { AppliedEdits, VerifyStop } from './edits.ts';
 import {
   chooseBudget,
+  closedNotes,
   coverImage,
   dayTitle,
   forecast,
@@ -450,6 +451,7 @@ async function planTrip(
     changeSummary: inBrief(
       [
         `Planned ${countLabel(stops.length, 'stop')} over ${countLabel(dates.length, 'day')}.`,
+        ...closedNotes(finished.itinerary.days),
         ...notes,
         ...repairs.values(),
       ],

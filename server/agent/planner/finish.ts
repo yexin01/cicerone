@@ -3,6 +3,7 @@ import { computeBudget, haversineMeters } from '../../../shared/engine/index.ts'
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import {
   ItinerarySchema,
+  type Activity,
   type ActivityWarning,
   type DailyWeather,
   type DayPlan,
@@ -223,6 +224,19 @@ export function withTrueWords<T extends { title?: string; summary?: string }>(
     ...(written.summary ? { summary: kept(written.summary) } : {}),
   };
 }
+
+/**
+ * What is closed at the time the plan has it, in the words of the warning on the stop: who asked for a
+ * place reads first of all what became of it.
+ */
+export const closedNotes = (days: readonly DayPlan[], about = (_stop: Activity): boolean => true): string[] =>
+  days.flatMap(({ dayNumber, activities }) =>
+    activities.filter(about).flatMap(({ warnings, isMandatory }) => {
+      const shut = warnings?.find((w) => w.code === 'closed' && w.severity === 'error');
+      const why = isMandatory ? ' You asked for it, so it is still in the plan.' : '';
+      return shut ? [`Day ${dayNumber}: ${shut.message}${why}`] : [];
+    }),
+  );
 
 const MAX_SUMMARY = 1200;
 

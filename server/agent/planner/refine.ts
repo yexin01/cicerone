@@ -42,6 +42,7 @@ import {
 } from './context.ts';
 import { applyEdits, type AppliedEdits, type EditGuards, type VerifyStop } from './edits.ts';
 import {
+  closedNotes,
   dayTitle,
   forecast,
   inBrief,
@@ -451,13 +452,14 @@ export async function refineTrip(
     ({ place }) => (place ? applied.details.get(place.id) : undefined),
     'new stop',
   );
+  const closed = closedNotes(finished.itinerary.days, ({ id }) => applied.notes.has(id));
   const filled = toFill.every(({ dayNumber: n }) => changed.has(n));
   const later = filled ? empty.slice(toFill.length).map(({ dayNumber: n }) => `day ${n}`) : [];
   const more = later.length > 0 ? [`Not planned yet: ${listed(later, 5)}. Ask again for the rest.`] : [];
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: inBrief([...more, ...applied.notes.values()], [...applied.rejected, ...needs]),
+    changeSummary: inBrief([...more, ...applied.notes.values()], [...applied.rejected, ...closed, ...needs]),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(

@@ -400,7 +400,10 @@ describe('generateTrip: scheduling', () => {
 
     const asked = await plan({ mustVisit: 'Borghese Gallery' }, { deps: rome(stops) });
     expect(stopNamed(asked.itinerary, 'Borghese Gallery').warnings?.map((w) => w.code)).toContain('closed');
-    expect(asked.changeSummary).not.toContain('Left out');
+    // the first thing the traveler reads says so too, not only the card of the stop
+    expect(asked.changeSummary).toBe(
+      'Planned 2 stops over 1 day. Day 1: "Borghese Gallery" is closed on Monday. You asked for it, so it is still in the plan.',
+    );
   });
 
   it('keeps a meal with its warning when the place is closed: the day needs one', async () => {
@@ -413,8 +416,9 @@ describe('generateTrip: scheduling', () => {
         hours: hours('12:00', '23:00', [1]),
       },
     ]);
-    const { itinerary } = await plan({}, { deps: rome([[stop('Pantheon'), lunch]], places) });
+    const { itinerary, changeSummary } = await plan({}, { deps: rome([[stop('Pantheon'), lunch]], places) });
     expect(stopNamed(itinerary, 'Osteria Corvo').warnings?.map((w) => w.code)).toContain('closed');
+    expect(changeSummary).toBe('Planned 2 stops over 1 day. Day 1: "Osteria Corvo" is closed on Monday.');
   });
 
   it('reads a bar after midnight as the end of the evening', async () => {

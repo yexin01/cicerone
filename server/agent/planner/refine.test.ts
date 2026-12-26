@@ -301,6 +301,37 @@ describe('refineTrip: scope and checks', () => {
     expect(stopNamed(itinerary, 'Secret Garden').warnings).toContainEqual(doubt);
   });
 
+  it('says that a stop is closed where the request put it, and nothing of the ones it left alone', async () => {
+    const ask = (itinerary: Itinerary, instruction: string, change: Edit) =>
+      refine({ itinerary, instruction }, { deps: editing([change]).deps });
+    const gallery = stop('Borghese Gallery');
+    // closed on Mondays, and day 1 is one
+    const closed = 'Day 1: "Borghese Gallery" is closed on Monday.';
+    const added = await ask(
+      trip,
+      'Add the Borghese Gallery on day 1',
+      edit('add', null, { dayNumber: 1, stop: gallery }),
+    );
+    expect(added.changeSummary).toBe(`Added Borghese Gallery to day 1. ${closed}`);
+
+    const open = await ask(
+      trip,
+      'Add the Borghese Gallery on day 2',
+      edit('add', null, { dayNumber: 2, stop: gallery }),
+    );
+    expect(open.changeSummary).toBe('Added Borghese Gallery to day 2.');
+    const { id } = stopNamed(open.itinerary, 'Borghese Gallery');
+    const moved = await ask(
+      open.itinerary,
+      'Move the Borghese Gallery to day 1',
+      edit('move', id, { dayNumber: 1 }),
+    );
+    expect(moved.changeSummary).toBe(`Moved Borghese Gallery from day 2 to day 1. ${closed}`);
+
+    const other = await ask(added.itinerary, 'Drop the fountain', edit('remove', idOf('Trevi Fountain')));
+    expect(other.changeSummary).toBe('Removed Trevi Fountain from day 1.');
+  });
+
   it('does not add a stop that is already in the trip, or one in another city', async () => {
     const places = fakePlaces([
       ...romePlaces(),
