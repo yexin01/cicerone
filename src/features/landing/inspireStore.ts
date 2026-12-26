@@ -2,6 +2,9 @@
 
 import { create } from 'zustand';
 import type { InspireRequest } from '../../../shared/api.ts';
+import { getProfileForRequest } from '../../lib/stores/profile.ts';
+import { parseAmount } from '../planner/amount.ts';
+import { homeCurrencyOf } from '../planner/model.ts';
 
 export interface InspireForm {
   vibes: string[];
@@ -18,7 +21,23 @@ interface InspireState {
   /** The question whose ideas are on show, and the form as it was then. */
   asked: { request: InspireRequest; form: InspireForm } | null;
   setForm: (patch: Partial<InspireForm>) => void;
-  ask: (asked: InspireState['asked']) => void;
+  /** Asks for ideas other than the ones in `exclude`, for the traveler as the profile has them now. */
+  ask: (form: InspireForm, exclude?: string[]) => void;
+}
+
+function requestFor(form: InspireForm, exclude: string[]): InspireRequest {
+  const profile = getProfileForRequest();
+  const amount = parseAmount(form.budget);
+  return {
+    ...(form.vibes.length > 0 ? { vibe: form.vibes.join(', ') } : {}),
+    ...(form.month ? { when: form.month } : {}),
+    durationDays: form.days,
+    ...(amount === null ? {} : { budgetAmount: amount, currency: form.currency ?? homeCurrencyOf(profile) }),
+    ...(profile.homeCity ? { origin: profile.homeCity } : {}),
+    ...(profile.interests.length > 0 ? { interests: profile.interests.slice(0, 20) } : {}),
+    profile,
+    ...(exclude.length > 0 ? { exclude } : {}),
+  };
 }
 
 const EMPTY: InspireForm = { vibes: [], month: '', days: 4, budget: '', currency: null };
@@ -27,7 +46,7 @@ export const useInspireStore = create<InspireState>()((set) => ({
   form: EMPTY,
   asked: null,
   setForm: (patch) => set((state) => ({ form: { ...state.form, ...patch } })),
-  ask: (asked) => set({ asked }),
+  ask: (form, exclude = []) => set({ asked: { form, request: requestFor(form, exclude) } }),
 }));
 
 /** For tests. */

@@ -8,29 +8,11 @@ import { useParseTrip } from '../../lib/api/queries.ts';
 import { getProfileForRequest } from '../../lib/stores/profile.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import { startFromDescription, TEXT_LIMITS, tooLong } from '../planner/index.ts';
+import { keepText, readText } from './describedText.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
-const KEY = 'cicerone.landing.v1';
 // as much as the planner's notes can hold: that is where the words go when they cannot be read
 const MAX = TEXT_LIMITS.notes;
-
-/** What was typed stays through a reload or a detour until it has been turned into a form. */
-function readText(): string {
-  try {
-    return window.localStorage.getItem(KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function keepText(text: string): void {
-  try {
-    if (text) window.localStorage.setItem(KEY, text);
-    else window.localStorage.removeItem(KEY);
-  } catch {
-    // storage is blocked: the text lives as long as the page
-  }
-}
 
 export function DescribeCard() {
   const [, navigate] = useLocation();

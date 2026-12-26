@@ -8,6 +8,7 @@ import { countLabel } from '../../lib/trip/labels.ts';
 import { formatDate, todayInTimeZone } from '../../../shared/engine/time.ts';
 import { parseAmount } from '../planner/amount.ts';
 import { upcomingMonths } from '../planner/dates.ts';
+import { homeCurrencyOf } from '../planner/model.ts';
 import { useInspireStore } from './inspireStore.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
@@ -20,30 +21,18 @@ export function InspireCard({ onAsked }: { onAsked: () => void }) {
   const { form, setForm, ask } = useInspireStore();
   const [badBudget, setBadBudget] = useState(false);
   const problem = usePlanningProblem();
-  const currency = form.currency ?? (profile.homeCurrency || 'EUR');
+  const currency = form.currency ?? homeCurrencyOf(profile);
   const currencies = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const amount = form.budget.trim() ? parseAmount(form.budget) : null;
-    if (form.budget.trim() && amount === null) {
+    if (form.budget.trim() && parseAmount(form.budget) === null) {
       setBadBudget(true);
       event.currentTarget.querySelector<HTMLInputElement>('[data-budget]')?.focus();
       return;
     }
     if (problem) return;
-    ask({
-      form,
-      request: {
-        ...(form.vibes.length > 0 ? { vibe: form.vibes.join(', ') } : {}),
-        ...(form.month ? { when: form.month } : {}),
-        durationDays: form.days,
-        ...(amount === null ? {} : { budgetAmount: amount, currency }),
-        ...(profile.homeCity ? { origin: profile.homeCity } : {}),
-        ...(profile.interests.length > 0 ? { interests: profile.interests.slice(0, 20) } : {}),
-        profile,
-      },
-    });
+    ask(form);
     onAsked();
   };
 

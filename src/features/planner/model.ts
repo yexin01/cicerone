@@ -157,6 +157,10 @@ export function parseAges(text: string): number[] | null {
   return ages.every((age, i) => /^\d{1,2}$/.test(parts[i]!) && age <= 17) ? ages : null;
 }
 
+/** What amounts are in until the traveler picks another currency for a trip. */
+export const homeCurrencyOf = ({ homeCurrency }: TravelerProfile): string =>
+  homeCurrency && /^[A-Z]{3}$/.test(homeCurrency) ? homeCurrency : 'EUR';
+
 export interface Effective {
   /** The first day to plan; `''` when a flexible month has passed. */
   startDate: string;
@@ -191,8 +195,7 @@ export function effective(draft: PlannerDraft, profile: TravelerProfile, today: 
         ? (flexibleStart(draft.month, today) ?? '')
         : draft.startDate || addDays(today, 14),
     travelers: draft.travelers ?? party,
-    currency:
-      draft.currency ?? (/^[A-Z]{3}$/.test(profile.homeCurrency ?? '') ? profile.homeCurrency! : 'EUR'),
+    currency: draft.currency ?? homeCurrencyOf(profile),
     interests: overrides.interests ?? profile.interests,
     preferences: merged,
     dayStart: merged.dayStart ?? pace.dayStart,

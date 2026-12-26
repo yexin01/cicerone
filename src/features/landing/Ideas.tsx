@@ -21,6 +21,7 @@ import { INTEREST_OPTIONS } from '../../../shared/profile.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
 import { startFromIdea } from '../planner/index.ts';
+import { homeCurrencyOf } from '../planner/model.ts';
 import { CoverCredit, TripCover } from '../trips/index.ts';
 import { useInspireStore, type InspireForm } from './inspireStore.ts';
 
@@ -31,7 +32,6 @@ const tagLabel = (tag: string) => INTEREST_OPTIONS.find((o) => o.id === tag)?.la
 
 function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
   const [, navigate] = useLocation();
-  const homeCurrency = useProfileStore((s) => s.profile.homeCurrency);
   const where = [idea.destination, idea.country].filter(Boolean).join(', ');
 
   const plan = () => {
@@ -39,7 +39,7 @@ function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
       days: form.days,
       month: form.month,
       budget: form.budget,
-      currency: form.currency ?? (homeCurrency || 'EUR'),
+      currency: form.currency ?? homeCurrencyOf(useProfileStore.getState().profile),
       wanted: form.vibes.join(', '),
     });
     navigate('/plan');
@@ -110,11 +110,11 @@ export function Ideas({ headingRef }: { headingRef: RefObject<HTMLHeadingElement
   const again = () => {
     const seen = [...new Set([...excluded, ...ideas.map((idea) => idea.destination)])];
     stay();
-    ask({ form, request: { ...request, exclude: seen.slice(-EXCLUDE_LIMIT) } });
+    ask(form, seen.slice(-EXCLUDE_LIMIT));
   };
   const startOver = () => {
     stay();
-    ask({ form, request: { ...request, exclude: [] } });
+    ask(form);
   };
   const retry = () => {
     stay();
