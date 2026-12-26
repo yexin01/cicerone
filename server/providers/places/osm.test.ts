@@ -394,7 +394,8 @@ describe('searchText', () => {
   it('drops places known to be closed when only open ones are wanted', async () => {
     // TEST_NOW is Monday 2027-03-01, 10:00 in Rome
     const open = fx.overpassNode(1, 41.9, 12.49, { name: 'Open', amenity: 'cafe', opening_hours: '24/7' });
-    const shut = fx.overpassNode(2, 41.9, 12.491, { name: 'Shut', amenity: 'cafe', opening_hours: 'Mo off' });
+    const hours = 'Tu-Su 09:00-18:00';
+    const shut = fx.overpassNode(2, 41.9, 12.491, { name: 'Shut', amenity: 'cafe', opening_hours: hours });
     const unknown = fx.overpassNode(3, 41.9, 12.492, { name: 'Unknown', amenity: 'cafe' });
     const { places } = setup(byHost({ 'overpass-api.de': fx.overpassElements(open, shut, unknown) }));
     const found = await settle(places.searchText({ query: '', type: 'cafe', near: rome, openNow: true }));
