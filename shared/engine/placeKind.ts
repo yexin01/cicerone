@@ -6,31 +6,34 @@
 
 import type { ActivityType, PlaceSummary } from '../schemas.ts';
 
-/** Whole words in any script, also in the plural: "parking" is no park. */
+/** Whole words in any script, also in the plural ("galleries"): "parking" is no park. */
 const anyOf = (words: string) =>
-  new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?:e?s)?(?![\\p{L}\\p{N}])`, 'iu');
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${words.replace(/(?<=\w{2})y\b/g, '(?:y|ie)')})(?:e?s)?(?![\\p{L}\\p{N}])`,
+    'iu',
+  );
 
 const EATING = anyOf(
-  'restaurant|eatery|bistro|brasserie|trattoria|osteria|pizzeria|pizza|taverna|diner|deli|cafe|café|caffè|cafeteria|coffee|tea ?(?:house|room)|bakery|pastry|patisserie|pâtisserie|ice cream|gelato|gelateria|dessert|food|steak ?house|ramen|sushi|tapas|winery|vineyard|brewery|distillery|breakfast|brunch|lunch|dinner|supper|meal|beer garden|biergarten|bar and grill',
+  'restaurant|eatery|bistro|brasserie|trattoria|osteria|pizzeria|pizza|taverna|diner|deli|cafe|café|caffè|cafeteria|coffee|tea ?(?:house|room)|bakery|pastry|patisserie|pâtisserie|confectionery|ice cream|gelato|gelateria|dessert|do(?:ugh)?nut|bagel|juice|acai|sandwich|salad|hot dog|burger|kebab|noodle|pasta|food|steak ?house|ramen|sushi|tapas|snack bar|bar and grill|gastropub|brewpub|beer garden|biergarten|winery|vineyard|brewery|distillery|breakfast|brunch|lunch|dinner|supper|meal',
 );
 const CULTURE = anyOf(
-  'museum|galler(?:y|ie)|art|artwork|cultural|church|chapel|basilica|cathedral|abbey|monastery|place of worship|temple|shrine|pagoda|mosque|synagogue|monument|memorial|statue|sculpture|castle|palace|fort|fortress|citadel|ruin|archaeological site|historic|historical|(?<!movie )theat(?:er|re)|amphitheat(?:er|re)|opera|concert hall|planetarium|library|tower|bridge|fountain|lighthouse|square|plaza|piazza|cemetery|old town|neighbou?rhood|tour',
+  'museum|gallery|art|artwork|cultural|church|chapel|basilica|cathedral|abbey|monastery|convent|place of worship|temple|shrine|pagoda|mosque|synagogue|monument|memorial|statue|sculpture|tomb|mausoleum|catacomb|castle|ch[aâ]teau|palace|fort|fortress|citadel|ruin|archaeological site|historic|historical|(?<!movie )theat(?:er|re)|amphitheat(?:er|re)|opera|philharmonic|auditorium|concert hall|planetarium|observatory|library|tower|bridge|fountain|lighthouse|square|plaza|piazza|cemetery|old town|neighbou?rhood|tour',
 );
 const LEISURE = anyOf(
-  'bath|onsen|hot spring|spa|sauna|hammam|massage|wellness|(?:theme|amusement|water|wildlife) park|zoo|aquarium|cinema|movie theat(?:er|re)|stadium|arena|bowling alley|swimming pool|gym|sports? cent(?:er|re)|golf course|ski resort',
+  'bath|onsen|hot spring|spa|sauna|hammam|massage|wellness|(?:theme|amusement|water|wildlife) park|zoo|aquarium|cinema|movie theat(?:er|re)|stadium|arena|bowling alley|playground|arcade|amusement cent(?:er|re)|ferris wheel|roller coaster|rink|karting|escape (?:room|game)|swimming pool|gym|fitness|yoga|sports? (?:cent(?:er|re)|complex|club)|golf course|ski resort|leisure',
 );
 const NATURE = anyOf(
-  'park|garden|viewpoint|observation deck|beach|river|island|marina|harbou?r|hike|hiking|trail|lake|forest|waterfall|nature|natural|peak|mountain|volcano|cave|canyon|cliff',
+  'park|garden(?! cent)|viewpoint|scenic|observation deck|beach|river|island|marina|harbou?r|hike|hiking|trail|lake|forest|woods|waterfall|wildlife|nature|natural|peak|mountain|volcano|cave|canyon|cliff',
 );
 const SHOPPING = anyOf(
-  'shop|shopping|store|market|marketplace|supermarket|bazaar|souk|boutique|mall|bookshop|bookstore',
+  'shop|shopping|store|garden cent(?:er|re)|market|marketplace|supermarket|hypermarket|bazaar|souk|boutique|mall|bookshop|bookstore',
 );
 const NIGHTLIFE = anyOf(
   'bar|pub|night ?club|nightlife|jazz club|comedy club|karaoke|casino|cocktail|live music',
 );
 /** Places people need rather than visit. */
 const ERRANDS = anyOf(
-  'hotel|hostel|motel|guest ?house|lodging|station|airport|aerodrome|terminal|parking|hospital|pharmac(?:y|ie)|bank|atm|toilet|restroom|public bathroom|police',
+  'hotel|hostel|motel|inn|guest ?house|guest room|bed and breakfast|lodging|cottage|campground|camp ?site|(?:rv|mobile home) park|station|airport|aerodrome|terminal|park and ride|parking|hospital|pharmacy|drugstore|bank|atm|toilet|restroom|public bathroom|police',
 );
 /** Said of nearly everything a traveler looks at, so it decides only when nothing else does. */
 const SIGHTS = anyOf('attraction|landmark|sight|sightseeing');
@@ -42,7 +45,7 @@ const OF_PLACES: Kinds = [
   ['custom', ERRANDS],
   ['culture', CULTURE],
   // somewhere to look around, though people eat there too
-  ['shopping', anyOf('market|marketplace|bazaar|souk')],
+  ['shopping', anyOf('market|marketplace|bazaar|souk|food store')],
   ['food', EATING],
   ['nightlife', NIGHTLIFE],
   ['leisure', LEISURE],
@@ -61,11 +64,12 @@ const OF_WORDS: Kinds = [
   ['culture', SIGHTS],
 ];
 
-/** Things to do that are no place. */
+/** Things to do that are no place. "Check out the castle" is no departure. */
 const OF_PLANS: Kinds = [
+  ['logistics', anyOf('check[- ]?in|check-?out|check out(?= of|$)|luggage')],
   ...OF_WORDS,
   ['transport', anyOf('flight|train|bus|ferry|transfer|taxi')],
-  ['logistics', anyOf('check[- ]?in|check[- ]?out|luggage|hotel')],
+  ['logistics', anyOf('hotel')],
   ['blocked', anyOf('nap|rest|free time|break|work|call|meeting')],
 ];
 
@@ -75,10 +79,11 @@ const kindIn = (text: string | undefined, kinds: Kinds): ActivityType | undefine
 };
 
 /** "Dinner near the castle" asks for a dinner; the rest says where. */
-const asked = (searched: string) => searched.split(/,|\s(?:near|in|at|around|by|close to|next to)\s/i, 1)[0]!;
+const asked = (said: string) => said.split(/,|\s(?:near|in|at|around|by|close to|next to|to|from)\s/i, 1)[0]!;
 
-/** The kind of stop that typed words make ("Dinner with Anna", "Work call"), where they say it. */
-export const kindOfWords = (text: string): ActivityType | undefined => kindIn(text, OF_PLANS);
+/** The kind of stop that typed words make ("Dinner with Anna", "Taxi to the museum"), where they say it. */
+export const kindOfWords = (text: string): ActivityType | undefined =>
+  kindIn(asked(text), OF_PLANS) ?? kindIn(text, OF_PLANS);
 
 export type PlaceTypes = Pick<PlaceSummary, 'primaryType' | 'primaryTypeLabel' | 'types'>;
 
@@ -95,7 +100,7 @@ export function kindOfPlace(place: PlaceTypes, ...words: string[]): ActivityType
     const kind = kindIn(text, OF_PLACES);
     if (kind) return kind;
   }
-  if (told.some((text) => kindIn(text, OF_WORDS))) return 'culture';
+  if (told.some((text) => kindIn(text, [['culture', SIGHTS]]))) return 'culture';
   for (const text of words.flatMap((said) => [asked(said), said])) {
     const kind = kindIn(text, OF_WORDS);
     if (kind) return kind;
@@ -119,11 +124,17 @@ const USUAL_OTHERWISE = 60;
 
 /** Visits that take less than their kind usually does. */
 const QUICK: ReadonlyArray<readonly [ActivityType, RegExp, number]> = [
-  ['food', anyOf('cafe|café|coffee|tea ?(?:house|room)|bakery|ice cream|gelato|gelateria'), 30],
+  [
+    'food',
+    anyOf(
+      'cafe|café|coffee|tea ?(?:house|room)|bakery|ice cream|gelato|gelateria|juice|do(?:ugh)?nut|bagel|fast food|hot dog|snack bar',
+    ),
+    30,
+  ],
   ['nature', anyOf('viewpoint'), 30],
   ['nature', anyOf('(?<!national )park|garden'), 45],
-  ['shopping', anyOf('supermarket|grocery'), 30],
-  ['custom', anyOf('pharmac(?:y|ie)'), 15],
+  ['shopping', anyOf('supermarket|grocery|convenience'), 30],
+  ['custom', anyOf('pharmacy|drugstore'), 15],
   ['custom', anyOf('atm|toilet|restroom|public bathroom'), 10],
 ];
 
