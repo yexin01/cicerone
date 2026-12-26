@@ -117,7 +117,10 @@ describe('reviewing before saving', () => {
     // one confirmation, and it is about the second save
     await user().click(screen.getByRole('button', { name: 'Undo' }));
     expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1']);
-    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    // it leaves with the next frame; one of the first save would stay for seconds
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument(), {
+      timeout: 1000,
+    });
   });
 
   it('puts the places into the plan on the days that suit them, in one undo step', async () => {
