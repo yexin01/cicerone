@@ -19,7 +19,7 @@ import { CAPS } from './limits.ts';
 import type { Edit } from './llmSchemas.ts';
 import type { Resolution } from './resolve.ts';
 import { onTimeline } from './schedule.ts';
-import { priceOf, proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
+import { proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
 import { cleanName, isPlaceholderName, samePlaceName } from './text.ts';
 import type { Unconfirmed } from './judge.ts';
 
@@ -128,9 +128,8 @@ function refusal(activity: Activity, action: Edit['action'], guards: EditGuards)
 }
 
 function newActivity(proposal: Proposal, time: string, city: string, itinerary: Itinerary): NewActivity {
-  const travelers = itinerary.travelers ?? 1;
   const draft = proposedActivity(proposal, 'draft', city, parseTime(time), {
-    travelers,
+    travelers: itinerary.travelers ?? 1,
     currency: itinerary.currency,
   });
   return {
@@ -141,7 +140,7 @@ function newActivity(proposal: Proposal, time: string, city: string, itinerary: 
     time,
     durationMinutes: draft.durationMinutes,
     estimatedCost: draft.estimatedCost,
-    priceDetail: priceOf(proposal.cost, proposal.priceNote, { travelers, currency: itinerary.currency }),
+    priceDetail: draft.priceDetail,
     tags: draft.tags,
     why: draft.why,
     tips: draft.tips,

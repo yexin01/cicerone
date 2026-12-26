@@ -75,6 +75,29 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(titlesOf(itinerary).flat().sort()).toEqual(['Colosseum', 'Pantheon', 'Piazza Navona']);
   });
 
+  it('calls a stop free only when that is what the estimate says', async () => {
+    const deps = testDeps({
+      llm: scriptedModel(
+        drafts([
+          [
+            stop('Trevi Fountain', { estimatedCost: 0 }),
+            stop('Pantheon', { estimatedCost: 10 }),
+            stop('Piazza Navona', { estimatedCost: -1 }),
+          ],
+        ]),
+      ),
+      places: fakePlaces(romePlaces()),
+    });
+    // the gallery is added by code, which knows nothing about its price
+    const { itinerary } = await plan({ durationDays: 1, mustVisit: 'Capitoline Museums' }, { deps });
+    const price = (title: string) => stopNamed(itinerary, title).priceDetail?.category;
+    expect(price('Trevi Fountain')).toBe('free');
+    expect(price('Pantheon')).toBe('paid');
+    expect(price('Piazza Navona')).toBeUndefined();
+    expect(price('Capitoline Museums')).toBeUndefined();
+    expect(stopNamed(itinerary, 'Capitoline Museums').estimatedCost).toBe(0);
+  });
+
   it('cuts an overloaded day to something that fits, keeping the must-see', async () => {
     const names = romePlaces()
       .map((p) => p.name)

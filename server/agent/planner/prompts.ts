@@ -136,7 +136,7 @@ export interface OutlineStopFacts {
   indoor: boolean;
   mustBook: boolean;
   why: string;
-  estimatedCost: number;
+  estimatedCost?: number;
 }
 
 export function dayPrompt(args: {

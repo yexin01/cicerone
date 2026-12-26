@@ -22,17 +22,17 @@ export interface Proposal {
   description: string;
   tags: string[];
   tips: string[];
-  /** Estimate for the whole party, in the trip currency. */
-  cost: number;
+  /** Estimate for the whole party, in the trip currency: 0 is free, and left out is not known. */
+  cost?: number;
   priceNote: string;
 }
 
 const MAX_COST = 10_000_000;
 
 const money = (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.round(Math.min(value, MAX_COST) * 100) / 100
-    : 0;
+    : undefined;
 
 const duration = (value: unknown, type: StopType) => {
   const fallback = type === 'food' ? 75 : 90;
@@ -69,12 +69,13 @@ export interface PlanMoney {
   currency: string;
 }
 
+/** What a stop costs, as far as it is known: no price is not the same as free. */
 export function priceOf(
-  cost: number,
-  note: string,
+  { cost, priceNote: note }: Pick<Proposal, 'cost' | 'priceNote'>,
   { travelers, currency }: PlanMoney,
-): Activity['priceDetail'] {
-  return {
+): Pick<Activity, 'estimatedCost' | 'priceDetail'> {
+  if (cost === undefined) return { estimatedCost: 0 };
+  const priceDetail: Activity['priceDetail'] = {
     category: cost > 0 ? 'paid' : 'free',
     amount: cost,
     perPerson: Math.round((cost / Math.max(1, travelers)) * 100) / 100,
@@ -82,6 +83,7 @@ export function priceOf(
     // never a fact: no provider confirmed it
     description: note ? `Estimate. ${note}` : 'Estimate',
   };
+  return { estimatedCost: cost, priceDetail };
 }
 
 /** The activity as proposed, before anything confirmed it. */
@@ -100,8 +102,7 @@ export function proposedActivity(
     location: city,
     type: proposal.type,
     durationMinutes: proposal.durationMinutes,
-    estimatedCost: proposal.cost,
-    priceDetail: priceOf(proposal.cost, proposal.priceNote, plan),
+    ...priceOf(proposal, plan),
     isLocked: false,
     feedback: 'neutral',
     verification: 'unverified',

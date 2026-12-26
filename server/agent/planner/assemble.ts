@@ -374,7 +374,6 @@ function addMissingWishes(
           description: '',
           tags: [],
           tips: [],
-          cost: 0,
           priceNote: '',
         },
         resolution,
