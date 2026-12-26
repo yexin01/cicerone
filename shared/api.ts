@@ -213,11 +213,6 @@ export const RefineRequestSchema = z.object({
   profile: TravelerProfileSchema.optional(),
   /** Restrict changes to one day. */
   dayNumber: z.number().int().min(1).optional(),
-  /**
-   * `replan_from_now`: keep everything before `now` untouched and reshuffle the rest of that day.
-   */
-  mode: z.enum(['refine', 'replan_from_now']).default('refine'),
-  now: z.object({ date: DateSchema, time: TimeSchema, location: LatLngSchema.optional() }).optional(),
 });
 export type RefineRequest = z.infer<typeof RefineRequestSchema>;
 
@@ -348,6 +343,8 @@ export type ParseTripRequest = z.infer<typeof ParseTripRequestSchema>;
 
 export const ParseTripResponseSchema = z.object({
   draft: TripInputSchema.partial(),
+  /** The text names a month or a season and no day: `draft.startDate` is some day in it. */
+  monthOnly: z.boolean().optional(),
   /** Names of important fields the text did not specify, e.g. `startDate`. */
   missing: z.array(z.string()).default([]),
   /** At most one or two clarifying questions worth asking. */

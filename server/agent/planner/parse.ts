@@ -9,25 +9,7 @@ import { LIMITS, type Limits } from './limits.ts';
 import { ParsedSchema, type Parsed } from './llmSchemas.ts';
 import { askModel } from './model.ts';
 import { parsePrompt } from './prompts.ts';
-import { cleanName } from './text.ts';
-
-/** Words and shapes that can date a trip, in the languages travelers commonly write. */
-const DATE_HINT = new RegExp(
-  [
-    String.raw`\b(?:today|tonight|tomorrow|weekend|spring|summer|autumn|fall|winter|christmas|xmas|easter|thanksgiving|halloween|new year)\b`,
-    String.raw`\b(?:next|this|coming|following)\s+\p{L}+`,
-    String.raw`\bin\s+(?:\d+|a|one|two|three|four|few|couple of)\s+(?:days?|weeks?|months?)\b`,
-    String.raw`\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b`,
-    String.raw`\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b`,
-    'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre',
-    'janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre',
-    'januar|februar|märz|juni|juli|oktober|dezember|januari|februari|maart|augustus',
-    'gennaio|febbraio|aprile|maggio|giugno|luglio|settembre|ottobre|dicembre',
-    'janeiro|fevereiro|março|maio|junho|julho|setembro|outubro|dezembro',
-    String.raw`\d{1,4}\s*[/.]\s*\d{1,2}|\d{4}-\d{2}-\d{2}|\b\d{1,2}(?:st|nd|rd|th)\b|\d\s*[月日]`,
-  ].join('|'),
-  'iu',
-);
+import { cleanName, fold, words } from './text.ts';
 
 const within = (value: number | null, min: number, max: number) =>
   typeof value === 'number' && Number.isFinite(value) && value >= min
@@ -72,9 +54,16 @@ const known = (values: readonly string[], options: readonly { id: string }[]) =>
   ].filter((v) => ids.has(v));
 };
 
+/** Whether the text has these words, in whatever language it is written. */
+function quotes(text: string, said: string | null): boolean {
+  const quoted = words(said ?? '');
+  return quoted.length > 0 && quoted.every((word) => fold(text).includes(word));
+}
+
+/** A date is only kept with the words it was made of: one that nobody named was made up. */
 function startDate(parsed: Parsed, text: string, today: string): string | undefined {
   const date = parsed.startDate?.trim();
-  if (!date || !isValidDate(date) || !DATE_HINT.test(text)) return undefined;
+  if (!date || !isValidDate(date) || !quotes(text, parsed.whenWords)) return undefined;
   const ahead = diffDays(today, date);
   return ahead >= 0 && ahead <= 1100 ? date : undefined;
 }
@@ -156,6 +145,7 @@ export async function parseTripText(
   const open = QUESTIONS.filter(([field]) => draft[field] === undefined);
   return {
     draft,
+    ...(draft.startDate && answer.monthOnly ? { monthOnly: true } : {}),
     missing: open.map(([field]) => field),
     questions: open.slice(0, 2).map(([, question]) => question),
   };

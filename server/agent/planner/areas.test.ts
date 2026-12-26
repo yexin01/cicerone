@@ -511,6 +511,7 @@ describe('changing a trip through several places', () => {
       activityId: null,
       dayNumber: 2,
       startTime: '12:30',
+      hourAsked: false,
       durationMinutes: null,
       reason: null,
       stop: stop(name, { type, placeQuery: `${name}, Florence` }),

@@ -436,7 +436,7 @@ function detailDay(ctx: MockLlmContext) {
 
 type Stop = TripRendering['days'][number]['stops'][number];
 
-const NO_EDIT = { dayNumber: null, startTime: null, durationMinutes: null, stop: null };
+const NO_EDIT = { dayNumber: null, startTime: null, hourAsked: false, durationMinutes: null, stop: null };
 
 interface Picker {
   trip: TripRendering;
@@ -656,20 +656,25 @@ const MONTHS = [
   'december',
 ];
 
-function startDate(text: string, today: string): string | null {
-  const iso = /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0];
-  if (iso) return iso;
-  if (/\btomorrow\b/i.test(text)) return addDays(today, 1);
+type When = Pick<Parsed, 'whenWords' | 'startDate' | 'monthOnly'>;
+
+function whenOf(text: string, today: string): When {
+  const day = /\b(?:\d{4}-\d{2}-\d{2}|tomorrow)\b/i.exec(text)?.[0];
+  if (day) {
+    const startDate = /\d/.test(day) ? day : addDays(today, 1);
+    return { whenWords: day, startDate, monthOnly: false };
+  }
   // "may" is only a month when it follows a preposition
-  const named = new RegExp(`\\b(?:in|during|next|early|late|mid)\\s+(${MONTHS.join('|')})\\b`, 'i').exec(
-    text,
-  );
-  if (!named?.[1]) return null;
-  const month = MONTHS.indexOf(named[1].toLowerCase()) + 1;
+  const named = new RegExp(`\\b(in|during|next|early|late|mid)\\s+(${MONTHS.join('|')})\\b`, 'i').exec(text);
+  if (!named?.[1] || !named[2]) return { whenWords: null, startDate: null, monthOnly: false };
+  const month = MONTHS.indexOf(named[2].toLowerCase()) + 1;
   const current = Number(today.slice(5, 7));
-  if (month === current) return addDays(today, 7);
   const year = Number(today.slice(0, 4)) + (month < current ? 1 : 0);
-  return `${year}-${String(month).padStart(2, '0')}-10`;
+  return {
+    whenWords: named[0],
+    startDate: month === current ? addDays(today, 7) : `${year}-${String(month).padStart(2, '0')}-10`,
+    monthOnly: !/early|late|mid/i.test(named[1]),
+  };
 }
 
 const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -711,7 +716,7 @@ function parse(ctx: MockLlmContext): Parsed {
 
   return {
     destination,
-    startDate: startDate(text, today),
+    ...whenOf(text, today),
     endDate: null,
     durationDays: daysOf(text),
     travelers: people ? Number(people) : (partyOf(text) ?? (couple ? 2 : solo ? 1 : null)),

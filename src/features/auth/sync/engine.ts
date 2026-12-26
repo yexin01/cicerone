@@ -27,7 +27,14 @@ import {
   uploadDocument,
 } from './content.ts';
 import { decide, isDirty, settledLink } from './decide.ts';
-import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
+import {
+  hasArrived,
+  hasSubstance,
+  mergeProfiles,
+  profileBase,
+  profileHash,
+  readRemoteProfile,
+} from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import type { Refusal, RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 import { accountIn, unsavedIn } from './state.ts';
@@ -209,6 +216,7 @@ export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | '
     account.deletes = {};
     account.away = {};
     account.sent = {};
+    delete account.profileSent;
     account.unreadable = {};
     delete account.lastSyncedAt;
     for (const id of ids) {
@@ -770,7 +778,11 @@ function profileReadable(store: ProfileStore): boolean {
  * another account left here is neither shown to this one nor sent with its requests; what its account
  * has not received yet is set aside until it is back.
  */
-function takeOverProfile({ userId, profile, state }: SyncDeps): void {
+export function takeOverProfile({
+  userId,
+  profile,
+  state,
+}: Pick<SyncDeps, 'userId' | 'profile' | 'state'>): void {
   const before = state.read();
   const owner = before.profileOwner;
   if (owner === userId || !profileReadable(profile)) return;
@@ -788,11 +800,14 @@ function takeOverProfile({ userId, profile, state }: SyncDeps): void {
   const error = state.update((s) => {
     const theirs = accountIn(s, owner);
     delete theirs.aside;
-    if (profileUnsent(left, theirs.profile)) theirs.aside = left;
+    if (theirs.profileSent || profileUnsent(left, theirs.profile)) theirs.aside = left;
     // This browser holds no copy any more: the account's is taken as it is, not merged with nothing.
     else delete theirs.profile;
     const mine = accountIn(s, userId);
-    if (!mine.aside && !mine.profile?.detached) delete mine.profile;
+    if (!mine.aside && !mine.profile?.detached) {
+      delete mine.profile;
+      delete mine.profileSent;
+    }
     delete mine.aside;
     s.profileOwner = userId;
   });
@@ -815,16 +830,18 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
   checkStopped();
   if (!profileReadable(profile)) return;
 
-  const stored = state.account(userId).profile;
+  const { profile: stored, profileSent: sent } = state.account(userId);
   const local = profile.getState().profile;
 
   const remember = (version: string, agreed: TravelerProfile) =>
     state.updateAccount(userId, (account, s) => {
       account.profile = profileBase(agreed, version);
+      delete account.profileSent;
       s.profileOwner = userId;
     });
   const send = async (next: TravelerProfile, version: string | null) => {
     const data = storable(next);
+    state.updateAccount(userId, (account) => void (account.profileSent = profileBase(data, '')));
     const written =
       version === null ? await remote.insertProfile(data) : await remote.updateProfile(version, data);
     if (written === null) report.again = true;
@@ -856,8 +873,9 @@ async function syncProfile(deps: SyncDeps, report: SyncReport, checkStopped: () 
     report.unreadable += 1;
     return;
   }
-  // A detached copy starts over, as two that never met.
-  const base = stored?.detached ? undefined : stored;
+  // A detached copy starts over, as two that never met. What was sent and did arrive, if only without
+  // an answer, is what both sides have held last.
+  const base = stored?.detached ? undefined : sent && hasArrived(sent, stored, cloud) ? sent : stored;
   if (base && row.version === base.version && profileHash(local) === base.hash) return;
 
   // A browser with nothing to say takes the account's profile as it is.

@@ -22,13 +22,20 @@ import type {
 import { createQueue, mapLimit } from '../../lib/concurrency.ts';
 import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
 import { stageClock } from './async.ts';
-import { travelDayWindow, type TripRequest } from './context.ts';
+import { planningWindow, type TripRequest } from './context.ts';
 import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
-import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
-import { byDay, holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import {
+  kindWords,
+  tripStopFinder,
+  type FindStop,
+  type Resolution,
+  type Resolver,
+  type Whereabouts,
+} from './resolve.ts';
+import { byDay, holdFor, latestEnd, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
 import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
 
@@ -64,6 +71,8 @@ export interface AssembleContext {
   destination: Destination;
   resolver: Resolver;
   findArea: FindArea;
+  /** What the traveler's imports say about which place is meant. */
+  pinned: Whereabouts['pinned'];
   findStop: FindStop;
   lookUp: LookUpStop;
   money: PlanMoney;
@@ -161,6 +170,12 @@ function kindOfPlace(place: PlaceSummary | undefined): StopType {
   return (place?.primaryType && kindOf([place.primaryType])) || kindOf(place?.types ?? []) || 'culture';
 }
 
+const SNACKS = kindWords('cafe|coffee|tea|bakery|ice_cream|dessert');
+
+/** Somewhere for a coffee or an ice cream, and not for lunch or dinner. */
+const isSnackBar = ({ primaryType, types = [] }: PlaceSummary) =>
+  primaryType ? SNACKS.test(primaryType) : types.some((t) => SNACKS.test(t)) && !types.includes('restaurant');
+
 /** Why a real place still cannot go into this traveler's plan. */
 export function unsuitable(
   preferences: TravelPreferences,
@@ -210,7 +225,7 @@ export async function assembleDays(
   if (!destination.picked && destination.sure && nothingThere && !statuses.has('matched')) {
     // the map may know another place by the name the traveler typed: go by the cities the plan names
     destination = unplaced(destination);
-    findStop = tripStopFinder(resolver, findArea, destination);
+    findStop = tripStopFinder(resolver, findArea, destination, ctx.pinned);
     lookUp = createStopLookup(findStop, signal);
     lookups = await lookAll();
   }
@@ -230,11 +245,12 @@ export async function assembleDays(
   const checked = destination.sure || destination.center ? lookups : withoutStrays(lookups);
   const numbers = drafted.map((day) => day.dayNumber);
   /** Whether it is open by then, and over before the day is. */
-  const worksInTheEvening = (stop: Activity, { date, dayNumber }: DraftDay, hours?: OpeningHours) => {
+  const worksInTheEvening = (stop: Activity, day: DraftDay, hours?: OpeningHours) => {
     const start = parseTime(stop.time);
-    const { end } = travelDayWindow(request.window, request.input.logistics, dayNumber, numbers);
-    const { status } = checkOpen(hours, date, start, stop.durationMinutes);
-    return start + stop.durationMinutes <= end && status !== 'closed' && status !== 'partial';
+    const window = planningWindow(request, day, numbers);
+    const { status } = checkOpen(hours, day.date, start, stop.durationMinutes);
+    const inTime = start + stop.durationMinutes <= latestEnd(stop, window);
+    return inTime && status !== 'closed' && status !== 'partial';
   };
   let counter = 0;
   const seenPlaces = new Set<string>();
@@ -257,7 +273,8 @@ export async function assembleDays(
       leaveOut(name, `not in ${day.city}`);
       return undefined;
     }
-    if (resolution.status === 'not_found' && !required && isPlaceholderName(name, day.city)) {
+    const at = 'at' in resolution ? resolution.at : undefined;
+    if (resolution.status === 'not_found' && !at && !required && isPlaceholderName(name, day.city)) {
       leaveOut(name, 'not a specific place');
       return undefined;
     }
@@ -280,6 +297,7 @@ export async function assembleDays(
       if (hours) out.hours[matched.place.id] = hours;
       if (matched.confidence === 'ambiguous') out.unconfirmed.set(id, 'ambiguous');
     } else {
+      if (at) activity = { ...activity, coordinates: at };
       out.unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');
     }
     seenNames.add(nameKey(name));
@@ -333,7 +351,7 @@ export async function assembleDays(
 
 const NAMED_IN_A_NOTE = 3;
 
-const listed = (names: readonly string[], most: number) =>
+export const listed = (names: readonly string[], most: number) =>
   `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
@@ -373,7 +391,7 @@ function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefin
   const { request } = ctx;
   const numbers = out.days.map((d) => d.dayNumber);
   const days = out.days.map((day, i) => {
-    const window = travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers);
+    const window = planningWindow(request, day, numbers);
     const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
     const meters = point && middle ? haversineMeters(point, middle) : 3_000;
     const free = window.end - window.start - day.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
@@ -383,6 +401,46 @@ function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefin
   // further than that it cannot be reached and seen in one day
   const near = days.filter(({ meters }) => meters <= DAY_TRIP_METERS);
   return near.sort((a, b) => a.score - b.score)[0]?.i;
+}
+
+interface Table {
+  /** Index of the day. */
+  at: number;
+  start: number;
+  /** The meal that was planned for then. */
+  instead?: Activity;
+}
+
+const MEAL_MINUTES = 75;
+const MEALS = [
+  ['dinner', 19 * 60 + 30],
+  ['lunch', 13 * 60],
+] as const;
+
+/**
+ * Where a restaurant the traveler asked for comes in: as a dinner, or else a lunch, on the nearest day
+ * on which it is open then, in place of the one that was drafted.
+ */
+function tableAt(
+  { request }: AssembleContext,
+  out: Assembled,
+  { place, details }: Extract<Resolution, { status: 'matched' }>,
+): Table | undefined {
+  const numbers = out.days.map((d) => d.dayNumber);
+  const tables = out.days.flatMap((day, at) => {
+    const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
+    const meters = place.location && middle ? haversineMeters(place.location, middle) : 3_000;
+    const { start: from, end, evening = end } = planningWindow(request, day, numbers);
+    return MEALS.flatMap(([slot, usual], i) => {
+      const instead = day.activities.find((a) => out.slots.get(a.id) === slot);
+      const start = instead ? parseTime(instead.time) : usual;
+      const inTime = start >= from && start + MEAL_MINUTES <= evening;
+      if (!inTime || meters > DAY_TRIP_METERS || (instead && out.keep.has(instead.id))) return [];
+      const { status } = checkOpen(details?.openingHours, day.date, start, MEAL_MINUTES);
+      return [{ at, start, instead, score: (status === 'closed' ? 100 : 0) + 2 * i + meters / 1000 }];
+    });
+  });
+  return tables.sort((a, b) => a.score - b.score)[0];
 }
 
 function addMissingWishes(
@@ -395,6 +453,11 @@ function addMissingWishes(
 ): void {
   const { request } = ctx;
   const ignore = areaWords(request);
+  // what is planned already is not given up for one that is not
+  for (const wish of wishes) {
+    const stop = plannedStop(out, wish, ignore);
+    if (stop) out.keep.add(stop.id);
+  }
 
   for (const wish of wishes) {
     let stop = plannedStop(out, wish, ignore);
@@ -402,22 +465,29 @@ function addMissingWishes(
       if (visitsTown(out, wish)) continue;
       const { resolution } = wish;
       const place = resolution.status === 'matched' ? resolution.place : undefined;
-      const at = chooseDay(ctx, out, place?.location);
+      const type = kindOfPlace(place);
+      const snack = place !== undefined && type === 'food' && isSnackBar(place);
+      const table =
+        resolution.status === 'matched' && type === 'food' && !snack
+          ? tableAt(ctx, out, resolution)
+          : undefined;
+      const at = table?.at ?? chooseDay(ctx, out, place?.location);
       if (at === undefined) {
         leaveOut(wish.name, 'too far from the rest of the trip');
         continue;
       }
       const day = out.days[at] as DayPlan;
-      const list = [...day.activities];
+      const list = day.activities.filter((a) => a !== table?.instead);
       stop = add(
         list,
         drafted[at] as DraftDay,
         {
           name: wish.name,
           query: wish.name,
-          type: kindOfPlace(place),
-          durationMinutes: 90,
-          indoor: true,
+          type,
+          start: table?.start ?? (snack ? 16 * 60 : undefined),
+          durationMinutes: snack ? 45 : type === 'food' ? MEAL_MINUTES : 90,
+          indoor: type !== 'nature',
           mustBook: false,
           why: 'You asked to see it.',
           description: '',
@@ -429,12 +499,13 @@ function addMissingWishes(
         true,
       );
       if (!stop) continue;
+      if (table?.instead) out.notes.push(`Left out ${table.instead.title} to eat at ${wish.name}.`);
+      list.pop();
       // before the evening, so the repair pass starts from a sensible order
-      const evening = day.activities.findIndex((a) => EVENING_SLOTS.has(out.slots.get(a.id)));
-      if (evening >= 0) {
-        list.pop();
-        list.splice(evening, 0, stop);
-      }
+      const next = list.findIndex((a) =>
+        table ? parseTime(a.time) > table.start : EVENING_SLOTS.has(out.slots.get(a.id)),
+      );
+      list.splice(next < 0 ? list.length : next, 0, stop);
       out.days[at] = { ...day, activities: list };
     }
     const id = stop.id;

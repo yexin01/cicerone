@@ -10,7 +10,7 @@ import { createAuth } from './auth.ts';
 import { buildDeps, publicConfig } from './deps.ts';
 import { isGoogleMode, loadEnv } from './env.ts';
 import { AppError, errorResponse, toAppError } from './lib/errors.ts';
-import { rateLimit } from './lib/rateLimit.ts';
+import { COSTLY_WINDOW_MS, rateLimit } from './lib/rateLimit.ts';
 import { briefRoutes } from './routes/brief.ts';
 import { chatRoutes } from './routes/chat.ts';
 import { configRoutes } from './routes/config.ts';
@@ -37,8 +37,11 @@ const COSTLY = [
   { keyPrefix: 'chat', paths: ['/chat'], share: 2 },
   // The model watches videos and reads files and pages, and nobody knows beforehand how long they are.
   { keyPrefix: 'import', paths: ['/import/*'], share: 1 },
+  // Every briefing pays for a web search.
+  { keyPrefix: 'brief', paths: ['/destination/*'], share: 1 },
+  // Google bills each of these. A long trip with much to mend asks for the hours of every stop.
+  { keyPrefix: 'places', paths: ['/places/search', '/places/details'], share: 10 },
 ];
-const COSTLY_WINDOW_MS = 10 * 60_000;
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
 // Lookups billed by Google Maps Platform. Photos are left out: an <img> cannot send a token.
 const PAID_DATA_PATHS = [
@@ -136,7 +139,12 @@ export function createApp(deps: AppDeps) {
 
   for (const group of ROUTE_GROUPS) app.route('/', group(deps));
 
-  app.notFound((c) => errorResponse(c, new AppError('not_found', 'Not found.')));
+  app.notFound((c) => {
+    // vercel.json also sends requests for missing files under /assets here: a rule there lets files in
+    // that folder be kept for a year, and without this header the 404 would be kept as long.
+    c.header('Cache-Control', 'no-store');
+    return errorResponse(c, new AppError('not_found', 'Not found.'));
+  });
   app.onError((err, c) => {
     const error = toAppError(err);
     const context = { method: c.req.method, path: c.req.path, code: error.code };

@@ -5,4 +5,5 @@ export type { PlaceCardProps } from './PlaceCard.tsx';
 export { FindPlaceDialog } from './FindPlaceDialog.tsx';
 export { PlaceDetailsPanel } from './PlaceDetailsPanel.tsx';
 export { NearbySearchPanel } from './NearbySearchPanel.tsx';
+export { standingOut } from './nearby.ts';
 export { addToDay } from './planActions.ts';

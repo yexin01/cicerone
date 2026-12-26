@@ -45,9 +45,9 @@ afterEach(() => {
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-async function start(remote = cloud.forUser('user-a')) {
+async function start(remote = cloud.forUser('user-a'), userId = 'user-a') {
   controller = startSyncController({
-    userId: 'user-a',
+    userId,
     trips: device.trips,
     profile: device.profile,
     state: device.state,
@@ -64,6 +64,33 @@ const titleInCloud = () => (cloud.live('user-a')[0]!.data as Itinerary).title;
 const count = (method: string) => cloud.calls.filter((c) => c === `user-a ${method}`).length;
 
 describe('a profile written while signed in', () => {
+  it('is neither shown to nor changed by the next account, also before that one has synced', async () => {
+    const memories = () => device.profile.getState().profile.memories.map((m) => m.text);
+    const inCloud = (user: string) =>
+      (cloud.profiles.get(user)?.data as { memories: { text: string }[] }).memories.map((m) => m.text);
+    const change = async (user: string) => {
+      controller?.stop();
+      device.signIn(user);
+      await start(cloud.forUser(user), user);
+    };
+    await start();
+    device.profile.getState().addMemory({ text: 'Of the first', kind: 'like' });
+    await controller!.sync();
+
+    online = false;
+    await change('user-b');
+    expect(memories()).toEqual([]);
+    device.profile.getState().addMemory({ text: 'Of the second', kind: 'like' });
+
+    online = true;
+    await controller!.sync();
+    await change('user-a');
+    await controller!.sync();
+    expect(memories()).toEqual(['Of the first']);
+    expect(inCloud('user-a')).toEqual(['Of the first']);
+    expect(inCloud('user-b')).toEqual(['Of the second']);
+  });
+
   it('stays this account’s even if it never gets out, and is not handed to the next one', async () => {
     await start();
     online = false;

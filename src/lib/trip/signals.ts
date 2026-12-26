@@ -5,15 +5,20 @@
 
 import type { ApplyOpsResult } from '../../../shared/engine/ops.ts';
 import type { ItineraryOp } from '../../../shared/ops.ts';
-import type { Activity, ExtractedPlace, Itinerary } from '../../../shared/schemas.ts';
+import { affinityKey, isTelling } from '../../../shared/personalization.ts';
+import type { PreferenceSignal } from '../../../shared/profile.ts';
+import type { Activity, Itinerary, WishlistItem } from '../../../shared/schemas.ts';
 import { sanitizeForStorage } from '../../../shared/storage.ts';
 import { learnProfile } from '../api/endpoints.ts';
 import { getProfileForRequest, useProfileStore } from '../stores/profile.ts';
 import type { NewSignal } from '../stores/profile.ts';
 import { useTripsStore } from '../stores/trips.ts';
+import type { ApplyOptions } from '../stores/trips.ts';
 import { withStableIds } from './proposals.ts';
 
 const DESCRIPTION_CHARS = 200;
+/** One save is one act: a whole list must not push out everything else the traveler showed us. */
+const LEARNED_FROM = 20;
 
 function activityOf(itinerary: Itinerary, id: string | undefined): Activity | undefined {
   return itinerary.days.flatMap((d) => d.activities).find((a) => a.id === id);
@@ -39,6 +44,23 @@ function signal(
 }
 
 /**
+ * What leaving out a stop says, if anything. A full day is trimmed far more often than a taste is
+ * shown, so only what the plan has none of any more counts: one church less, with others left in it,
+ * made room.
+ */
+function whatIsGone(activity: Activity | undefined, after: Itinerary): Activity | undefined {
+  if (!activity) return undefined;
+  const left = after.days.flatMap((d) => d.activities);
+  const stillThere = new Set(left.flatMap((a) => (a.tags ?? []).map(affinityKey)));
+  const gone: Activity = {
+    ...activity,
+    type: left.some((a) => a.type === activity.type) ? 'custom' : activity.type,
+    tags: (activity.tags ?? []).filter((tag) => !stillThere.has(affinityKey(tag))),
+  };
+  return isTelling(gone) ? gone : undefined;
+}
+
+/**
  * The signals in a set of applied operations. Signals are persisted, so they are read from the
  * trip as it would be stored (`before` / `after` are passed through `sanitizeForStorage`).
  */
@@ -60,9 +82,9 @@ export function signalsForOps(
     if (op.op === 'add_activity') {
       found.push(signal('added', activityOf(next, op.activityId), destination));
     } else if (op.op === 'remove_activity') {
-      found.push(signal('removed', activityOf(old, op.activityId), destination));
+      found.push(signal('removed', whatIsGone(activityOf(old, op.activityId), next), destination));
     } else if (op.op === 'replace_activity') {
-      found.push(signal('replaced', activityOf(old, op.activityId), destination));
+      found.push(signal('replaced', whatIsGone(activityOf(old, op.activityId), next), destination));
       found.push(signal('added', activityOf(next, op.activityId), destination));
     } else if (op.op === 'update_activity') {
       const was = activityOf(old, op.activityId);
@@ -76,58 +98,87 @@ export function signalsForOps(
   });
 }
 
-function record(signals: NewSignal[]): void {
-  const { recordSignal } = useProfileStore.getState();
-  for (const entry of signals) recordSignal(entry);
+/** What an edit taught. It is taken back when the edit is undone, and learned again on redo. */
+function lesson(): { learn: (signals: NewSignal[]) => void; onHistory: ApplyOptions['onHistory'] } {
+  let signals: NewSignal[] = [];
+  let recorded: PreferenceSignal[] = [];
+  const learn = (found: NewSignal[]) => {
+    signals = found;
+    recorded = signals.flatMap((s) => useProfileStore.getState().recordSignal(s) ?? []);
+  };
+  const forget = () => {
+    for (const signal of recorded.toReversed()) useProfileStore.getState().forgetSignal(signal);
+    recorded = [];
+  };
+  return { learn, onHistory: (direction) => (direction === 'undo' ? forget() : learn(signals)) };
+}
+
+export interface EditOptions {
+  /** The undo step's name. */
+  label?: string;
+  /** `false` for a change that was made for another reason than taste, like a closed museum. */
+  taste?: false | undefined;
 }
 
 /** The traveler's own edit: applies it (one undo step) and records what it says about them. */
 export function editTrip(
   tripId: string,
   ops: ItineraryOp[],
-  options: { label?: string } = {},
+  { label, taste }: EditOptions = {},
 ): ApplyOpsResult | null {
   const trips = useTripsStore.getState();
   trips.syncFromStorage();
   const before = useTripsStore.getState().trips[tripId];
   const { ops: prepared } = withStableIds({ id: '', summary: '', ops });
-  const result = trips.applyOps(tripId, prepared, { source: 'user', ...options });
-  if (before && result && result.applied > 0 && result.itinerary !== before) {
-    record(signalsForOps(before, result.itinerary, prepared, result.errors));
+  const { learn, onHistory } = lesson();
+  const result = trips.applyOps(tripId, prepared, {
+    source: 'user',
+    onHistory,
+    ...(label === undefined ? {} : { label }),
+  });
+  if (taste !== false && before && result && result.applied > 0 && result.itinerary !== before) {
+    learn(signalsForOps(before, result.itinerary, prepared, result.errors));
   }
   return result;
 }
 
-/** `acceptProposal`, recording that the traveler wanted these changes. */
+/**
+ * `acceptProposal`, recording what the traveler got added. What a suggestion takes out was the
+ * assistant's pick, for the weather, the time or a closure.
+ */
 export function acceptProposalWithSignals(tripId: string, proposalId: string): ApplyOpsResult | null {
   const trips = useTripsStore.getState();
   trips.syncFromStorage();
   const before = useTripsStore.getState().trips[tripId];
   const proposal = trips.proposalsFor(tripId).find((p) => p.id === proposalId);
-  const result = trips.acceptProposal(tripId, proposalId);
+  const { learn, onHistory } = lesson();
+  const result = trips.acceptProposal(tripId, proposalId, { onHistory });
   if (before && proposal && result && result.applied > 0) {
-    record(signalsForOps(before, result.itinerary, proposal.change.ops, result.errors));
+    const found = signalsForOps(before, result.itinerary, proposal.change.ops, result.errors);
+    learn(found.filter(({ kind }) => kind === 'added'));
   }
   return result;
 }
 
-/** Call when the traveler saves an idea to a trip's wishlist. */
-export function recordWishlistSave(
-  place: Pick<ExtractedPlace, 'name' | 'note' | 'category' | 'city'>,
-  destination?: string,
-): void {
-  const where = place.city ?? destination;
-  record([
-    {
+/** Adds an idea to a trip's saved places (one undo step) and records that the traveler wanted it. */
+export function saveIdea(tripId: string, item: WishlistItem, label: string): boolean {
+  const { learn, onHistory } = lesson();
+  const add = (list: WishlistItem[]) => [...list.filter((other) => other.id !== item.id), item];
+  const saved = useTripsStore.getState().setWishlist(tripId, add, { label, onHistory });
+  const trip = useTripsStore.getState().trips[tripId];
+  if (!saved || !trip) return false;
+  learn(
+    (item.places ?? []).slice(0, LEARNED_FROM).map(({ name, note, category, city }) => ({
       kind: 'wishlist',
       activity: {
-        title: place.name,
-        type: place.category ?? 'custom',
-        ...(where ? { destination: where } : {}),
-        ...(place.note ? { description: place.note.slice(0, DESCRIPTION_CHARS) } : {}),
+        title: name,
+        type: category ?? 'custom',
+        destination: city ?? trip.destination,
+        ...(note ? { description: note.slice(0, DESCRIPTION_CHARS) } : {}),
       },
-    },
-  ]);
+    })),
+  );
+  return true;
 }
 
 /**

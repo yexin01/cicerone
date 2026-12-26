@@ -43,7 +43,6 @@ describe('routes', () => {
     ['/s#payload', 'This link does not open a trip', 'Shared trip | Cicerone'],
     ['/no/such/page', 'Page not found', 'Page not found | Cicerone'],
     ['/dev/ui', 'UI kit', 'UI kit | Cicerone'],
-    ['/dev/ui/workspace', 'Lisbon, slow and steep', 'Workspace demo | Cicerone'],
   ])('%s renders "%s"', async (path, name, title) => {
     visit(path);
     render(<App />);

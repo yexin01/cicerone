@@ -4,13 +4,10 @@ import { toastWithUndo, type UndoToastOptions } from '../../components/trip/undo
 import { toast } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { countLabel, tripName } from '../../lib/trip/labels.ts';
-import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
+import { editTrip, saveIdea } from '../../lib/trip/signals.ts';
 import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
 import { useInboxStore } from './inbox.ts';
 import { planStops } from './places.ts';
-
-/** Places of one save that say something about the traveler's taste. */
-const LEARNED_FROM = 20;
 
 /** "3 places", or what the item itself is when no place was found in it. */
 const what = (item: WishlistItem) =>
@@ -25,11 +22,7 @@ export function saveToTrip(
   item: WishlistItem,
   options: Pick<UndoToastOptions, 'onUndo'> = {},
 ): boolean {
-  const saved = useTripsStore
-    .getState()
-    .setWishlist(tripId, (list) => [...list.filter((other) => other.id !== item.id), item], {
-      label: `Save ${what(item)}`,
-    });
+  const saved = saveIdea(tripId, item, `Save ${what(item)}`);
   const trip = useTripsStore.getState().trips[tripId];
   if (!saved || !trip) {
     toast.error('That could not be saved to the trip', {
@@ -37,8 +30,6 @@ export function saveToTrip(
     });
     return false;
   }
-  // one save is one act: a whole list must not push out everything else they showed us
-  for (const place of (item.places ?? []).slice(0, LEARNED_FROM)) recordWishlistSave(place, trip.destination);
   toastWithUndo(tripId, `Saved ${what(item)} to ${tripName(trip)}`, options);
   return true;
 }

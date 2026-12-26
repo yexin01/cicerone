@@ -102,7 +102,7 @@ describe('RefineDialog', () => {
 
     expect(await screen.findByText('Plan updated')).toBeVisible();
     expect(screen.getByText('Made the day lighter.')).toBeVisible();
-    expect(sent[0]).toMatchObject({ instruction: 'Slower please', dayNumber: 1, mode: 'refine' });
+    expect(sent[0]).toMatchObject({ instruction: 'Slower please', dayNumber: 1 });
     expect(screen.getByText(/Removed/)).toBeVisible();
     expect(titles()).not.toContain('Uffizi');
 

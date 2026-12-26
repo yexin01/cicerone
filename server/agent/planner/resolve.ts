@@ -22,8 +22,9 @@ import {
   type LocateTown,
 } from './areas.ts';
 import { attempt, busyClock, type LookupOptions } from './async.ts';
+import type { PinnedPlace } from './context.ts';
 import { CAPS } from './limits.ts';
-import { isVagueName, matchNames, words, type NameMatch } from './text.ts';
+import { isVagueName, matchNames, nameKey, words, type NameMatch } from './text.ts';
 
 export interface PlaceQuery {
   /** The stop's own name. */
@@ -37,6 +38,8 @@ export interface PlaceQuery {
   ignore?: ReadonlySet<string>;
   /** What the stop is meant to be, so that a restaurant is not taken for the monument it names. */
   type?: ActivityType;
+  /** Known to be this place: it is read, not searched for. */
+  placeId?: string;
 }
 
 export type Resolution =
@@ -54,9 +57,10 @@ export type Resolution =
   | { status: 'closed_permanently'; place: PlaceSummary }
   /** Only found outside the destination. */
   | { status: 'elsewhere' }
-  | { status: 'not_found' }
+  /** `at`: where it is, though no place was found there. */
+  | { status: 'not_found'; at?: LatLng }
   /** The places service failed, timed out or is being left alone after repeated failures. */
-  | { status: 'failed' };
+  | { status: 'failed'; at?: LatLng };
 
 export interface Resolver {
   resolve(query: PlaceQuery): Promise<Resolution>;
@@ -91,10 +95,12 @@ export async function readStay(
 const LOCAL_TYPES: ReadonlySet<ActivityType> = new Set(['food', 'nightlife', 'shopping']);
 const isLocal = (type: ActivityType | undefined) => type !== undefined && LOCAL_TYPES.has(type);
 
-const metersFrom = ({ center }: Area, { location }: PlaceSummary) =>
+type Located = Pick<PlaceSummary, 'location'>;
+
+const metersFrom = ({ center }: Area, { location }: Located) =>
   center && location ? haversineMeters(center, location) : 0;
 
-function insideArea({ area, type }: PlaceQuery, place: PlaceSummary): boolean {
+function insideArea({ area, type }: Pick<PlaceQuery, 'area' | 'type'>, place: Located): boolean {
   const reach = isLocal(type) ? (area.localMeters ?? area.radiusMeters) : area.radiusMeters;
   return metersFrom(area, place) <= reach;
 }
@@ -244,8 +250,19 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
     );
   }
 
+  /** The place with this very id, if it is where the stop has to be. */
+  async function read(query: PlaceQuery, placeId: string): Promise<Resolution> {
+    const place = await details(placeId, query.name, query.date);
+    if (!place) return { status: place === null ? 'not_found' : 'failed' };
+    if (!LatLngSchema.safeParse(place.location).success) return { status: 'not_found' };
+    if (!insideArea(query, place)) return { status: 'elsewhere' };
+    if (place.businessStatus === 'closed_permanently') return { status: 'closed_permanently', place };
+    return { status: 'matched', place, details: place, confidence: 'verified' };
+  }
+
   async function lookUp(query: PlaceQuery): Promise<Resolution> {
     const { content } = deps.places;
+    if (query.placeId) return read(query, query.placeId);
     if (content === 'reference' && isVagueName(query.name, whereIn(query).join(' '))) {
       return { status: 'not_found' };
     }
@@ -274,8 +291,8 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
   return {
     resolve(query) {
       const { center } = query.area;
-      const { name, type } = query;
-      const key = [query.query.toLowerCase(), name.toLowerCase(), type, center?.lat, center?.lng].join('|');
+      const { name, type, placeId } = query;
+      const key = [query.query, name, type, center?.lat, center?.lng, placeId].join('|').toLowerCase();
       let pending = searches.get(key);
       if (!pending) {
         if (searches.size >= CAPS.lookupsPerRun) {
@@ -310,7 +327,12 @@ export interface Whereabouts {
   /** What a search has to name when no point says where `home` is. */
   homeName?: string;
   locateTown: LocateTown;
+  /** Imported places whose name alone does not have to say which one is meant. */
+  pinned?: ReadonlyMap<string, PinnedPlace[]>;
 }
+
+/** How far a place is from a pin that is meant for it: a park or a castle has its middle somewhere else. */
+const PIN_METERS = 500;
 
 /** Looking around a point this close to one already tried finds nothing new. */
 const SAME_LOOK_METERS = 40_000;
@@ -320,13 +342,38 @@ const sameLook = (a: Area, b: Area) =>
 
 /**
  * Looks a stop up in the destination, in the town its own search text names and in the city of its
- * day, until it is found in one of them.
+ * day, until it is found in one of them. A stop named like an imported place is that very place, and
+ * no namesake: read by its id, or looked for around its pin.
  */
 export function createStopFinder(resolver: Resolver, where: Whereabouts): FindStop {
-  const { destination, home, wide = false, homeName, locateTown } = where;
+  const { destination, home, wide = false, homeName, locateTown, pinned } = where;
+
+  async function imported(stop: Omit<PlaceQuery, 'area'>, city: string): Promise<Resolution | undefined> {
+    const known = pinned?.get(nameKey(stop.name));
+    if (!known) return undefined;
+    const area = (wide && (await locateTown(city))) || home;
+    // the same name is saved in another town, too
+    const saved = known.find(({ near }) => insideArea({ ...stop, area }, { location: near }));
+    if (!saved) return undefined;
+    const { id, near, pin } = saved;
+    const looks: PlaceQuery[] = [
+      ...(id ? [{ ...stop, area, placeId: id }] : []),
+      ...(near ? [{ ...stop, area: { center: near, radiusMeters: PIN_METERS } }] : []),
+    ];
+    let failed = false;
+    for (const look of looks) {
+      const found = await resolver.resolve(look);
+      if (found.status === 'matched' || found.status === 'closed_permanently') return found;
+      failed ||= found.status === 'failed';
+    }
+    return pin && { status: failed ? 'failed' : 'not_found', at: pin };
+  }
+
   return async ({ name, query, type }, { city, date }) => {
     const town = query.split(',')[1]?.trim() ?? '';
     const ignore = new Set(words([destination, city, town].join(' ')));
+    const own = await imported({ name, query, type, date, ignore }, city);
+    if (own) return own;
     const tried: Area[] = [];
     let answer = { status: 'not_found' } as Resolution;
 
@@ -354,9 +401,15 @@ export function createStopFinder(resolver: Resolver, where: Whereabouts): FindSt
 }
 
 /** The same for a whole trip. */
-export function tripStopFinder(resolver: Resolver, find: FindArea, destination: Destination): FindStop {
+export function tripStopFinder(
+  resolver: Resolver,
+  find: FindArea,
+  destination: Destination,
+  pinned?: Whereabouts['pinned'],
+): FindStop {
   const { name, area, places, wide, sure } = destination;
   return createStopFinder(resolver, {
+    pinned,
     destination: name,
     home: area,
     wide,

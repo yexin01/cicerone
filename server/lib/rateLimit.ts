@@ -11,6 +11,8 @@ import type { AuthEnv } from '../types.ts';
 import { AppError, errorResponse } from './errors.ts';
 
 const MINUTE_MS = 60_000;
+/** Over this long what costs money is counted as well. */
+export const COSTLY_WINDOW_MS = 10 * MINUTE_MS;
 
 /** One subscriber or server usually holds a whole IPv6 /64, so its addresses count as one client. */
 function network(ip: string): string {
@@ -111,12 +113,19 @@ export function rateLimit({ keyPrefix, ...window }: WindowOptions & { keyPrefix:
 
 /**
  * A second allowance for requests whose price depends on what they ask for, counted by the handler
- * in the units the provider bills. Returns the refusal to send, or nothing to go on.
+ * in the units the provider bills. A large trip may ask for much at once, but not minute after minute:
+ * ten minutes allow three times as much as one. Returns the refusal to send, or nothing to go on.
  */
-export function workLimit(opts: WindowOptions) {
-  const spend = slidingWindow(opts);
+export function workLimit(perMinute: number) {
+  const burst = slidingWindow({ limit: perMinute });
+  const sustained = slidingWindow({ limit: perMinute * 3, windowMs: COSTLY_WINDOW_MS });
   return (c: Context, units: number): Response | undefined => {
-    const spent = spend(clientKey(c as Context<AuthEnv>), units);
-    return spent.refused ? tooMany(c, spent.retryAfter) : undefined;
+    const key = clientKey(c as Context<AuthEnv>);
+    const minute = burst(key, units);
+    if (minute.refused) return tooMany(c, minute.retryAfter);
+    const total = sustained(key, units);
+    if (!total.refused) return undefined;
+    minute.refund();
+    return tooMany(c, total.retryAfter);
   };
 }

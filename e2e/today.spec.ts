@@ -38,7 +38,9 @@ test('running late re-times the day, and can be undone', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Running late or changed plans' }).click();
   const sheet = page.getByRole('dialog', { name: 'Change of plans' });
-  await sheet.getByRole('button', { name: '45 min' }).click();
+  // Late enough that the gaps of no plan absorb it, whatever is open on the day the test runs.
+  await sheet.getByRole('spinbutton', { name: 'Minutes late' }).fill('240');
+  await page.keyboard.press('Enter');
   await expect(sheet.getByRole('heading', { name: 'New times' })).toBeVisible();
 
   // Whatever no longer fits has to be decided before anything changes.

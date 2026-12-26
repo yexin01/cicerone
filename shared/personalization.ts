@@ -88,7 +88,7 @@ const interestLabel = (id: string) => INTEREST_OPTIONS.find((o) => o.id === id)?
 
 function topAffinities(affinities: Record<string, number>, direction: 1 | -1): string[] {
   return Object.entries(affinities)
-    .filter(([, score]) => score * direction >= 0.3)
+    .filter(([key, score]) => isDistinctive(key) && score * direction >= 0.3)
     .sort(([a, x], [b, y]) => (y - x) * direction || a.localeCompare(b))
     .slice(0, 8)
     .map(([key]) => key);
@@ -176,10 +176,15 @@ const SIGNAL_WEIGHTS: Readonly<Record<PreferenceSignal['kind'], number>> = {
 const TYPE_WEIGHT = 0.5;
 /** Structural types that are not a matter of taste. */
 const NEUTRAL_TYPES = new Set(['transport', 'logistics', 'blocked', 'custom']);
+/** Any plan is made of these, or the planner marks stops with them: they tell no traveler from another. */
+const COMMONPLACE = new Set(['culture', 'food', 'indoor', 'outdoor', EVENING_TAG]);
+
+/** Whether a tag or type can set one traveler apart from the next. */
+export const isDistinctive = (key: string): boolean => !COMMONPLACE.has(key);
 const MAX_AFFINITIES = 200;
 
 /** `Street Food` and `street_food` are the same affinity. */
-function affinityKey(value: string): string {
+export function affinityKey(value: string): string {
   return value
     .trim()
     .toLowerCase()
@@ -190,34 +195,42 @@ function affinityKey(value: string): string {
 function itemKeys(item: { type?: string; tags?: string[] }): Map<string, number> {
   const keys = new Map<string, number>();
   const type = item.type ? affinityKey(item.type) : '';
-  if (type && !NEUTRAL_TYPES.has(type)) keys.set(type, TYPE_WEIGHT);
+  if (type && !NEUTRAL_TYPES.has(type) && isDistinctive(type)) keys.set(type, TYPE_WEIGHT);
   for (const tag of item.tags ?? []) {
     const key = affinityKey(tag);
-    // the planner's own mark says when a stop is meant for, not what the traveler likes
-    if (key && key !== EVENING_TAG && key !== '__proto__') keys.set(key, 1);
+    if (key && isDistinctive(key) && key !== '__proto__') keys.set(key, 1);
   }
   return keys;
 }
 
+/** Whether a stop has anything that a taste could be about. */
+export const isTelling = (item: { type?: string; tags?: string[] }): boolean => itemKeys(item).size > 0;
+
 const clampScore = (value: number) => Math.min(1, Math.max(-1, value));
+
+/** What is left of a score after rounding, when all that made it was taken back. */
+const NOTHING = 0.001;
 
 /**
  * New affinities after one signal. Each step covers a fraction of the remaining distance to +1 or
- * -1, so scores saturate gently and a change of heart moves them quickly.
+ * -1, so scores saturate gently and a change of heart moves them quickly. `undo` takes the step back.
  */
 export function updateAffinities(
   affinities: Record<string, number>,
   signal: PreferenceSignal,
+  undo = false,
 ): Record<string, number> {
   const next: Record<string, number> = { ...affinities };
   if (!signal.activity) return next;
   const weight = SIGNAL_WEIGHTS[signal.kind];
 
   for (const [key, share] of itemKeys(signal.activity)) {
+    if (undo && !Object.hasOwn(next, key)) continue;
     const old = clampScore(Object.hasOwn(next, key) ? (next[key] ?? 0) : 0);
     const step = weight * share;
-    const value = old + step * (step > 0 ? 1 - old : 1 + old);
-    next[key] = clampScore(Math.round(value * 10_000) / 10_000);
+    const value = undo ? (old - step) / (1 - Math.abs(step)) : old + step * (step > 0 ? 1 - old : 1 + old);
+    if (undo && Math.abs(value) < NOTHING) delete next[key];
+    else next[key] = clampScore(Math.round(value * 10_000) / 10_000);
   }
 
   const entries = Object.entries(next);

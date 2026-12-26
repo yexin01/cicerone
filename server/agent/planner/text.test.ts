@@ -7,7 +7,7 @@ import {
   includesTown,
   isPlaceholderName,
   matchNames,
-  namedForChange,
+  namedForChangeIn,
   samePlaceName,
 } from './text.ts';
 import { wishedPlaces } from './context.ts';
@@ -148,7 +148,7 @@ describe('isPlaceholderName', () => {
   });
 });
 
-describe('namedForChange', () => {
+describe('namedForChangeIn', () => {
   it.each([
     ['Remove the Colosseum', true],
     ['swap the colosseum for something else', true],
@@ -157,12 +157,12 @@ describe('namedForChange', () => {
     ['Don’t touch dinner. Move the Colosseum to day 2', true],
     ['less walking please', false],
   ])('%s', (instruction, expected) => {
-    expect(namedForChange(instruction, 'Colosseum')).toBe(expected);
+    expect(namedForChangeIn(instruction)('Colosseum')).toBe(expected);
   });
 
   it('does not read a kind of place as naming one', () => {
-    expect(namedForChange('fewer museums', 'Capitoline Museums')).toBe(false);
-    expect(namedForChange('skip the Capitoline Museums', 'Capitoline Museums')).toBe(true);
+    expect(namedForChangeIn('fewer museums')('Capitoline Museums')).toBe(false);
+    expect(namedForChangeIn('skip the Capitoline Museums')('Capitoline Museums')).toBe(true);
   });
 });
 
@@ -191,7 +191,7 @@ describe('cleaning text as long as a request can be', () => {
     const long = 'word '.repeat(20_000);
     const spaced = `a${' '.repeat(50_000)}b`;
     const spent = cpuTimer();
-    namedForChange('a. '.repeat(600), long);
+    namedForChangeIn('a. '.repeat(600))(long);
     includesPlaceName(spaced, 'Colosseum');
     includesPlaceName('Trevi Fountain', spaced);
     samePlaceName('Colosseum of Rome', 'ab'.repeat(1_000_000));

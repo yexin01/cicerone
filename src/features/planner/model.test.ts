@@ -23,7 +23,7 @@ import {
 } from './model.ts';
 import { CAPS } from '../../../server/agent/planner/limits.ts';
 import { mustVisitNames } from '../../../server/agent/planner/context.ts';
-import { namesOnlyAMonth, startFromDescription, startFromIdea } from './prefill.ts';
+import { startFromDescription, startFromIdea } from './prefill.ts';
 import { MAX_PLACES_PER_PLAN } from './savedPlaces.ts';
 import { staySummary } from './summary.ts';
 
@@ -148,10 +148,7 @@ describe('who is going and how many', () => {
   it('keeps a description from contradicting itself or the profile', () => {
     useProfileStore.getState().updateProfile({ preferences: { companions: 'solo' } });
     const described = (travelers: number, companions?: 'couple') => {
-      startFromDescription(
-        { draft: { travelers, preferences: { companions } }, missing: [], questions: [] },
-        'x',
-      );
+      startFromDescription({ draft: { travelers, preferences: { companions } }, missing: [], questions: [] });
       const { preferences, ...value } = effective(loadDraft(), useProfileStore.getState().profile, TODAY);
       return [value.travelers, preferences.companions];
     };
@@ -375,20 +372,18 @@ describe('the request', () => {
 
 describe('from a description', () => {
   it('fills what was said and asks only what is still needed', () => {
-    startFromDescription(
-      {
-        draft: {
-          destination: 'Lisbon',
-          startDate: '2027-05-10',
-          durationDays: 5,
-          interests: ['food'],
-          preferences: { companions: 'family', avoid: ['queues'] },
-        },
-        missing: ['travelers', 'budget'],
-        questions: ['How many of you are going?'],
+    startFromDescription({
+      draft: {
+        destination: 'Lisbon',
+        startDate: '2027-05-10',
+        durationDays: 5,
+        interests: ['food'],
+        preferences: { companions: 'family', avoid: ['queues'] },
       },
-      '5 days in Lisbon in May with two kids',
-    );
+      monthOnly: true,
+      missing: ['travelers', 'budget'],
+      questions: ['How many of you are going?'],
+    });
     expect(loadDraft()).toMatchObject({
       destination: { name: 'Lisbon' },
       dateMode: 'month',
@@ -399,65 +394,24 @@ describe('from a description', () => {
     });
   });
 
-  it.each([
-    'Rome in May, budget 1.200 euros',
-    'Rome in May, 12.50 a meal at most',
-    'Rome in May, a 4.5 star hotel',
-    'Rome in May, near places open 24/7',
-    'Rome in May 4 friends',
-    'Rome in May 2 children and us',
-    'Rome in May 2027',
-    'Rome in May 1,500 euros',
-    'Rome in May 3-5 days',
-    'Rome in Oct for 5 days',
-    'Rome for a long weekend in May',
-    'Rome in May for our 10th anniversary',
-    'Rome in May, a 12th century church and the 5th district',
-  ])('takes no day out of "%s"', (text) => {
-    expect(namesOnlyAMonth(text)).toBe(true);
+  it('keeps a day that was said', () => {
+    startFromDescription({
+      draft: { destination: 'Lisbon', startDate: '2027-05-10' },
+      missing: [],
+      questions: [],
+    });
+    expect(loadDraft()).toMatchObject({ dateMode: 'exact', startDate: '2027-05-10' });
   });
-
-  it.each([
-    'Rome in May, from the 3rd',
-    'Rome in May, 3/5 to 8/5',
-    'Rome in May, 3.5. to 8.5.',
-    'Rome this summer, 12.07.2027',
-    'Rome in May (2027-05-03)',
-    'Rome in early May, 3 May if possible',
-    'Rome in May 3-8',
-    'Rome in May 3 to 8',
-    'Rome in May, the last weekend',
-    'Rome in Oct, from Oct 5',
-    // the parser's day is nearer to this than any day of the month
-    'Rome in late May',
-    'Rome at the end of May',
-  ])('finds the day in "%s"', (text) => {
-    expect(namesOnlyAMonth(text)).toBe(false);
-  });
-
-  it.each(['Lisbon on May 10 for 5 days', 'Lisbon from 10/05', 'Lisbon next weekend'])(
-    'keeps the day for "%s"',
-    (text) => {
-      startFromDescription(
-        { draft: { destination: 'Lisbon', startDate: '2027-05-10' }, missing: [], questions: [] },
-        text,
-      );
-      expect(loadDraft()).toMatchObject({ dateMode: 'exact', startDate: '2027-05-10' });
-    },
-  );
 
   it('adds to what the profile asks for and never drops it', () => {
     useProfileStore.getState().updateProfile({ preferences: { dietary: ['gluten_free'] } });
-    startFromDescription(
-      { draft: { preferences: { dietary: ['vegan'] } }, missing: [], questions: [] },
-      'vegan food',
-    );
+    startFromDescription({ draft: { preferences: { dietary: ['vegan'] } }, missing: [], questions: [] });
     expect(loadDraft().overrides.dietary).toEqual(['gluten_free', 'vegan']);
   });
 
   it('keeps the earlier details at hand', () => {
     saveDraft(draftOf({ notes: 'keep me' }));
-    startFromDescription({ draft: { destination: 'Porto' }, missing: [], questions: [] }, 'Porto');
+    startFromDescription({ draft: { destination: 'Porto' }, missing: [], questions: [] });
     expect(loadDraft().intake?.replaced).toMatchObject({
       destination: { name: 'Lisbon' },
       notes: 'keep me',
@@ -467,7 +421,7 @@ describe('from a description', () => {
 
 describe('what a description replaces', () => {
   const describe_ = (destination: string) =>
-    startFromDescription({ draft: { destination }, missing: [], questions: [] }, destination);
+    startFromDescription({ draft: { destination }, missing: [], questions: [] });
   const kept = () => loadDraft().intake?.replaced;
 
   it.each<[string, Partial<PlannerDraft>]>([

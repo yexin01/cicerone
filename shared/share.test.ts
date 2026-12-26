@@ -393,6 +393,58 @@ describe('toShareable redaction judgement', () => {
     );
   });
 
+  it.each([
+    ['Colosseum - luxury apartment', 'Colosseum'],
+    ['Trevi Fountain (studio)', 'Trevi Fountain'],
+    ['Villa Borghese | 2 bedrooms', 'Villa Borghese'],
+  ])('leaves the sight alone that %j is named after', (name, sight) => {
+    const plan = trip(
+      [
+        [
+          act('in', '09:00', { title: `Check in at ${name}`, type: 'logistics' }),
+          act('see', '10:00', { title: sight, location: sight, coordinates: { lat: 41.89, lng: 12.49 } }),
+          act('eat', '13:00', { title: 'Lunch', description: `Close to the ${sight}.` }),
+        ],
+      ],
+      { logistics: stay({ name }) },
+    );
+    expect(stops(toShareable(plan))).toMatchObject([
+      { title: 'Check in at the accommodation' },
+      { title: sight, location: sight, coordinates: { lat: 41.89, lng: 12.49 } },
+      { description: `Close to the ${sight}.` },
+    ]);
+  });
+
+  it.each(['food', 'nightlife'] as const)(
+    'does not take the stay for a sight because of a %s stop there that is not on the map',
+    (type) => {
+      const plan = trip(
+        [
+          [
+            act('there', '09:00', { title: 'An hour at Casa Maria', type }),
+            act('walk', '10:00', { title: 'Forum', description: 'Ten minutes from Casa Maria.' }),
+          ],
+        ],
+        { logistics: stay({ name: 'Casa Maria, Trastevere' }) },
+      );
+      plan.days[0]!.title = 'Settling in at Casa Maria';
+      const shared = toShareable(plan);
+      expect(JSON.stringify(shared)).not.toContain('Casa Maria');
+      expect(stops(shared)).toMatchObject([
+        { title: 'An hour at the accommodation' },
+        { description: 'Ten minutes from the accommodation.' },
+      ]);
+    },
+  );
+
+  it('finds a stay without "hotel" in its name by the first part of it', () => {
+    const shared = shareStop(
+      { title: 'Leave the bags at Casa Maria', type: 'logistics' },
+      stay({ name: 'Casa Maria, Trastevere' }),
+    );
+    expect(shared.title).toBe('Leave the bags at the accommodation');
+  });
+
   it('does not take the town in the name of the stay for the stay', () => {
     const plan = trip([[act('a', '09:00', { title: 'Walk through Rome', location: 'Rome' })]], {
       destination: 'Rome, Italy',

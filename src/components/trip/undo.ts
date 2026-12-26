@@ -1,7 +1,7 @@
 /** A traveler's change to a trip, confirmed in a toast that can take it back. */
 
 import type { ItineraryOp } from '../../../shared/ops.ts';
-import { editTrip } from '../../lib/trip/signals.ts';
+import { editTrip, type EditOptions } from '../../lib/trip/signals.ts';
 import { revisionOf, undoAt } from '../../lib/trip/undo.ts';
 import { toast } from '../ui/toast.ts';
 
@@ -43,7 +43,7 @@ export function toastWithUndo(
 /** For a change that was taken back another way, or that no longer needs a confirmation. */
 export const dismissUndoToast = (tripId: string): void => toast.dismiss(toastId(tripId));
 
-export interface EditMessages extends UndoToastOptions {
+export interface EditMessages extends UndoToastOptions, Pick<EditOptions, 'taste'> {
   /** The undo step's name. */
   label: string;
   title: string;
@@ -53,10 +53,10 @@ export interface EditMessages extends UndoToastOptions {
 export function editWithUndo(
   tripId: string,
   ops: ItineraryOp[],
-  { label, title, ...options }: EditMessages,
+  { label, title, taste, ...options }: EditMessages,
 ): boolean {
   const before = revisionOf(tripId);
-  const result = editTrip(tripId, ops, { label });
+  const result = editTrip(tripId, ops, { label, taste });
   if (!result || result.applied === 0 || revisionOf(tripId) === before) {
     toast.error('That change could not be made', {
       ...(result?.errors[0] ? { description: result.errors[0].message } : {}),

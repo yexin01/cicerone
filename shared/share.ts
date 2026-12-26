@@ -36,6 +36,8 @@ const STAY_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
   'custom',
   'leisure',
 ]);
+/** Activities that go to see something, so their titles name a sight. Breakfast can be at the stay. */
+const SIGHT_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>(['culture', 'nature', 'shopping']);
 const STAY_RADIUS_METERS = 150;
 /** This close it is the hotel's own breakfast room, whatever the stop is called. */
 const SAME_BUILDING_METERS = 30;
@@ -47,8 +49,10 @@ const JOURNEY_WORDS = /\b(flight|airport|train|ferry|bus)\b/i;
 /** Accommodation "names" too common to search for. */
 export const GENERIC_STAY =
   /^((the|our|my)\s+)?(hotel|hostel|home|house|apartment|flat|airbnb|b&b|inn|resort|guest ?house|accommodation|place|friends?|family)$/i;
+const HOTEL = String.raw`h[oô]tel|hostel|inn|guest ?house|pensi[oó]n|albergo|ryokan|riad`;
 /** What a stay is, said before or after its name: "Hotel Artemide", "Artemide Hotel". */
-const KIND_OF_STAY = String.raw`h[oô]tel|hostel|inn|suites|apartments?|residence|guest ?house|pensi[oó]n|resort|lodge|villa|albergo|ryokan|riad`;
+const KIND_OF_STAY = String.raw`${HOTEL}|suites|apartments?|residence|resort|lodge|villa`;
+const IS_HOTEL = new RegExp(String.raw`\b(${HOTEL})\b`, 'i');
 const STREET_WORDS =
   /\b(via|viale|corso|vicolo|piazza|street|road|avenue|lane|rue|quai|boulevard|calle|avenida|carrer|rua|platz|ulica|utca|sokak|caddesi)\b|(stra(ß|ss)e|gasse|straat|gracht|gatan|gade|vej)\b|улица|проспект|οδός|شارع|ถนน|ซอย|丁目|番地|[路街巷通]|대로/i;
 /** Says "street" only beside a number: "123 Main St", but not "St Pancras". */
@@ -236,8 +240,24 @@ function createRedactor(itinerary: Itinerary): Redactor {
     !cities.has(value.toLowerCase());
   const { place } = accommodation;
   const typed = [accommodation.name, place?.name ?? ''].map((name) => name.trim());
-  // "Hotel Artemide, Rome" is called "Hotel Artemide" everywhere else
-  const names = typed.flatMap((name) => [name, name.split(/[,;\n(|]|\s[-–—]\s/)[0]?.trim() ?? '']);
+  const metersFromStay = ({ coordinates }: Activity) =>
+    coordinates && accommodation.coordinates
+      ? haversineMeters(coordinates, accommodation.coordinates)
+      : Infinity;
+  const mentions = (value: string, patterns: RegExp[]) =>
+    patterns.some((p) => value.normalize('NFC').search(p) !== -1);
+  const sights = itinerary.days
+    .flatMap((day) => day.activities)
+    .filter((a) => SIGHT_TYPES.has(a.type) && metersFromStay(a) > SAME_BUILDING_METERS)
+    .map((a) => a.title)
+    .join('\n');
+  // "Hotel Artemide, Rome" is called "Hotel Artemide" everywhere else. What "Colosseum - cozy studio"
+  // is named after is a sight, which the plan goes to.
+  const names = typed.flatMap((name) => {
+    const first = name.split(/[,;\n(|]|\s[-–—]\s/)[0]?.trim() ?? '';
+    const isName = distinctive(first) && (IS_HOTEL.test(first) || !mentions(sights, [nameNeedle(first)]));
+    return isName ? [name, first] : [name];
+  });
   const addresses = [accommodation.address, place?.address ?? ''].map((address) => address.trim());
   const found = [...addresses, ...typed].map(streetsIn);
   // An address without a number is only a neighborhood or a street. Searching for one would blank
@@ -254,8 +274,6 @@ function createRedactor(itinerary: Itinerary): Redactor {
   const references = [arrival.reference, departure.reference].flatMap((r) =>
     r?.trim() ? referenceNeedles(r.trim()) : [],
   );
-  const mentions = (value: string, patterns: RegExp[]) =>
-    patterns.some((p) => value.normalize('NFC').search(p) !== -1);
 
   const text: Redactor['text'] = (value, { travel = false, atStay = false } = {}) => {
     const composed = value.normalize('NFC');
@@ -295,13 +313,12 @@ function createRedactor(itinerary: Itinerary): Redactor {
   };
 
   const atStay = (activity: Activity): boolean => {
-    const { coordinates, type, title, location, description } = activity;
+    const { type, title, location, description } = activity;
     if (place && activity.place?.id === place.id) return true;
     if (mentions(title, stay) || mentions(location, stay)) return true;
     if (type === 'logistics' && STAY_WORDS.test(title) && !JOURNEY_WORDS.test(title)) return true;
     if (STAY_WORDS.test(title) && mentions(location, streets)) return true;
-    if (!coordinates || !accommodation.coordinates) return false;
-    const away = haversineMeters(coordinates, accommodation.coordinates);
+    const away = metersFromStay(activity);
     if (away <= SAME_BUILDING_METERS) return true;
     return (
       away <= STAY_RADIUS_METERS &&

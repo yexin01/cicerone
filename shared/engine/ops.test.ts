@@ -241,6 +241,15 @@ describe('an hour the traveler asked for', () => {
     expect(swapped({ ...other, time: '17:00' })?.timeChosen).toBeUndefined();
   });
 
+  it.each<[string, Partial<Activity>]>([
+    ['a tour that starts at nine', { timeChosen: true }],
+    ['breakfast', { type: 'food' }],
+  ])('is kept at the top of a day that begins later: %s', (_name, extra) => {
+    const plan = trip([[act('early', '09:00', extra), act('museum', '11:00')], [act('forum', '11:30')]]);
+    const move: ItineraryOp = { op: 'move_activity', activityId: 'early', toDayNumber: 2, toIndex: 0 };
+    expect(stops(apply([move], {}, plan).itinerary, 1)).toEqual(['early@09:00', 'forum@10:15']);
+  });
+
   it('gives way when the stop is put ahead of something earlier', () => {
     const ahead: ItineraryOp = { op: 'move_activity', activityId: 'tour', toDayNumber: 1, toIndex: 1 };
     const { itinerary } = apply([ahead], {}, planned());

@@ -6,11 +6,23 @@ import {
   hasFreeTime,
   isValidDate,
   MINUTES_PER_DAY,
+  nowTimeInTimeZone,
+  parseTime,
+  roundUpMinutes,
+  todayInTimeZone,
+  travelDayWindow,
   type DayWindow,
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings, type PaceSettings } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
-import type { ActivityType, TravelMode, TravelPreferences, TripInput } from '../../../shared/schemas.ts';
+import type {
+  ActivityType,
+  LatLng,
+  PlaceProviderId,
+  TravelMode,
+  TravelPreferences,
+  TripInput,
+} from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import { CAPS } from './limits.ts';
 import { cleanName, cleanProse, nameKey } from './text.ts';
@@ -76,6 +88,33 @@ export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
   return [...new Map(named.map((p) => [nameKey(p.name), p])).values()];
 }
 
+/** An imported place that says which one it is. */
+export interface PinnedPlace {
+  /** What the provider in use knows it by. */
+  id?: string;
+  /** Where to look for it. */
+  near?: LatLng;
+  /** Where it is even if nothing is found there. A position from Google is not ours to keep. */
+  pin?: LatLng;
+}
+
+/** Imports that were matched to a place, by the traveler or for them to check, or came with a pin; by name. */
+export function pinnedPlaces(
+  wishlist: TripInput['wishlist'],
+  provider: PlaceProviderId,
+): ReadonlyMap<string, PinnedPlace[]> {
+  const pinned = new Map<string, PinnedPlace[]>();
+  const places = (wishlist ?? []).flatMap((item) => item.places ?? []).slice(0, CAPS.importsRead);
+  for (const { name, place, location } of places) {
+    const id = place?.provider === provider ? place.id : undefined;
+    const near = place?.location ?? location;
+    const pin = location ?? (place?.provider === 'google' ? undefined : near);
+    const key = nameKey(cleanName(name));
+    if (key && (id || near)) pinned.set(key, [...(pinned.get(key) ?? []), { id, near, pin }]);
+  }
+  return pinned;
+}
+
 /** The request schemas only check the shape of a date: "2027-02-30" gets this far. */
 export function requireRealDates(dates: Iterable<string>): void {
   for (const date of dates) {
@@ -83,6 +122,38 @@ export function requireRealDates(dates: Iterable<string>): void {
       throw new AppError('bad_request', 'One of the dates does not exist. Please check the trip’s dates.');
     }
   }
+}
+
+/** A date and time at the destination. */
+export interface Moment {
+  date: string;
+  time: string;
+}
+
+/** To read the plan and get to its first stop. */
+const HEAD_START_MINUTES = 30;
+
+/** For a trip that has begun: from when on there is something left to plan. */
+export function planningStart(
+  timeZone: string | undefined,
+  dates: readonly string[],
+  instant: Date,
+): Moment | undefined {
+  if (!timeZone || !dates.includes(todayInTimeZone(timeZone, instant))) return undefined;
+  const start = new Date(instant.getTime() + HEAD_START_MINUTES * 60_000);
+  return { date: todayInTimeZone(timeZone, start), time: nowTimeInTimeZone(timeZone, start) };
+}
+
+/** When there is something to plan on a day of the trip: not before arrival, after departure or in the past. */
+export function planningWindow(
+  { window, input, from }: Pick<TripRequest, 'window' | 'input' | 'from'>,
+  { dayNumber, date }: { dayNumber: number; date: string },
+  dayNumbers: readonly number[],
+): DayWindow {
+  const left = travelDayWindow(window, input.logistics, dayNumber, dayNumbers);
+  if (!from || date > from.date) return left;
+  const now = date < from.date ? left.end : roundUpMinutes(parseTime(from.time), 15);
+  return { ...left, start: Math.max(left.start, now) };
 }
 
 export interface TripRequest {
@@ -95,6 +166,8 @@ export interface TripRequest {
   preferences: TravelPreferences;
   pace: PaceSettings;
   window: DayWindow;
+  /** Of a trip that has begun: nothing is planned before then. */
+  from?: Moment;
   mustVisit: string[];
   wishlist: WishedPlace[];
   /** Names of both kinds that this trip has no room for, so that they are not passed over in silence. */

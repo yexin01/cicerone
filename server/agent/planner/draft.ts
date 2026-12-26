@@ -4,7 +4,7 @@ import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
 import { stageClock, type Within } from './async.ts';
-import { freeTimeIn, NO_FREE_TIME, travelDayWindow, type TripRequest } from './context.ts';
+import { freeTimeIn, NO_FREE_TIME, planningWindow, type TripRequest } from './context.ts';
 import { dayTitle, tripTitle } from './finish.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
@@ -47,10 +47,9 @@ const spareStops = (request: TripRequest) => request.pace.maxActivitiesPerDay + 
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
-  const window = travelDayWindow(
-    request.window,
-    request.input.logistics,
-    dayNumber,
+  const window = planningWindow(
+    request,
+    { dayNumber, date },
     dates.map((_, i) => i + 1),
   );
   const weather = research.weather.get(date);
@@ -100,7 +99,7 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
 }
 
 /** A late landing and an early flight home can leave a trip with no time in it at all. */
-export const hasFreeTime = (ctx: DraftContext) =>
+export const hasTimeToPlan = (ctx: DraftContext) =>
   ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
 
 /** The outline, and which model wrote it. */
@@ -119,7 +118,7 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline & { m
     signal,
   );
   const outline = normaliseOutline(object, request, dates);
-  if (outline.days.every((day) => day.stops.length === 0) && hasFreeTime(ctx)) {
+  if (outline.days.every((day) => day.stops.length === 0) && hasTimeToPlan(ctx)) {
     throw new AppError('invalid_model_output', 'The planner could not draft this trip. Please try again.');
   }
   return { ...outline, model };
@@ -145,12 +144,12 @@ function mergeDay(planned: Proposal[], detailed: Proposal[]): Proposal[] {
 export async function draftDays(
   ctx: DraftContext,
   outline: TripOutline,
-  onDay: (day: DraftDay, detailed: boolean) => Promise<void>,
+  onDay: (day: DraftDay) => Promise<void>,
 ): Promise<DraftDay[]> {
   const { llm, request, currency, limits, within, signal } = ctx;
   const clock = stageClock(within(limits.draftStageMs, limits.afterDraftMs));
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
-  let unavailable = false;
+  let failures = 0;
   // nothing fits on a day without time: a must-see the outline put there goes to another day
   const isFree = (day: DraftDay) => dayFacts(ctx, day.dayNumber).freeTime !== NO_FREE_TIME;
   const outlined = outline.days.map((day) => (isFree(day) ? day : { ...day, stops: [] }));
@@ -183,7 +182,7 @@ export async function draftDays(
       });
       let answer: DayDraft | undefined;
       const ms = clock.left(limits.dayMs);
-      if (!unavailable && ms >= limits.leastModelMs) {
+      if (failures < CAPS.breakerFailures && ms >= limits.leastModelMs) {
         try {
           const { object } = await askModel(
             llm,
@@ -199,10 +198,11 @@ export async function draftDays(
             signal,
           );
           answer = object;
+          failures = 0;
         } catch (err) {
           throwIfAborted(signal);
           // a quota or key problem will not go away for the next day
-          unavailable ||= modelUnavailable(err);
+          failures += modelUnavailable(err) ? CAPS.breakerFailures : 1;
         }
       }
 
@@ -222,7 +222,7 @@ export async function draftDays(
         summary,
         stops: detailed.length > 0 ? mergeDay(day.stops, detailed) : day.stops,
       };
-      await onDay(next, detailed.length > 0);
+      await onDay(next);
       return next;
     },
     signal,

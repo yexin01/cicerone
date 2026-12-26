@@ -274,9 +274,6 @@ export const withoutStops = (text: string, stops: readonly string[]): string =>
       .join(' '),
   );
 
-export const namedForChange = (instruction: string, title: string): boolean =>
-  namedForChangeIn(instruction)(title);
-
 const PLACEHOLDER =
   /^(?:unknown|example|placeholder|n\/a)\b|\b(?:tbd|tba)\b|\b(?:nearby|of your choice|free time)\b|\b(?:at|in) an? (?:local|traditional|nice|good|cosy|cozy|small)\b/i;
 /**

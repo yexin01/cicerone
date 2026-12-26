@@ -46,11 +46,6 @@ const routes: RouteEntry[] = [
           title: 'UI kit',
           page: page(() => import('./dev/GalleryPage.tsx'), 'GalleryPage'),
         },
-        {
-          path: '/dev/ui/workspace',
-          title: 'Workspace demo',
-          page: page(() => import('./dev/WorkspaceDemoPage.tsx'), 'WorkspaceDemoPage'),
-        },
       ]
     : []),
 ];

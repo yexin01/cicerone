@@ -648,7 +648,8 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {
           notBefore[activity.id] = original.activity.time;
-          starts.push(original.start);
+          // a day begins with what is put at its top
+          if (i === 0) starts.push(original.start);
         } else if (activity.timeChosen) givenUp.add(activity.id);
       }
     } else if (requested !== original.activity.time) return;

@@ -544,11 +544,13 @@ describe('editing', () => {
   });
 
   it('clears a day but keeps what was pinned down', async () => {
-    const { user } = await open(variant({ uffizi: { isLocked: true } }));
+    const { user } = await open(variant({ uffizi: { isLocked: true }, duomo: { tags: ['church'] } }));
     await user.click(screen.getByRole('button', { name: 'Day 1 actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Clear day' }));
     expect(ids()).toEqual(['uffizi']);
     expect(await screen.findByText('1 locked or must-do stop stayed.')).toBeVisible();
+    // starting a day over is no verdict on what was in it
+    expect(useProfileStore.getState().pendingSignals).toEqual([]);
   });
 
   it('renames a day', async () => {
@@ -847,7 +849,7 @@ describe('saved ideas', () => {
 
     await user.click(tray.getByRole('button', { name: 'Add to best day: Mercato Centrale' }));
     expect(trip().days[0]?.activities.map((a) => a.title)).toContain('Mercato Centrale');
-    expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toContain('wishlist');
+    expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toEqual(['added']);
     expect(await screen.findByText('Added Mercato Centrale to day 1')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Mercato Centrale' })).toHaveFocus();
   });

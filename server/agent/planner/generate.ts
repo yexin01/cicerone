@@ -3,14 +3,19 @@
  * repair. The model proposes; code and provider data decide.
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
-import { dateRange, haversineMeters, legPreferences } from '../../../shared/engine/index.ts';
+import {
+  dateRange,
+  formatTime,
+  hasFreeTime,
+  haversineMeters,
+  legPreferences,
+} from '../../../shared/engine/index.ts';
 import { countLabel } from '../../../shared/format.ts';
 import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
-import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
@@ -18,26 +23,39 @@ import {
   assembleDays,
   createStopLookup,
   findWishes,
+  listed,
   type Assembled,
   type AssembleContext,
 } from './assemble.ts';
 import { runClock, tolerate } from './async.ts';
-import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
+import {
+  createLegBook,
+  issuesOf,
+  orderDay,
+  repairDays,
+  repairNotes,
+  settle,
+  type LegBook,
+  type Rules,
+} from './board.ts';
 import {
   languageCode,
+  pinnedPlaces,
+  planningStart,
+  planningWindow,
   readRequest,
   requireRealDates,
-  travelDayWindow,
   travelModes,
   type TripRequest,
 } from './context.ts';
-import { draftDays, draftOutline, hasFreeTime, type DraftContext, type DraftDay } from './draft.ts';
+import { draftDays, draftOutline, hasTimeToPlan, type DraftContext, type DraftDay } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
   coverImage,
   dayTitle,
   forecast,
+  inBrief,
   namesUnconfirmed,
   plannedCost,
   providerWarnings,
@@ -61,7 +79,7 @@ const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 export function planRules(request: TripRequest, plan: Assembled): Rules {
   const numbers = plan.days.map((d) => d.dayNumber);
   return {
-    windowFor: (day) => travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers),
+    windowFor: (day) => planningWindow(request, day, numbers),
     hours: (activity) => (activity.place ? plan.hours[activity.place.id] : undefined),
     slots: plan.slots,
     holds: plan.holds,
@@ -169,16 +187,19 @@ async function planTrip(
     ...asked,
     destination: destination.name,
     country: destination.picked ? countryName(destination.countryCodes[0]) : undefined,
+    from: planningStart(research.timeZone, dates, deps.now()),
   };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
-  const findStop = tripStopFinder(resolver, findArea, destination);
+  const pinned = pinnedPlaces(input.wishlist, deps.places.id);
+  const findStop = tripStopFinder(resolver, findArea, destination, pinned);
   const lookUp = createStopLookup(findStop, signal);
   const assembling: AssembleContext = {
     request,
     destination,
     resolver,
     findArea,
+    pinned,
     findStop,
     lookUp,
     money,
@@ -225,7 +246,7 @@ async function planTrip(
       const done = OUTLINE_PART + (1 - OUTLINE_PART) * (drafted / outline.days.length);
       return progress(`Drafted day ${day.dayNumber}: ${day.title}`, done);
     });
-    return { ...outline, days };
+    return { ...outline, days, outlined: outline.days };
   });
 
   const proposed = draft.days.reduce((sum, d) => sum + d.stops.length, 0);
@@ -239,8 +260,7 @@ async function planTrip(
     };
     return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
   });
-  const someTime = hasFreeTime(drafting);
-  if (allStops(plan.days).length === 0 && someTime) {
+  if (allStops(plan.days).length === 0 && hasTimeToPlan(drafting)) {
     throw new AppError(
       'invalid_model_output',
       'The planner found no real places for this trip. Please try again.',
@@ -279,7 +299,7 @@ async function planTrip(
     return orderDay(day, rules, legs, from);
   };
 
-  let days = await stage('routes', 'Working out how to get between stops', () =>
+  const days = await stage('routes', 'Working out how to get between stops', () =>
     route(plan.days.map(inOrder)),
   );
 
@@ -306,22 +326,22 @@ async function planTrip(
     ...(where.timeZone ? { timeZone: where.timeZone } : {}),
   };
   const notes = [...plan.notes];
-  if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
-  if (!destination.sure && !destination.center && confirmed === 0) {
+  notes.push(...leftFreeNotes(request, days));
+  const unknown = !destination.sure && !destination.center && confirmed === 0;
+  if (unknown && ![...plan.unconfirmed.values()].includes('failed')) {
     notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
   }
-  /** What the repairs did, by stop: of several notes about the same one, the last is true. */
+  /** What the repairs did to each stop and day. */
   let repairs = new Map<string, string>();
 
   /** Code first: move, swap and drop. Changed days are routed again, which may need one more pass. */
-  async function tidy(current: DayPlan[], said: Map<string, string>): Promise<DayPlan[]> {
-    let next = current;
+  async function tidy(drafted: DayPlan[]): Promise<DayPlan[]> {
+    let next = drafted;
     for (let round = 0; round < 2; round++) {
-      const repaired = repairDays(next, rules, legs);
-      for (const [about, note] of repaired.notes) said.set(about, note);
+      const repaired = repairDays(next, rules, legs, drafted);
       // a day that gained or lost a stop may now have a shorter way round
       const had = new Set(next.map(stopSet));
-      const ordered = repaired.days.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
+      const ordered = repaired.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
       next = (await route(ordered)).map((day) => settle(day, rules, legs));
       if (next.every((day) => issuesOf(day, rules).every((i) => i.kind !== 'late'))) break;
     }
@@ -329,8 +349,8 @@ async function planTrip(
   }
 
   const itinerary = await stage('schedule', 'Fitting each day around opening hours', async () => {
-    days = await tidy(days, repairs);
-    let current: Itinerary = { ...shell, days };
+    let current: Itinerary = { ...shell, days: await tidy(days) };
+    repairs = repairNotes(days, current.days, rules);
 
     const problems = findProblems(current, rules, request.budget !== undefined);
     const ms = within(limits.repairMs, limits.afterVerifyMs);
@@ -359,8 +379,7 @@ async function planTrip(
         const before = penalty(current, rules, request.budget !== undefined, 0);
         // a dinner it brought in is held for the evening like any other
         for (const stop of allStops(fix.itinerary.days)) if (fix.added.has(stop.id)) fileStop(stop, plan);
-        const said = new Map(repairs);
-        const fixedDays = await tidy(fix.itinerary.days, said);
+        const fixedDays = await tidy(fix.itinerary.days);
         const candidate = { ...current, days: fixedDays };
         const fewer = Math.max(0, allStops(current.days).length - allStops(fixedDays).length);
         const lost = fewer + fix.unconfirmed.size;
@@ -368,9 +387,17 @@ async function planTrip(
         const kept = [...rules.keep].every((id) => allStops(fixedDays).some((a) => a.id === id));
         if (after < before && kept) {
           current = candidate;
-          repairs = said;
           for (const [id, reason] of fix.unconfirmed) plan.unconfirmed.set(id, reason);
-          notes.push(...fix.notes);
+          const about = (list: DayPlan[], edited: boolean) =>
+            list.map((day) => ({
+              ...day,
+              activities: day.activities.filter((a) => fix.notes.has(a.id) === edited),
+            }));
+          repairs = new Map([
+            ...repairNotes(about(days, false), fixedDays, rules),
+            ...fix.notes,
+            ...repairNotes(about(fix.itinerary.days, true), fixedDays, rules),
+          ]);
         }
       }
     }
@@ -392,7 +419,7 @@ async function planTrip(
       request,
       research,
       plan,
-      drafted: draft.days,
+      written: [...draft.outlined, ...draft.days],
       proposedBudget: draft.proposedBudget,
       weather: weather ?? research.weather,
       coverImageUrl,
@@ -404,13 +431,11 @@ async function planTrip(
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: clip(
-      [
-        `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
-        ...new Set([...notes, ...repairs.values()]),
-      ].join(' '),
-      1200,
-    ),
+    changeSummary: inBrief([
+      `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
+      ...notes,
+      ...repairs.values(),
+    ]),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(
@@ -423,6 +448,32 @@ async function planTrip(
   });
 }
 
+/** Why there is no plan for a day, or a late start to one. */
+function leftFreeNotes(request: TripRequest, days: readonly DayPlan[]): string[] {
+  const numbers = days.map((d) => d.dayNumber);
+  const usual = { ...request, from: undefined };
+  const windows = days.map((day) => ({
+    name: `day ${day.dayNumber}`,
+    usual: planningWindow(usual, day, numbers),
+    left: planningWindow(request, day, numbers),
+  }));
+  const over = windows.filter((w) => hasFreeTime(w.usual) && !hasFreeTime(w.left));
+  const late = windows.filter((w) => hasFreeTime(w.left) && w.left.start > w.usual.start);
+  const gone = windows.every((w) => !hasFreeTime(w.left)) && over.length < windows.length;
+  return [
+    ...(over.length > 0
+      ? [
+          `It is too late to plan ${listed(
+            over.map((w) => w.name),
+            5,
+          )}.`,
+        ]
+      : []),
+    ...late.map((w) => `The plan for ${w.name} starts at ${formatTime(w.left.start)}, as the day has begun.`),
+    ...(gone ? ['Your arrival and departure leave no time for plans.'] : []),
+  ];
+}
+
 const currencyOf = (research: Research) => {
   const code = research.country?.currencyCode?.toUpperCase();
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
@@ -433,8 +484,8 @@ interface Finalize {
   request: TripRequest;
   research: Research;
   plan: Assembled;
-  /** The days as the model wrote them. */
-  drafted: DraftDay[];
+  /** The days as the model wrote them, in both passes: its words are about the stops they had. */
+  written: DraftDay[];
   proposedBudget: number | undefined;
   weather: Map<string, DailyWeather>;
   /** The model that wrote the plan. */
@@ -464,13 +515,13 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
   const namesOf = (days: readonly DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
   const days = budgeted.days.map((day) =>
     withTrueWords(day, {
-      then: namesOf(f.drafted.filter((d) => d.dayNumber === day.dayNumber)),
+      then: namesOf(f.written.filter((d) => d.dayNumber === day.dayNumber)),
       now: [day],
       title: dayTitle(day.dayNumber, day.city ?? request.destination),
     }),
   );
   const { title, summary } = withTrueWords(budgeted, {
-    then: namesOf(f.drafted),
+    then: namesOf(f.written),
     now: days,
     title: tripTitle(days.length, request.destination),
   });
@@ -483,7 +534,6 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
     {
       hours: plan.hours,
       preferences: request.preferences,
-      window: request.window,
       unconfirmed: plan.unconfirmed,
       weather,
     },

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanStreamEvent } from '../../../shared/api.ts';
-import { ItinerarySchema } from '../../../shared/schemas.ts';
+import { ItinerarySchema, type PlaceProviderId } from '../../../shared/schemas.ts';
 import { toAppError } from '../../lib/errors.ts';
-import { createMockLlm } from '../../providers/llm/mock.ts';
+import { createMockLlm, type MockLlmContext } from '../../providers/llm/mock.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import { readRequest } from './context.ts';
 import { generateTrip } from './generate.ts';
-import { LIMITS } from './limits.ts';
+import { CAPS, LIMITS } from './limits.ts';
 import { mockHandlers } from './mock.ts';
 import {
   collect,
@@ -14,6 +14,7 @@ import {
   failingPlaces,
   fakePlaces,
   hours,
+  MONDAY,
   near,
   plan,
   planRequest,
@@ -106,18 +107,64 @@ describe('generateTrip: what the model proposes is checked', () => {
       { name: 'Terme di Roma', location: near(0.003), types: ['public_bath', 'amenity=public_bath'] },
       { name: 'Campo Mercato', location: near(0.004), types: ['market', 'food', 'amenity=marketplace'] },
       { name: 'Gran Museo', location: near(0.005), types: ['tourist_attraction', 'cafe', 'museum'] },
+      { name: 'Bosco Reale', location: near(0.006), types: ['park'] },
     ];
     const deps = testDeps({
       llm: scriptedModel(drafts([[stop('Pantheon')]])),
       places: fakePlaces([...romePlaces(), ...places]),
     });
-    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo';
+    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo, Bosco Reale';
     const { itinerary } = await plan({ durationDays: 1, mustVisit }, { deps });
     expect(stopNamed(itinerary, 'Terme di Roma').type).toBe('leisure');
     expect(stopNamed(itinerary, 'Campo Mercato').type).toBe('shopping');
-    expect(stopNamed(itinerary, 'Gran Museo').type).toBe('culture');
+    expect(stopNamed(itinerary, 'Gran Museo')).toMatchObject({ type: 'culture', tags: ['indoor'] });
+    // where rain matters
+    expect(stopNamed(itinerary, 'Bosco Reale')).toMatchObject({ type: 'nature', tags: ['outdoor'] });
     // nothing of it is an evening out
     expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
+  });
+
+  it.each([
+    ['dinner', '18:00', 'Osteria Corvo', '20:00'],
+    ['lunch when it is closed in the evening', '12:00', 'Trattoria Luzzi', '12:30'],
+  ])(
+    'eats at a restaurant that has to be in the plan, and nowhere else: %s',
+    async (_name, from, left, time) => {
+      const teo = { name: 'Da Teo', location: near(0.003), types: ['restaurant'] };
+      const deps = testDeps({
+        llm: scriptedModel(
+          drafts([
+            [
+              stop('Pantheon', { startTime: '10:00' }),
+              stop('Trattoria Luzzi', { type: 'food', startTime: '12:30', durationMinutes: 75 }),
+              stop('Colosseum', { startTime: '15:00' }),
+              stop('Osteria Corvo', { type: 'food', startTime: '20:00', durationMinutes: 75 }),
+            ],
+          ]),
+        ),
+        places: fakePlaces([
+          ...romePlaces(),
+          { ...teo, hours: hours(from, from === '12:00' ? '15:00' : '23:00') },
+        ]),
+      });
+      const { itinerary, changeSummary } = await plan({ durationDays: 1, mustVisit: 'Da Teo' }, { deps });
+      const meals = stopsOf(itinerary).filter((a) => a.type === 'food');
+      expect(meals).toHaveLength(2);
+      expect(stopNamed(itinerary, 'Da Teo')).toMatchObject({ time, isMandatory: true });
+      expect(changeSummary).toContain(`Left out ${left} to eat at Da Teo.`);
+    },
+  );
+
+  it('has a coffee or an ice cream in the afternoon, and dinner all the same', async () => {
+    const llm = scriptedModel(
+      drafts([[stop('Pantheon'), stop('Osteria Corvo', { type: 'food', startTime: '20:00' })]]),
+    );
+    const gelato = { name: 'Gelateria Neve', location: near(0.003), types: ['ice_cream', 'food'] };
+    const deps = testDeps({ llm, places: fakePlaces([...romePlaces(), gelato]) });
+    const { itinerary } = await plan({ durationDays: 1, mustVisit: 'Gelateria Neve' }, { deps });
+    expect(stopNamed(itinerary, 'Gelateria Neve')).toMatchObject({ type: 'food', durationMinutes: 45 });
+    expect(stopNamed(itinerary, 'Gelateria Neve').time < '19:00').toBe(true);
+    expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('20:00');
   });
 
   it('does not take a must-see for the town it is named after, or for a neighbor of its name', async () => {
@@ -274,6 +321,7 @@ describe('generateTrip: scheduling', () => {
               activityId: 'act-2',
               dayNumber: null,
               startTime: null,
+              hourAsked: false,
               durationMinutes: null,
               stop: stop('Capitoline Museums'),
             },
@@ -297,6 +345,7 @@ describe('generateTrip: scheduling', () => {
     activityId: null,
     dayNumber: null,
     startTime: null,
+    hourAsked: false,
     durationMinutes: null,
     stop: null,
     ...extra,
@@ -509,6 +558,66 @@ describe('generateTrip: more wishes than a trip can hold', () => {
   });
 });
 
+describe('generateTrip: imported places', () => {
+  const across = near(0.03);
+  const cafes = (provider: PlaceProviderId = 'mock') =>
+    fakePlaces(
+      [
+        ...romePlaces(),
+        { name: 'Bar Nove', location: near(0.001), types: ['cafe'] },
+        { name: 'Bar Nove Prati', location: across, types: ['cafe'] },
+      ],
+      { provider },
+    );
+  const planned = async (saved: Record<string, unknown>, places = cafes()) => {
+    const bar = stop('Bar Nove', { type: 'food', startTime: '12:45' });
+    const deps = testDeps({ llm: scriptedModel(drafts([[stop('Pantheon'), bar]])), places });
+    const wishlist = [{ id: 'w', type: 'url', content: '', places: [{ name: 'Bar Nove', ...saved }] }];
+    const { itinerary } = await plan({ wishlist }, { deps });
+    return stopNamed(itinerary, 'Bar Nove');
+  };
+  const place = { provider: 'mock', id: 'id-bar-nove-prati', name: 'Bar Nove Prati' };
+
+  it('are the ones the traveler confirmed, not others of that name', async () => {
+    expect((await planned({})).coordinates).toEqual(near(0.001));
+    const places = cafes();
+    const chosen = await planned({ place: { ...place, location: across } }, places);
+    expect(chosen).toMatchObject({ coordinates: across, verification: 'verified', place: { id: place.id } });
+    // read by its id, and not searched for
+    expect(places.log.filter((asked) => asked.toLowerCase().includes('nove'))).toEqual([place.id]);
+  });
+
+  it.each([
+    [
+      'another provider',
+      { place: { ...place, provider: 'google', id: 'ChIJabcdefghijk', location: across } },
+    ],
+    ['no provider', { location: across }],
+    ['an id that is no longer known', { place: { ...place, id: 'id-gone', location: across } }],
+  ])('are looked for where they are when they come from %s', async (_name, saved) => {
+    expect(await planned(saved)).toMatchObject({ coordinates: across, place: { id: place.id } });
+  });
+
+  it('are looked for by name when Google alone says where they are, and it finds nothing there', async () => {
+    const lost = { ...place, provider: 'google', location: near(-0.04) };
+    expect((await planned({ place: lost })).coordinates).toEqual(near(0.001));
+  });
+
+  it('stay where the traveler has them when the map knows nothing there', async () => {
+    const pin = near(-0.04);
+    const chosen = await planned({ location: pin });
+    expect(chosen).toMatchObject({ coordinates: pin, verification: 'unverified' });
+    expect(chosen.place).toBeUndefined();
+    expect(chosen.warnings?.map((w) => w.code)).toContain('unverified_place');
+  });
+
+  it('say nothing about a place of that name in another part of the world', async () => {
+    const inParis = { lat: 48.86, lng: 2.34 };
+    const chosen = await planned({ place: { ...place, id: 'id-paris', location: inParis } });
+    expect(chosen).toMatchObject({ coordinates: near(0.001), place: { id: 'id-bar-nove' } });
+  });
+});
+
 describe('generateTrip: days without time', () => {
   const lateLanding = {
     arrival: { type: 'flight' as const, location: 'FCO', time: '21:30' },
@@ -528,6 +637,86 @@ describe('generateTrip: days without time', () => {
     expect(titlesOf(itinerary)[1]).toEqual(expect.arrayContaining(['Pantheon', 'Colosseum']));
     expect(calls.filter((purpose) => purpose === 'planner.day')).toHaveLength(1);
     expect(changeSummary).not.toContain('Left out');
+  });
+});
+
+describe('generateTrip: a trip that has begun', () => {
+  const draft = drafts([[stop('Colosseum'), stop('Pantheon')], [stop('Trevi Fountain')]]);
+  /** Planned at this time in Rome, two hours ahead of UTC. */
+  const planAt = async (now: string, input: Record<string, unknown> = {}) => {
+    const { llm, prompts } = spyModel(scriptedModel(draft));
+    const deps = testDeps({ llm, places: fakePlaces(romePlaces()) });
+    const result = await plan(
+      { durationDays: 2, ...input },
+      { deps: { ...deps, now: () => new Date(`${now}:00+02:00`) } },
+    );
+    const free = [...(prompts[0] ?? '').matchAll(/"freeTime":"([^"]+)"/g)].map((m) => m[1]);
+    return { ...result, free, starts: result.itinerary.days.map((d) => d.activities[0]?.time) };
+  };
+  const WHOLE = '09:00-22:00';
+
+  it.each([
+    ['in the afternoon', '2027-03-29T14:40', ['15:15-22:00', WHOLE], ['day 1 starts at 15:15']],
+    ['before breakfast', '2027-03-29T06:10', [WHOLE, WHOLE], []],
+    ['late in the evening', '2027-03-29T21:10', ['no free time', WHOLE], ['too late to plan day 1.']],
+    [
+      'on its second day',
+      '2027-03-30T10:00',
+      ['no free time', '10:30-22:00'],
+      ['day 1.', 'day 2 starts at 10:30'],
+    ],
+    [
+      'at the end of it',
+      '2027-03-30T23:50',
+      ['no free time', 'no free time'],
+      ['too late to plan day 1, day 2.'],
+    ],
+    ['the day before', '2027-03-28T14:40', [WHOLE, WHOLE], []],
+    ['long after', '2027-04-28T14:40', [WHOLE, WHOLE], []],
+  ])('plans what is left of it %s', async (_when, now, free, notes) => {
+    const result = await planAt(now);
+    expect(result.free).toEqual(free);
+    for (const note of notes) expect(result.changeSummary).toContain(note);
+    if (notes.length === 0) expect(result.changeSummary).not.toMatch(/too late|has begun/);
+    expect(result.changeSummary).not.toContain('arrival and departure');
+    free.forEach((window, i) => {
+      const [start] = window.split('-');
+      if (window === 'no free time') expect(result.starts[i]).toBeUndefined();
+      else if (result.starts[i]) expect(result.starts[i] >= start!).toBe(true);
+    });
+  });
+
+  it('starts after an arrival that is still to come', async () => {
+    const logistics = {
+      arrival: { type: 'train', location: 'Termini', time: '17:00' },
+      departure: { type: 'train', location: '', time: '' },
+      accommodation: { name: '', address: '' },
+    };
+    const [today, ahead] = [
+      await planAt('2027-03-29T14:40', { logistics }),
+      await planAt('2027-03-01T14:40', { logistics }),
+    ];
+    expect(today.free).toEqual(ahead.free);
+    expect(today.changeSummary).toBe(ahead.changeSummary);
+  });
+
+  it('says nothing of a day that there is no plan for', async () => {
+    const written = {
+      'planner.outline': (ctx: MockLlmContext) => ({
+        ...(draft['planner.outline']?.(ctx) as object),
+        summary: 'Old and new Rome, with time to eat.',
+      }),
+    };
+    const llm = scriptedModel({ ...draft, ...written });
+    const deps = testDeps({ llm, places: fakePlaces(romePlaces()) });
+    const { itinerary } = await plan(
+      { durationDays: 1 },
+      { deps: { ...deps, now: () => new Date(`${MONDAY}T22:30:00+02:00`) } },
+    );
+    expect(titlesOf(itinerary)).toEqual([[]]);
+    expect(itinerary.days[0]?.title).toBe('Day 1 in Rome');
+    expect(itinerary.days[0]?.summary).toBeUndefined();
+    expect(itinerary.summary).toBe('');
   });
 });
 
@@ -643,23 +832,22 @@ describe('generateTrip: failing providers', () => {
     expect(titlesOf(itinerary)).toEqual([['Pantheon'], ['Colosseum']]);
   });
 
-  it('stops asking for day details once the quota is used up', async () => {
+  // each time, the calls that were already running may still fail as well
+  it.each([
+    ['once the quota is used up', new LlmError('rate_limited', 'daily quota', { retryable: false }), 3],
+    ['when it stays overloaded', new LlmError('overloaded', 'busy'), CAPS.breakerFailures + 2],
+  ])('stops asking for day details %s', async (_when, error, most) => {
     const spy = spyModel(
       scriptedModel({
-        ...drafts(
-          romePlaces()
-            .slice(0, 7)
-            .map((p) => [stop(p.name)]),
-        ),
+        ...drafts(Array.from({ length: 14 }, (_, i) => [stop(`Stop ${i + 1}`)])),
         'planner.day': () => {
-          throw new LlmError('rate_limited', 'daily quota', { retryable: false });
+          throw error;
         },
       }),
     );
-    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()) });
-    await plan({ durationDays: 7 }, { deps });
-    // at most the calls already running when the first one failed
-    expect(spy.calls.filter((p) => p === 'planner.day').length).toBeLessThanOrEqual(3);
+    const { itinerary } = await plan({ durationDays: 14 }, { deps: testDeps({ llm: spy.llm }) });
+    expect(spy.calls.filter((p) => p === 'planner.day').length).toBeLessThanOrEqual(most);
+    expect(titlesOf(itinerary)[13]).toEqual(['Stop 14']);
   });
 
   it.each([

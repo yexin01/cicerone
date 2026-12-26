@@ -123,6 +123,12 @@ export interface Ranked {
 /** Distances within one step count as equal, so that the traveler's taste can decide between them. */
 const STEP_METERS = 200;
 
+/** A remark on every result would tell none apart, so a match has to beat the least suited one. */
+export function standingOut(scores: readonly number[]): (score: number) => boolean {
+  const least = Math.min(...scores);
+  return (score) => score >= 0.2 && score > least;
+}
+
 /** Closest first; between places about as far, the better match for the traveler comes first. */
 export function rankNearby(
   places: readonly PlaceSummary[],
@@ -132,18 +138,19 @@ export function rankNearby(
 ): Ranked[] {
   const step = (meters: number | undefined) =>
     meters === undefined ? Number.MAX_SAFE_INTEGER : Math.floor(meters / STEP_METERS);
-  return places
-    .map((place) => {
-      const distanceMeters = place.location ? haversineMeters(from, place.location) : undefined;
-      const { type } = activityFromPlace(place, words);
-      const score = scoreForProfile({ type, tags: place.types ?? [] }, profile);
-      return { place, distanceMeters, score };
-    })
+  const scored = places.map((place) => {
+    const distanceMeters = place.location ? haversineMeters(from, place.location) : undefined;
+    const { type } = activityFromPlace(place, words);
+    const score = scoreForProfile({ type, tags: place.types ?? [] }, profile);
+    return { place, distanceMeters, score };
+  });
+  const standsOut = standingOut(scored.map(({ score }) => score));
+  return scored
     .sort(
       (a, b) =>
         step(a.distanceMeters) - step(b.distanceMeters) ||
         b.score - a.score ||
         (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0),
     )
-    .map(({ place, distanceMeters, score }) => ({ place, distanceMeters, suits: score >= 0.2 }));
+    .map(({ place, distanceMeters, score }) => ({ place, distanceMeters, suits: standsOut(score) }));
 }

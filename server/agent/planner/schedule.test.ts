@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { ActivitySchema, type Activity, type OpeningHours } from '../../../shared/schemas.ts';
+import {
+  ActivitySchema,
+  type Activity,
+  type OpeningHours,
+  type TravelPreferences,
+} from '../../../shared/schemas.ts';
 import { dayWindow, travelDayWindow, windowPreferences } from './context.ts';
-import { dayIssues, fileStop, scheduleDay, type ScheduleOptions, type Slot } from './schedule.ts';
+import {
+  dayIssues,
+  fileStop,
+  ISSUE_WEIGHTS,
+  scheduleDay,
+  type ScheduleOptions,
+  type Slot,
+} from './schedule.ts';
 import { hours, MONDAY } from './testkit.ts';
 
 const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =>
@@ -38,6 +50,21 @@ describe('dayWindow', () => {
     expect(dayWindow({ dayStart: '10:00', dayEnd: '08:00' }).end).toBe(1440);
   });
 
+  it('has dinner end after the day does, unless the traveler said when it ends', () => {
+    const dinner = at('dinner', '21:00', { type: 'food' });
+    const museum = at('museum', '21:00');
+    const holds = new Map([
+      ['dinner', 21 * 60],
+      ['museum', 21 * 60],
+    ]);
+    const issues = (stop: Activity, preferences: TravelPreferences) =>
+      schedule([stop], {}, { window: dayWindow(preferences), holds }).issues;
+    expect(issues(dinner, {})).toEqual([]);
+    expect(issues(museum, {})).toEqual(['late']);
+    expect(issues(dinner, { dayEnd: '22:00' })).toEqual(['late']);
+    expect(issues(dinner, { avoid: ['late_nights'] })).toEqual(['late']);
+  });
+
   it('leaves no time on a day of a late arrival or a night departure', () => {
     const transfer = (time: string) => ({ type: 'flight' as const, location: '', time });
     const logistics = {
@@ -63,20 +90,13 @@ describe('fileStop', () => {
     return [plan.slots.get(stop.id), plan.holds.get(stop.id)];
   };
 
-  it('holds a stop at the hour the traveler gave it, whatever the time of day', () => {
+  it('holds a view at sunset and a bar past midnight for their part of the day, and no tour', () => {
     expect(filed(at('tour', '15:30'))).toEqual(['any', undefined]);
-    expect(filed(at('tour', '15:30', { timeChosen: true }))).toEqual(['any', 930]);
-    expect(filed(at('early lunch', '11:15', { type: 'food', timeChosen: true }))).toEqual(['lunch', 675]);
-    expect(filed(at('bar', '00:30', { type: 'nightlife', timeChosen: true }))).toEqual(['night', 1470]);
-  });
-
-  it('gives up an evening the planner chose for a view by day, but not one the traveler chose', () => {
-    const sunset = { type: 'nature', tags: ['outdoor', 'evening'] } as const;
-    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags] }))).toEqual(['evening', 1125]);
-    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags], timeChosen: true }))).toEqual([
-      'any',
+    expect(filed(at('view', '18:45', { type: 'nature', tags: ['outdoor', 'evening'] }))).toEqual([
+      'evening',
       1125,
     ]);
+    expect(filed(at('bar', '00:30', { type: 'nightlife' }))).toEqual(['night', 23 * 60]);
   });
 });
 
@@ -98,5 +118,34 @@ describe('scheduleDay', () => {
     const holds = new Map([['bar', 21 * 60]]);
     const result = schedule([bar], { bar: hours('22:00', '23:59') }, { holds });
     expect(result).toEqual({ times: ['22:00'], issues: [] });
+  });
+});
+
+describe('dayIssues', () => {
+  const weight = (stop: Activity, slot: Slot, opening?: OpeningHours, dayEnd?: string) =>
+    dayIssues(
+      { date: MONDAY, dayNumber: 1, activities: [stop] },
+      { window: dayWindow({ dayEnd }), hours: () => opening, slot: () => slot },
+    ).reduce((sum, i) => sum + i.weight, 0);
+
+  it('counts a visit that is hardly begun when the doors close like one that finds them closed', () => {
+    const until = (time: string) => weight(at('museum', '15:00'), 'any', hours('09:00', time));
+    expect(until('16:30')).toBe(0);
+    expect(until('16:25')).toBeLessThan(ISSUE_WEIGHTS.closed / 2);
+    expect(until('15:05')).toBeGreaterThan(ISSUE_WEIGHTS.closed * 0.9);
+  });
+
+  it('counts a lunch in the evening like no lunch', () => {
+    const lunch = (time: string) => weight(at('lunch', time, { type: 'food' }), 'lunch');
+    expect(lunch('14:30')).toBe(0);
+    expect(lunch('15:30')).toBe(ISSUE_WEIGHTS.mealtime);
+    expect(lunch('19:00')).toBe(ISSUE_WEIGHTS.closed);
+  });
+
+  it('counts a dinner after half past nine as late, however long the day goes on', () => {
+    const dinner = (time: string) =>
+      weight(at('dinner', time, { type: 'food' }), 'dinner', undefined, '01:00');
+    expect(dinner('21:30')).toBe(0);
+    expect(dinner('22:05')).toBe(ISSUE_WEIGHTS.mealtime);
   });
 });

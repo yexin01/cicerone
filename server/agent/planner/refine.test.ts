@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addMinutesToTime, parseTime } from '../../../shared/engine/index.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
+import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
 import {
   drafts,
   failingPlaces,
   fakePlaces,
+  hours,
   MONDAY,
   near,
   plan,
@@ -47,6 +48,7 @@ const edit = (action: Edit['action'], activityId: string | null, extra: Partial<
   activityId,
   dayNumber: null,
   startTime: null,
+  hourAsked: false,
   durationMinutes: null,
   stop: null,
   ...extra,
@@ -102,6 +104,19 @@ describe('refineTrip: more stops than a trip can have', () => {
       refine({ itinerary: crowded(days, stops), instruction: 'Remove stop 5' }, { deps }),
     ).rejects.toMatchObject({ code: 'too_large' });
     expect(calls).toHaveLength(0);
+  });
+
+  it('says so when it cannot make all of the changes at once, however long the list of them is', async () => {
+    const all = Array.from({ length: 40 }, (_, i) => edit('remove', `s0-${i}`));
+    const { deps } = editing(all);
+    const itinerary = crowded(1, 50);
+    for (const stop of itinerary.days[0]!.activities) stop.title += ' of the Collegiate Church of Saint Mary';
+    const result = await refine({ itinerary, instruction: 'Remove most stops' }, { deps });
+    expect(result.itinerary.days[0]?.activities).toHaveLength(20);
+    expect(result.changeSummary?.length).toBeLessThanOrEqual(1200);
+    expect(result.changeSummary).toMatch(
+      /Mary from day 1\. And \d+ more changes\. Only the first 30 changes were made\. Ask again for the rest\.$/,
+    );
   });
 
   it('still changes a very full day', async () => {
@@ -343,6 +358,47 @@ describe('refineTrip: scope and checks', () => {
     expect(result.itinerary.days[1]?.title).toBe(others[0]?.title);
   });
 
+  it('takes along what is written about two days when they are swapped', async () => {
+    const [first, second] = trip.days as [DayPlan, DayPlan];
+    const old = { ...first, title: 'The old center', summary: 'Squares and fountains.', city: 'Rome' };
+    const ruins = { ...second, title: 'Ruins', summary: 'From the Colosseum on.', city: 'Ostia' };
+    const to = (dayNumber: number) => (a: Activity) => edit('move', a.id, { dayNumber, startTime: a.time });
+    const { deps } = editing([...first.activities.map(to(2)), ...second.activities.map(to(1))]);
+    const itinerary = { ...trip, days: [old, ruins] };
+    const { days } = (await refine({ itinerary, instruction: 'Swap days 1 and 2' }, { deps })).itinerary;
+    expect(days[0]).toMatchObject({ date: MONDAY, title: 'Ruins', city: 'Ostia', summary: ruins.summary });
+    expect(days[1]).toMatchObject({ date: TUESDAY, title: 'The old center', summary: old.summary });
+    // one stop does not make a day the other one
+    const { deps: one } = editing([edit('move', second.activities[0]!.id, { dayNumber: 1 })]);
+    const moved = await refine({ itinerary, instruction: 'See the Colosseum on day 1' }, { deps: one });
+    expect(moved.itinerary.days.map((d) => d.title)).toEqual(['The old center', 'Ruins']);
+  });
+
+  it('has lunch ahead of a sight when a long visit would push it into the afternoon', async () => {
+    const itinerary: Itinerary = {
+      ...trip,
+      days: trip.days.map((d) => ({
+        ...d,
+        activities: d.activities.flatMap((a) => {
+          if (a.title === 'Trevi Fountain') return [];
+          if (a.title === 'Colosseum') return [{ ...a, durationMinutes: 150 }];
+          if (a.title !== 'Pantheon') return [a];
+          return [a, { ...stopNamed(trip, 'Trevi Fountain'), time: '11:15' }];
+        }),
+      })),
+    };
+    const { deps } = editing([edit('move', idOf('Colosseum'), { dayNumber: 1, startTime: '10:30' })]);
+    const result = await refine({ itinerary, instruction: 'See the Colosseum on day 1' }, { deps });
+    expect(titlesOf(result.itinerary)[0]).toEqual([
+      'Pantheon',
+      'Colosseum',
+      'Osteria Corvo',
+      'Trevi Fountain',
+      'Spanish Steps',
+    ]);
+    expect(stopNamed(result.itinerary, 'Osteria Corvo').time < '15:00').toBe(true);
+  });
+
   it('puts a stop where its time belongs, counting only what is still on the day', async () => {
     const startTime = addMinutesToTime(stopNamed(trip, 'Trevi Fountain').time, -5);
     const { deps } = editing([
@@ -456,13 +512,19 @@ describe('refineTrip: a day with nothing on it', () => {
     expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"09:00-15:00"');
   });
 
+  /** Rome is two hours ahead of this clock. */
+  const clock = (date: string, time: string) => ({ now: () => new Date(`${date}T${time}:00Z`) });
+
   it.each([
-    ['nothing is empty', () => trip, {}],
-    ['another day is meant', () => without(trip, 2), { dayNumber: 1 }],
-    ['the day is over', () => without(trip, 1), { now: { date: TUESDAY, time: '09:00' } }],
-  ])('says nothing of it when %s', async (_name, itinerary, request) => {
+    ['nothing is empty', () => trip, {}, {}],
+    ['another day is meant', () => without(trip, 2), { dayNumber: 1 }, {}],
+    ['the day is over', () => without(trip, 1), {}, clock(TUESDAY, '07:00')],
+  ])('says nothing of it when %s', async (_name, itinerary, request, time) => {
     const { deps, prompts } = editing([]);
-    await refine({ itinerary: itinerary(), instruction: 'more gardens', ...request }, { deps });
+    await refine(
+      { itinerary: itinerary(), instruction: 'more gardens', ...request },
+      { deps: { ...deps, ...time } },
+    );
     expect(emptyDaysIn(prompts[0])).toBe('not said');
     expect(prompts[0]).not.toContain('emptyDays');
   });
@@ -470,10 +532,35 @@ describe('refineTrip: a day with nothing on it', () => {
   it('counts only what is left of today', async () => {
     const { deps, prompts } = editing([]);
     await refine(
-      { itinerary: without(trip, 1), instruction: 'Plan today', now: { date: MONDAY, time: '16:20' } },
-      { deps },
+      { itinerary: without(trip, 1), instruction: 'Plan today' },
+      { deps: { ...deps, ...clock(MONDAY, '14:20') } },
     );
     expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"16:20-22:00"');
+  });
+
+  it('says which of many days are still to be planned', async () => {
+    const days = Array.from({ length: 9 }, (_, i) => ({
+      dayNumber: i + 1,
+      date: `2027-04-0${i + 1}`,
+      title: `Day ${i + 1}`,
+      activities: [],
+    }));
+    const itinerary: Itinerary = {
+      ...trip,
+      startDate: '2027-04-01',
+      durationDays: 9,
+      days,
+      logistics: { ...trip.logistics, arrival: { type: 'flight', location: 'FCO', time: '23:30' } },
+    };
+    const names = romePlaces().map((place) => place.name);
+    const { deps, prompts } = editing(
+      [2, 3, 4, 5, 6].map((day) => edit('add', null, { dayNumber: day, stop: stop(names[day] ?? '') })),
+    );
+    const { changeSummary } = await refine({ itinerary, instruction: 'Plan the empty days' }, { deps });
+    // nobody plans the evening of a landing at half past eleven
+    expect(emptyDaysIn(prompts[0])).toMatch(/"dayNumber":2.*"dayNumber":6/);
+    expect(emptyDaysIn(prompts[0])).not.toMatch(/"dayNumber":[17]/);
+    expect(changeSummary).toMatch(/^Not planned yet: day 7, day 8, day 9\. Ask again for the rest\. Added /);
   });
 
   it('is filled in demo mode, with nothing that another day has', async () => {
@@ -543,6 +630,18 @@ describe('refineTrip: a trip that is under way', () => {
     expect((after?.at(-1)?.time ?? '') >= '13:30').toBe(true);
   });
 
+  it('leaves a bar after midnight at the end of the evening', async () => {
+    const { deps } = underWay(
+      edit('add', null, {
+        dayNumber: 2,
+        startTime: '00:30',
+        stop: stop('Bar Notte', { type: 'nightlife', startTime: '00:30', durationMinutes: 60 }),
+      }),
+    );
+    const result = await refine({ itinerary: trip, instruction: 'a drink after midnight' }, { deps });
+    expect(result.itinerary.days[1]?.activities.at(-1)).toMatchObject({ title: 'Bar Notte', time: '00:30' });
+  });
+
   it('may still change a trip that has not begun, or is long over', async () => {
     for (const day of ['2027-03-01', '2027-06-01']) {
       const { deps } = editing([edit('remove', idOf('Pantheon'))]);
@@ -555,136 +654,69 @@ describe('refineTrip: a trip that is under way', () => {
   });
 });
 
-describe('refineTrip: replanning from now', () => {
-  const now = { date: MONDAY, time: '13:30' };
+describe('refineTrip: an hour in the request', () => {
+  /** The hours of the first day once a stop before the change is taken out. */
+  const afterwards = async (hourAsked: boolean, change: (asked: Partial<Edit>) => Edit) => {
+    const { deps } = editing([change({ startTime: '18:30', hourAsked })]);
+    const { itinerary } = await refine({ itinerary: trip, instruction: 'later' }, { deps });
+    const earlier = { op: 'remove_activity', activityId: idOf('Trevi Fountain') } as const;
+    return applyOps(itinerary, [earlier]).itinerary.days[0]?.activities.map((a) => a.time);
+  };
 
-  it('keeps what is left after what has begun, and not before now', async () => {
-    const short: Itinerary = {
-      ...trip,
-      days: trip.days.map((d) => ({
-        ...d,
-        activities: d.activities.map((a) =>
-          a.title === 'Trevi Fountain' ? { ...a, durationMinutes: 20 } : a,
-        ),
-      })),
+  it.each<[string, (asked: Partial<Edit>) => Edit]>([
+    ['retime', (asked) => edit('retime', idOf('Spanish Steps'), asked)],
+    ['move', (asked) => edit('move', idOf('Colosseum'), { dayNumber: 1, ...asked })],
+    ['add', (asked) => edit('add', null, { dayNumber: 1, stop: stop('Piazza Navona'), ...asked })],
+    ['replace', (asked) => edit('replace', idOf('Spanish Steps'), { stop: stop('Piazza Navona'), ...asked })],
+  ])('is left alone by later changes: %s', async (_action, change) => {
+    expect(await afterwards(true, change)).toContain('18:30');
+    // one that the model picked gives way like any other
+    expect(await afterwards(false, change)).not.toContain('18:30');
+  });
+
+  it('is kept, with a warning, also when the place is closed then', async () => {
+    const evenings = romePlaces().map((p) =>
+      p.name === 'Osteria Corvo' ? { ...p, hours: hours('16:00', '23:00') } : p,
+    );
+    const at = async (hourAsked: boolean) => {
+      const { llm } = editing([edit('retime', idOf('Osteria Corvo'), { startTime: '13:30', hourAsked })]);
+      const deps = testDeps({ llm, places: fakePlaces(evenings) });
+      return stopNamed(
+        (await refine({ itinerary: trip, instruction: 'Lunch at half past one' }, { deps })).itinerary,
+        'Osteria Corvo',
+      );
     };
-    const { deps } = editing([]);
-    const result = await refine(
-      {
-        itinerary: short,
-        instruction: 'what now?',
-        mode: 'replan_from_now',
-        now: { date: MONDAY, time: '16:12' },
-      },
-      { deps },
-    );
-    const day = result.itinerary.days[0]?.activities ?? [];
-    expect(day.map((a) => a.title)).toEqual(titlesOf(trip)[0]);
-    expect(day.at(-1)?.time).toBe('16:15');
+    const asked = await at(true);
+    expect(asked.time).toBe('13:30');
+    expect(asked.warnings?.map((w) => w.code)).toContain('closed');
+    expect((await at(false)).time).toBe('16:00');
   });
+});
 
-  it('leaves everything up to now exactly as it was', async () => {
-    const { deps } = editing([
-      edit('remove', idOf('Pantheon')),
-      edit('retime', idOf('Osteria Corvo'), { startTime: '18:00' }),
+describe('refineTrip: a stop from the imports', () => {
+  it('is the place the traveler confirmed', async () => {
+    const across = near(0.03);
+    const spy = editing([edit('add', null, { dayNumber: 2, stop: stop('Bar Nove', { type: 'food' }) })]);
+    const places = fakePlaces([
+      ...romePlaces(),
+      { name: 'Bar Nove', location: near(0.001), types: ['cafe'] },
+      { name: 'Bar Nove Prati', location: across, types: ['cafe'] },
     ]);
-    const result = await refine(
-      { itinerary: trip, instruction: 'running late', mode: 'replan_from_now', now },
-      { deps },
-    );
-    const [first, second, ...rest] = result.itinerary.days[0]?.activities ?? [];
-    for (const [after, title] of [
-      [first, 'Pantheon'],
-      [second, 'Osteria Corvo'],
-    ] as const) {
-      expect([after?.title, after?.time]).toEqual([title, stopNamed(trip, title).time]);
-    }
-    for (const a of rest) expect(a.time >= now.time).toBe(true);
-    expect(result.itinerary.days[1]).toEqual(trip.days[1]);
-  });
-
-  it('adds nothing before now on the current day', async () => {
-    const { deps } = editing([
-      edit('add', null, { dayNumber: 1, startTime: '09:00', stop: stop('Piazza Navona') }),
-    ]);
-    const result = await refine(
-      { itinerary: trip, instruction: 'add Navona', mode: 'replan_from_now', now },
-      { deps },
-    );
-    expect(stopNamed(result.itinerary, 'Piazza Navona').time >= now.time).toBe(true);
-  });
-
-  it('leaves a bar after midnight at the end of the evening', async () => {
-    const { deps } = editing([
-      edit('add', null, {
-        dayNumber: 1,
-        startTime: '00:30',
-        stop: stop('Bar Notte', { type: 'nightlife', startTime: '00:30', durationMinutes: 60 }),
-      }),
-    ]);
-    const result = await refine(
-      {
-        itinerary: trip,
-        instruction: 'a drink after midnight',
-        mode: 'replan_from_now',
-        now: { date: MONDAY, time: '21:00' },
-      },
-      { deps },
-    );
-    // as late as a night out starts; before, it was pulled to nine
-    expect(result.itinerary.days[0]?.activities.at(-1)).toMatchObject({ title: 'Bar Notte', time: '23:00' });
-  });
-
-  const late = { date: MONDAY, time: '14:00' };
-
-  it('shortens or drops what no longer fits in the time left', async () => {
-    const long: Itinerary = {
+    const saved = { name: 'Bar Nove', location: across };
+    const itinerary: Itinerary = {
       ...trip,
-      days: trip.days.map((d) => ({
-        ...d,
-        activities: d.activities.map((a) =>
-          a.title === 'Trevi Fountain' || a.title === 'Spanish Steps' ? { ...a, durationMinutes: 300 } : a,
-        ),
-      })),
+      wishlist: [{ id: 'w', type: 'url', content: '', places: [saved] }],
     };
-    const { deps } = editing([]);
     const result = await refine(
-      { itinerary: long, instruction: 'we are late', mode: 'replan_from_now', now: late },
-      { deps },
+      { itinerary, instruction: 'add Bar Nove' },
+      { deps: { ...spy.deps, places } },
     );
-    const left = (result.itinerary.days[0]?.activities ?? []).slice(2);
-    expect(left.reduce((sum, a) => sum + a.durationMinutes, 0)).toBeLessThanOrEqual(8 * 60);
-    expect(left.flatMap((a) => a.warnings ?? []).map((w) => w.code)).not.toContain('overlap');
-    expect(result.changeSummary).toMatch(/Shortened|Left out/);
+    expect(stopNamed(result.itinerary, 'Bar Nove').coordinates).toEqual(across);
   });
+});
 
-  it('never moves or shortens a locked stop to make room', async () => {
-    const itinerary = withFlags('Spanish Steps', { isLocked: true });
-    const { deps } = editing([]);
-    const result = await refine(
-      { itinerary, instruction: 'we are late', mode: 'replan_from_now', now: late },
-      { deps },
-    );
-    const before = stopNamed(itinerary, 'Spanish Steps');
-    const after = stopNamed(result.itinerary, 'Spanish Steps');
-    expect([after.time, after.durationMinutes]).toEqual([before.time, before.durationMinutes]);
-  });
-
-  it('still re-times the day when the model does not answer', async () => {
-    const llm = scriptedModel({
-      'planner.refine': () => {
-        throw new LlmError('overloaded', 'busy');
-      },
-    });
-    const result = await refine(
-      { itinerary: trip, instruction: 'late', mode: 'replan_from_now', now: { date: MONDAY, time: '15:40' } },
-      { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) },
-    );
-    expect(result.changeSummary).toContain('only re-timed');
-    expect(stopNamed(result.itinerary, 'Spanish Steps').time >= '15:40').toBe(true);
-  });
-
-  it('reports a failing model when there is nothing it can do alone', async () => {
+describe('refineTrip: a model that does not answer', () => {
+  it('says what went wrong and changes nothing', async () => {
     const llm = scriptedModel({
       'planner.refine': () => {
         throw new LlmError('rate_limited', 'quota', { retryable: false });
@@ -693,15 +725,6 @@ describe('refineTrip: replanning from now', () => {
     await expect(
       refine({ itinerary: trip, instruction: 'less' }, { deps: testDeps({ llm }) }),
     ).rejects.toMatchObject({ code: 'rate_limited', retryable: false });
-  });
-
-  it('leaves a whole past day alone', async () => {
-    const { deps } = editing([edit('remove', idOf('Pantheon'))]);
-    const result = await refine(
-      { itinerary: trip, instruction: 'x', mode: 'replan_from_now', now: { date: TUESDAY, time: '09:00' } },
-      { deps },
-    );
-    expect(result.itinerary.days[0]).toEqual(trip.days[0]);
   });
 });
 
@@ -722,7 +745,7 @@ describe('refineTrip: a traveler who leaves', () => {
     };
     await expect(
       refine(
-        { itinerary: trip, instruction: 'x', mode: 'replan_from_now', now: { date: MONDAY, time: '09:00' } },
+        { itinerary: trip, instruction: 'x' },
         { deps: testDeps({ llm, places }), signal: controller.signal },
       ),
     ).rejects.toMatchObject({ code: 'aborted' });
