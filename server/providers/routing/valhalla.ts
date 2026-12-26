@@ -1,11 +1,11 @@
 /** Valhalla. By default the public FOSSGIS server; `VALHALLA_URL` points at another one. */
 import { z } from 'zod';
-import { decodePolyline, encodePolyline } from '../../../shared/engine/geo.ts';
+import { decodePolyline, encodePolyline, haversineMeters } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { ProviderContext } from '../context.ts';
 import type { ChainedProvider } from './common.ts';
-import { createOpenRouter, type OpenMode } from './openRouter.ts';
+import { createOpenRouter, type OpenLeg, type OpenMode } from './openRouter.ts';
 
 const PUBLIC_ROOT = 'https://valhalla1.openstreetmap.de';
 const COSTING: Record<OpenMode, string> = { walk: 'pedestrian', bicycle: 'bicycle', drive: 'auto' };
@@ -28,8 +28,10 @@ const TableResponse = z.object({
     z.array(z.array(z.object({ time: z.number().nullable(), distance: z.number().nullable() }))),
   ]),
 });
-/** Valhalla describes "no path", "no road nearby" and the like with status 400 and an error code. */
+/** Every fault of a request has a code and status 400. */
 const Refusal = z.object({ error_code: z.number() });
+/** Too far apart, not connected, no road nearby, unreachable, no path. */
+const NO_ROUTE = new Set([154, 170, 171, 441, 442]);
 
 function parse<T>(schema: z.ZodType<T>, data: unknown): T {
   const parsed = schema.safeParse(data);
@@ -43,9 +45,13 @@ const location = ({ lat, lng }: LatLng) => ({ lat, lon: lng });
 const metres = (km: number | null) => (km === null ? null : km * 1000);
 
 /** Valhalla encodes with precision 6; everything we hand on uses 5. */
-function line(shape: string | undefined): string | undefined {
+function line(shape: string | undefined, from: LatLng, to: LatLng): Pick<OpenLeg, 'polyline' | 'gaps'> {
   const path = shape ? decodePolyline(shape, 6) : [];
-  return path.length > 1 ? encodePolyline(path) : undefined;
+  const [start, end] = [path[0], path.at(-1)];
+  return {
+    polyline: path.length > 1 ? encodePolyline(path) : undefined,
+    gaps: start && end && [haversineMeters(from, start), haversineMeters(end, to)],
+  };
 }
 
 export function createValhallaRouting(ctx: ProviderContext): ChainedProvider {
@@ -66,8 +72,11 @@ export function createValhallaRouting(ctx: ProviderContext): ChainedProvider {
     });
     const refusal = Refusal.safeParse(data);
     if (!refusal.success) return data;
-    ctx.logger.debug('valhalla found no route', { code: refusal.data.error_code });
-    return null;
+    const { error_code: code } = refusal.data;
+    if (NO_ROUTE.has(code)) return null;
+    throw new AppError('upstream_error', 'The route service refused the request.', {
+      details: { upstreamStatus: 400, service: 'valhalla', code },
+    });
   }
 
   return createOpenRouter(ctx, {
@@ -92,10 +101,10 @@ export function createValhallaRouting(ctx: ProviderContext): ChainedProvider {
       if (legs.length !== points.length - 1) {
         throw new AppError('upstream_error', 'The route service sent an unreadable answer.');
       }
-      return legs.map((leg) => ({
+      return legs.map((leg, i) => ({
         seconds: leg.summary.time,
         meters: leg.summary.length * 1000,
-        polyline: line(leg.shape),
+        ...line(leg.shape, points[i] as LatLng, points[i + 1] as LatLng),
       }));
     },
     async table(points, mode, signal) {

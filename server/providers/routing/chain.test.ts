@@ -152,6 +152,48 @@ describe('createFallbackRouting', () => {
     expect([asked?.departureTime, asked?.departureTimes]).toEqual(['b', ['b']]);
   });
 
+  describe('when a router finds no way', () => {
+    /** Looks for every mode, and finds the ones in `found` only. */
+    const router = (id: 'osrm' | 'valhalla', found: TravelMode[]): ChainedProvider => ({
+      ...fake(id).provider,
+      modes: ['walk', 'bicycle', 'drive'],
+      routeLegs: async (q) => [
+        {
+          options: q.modes.filter((mode) => found.includes(mode)).map((mode) => answer(id, mode)),
+          unreachable: q.modes.filter((mode) => !found.includes(mode)),
+        },
+      ],
+    });
+    const optionsOf = async (routers: ChainedProvider[], modes: TravelMode[]) => {
+      const routing = createFallbackRouting([...routers, createEstimateRouting()]);
+      return summary([await routing.computeLeg(leg(modes))])?.[0];
+    };
+
+    it('does not make one up', async () => {
+      const [osrm, valhalla] = [router('osrm', ['walk']), router('valhalla', [])];
+      await expect(optionsOf([osrm, valhalla], ['walk', 'transit', 'drive'])).resolves.toEqual([
+        'walk:osrm',
+        'transit:estimate',
+      ]);
+    });
+
+    it('believes the next router that does', async () => {
+      const [osrm, valhalla] = [router('osrm', ['walk']), router('valhalla', ['drive'])];
+      await expect(optionsOf([osrm, valhalla], ['walk', 'drive'])).resolves.toEqual([
+        'walk:osrm',
+        'drive:valhalla',
+      ]);
+    });
+
+    it('estimates all the same rather than leave a pair without an answer', async () => {
+      await expect(optionsOf([router('osrm', [])], ['walk', 'drive'])).resolves.toEqual([
+        'walk:estimate',
+        'drive:estimate',
+        'taxi:estimate',
+      ]);
+    });
+  });
+
   it('lists each credit once', () => {
     const routing = createFallbackRouting([
       fake('osrm').provider,

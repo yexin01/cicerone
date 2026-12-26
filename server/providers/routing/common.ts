@@ -1,11 +1,22 @@
 /** What the routing providers share: units, splitting a day into requests and kinds of failure. */
 import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
-import type { RoutePoint, RoutingProvider } from '../../types.ts';
+import type { ChainQuery, RoutePoint, RoutingProvider } from '../../types.ts';
 import { NotAskedError } from '../upstream.ts';
+
+export interface LegAnswer {
+  options: TransportOption[];
+  /**
+   * Modes the provider looked for in vain, which is more than not knowing: an estimate would put a
+   * road where there is none.
+   */
+  unreachable: TravelMode[];
+}
 
 /** How a provider takes part in the fallback chain. */
 export interface ChainedProvider extends RoutingProvider {
+  /** `computeChain` for providers that can tell where there is no way. */
+  routeLegs?(q: ChainQuery): Promise<LegAnswer[]>;
   /** Travel modes the provider can route; unset means all of them. */
   readonly modes?: readonly TravelMode[];
   /** Takes every mode in one call (Google only asks for transit where the walk is long). */

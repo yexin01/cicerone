@@ -21,6 +21,7 @@ import {
   routeRun,
   taxiFrom,
   type ChainedProvider,
+  type LegAnswer,
 } from './common.ts';
 
 const ROUTES_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
@@ -324,7 +325,7 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     run: readonly RoutePoint[],
     mode: DayMode,
     signal: AbortSignal | undefined,
-  ): Promise<RoutedLeg[] | null> {
+  ): Promise<(RoutedLeg | undefined)[] | null> {
     try {
       const data = await withWaypoints(run, ([origin, ...rest]) => {
         const destination = rest.pop();
@@ -347,8 +348,9 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
         polyline: leg.polyline?.encodedPolyline,
       }));
     } catch (err) {
-      // a refused request may be one unusable stop: let the caller narrow it down
-      if (isRefused(err)) return null;
+      // a refused request may be one unusable stop: let the caller narrow it down. Between two of
+      // them that says nothing about the way
+      if (isRefused(err)) return run.length > 2 ? null : [undefined];
       throw err;
     }
   }
@@ -364,11 +366,12 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     return legs;
   }
 
+  /** `null` when there is no connection, `undefined` when Google would not say. */
   async function transitLeg(
     pair: readonly RoutePoint[],
     departure: { time: string; typical: boolean },
     q: ChainQuery,
-  ): Promise<TransportOption | undefined> {
+  ): Promise<TransportOption | null | undefined> {
     const eea = ctx.env.googleMapsEea;
     let data: unknown;
     try {
@@ -391,7 +394,7 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
       throw err;
     }
     const route = parse(TransitResponse, data).routes?.[0];
-    if (route?.duration === undefined) return undefined;
+    if (route?.duration === undefined) return null;
 
     const steps = eea ? [] : (route.legs?.flatMap((leg) => leg.steps ?? []) ?? []);
     const ride = steps.length > 0 ? describeRide(steps) : undefined;
@@ -420,7 +423,7 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
 
   /** Transit for the legs that are too long to walk; `walked` holds Google's walking legs, if asked. */
   async function transitLegs(q: ChainQuery, walked: (RoutedLeg | null | undefined)[] | undefined) {
-    const found = new Array<TransportOption | undefined>(Math.max(0, q.points.length - 1));
+    const found = new Array<TransportOption | null | undefined>(Math.max(0, q.points.length - 1));
     const candidates = q.points.slice(1).flatMap((destination, i) => {
       const origin = q.points[i] as RoutePoint;
       if (!isUsable(origin) || !isUsable(destination)) return [];
@@ -461,7 +464,7 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     return { found, failure: answered ? undefined : failure };
   }
 
-  async function computeChain(q: ChainQuery): Promise<TransportOption[][]> {
+  async function routeLegs(q: ChainQuery): Promise<LegAnswer[]> {
     throwIfAborted(q.signal);
     const modes = [...new Set(q.modes)];
     const dayModes = modes.filter((mode): mode is DayMode => mode !== 'transit');
@@ -475,8 +478,8 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     const transit = modes.includes('transit') ? await transitLegs(q, routed.get('walk')) : undefined;
     if (transit?.failure !== undefined && dayModes.length === 0) throw transit.failure as Error;
 
-    return Array.from({ length: Math.max(0, q.points.length - 1) }, (_, i) =>
-      modes.flatMap((mode) => {
+    return Array.from({ length: Math.max(0, q.points.length - 1) }, (_, i) => ({
+      options: modes.flatMap((mode) => {
         if (mode === 'transit') return transit?.found[i] ?? [];
         const leg = routed.get(mode)?.[i];
         if (!leg) return [];
@@ -484,7 +487,14 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
         const taxi = mode === 'drive' ? taxiOption(option, q) : null;
         return taxi ? [option, taxi] : [option];
       }),
-    );
+      // whole countries have no walking or driving routes, so only next to another way does it mean
+      // anything that there is none
+      unreachable: modes.filter(
+        (mode) =>
+          (mode === 'transit' && transit?.found[i] === null) ||
+          (mode === 'drive' && routed.get(mode)?.[i] === null && Boolean(routed.get('walk')?.[i])),
+      ),
+    }));
   }
 
   async function computeMatrix(q: MatrixQuery): Promise<MatrixResult> {
@@ -539,10 +549,11 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     jointModes: true,
     async computeLeg(q) {
       const { origin, destination, ...rest } = q;
-      const [leg] = await computeChain({ ...rest, points: [origin, destination] });
-      return leg ?? [];
+      const [leg] = await routeLegs({ ...rest, points: [origin, destination] });
+      return leg?.options ?? [];
     },
-    computeChain,
+    computeChain: async (q) => (await routeLegs(q)).map((leg) => leg.options),
+    routeLegs,
     computeMatrix,
     attribution: () =>
       `Powered by Google, ©${ctx.now().getUTCFullYear()} Google · Walking and cycling routes are in beta and may miss sidewalks or paths`,
