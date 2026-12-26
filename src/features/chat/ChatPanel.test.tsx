@@ -7,7 +7,7 @@ import type { ItineraryOp } from '../../../shared/ops.ts';
 import { setViewport } from '../../components/ui/testing/environment.ts';
 import { Toaster } from '../../components/ui/Toaster.tsx';
 import { useProfileStore } from '../../lib/stores/profile.ts';
-import { useTripsStore } from '../../lib/stores/trips.ts';
+import { createTripsStore, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import {
   controlledStream,
@@ -1275,5 +1275,22 @@ describe('the saved conversation', () => {
     act(() => void useTripsStore.getState().deleteTrip(TRIP));
     window.dispatchEvent(new PageTransitionEvent('pagehide'));
     expect(localStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('deleted');
+  });
+
+  it('of a trip made in another tab is not deleted by a tab that has not heard of it', async () => {
+    answer({ type: 'text', delta: 'Ok.' });
+    open();
+    await ask('In this tab');
+    await said('Ok.');
+    // the other tab saves its trip and its words; this one is left before the news arrives
+    const other = createTripsStore({ listen: false });
+    other.getState().createTrip(sampleItinerary({ id: 'made-elsewhere' }));
+    const file = JSON.parse(localStorage.getItem(CHAT_STORAGE_KEY) ?? '{}') as {
+      conversations: Record<string, object>;
+    };
+    file.conversations['made-elsewhere'] = { updatedAt: new Date().toISOString(), messages: [] };
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(file));
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('made-elsewhere');
   });
 });
