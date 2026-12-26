@@ -104,7 +104,8 @@ export function PrivacySection() {
             : 'In this browser only: accounts are not set up here, so no copy is kept anywhere else.'}{' '}
           When you plan or chat, open a trip briefing or ask for ideas, and when Cicerone learns, your profile
           is sent along with the request. The server does not store it; the AI model that writes the answer
-          reads what it needs from it.
+          reads what it needs from it. Places, stays and addresses in a trip are looked up with a map service,
+          which is told nothing else about you.
         </p>
       </div>
 
