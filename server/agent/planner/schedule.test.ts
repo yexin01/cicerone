@@ -119,6 +119,26 @@ describe('scheduleDay', () => {
     const result = schedule([bar], { bar: hours('22:00', '23:59') }, { holds });
     expect(result).toEqual({ times: ['22:00'], issues: [] });
   });
+
+  it('waits any time for what opens late in the day, but lets nothing else wait with it', () => {
+    const museum = at('museum', '09:00');
+    const market = at('market', '18:30', { type: 'shopping' });
+    const dinner = at('dinner', '20:00', { type: 'food' });
+    const holds = new Map([['dinner', 20 * 60]]);
+    const late = { market: hours('18:00', '23:00') };
+    expect(schedule([museum, market], late)).toEqual({ times: ['09:00', '18:00'], issues: [] });
+    expect(schedule([museum, market, dinner], late, { holds })).toEqual({
+      times: ['09:00', '18:00', '20:00'],
+      issues: [],
+    });
+    expect(schedule([market, museum], late)).toEqual({ times: ['09:00', '10:45'], issues: ['closed'] });
+  });
+
+  it('does not wait for a place that opens too late to see it', () => {
+    const market = at('market', '18:30', { type: 'shopping' });
+    const result = schedule([at('museum', '09:00'), market], { market: hours('21:30', '23:59') });
+    expect(result).toEqual({ times: ['09:00', '10:45'], issues: ['closed'] });
+  });
 });
 
 describe('dayIssues', () => {

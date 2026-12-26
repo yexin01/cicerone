@@ -337,9 +337,12 @@ async function planTrip(
   /** What the repairs did to each stop and day. */
   let repairs = new Map<string, string>();
 
-  /** Code first: move, swap and drop. Changed days are routed again, which may need one more pass. */
-  async function tidy(drafted: DayPlan[]): Promise<DayPlan[]> {
-    let next = drafted;
+  /**
+   * Code first: move, swap and drop. Changed days are routed again, which may need one more pass. What
+   * `drafted` has on top comes back where there is room for it.
+   */
+  async function tidy(start: DayPlan[], drafted = start): Promise<DayPlan[]> {
+    let next = start;
     for (let round = 0; round < 2; round++) {
       const repaired = repairDays(next, rules, legs, drafted);
       // a day that gained or lost a stop may now have a shorter way round
@@ -400,24 +403,28 @@ async function planTrip(
       }
     }
 
-    const open = withoutShut(current.days, rules);
-    if (open.some((day, i) => day !== current.days[i])) current = { ...current, days: await tidy(open) };
+    /** Of these days, the stops that the model did or did not change. */
+    const about = (list: DayPlan[], byModel: boolean) =>
+      list.map((day) => ({
+        ...day,
+        activities: day.activities.filter((a) => (fix?.notes.has(a.id) ?? false) === byModel),
+      }));
+    const untouched = about(days, false);
+    const changed = about(fix?.itinerary.days ?? [], true);
 
-    if (fix) {
-      const { itinerary: fixed, notes: edited } = fix;
-      const about = (list: DayPlan[], byModel: boolean) =>
-        list.map((day) => ({
-          ...day,
-          activities: day.activities.filter((a) => edited.has(a.id) === byModel),
-        }));
-      repairs = new Map([
-        ...repairNotes(about(days, false), current.days, rules),
-        ...edited,
-        ...repairNotes(about(fixed.days, true), current.days, rules),
-      ]);
-    } else {
-      repairs = repairNotes(days, current.days, rules);
+    const { days: open, shut } = withoutShut(current.days, rules);
+    if (shut.size > 0) {
+      const wanted = untouched.map((day, i) => ({
+        ...day,
+        activities: [...day.activities, ...(changed[i]?.activities ?? [])],
+      }));
+      current = { ...current, days: await tidy(open, wanted) };
     }
+    repairs = new Map([
+      ...repairNotes(untouched, current.days, rules, shut),
+      ...(fix?.notes ?? []),
+      ...repairNotes(changed, current.days, rules, shut),
+    ]);
     return current;
   });
 

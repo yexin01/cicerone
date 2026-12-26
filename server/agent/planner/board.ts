@@ -660,24 +660,28 @@ export function repairDays(
  * Without the sights that are closed when the plan has them, once nothing better was found for them. What
  * the traveler asked for stays, with its warning, and so does a meal: the day needs one.
  */
-export function withoutShut(days: DayPlan[], rules: Rules): DayPlan[] {
-  return days.map((day) => {
-    const shut = new Set(issuesOf(day, rules).flatMap((i) => (i.kind === 'closed' ? [i.id] : [])));
-    const useless = (a: Activity) => shut.has(a.id) && droppable(rules, a) && !isMeal(rules, a);
-    return day.activities.some(useless)
-      ? { ...day, activities: day.activities.filter((a) => !useless(a)) }
-      : day;
-  });
+export function withoutShut(
+  days: DayPlan[],
+  rules: Rules,
+): { days: DayPlan[]; /** The ids of the sights left out. */ shut: ReadonlySet<string> } {
+  const closed = days.flatMap((day) => issuesOf(day, rules)).filter((issue) => issue.kind === 'closed');
+  const found = new Set(closed.map((issue) => issue.id));
+  const useless = (a: Activity) => found.has(a.id) && droppable(rules, a) && !isMeal(rules, a);
+  const shut = new Set(days.flatMap((day) => day.activities.filter(useless).map((a) => a.id)));
+  const left = (day: DayPlan) => ({ ...day, activities: day.activities.filter((a) => !shut.has(a.id)) });
+  return { days: shut.size > 0 ? days.map(left) : days, shut };
 }
 
 /**
  * What became of the days as they were drafted, by the stop or day it is about: what was left out or
- * moved, and why, and which days are still too full. Read off the result, so it is true of it.
+ * moved, and why, and which days are still too full. Read off the result, so it is true of it; `shut` are
+ * the sights that were left out because no time was found when they are open.
  */
 export function repairNotes(
   drafted: readonly DayPlan[],
   days: readonly DayPlan[],
   rules: Rules,
+  shut: ReadonlySet<string> = new Set(),
 ): Map<string, string> {
   const notes = new Map<string, string>();
   const homes = new Map(days.flatMap((day) => day.activities.map((a) => [a.id, { day, stop: a }] as const)));
@@ -691,20 +695,22 @@ export function repairNotes(
       const { id, title, durationMinutes } = stop;
       const now = homes.get(id);
       const hours = rules.hours(stop);
-      const shut = hours !== undefined && closedAllDay(hours, date);
+      const allDay = hours !== undefined && closedAllDay(hours, date);
       if (now) {
         const { dayNumber: to, date: when } = now.day;
         if (now.stop.durationMinutes < durationMinutes) shortened.add(to);
         if (to === dayNumber) continue;
-        const why = shut ? `because of its opening hours on ${weekday}` : 'so that both days work';
+        const why = allDay ? `because of its opening hours on ${weekday}` : 'so that both days work';
         notes.set(id, `Moved ${title} to ${weekdayName(when)} (day ${to}) ${why}.`);
       } else if (!stop.place || !places.has(stop.place.id)) {
         const at = `day ${dayNumber} (${weekday})`;
-        const why = shut
+        const why = allDay
           ? `: it is closed on ${at}`
-          : full
-            ? ` to keep ${at} to ${rules.maxStops} stops`
-            : `: ${at} has no room for it`;
+          : shut.has(id)
+            ? `: it is not open when ${at} has time for it`
+            : full
+              ? ` to keep ${at} to ${rules.maxStops} stops`
+              : `: ${at} has no room for it`;
         notes.set(id, `Left out ${title}${why}.`);
       }
     }

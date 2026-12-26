@@ -406,6 +406,42 @@ describe('generateTrip: scheduling', () => {
     );
   });
 
+  describe('a sight that opens late in the day', () => {
+    const market = (open: string) => {
+      const evening = { name: 'Mercato Notturno', location: near(0.003, 0.002), types: ['market'] };
+      return fakePlaces([...romePlaces(), { ...evening, hours: hours(open, '23:59') }]);
+    };
+    const drafted = [[stop('Pantheon'), lunch, stop('Mercato Notturno', { type: 'shopping' })]];
+
+    it('is waited for, also on a day with little else on it', async () => {
+      const { itinerary, changeSummary } = await plan({}, { deps: rome(drafted, market('18:00')) });
+      expect(stopNamed(itinerary, 'Mercato Notturno')).toMatchObject({ time: '18:00' });
+      expect(changeSummary).toBe('Planned 3 stops over 1 day.');
+    });
+
+    it('is left out for its hours, not for lack of room, when the day is over by then', async () => {
+      const { changeSummary } = await plan({}, { deps: rome(drafted, market('21:30')) });
+      expect(changeSummary).toContain(
+        'Left out Mercato Notturno: it is not open when day 1 (Monday) has time for it.',
+      );
+    });
+  });
+
+  it('gives the place of a sight that is closed to one there was no room for', async () => {
+    const shut = { name: 'Keats House', location: near(-0.006, 0.01), types: ['museum'] };
+    const places = fakePlaces([...romePlaces(), { ...shut, hours: hours('09:00', '19:00', [1, 2]) }]);
+    const hour = (name: string) => stop(name, { durationMinutes: 60 });
+    const full = ['Pantheon', 'Piazza Navona', 'Trevi Fountain', 'Spanish Steps', 'Capitoline Museums'];
+    const other = [hour('Roman Forum'), lunch, hour('Colosseum'), hour('Keats House')];
+    const input = { durationDays: 2, preferences: { pace: 'relaxed' as const } };
+    const { itinerary, changeSummary } = await plan(input, {
+      deps: rome([full.map(hour), other], places),
+    });
+    expect(changeSummary).toContain('Left out Keats House: it is closed on day 2 (Tuesday).');
+    expect(changeSummary).not.toContain('has no room for it');
+    expect(titlesOf(itinerary).flat()).toHaveLength(8);
+  });
+
   it('keeps a meal with its warning when the place is closed: the day needs one', async () => {
     const places = fakePlaces([
       ...romePlaces().filter((p) => p.name !== 'Osteria Corvo'),

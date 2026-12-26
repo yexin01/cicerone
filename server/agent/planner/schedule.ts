@@ -103,21 +103,26 @@ export interface ScheduleOptions {
   fixedIds?: readonly string[];
 }
 
+/** The longest that the rest of the day waits for a place to open. */
 const MAX_WAIT_MINUTES = 180;
 
-/** The first start at or after `from` when the whole visit fits, waiting at most a few hours. */
+/**
+ * The first start at or after `from` when the whole visit fits. It may be hours away as long as the visit
+ * is over by `next`, when the stop after it is due: then nothing waits with it.
+ */
 function openingFrom(
   hours: OpeningHours,
   date: string,
   from: number,
   duration: number,
-  latestEnd: number,
+  { latestEnd, next }: { latestEnd: number; next: number },
 ): number {
   if (checkOpen(hours, date, from, duration).status === 'open') return from;
   for (const interval of openIntervalsForDate(hours, date)) {
     const start = roundUpMinutes(Math.max(interval.startMin, from), 5);
     if (start < interval.endMin && checkOpen(hours, date, start, duration).status === 'open') {
-      return start - from <= MAX_WAIT_MINUTES && start + duration <= latestEnd ? start : from;
+      const end = start + duration;
+      return end <= latestEnd && (start - from <= MAX_WAIT_MINUTES || end <= next) ? start : from;
     }
   }
   return from;
@@ -151,8 +156,9 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
         const hours = o.hours(activity);
         // an hour the traveler chose is theirs, open or not
         if (hours && !activity.timeChosen) {
-          const end = latestEnd(activity, o.window);
-          wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, end);
+          const next = (timeline[i + 1] ?? Infinity) - legMinutes(activity) - buffer;
+          const due = { latestEnd: latestEnd(activity, o.window), next };
+          wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, due);
         }
         if (wanted > start) {
           notBefore[activity.id] = formatTime(wanted % MINUTES_PER_DAY);
