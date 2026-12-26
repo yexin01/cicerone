@@ -309,6 +309,14 @@ describe('deleting the cloud data', () => {
     expect(titleInCloud()).toBe('Still mine');
   });
 
+  it('does not say it is done when another tab has signed in to another account', async () => {
+    added();
+    // The server deletes what the account signed in now has there: none of this.
+    const running = await start({ ...cloud.forUser('user-a'), purge: () => Promise.resolve() });
+    device.state.setActive('user-b');
+    await expect(running.deleteCloudData()).rejects.toThrow('another tab');
+  });
+
   it('changes nothing here when the cloud could not be cleared', async () => {
     added();
     const running = await start();

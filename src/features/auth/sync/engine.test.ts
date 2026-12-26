@@ -9,7 +9,7 @@ import { PROFILE_STORAGE_KEY } from '../../../lib/stores/profile.ts';
 import { createClock, createDevice, createLimitedStorage } from '../testing/device.ts';
 import type { Clock, Device } from '../testing/device.ts';
 import { FakeCloud } from '../testing/fakeCloud.ts';
-import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal } from './engine.ts';
+import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal, syncOnce } from './engine.ts';
 import { mergeProfiles, profileBase } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
 import { SYNC_STORAGE_KEY } from './state.ts';
@@ -1231,6 +1231,28 @@ describe('several accounts on one browser', () => {
     await device.sync();
     expect(rowsOf('user-b')).toHaveLength(1);
     expect(localOnlyTrips(deps)).toEqual([]);
+  });
+
+  it('stops for one account once another tab has signed in to the next', async () => {
+    const device = createDevice(cloud, clock);
+    device.trips.getState().createTrip(florence());
+    await device.sync();
+    device.rename('trip-florence', 'Not sent yet');
+
+    const { trips, profile, state } = device;
+    // To the next account, the table holds nothing of the first one's.
+    const listTrips = () => {
+      state.setActive('user-b');
+      return Promise.resolve([]);
+    };
+    const remote = { ...cloud.forUser('user-a'), listTrips };
+    const late = syncOnce({ userId: 'user-a', remote, trips, profile, state, now: clock });
+    await expect(late).rejects.toThrow('stopped');
+
+    device.signIn('user-a');
+    await device.sync();
+    expect(device.titles()).toEqual(['Not sent yet']);
+    expect(titleIn('trip-florence')).toBe('Not sent yet');
   });
 
   it('gives a trip its own id when another account’s trip here already has it', async () => {
