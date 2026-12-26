@@ -352,6 +352,12 @@ function patchFor(model: z.infer<typeof ModelPatch>): ActivityPatch {
   });
 }
 
+/** Another place than before, not the same one in other words: "FCO" and "Rome Fiumicino (FCO)" are one. */
+function isMoved(before: string, after: string): boolean {
+  const [a, b] = [before, after].map((text) => ` ${placeWords(text).join(' ')} `) as [string, string];
+  return Boolean(a.trim() && b.trim()) && !a.includes(b) && !b.includes(a);
+}
+
 type TripOpPatch = Extract<ItineraryOp, { op: 'update_trip' }>['patch'];
 
 function mergeLogistics(
@@ -361,10 +367,13 @@ function mergeLogistics(
   const transfer = (now: TripLogistics['arrival'], next: z.infer<typeof Transfer> | undefined) => {
     if (!next) return now;
     const merged = { ...now, ...defined({ ...next, location: line(next.location) }) };
-    if (merged.location !== now.location) {
+    const moved = isMoved(now.location, merged.location);
+    if (moved) {
       delete merged.coordinates;
       delete merged.address;
     }
+    // a flight or train number names one ride, and this is another one
+    if (moved || merged.type !== now.type) delete merged.reference;
     return merged;
   };
 
