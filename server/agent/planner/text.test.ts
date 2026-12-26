@@ -4,6 +4,7 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
+  includesTownName,
   isPlaceholderName,
   matchNames,
   namedForChange,
@@ -56,6 +57,58 @@ describe('place names', () => {
     expect(includesPlaceName('Armando al Pantheon', 'Pantheon')).toBe(false);
     expect(samePlaceName('The Pantheon', 'Visit the Pantheon')).toBe(true);
     expect(includesPlaceName('Colosseum and Roman Forum', 'Roman Forum')).toBe(true);
+  });
+
+  it.each([
+    ['New Town Hall', 'Old Town Hall'],
+    ['Old Town', 'Old Town Square'],
+    ['Central Park', 'Central Park Zoo'],
+    ['Trattoria Mario', 'Trattoria Maria'],
+    ['Palazzo Vecchio', 'Ponte Vecchio'],
+    ['Rialto Bridge', 'Rialto Market'],
+    ['St. Mark’s Square', 'St. Mark’s Basilica'],
+    ['Kinkaku-ji', 'Ginkaku-ji'],
+    ['Colosseum', 'Hotel Colosseum'],
+    ['National Gallery', 'National Museum'],
+    ['Hungarian National Museum', 'Hungarian National Gallery'],
+    ['Santa Maria del Popolo', 'Santa Maria in Trastevere'],
+    ['Lunch', 'Dinner'],
+  ])('tells %s from %s', (one, other) => {
+    expect(samePlaceName(one, other)).toBe(false);
+    expect(samePlaceName(other, one)).toBe(false);
+  });
+
+  it.each([
+    ['Uffizi', 'Uffizi Gallery'],
+    ['Vatican Museums', 'Musei Vaticani'],
+    ['Louvre Museum', 'Musée du Louvre'],
+    ['Jerónimos Monastery', 'Mosteiro dos Jerónimos'],
+    ['Trastevere', 'Stroll through Trastevere'],
+    ['Łazienki Park', 'Lazienki Park'],
+    ['Cologne Cathedral', 'Köln Cathedral'],
+    ['The Old Town', 'Explore Old Town'],
+  ])('knows %s and %s to be one place', (one, other) => {
+    expect(samePlaceName(one, other)).toBe(true);
+    expect(samePlaceName(other, one)).toBe(true);
+    // a provider's answer is judged by the same rule
+    expect(matchNames(one, other).match).toBe(true);
+  });
+
+  it('leaves the name of the city out where both are in it', () => {
+    const lisbon = new Set(['lisbon', 'portugal']);
+    expect(samePlaceName('Time Out Market', 'Time Out Market Lisboa', lisbon)).toBe(true);
+    expect(samePlaceName('Lisbon Cathedral', 'Cathedral of Lisbon', lisbon)).toBe(true);
+    expect(samePlaceName('Lisbon', 'Lisbon Cathedral', lisbon)).toBe(false);
+  });
+
+  it('knows a town from what is named after it', () => {
+    expect(includesTownName('Florence', 'Firenze')).toBe(true);
+    expect(includesTownName('New York', 'New York City')).toBe(true);
+    expect(includesTownName('Kyoto & Nara', 'Nara')).toBe(true);
+    expect(includesTownName('Piazza della Signoria, Florence, Italy', 'Florence')).toBe(true);
+    expect(includesTownName('Prague', 'Prague Castle')).toBe(false);
+    expect(includesTownName('Tokyo', 'Tokyo Tower')).toBe(false);
+    expect(includesTownName('York', 'New York')).toBe(false);
   });
 });
 
