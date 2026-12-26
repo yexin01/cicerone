@@ -103,8 +103,8 @@ are rendered by Google's own UI kit.
 
 Use a key from a project with billing enabled, so that what travelers type is not used to train
 models. `GEMINI_MODEL_SMART` and `GEMINI_MODEL_FAST` pin the models; without them the app picks
-from the ones your key can use. When a model is busy the next one answers. When it says nothing for 15
-or 30 seconds, depending on the task, the next one is asked as well and the first answer counts.
+from the ones your key can use. When a model is busy the next one answers. When it says nothing for 10 to
+30 seconds, depending on the task, the next one is asked as well and the first answer counts.
 
 ### Accounts and sync (optional)
 
