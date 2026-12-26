@@ -740,6 +740,19 @@ describe('warnings and edits', () => {
     expect(a?.warnings).toEqual([rain]);
   });
 
+  it('keeps the doubt about a place at another hour, and drops it with the place', () => {
+    const doubt = { code: 'unverified_place' as const, severity: 'warn' as const, message: 'not found' };
+    const source = trip([[act('a', '09:00', { warnings: [stale, doubt] })]]);
+    const warningsAfter = (op: ItineraryOp) => find(applyOps(source, [op]).itinerary, 'a')?.warnings;
+    expect(warningsAfter({ op: 'update_activity', activityId: 'a', patch: { time: '10:00' } })).toEqual([
+      doubt,
+    ]);
+    const place = { provider: 'osm' as const, id: 'node/1' };
+    expect(
+      warningsAfter({ op: 'update_activity', activityId: 'a', patch: { place, time: '10:00' } }),
+    ).toBeUndefined();
+  });
+
   it('keeps them where nothing about the slot changed', () => {
     const { itinerary } = applyOps(before, [
       { op: 'update_activity', activityId: 'a', patch: { userNotes: 'hi' } },

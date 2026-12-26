@@ -16,6 +16,7 @@ import { verifyTrip } from './recheck.ts';
 import { createResolver, pickPlace, type PlaceQuery } from './resolve.ts';
 import {
   drafts,
+  failingPlaces,
   fakePlaces,
   live,
   near,
@@ -117,6 +118,19 @@ describe('planning with a provider that returns no names', () => {
     expect(warnings?.filter((w) => w.message.includes('names cannot be compared'))).toHaveLength(1);
     // and no repair pass goes hunting for better matches
     expect(searches).toHaveLength(2);
+  });
+
+  it('forgets that a place could not be checked once it has been', async () => {
+    const llm = scriptedModel(drafts([[stop('Pantheon')]]));
+    const { itinerary } = await plan({}, { deps: testDeps({ llm, places: failingPlaces() }) });
+    expect(stopNamed(itinerary, 'Pantheon').warnings?.[0]?.message).toContain('could not be checked');
+    const { checks } = await verifyTrip(
+      testDeps({ places: referencePlaces().places, llm: null }),
+      { itinerary },
+      new AbortController().signal,
+    );
+    expect(checks[0]?.verification).toBe('ambiguous');
+    expect(checks[0]?.warnings.map((w) => w.code)).not.toContain('unverified_place');
   });
 
   it('keeps a match unconfirmed when the trip is checked again', async () => {

@@ -160,7 +160,7 @@ const preferredDayStart = (state: State) =>
 
 /**
  * Feasibility warnings describe one slot at one place; once either changes they are stale. What is
- * said about the weather holds for all of a day at that place.
+ * said about the weather holds for all of a day at that place, and a doubt about the place whenever.
  */
 function dropStaleWarnings(
   activity: Activity,
@@ -169,13 +169,15 @@ function dropStaleWarnings(
 ): Activity {
   if (!before || !activity.warnings) return activity;
   const old = before.activity;
-  const sameDay = date === before.date && activity.place?.id === old.place?.id;
+  const samePlace = activity.place?.id === old.place?.id;
+  const sameDay = samePlace && date === before.date;
   if (sameDay && activity.time === old.time && activity.durationMinutes === old.durationMinutes) {
     return activity;
   }
-  const kept = activity.warnings.filter(
-    (w) => !ENGINE_WARNING_CODES.has(w.code) && (sameDay || w.code !== 'weather'),
-  );
+  const kept = activity.warnings.filter(({ code }) => {
+    if (code === 'unverified_place') return samePlace;
+    return !ENGINE_WARNING_CODES.has(code) && (sameDay || code !== 'weather');
+  });
   if (kept.length === activity.warnings.length) return activity;
   const next = { ...activity };
   if (kept.length > 0) next.warnings = kept;
