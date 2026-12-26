@@ -10,11 +10,11 @@ export interface ImportLimits {
   totalMs: number;
   /** Watching a video before falling back to its title and description. */
   videoMs: number;
-  /** Looking the places up. Whatever is unmatched by then stays in the list by name. */
+  /** Looking the places up, one a second. Whatever is unmatched by then stays in the list by name. */
   matchingMs: number;
 }
 
-const DEFAULT_LIMITS: ImportLimits = { totalMs: 90_000, videoMs: 45_000, matchingMs: 20_000 };
+const DEFAULT_LIMITS: ImportLimits = { totalMs: 90_000, videoMs: 45_000, matchingMs: 30_000 };
 
 /** What is being read, to word failures. */
 export type Material = 'page' | 'text' | 'picture' | 'booking';

@@ -9,7 +9,8 @@ import type { LlmImage, LlmObjectResult, LlmProvider } from '../../types.ts';
 import { fold, haystack, plain, squash, supportedBy } from './checks.ts';
 import type { Seed } from './match.ts';
 
-export const MAX_PLACES = 20;
+/** A long "best of" article, and still an answer of a few seconds. */
+export const MAX_PLACES = 40;
 export const MAX_SOURCE_CHARS = 28_000;
 
 // the list is required: a reply without it is repaired instead of reading as "no places"
@@ -36,7 +37,8 @@ const TASK =
   'List only places the material itself names: sights, restaurants, cafes, bars, shops, hotels, ' +
   'neighbourhoods, parks and towns worth visiting. Keep each name as written. For each give the city ' +
   'when the material makes it clear, one sentence on what the material says about it, and a short ' +
-  'quote copied word for word that mentions it. Never add places from your own knowledge. Also give ' +
+  'quote copied word for word that mentions it. Never add places from your own knowledge. ' +
+  `If the material names more than ${MAX_PLACES} places, list the first ${MAX_PLACES}. Also give ` +
   'a short title for the collection, a summary of at most two sentences and up to six tags. Plain ' +
   'text only, no links. If the material names no place, return an empty list.';
 
@@ -99,8 +101,8 @@ export interface CheckedExtraction {
   summary?: string;
   tags: string[];
   seeds: Seed[];
-  /** Listed by the model but not found in the material. */
-  unsupported: number;
+  /** The material may name more places than were taken. */
+  full: boolean;
 }
 
 /**
@@ -111,16 +113,11 @@ export function checkExtraction(answer: Extraction, material?: string): CheckedE
   const source = material === undefined ? undefined : haystack(material);
   const seeds: Seed[] = [];
   const seen = new Set<string>();
-  let unsupported = 0;
 
-  for (const place of answer.places.slice(0, 100)) {
-    if (seeds.length >= MAX_PLACES) break;
+  for (const place of answer.places.slice(0, MAX_PLACES)) {
     const name = plain(place.name, 120);
     if (!name || !fold(name)) continue;
-    if (source && !supportedBy(source, name, place.quote?.slice(0, 600))) {
-      unsupported++;
-      continue;
-    }
+    if (source && !supportedBy(source, name, place.quote?.slice(0, 600))) continue;
     const city = plain(place.city, 80);
     const key = `${squash(name)}|${squash(city ?? '')}`;
     if (seen.has(key)) continue;
@@ -143,6 +140,6 @@ export function checkExtraction(answer: Extraction, material?: string): CheckedE
     summary: summary ? clip(summary, 400) : undefined,
     tags: [...tags.values()],
     seeds,
-    unsupported,
+    full: answer.places.length >= MAX_PLACES,
   };
 }

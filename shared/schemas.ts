@@ -396,6 +396,11 @@ export const ExtractedPlaceSchema = z.object({
    * Lets an unmatched pin still appear on the map and join the plan with coordinates.
    */
   location: LatLngSchema.optional(),
+  /**
+   * Which part of the world an unmatched place is in, when its source says no more (most maps links).
+   * Good for searching around there, too vague for a pin.
+   */
+  around: LatLngSchema.optional(),
 });
 export type ExtractedPlace = z.infer<typeof ExtractedPlaceSchema>;
 

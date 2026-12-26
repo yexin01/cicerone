@@ -9,6 +9,9 @@ import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
 import { useInboxStore } from './inbox.ts';
 import { planStops } from './places.ts';
 
+/** Places of one save that say something about the traveler's taste. */
+const LEARNED_FROM = 20;
+
 /** "3 places", or what the item itself is when no place was found in it. */
 const what = (item: WishlistItem) =>
   item.places?.length ? countLabel(item.places.length, 'place') : 'the note';
@@ -34,7 +37,8 @@ export function saveToTrip(
     });
     return false;
   }
-  for (const place of item.places ?? []) recordWishlistSave(place, trip.destination);
+  // one save is one act: a whole list must not push out everything else they showed us
+  for (const place of (item.places ?? []).slice(0, LEARNED_FROM)) recordWishlistSave(place, trip.destination);
   toastWithUndo(tripId, `Saved ${what(item)} to ${tripName(trip)}`, options);
   return true;
 }

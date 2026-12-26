@@ -81,10 +81,10 @@ export function Composer({
             site.kind === 'partial' ? undefined : (
               <>
                 <Button size="sm" variant="outline" onClick={onPasteText}>
-                  {site.kind === 'maps_list' ? 'Paste the names' : 'Paste the caption'}
+                  {site.kind === 'maps_export' ? 'Paste the names' : 'Paste the caption'}
                 </Button>
                 <Button size="sm" variant="outline" onClick={onAddFiles}>
-                  {site.kind === 'maps_list' ? 'Add the export' : 'Add a screenshot'}
+                  {site.kind === 'maps_export' ? 'Add the export' : 'Add a screenshot'}
                 </Button>
               </>
             )

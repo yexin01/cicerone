@@ -18,13 +18,15 @@ export interface PlaceRowProps {
 }
 
 export function PlaceRow({ review, near, onToggle, onMatch }: PlaceRowProps) {
-  const { extracted, chosen, already } = review;
-  const { place, location, note } = extracted;
+  const { extracted, chosen, already, far } = review;
+  const { place, location, around, note } = extracted;
   const planned =
     already?.kind === 'planned' ? (
       <Badge tone="success">In your plan, day {already.day}</Badge>
     ) : already ? (
       <Badge tone="success">Already saved</Badge>
+    ) : far ? (
+      <Badge>Far from this trip</Badge>
     ) : null;
   return (
     <li className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
@@ -57,7 +59,7 @@ export function PlaceRow({ review, near, onToggle, onMatch }: PlaceRowProps) {
                 ) : null}
               </p>
             </div>
-            <FindOnMap name={extracted.name} near={location ?? near} onMatch={onMatch} />
+            <FindOnMap name={extracted.name} near={location ?? around ?? near} onMatch={onMatch} />
           </>
         )}
       </div>

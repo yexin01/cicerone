@@ -98,20 +98,34 @@ describe('text files', () => {
     expect(kind('movie.mp4', 'video/mp4')).toBe('unsupported');
   });
 
-  it('keeps the first entries of an oversized export, and says so', async () => {
+  it('keeps the entries of an oversized export that are closest to the trip, and says so', async () => {
+    const rome = { lat: 41.9, lng: 12.5 };
     const feature = (i: number) => ({
       type: 'Feature',
-      geometry: { type: 'Point', coordinates: [12, 41] },
-      properties: { name: `Place ${i}`, description: 'x'.repeat(500) },
+      // the last hundred are in Rome
+      geometry: { type: 'Point', coordinates: i >= 900 ? [12.5, 41.9] : [139.7, 35.6 + i / 1e4] },
+      properties: { name: `Place ${i}`, description: 'x'.repeat(300) },
     });
     const json = JSON.stringify({
       type: 'FeatureCollection',
       features: Array.from({ length: 1000 }, (_, i) => feature(i)),
     });
-    const { text, notice } = await readTextFile(new File([json], 'saved.json'));
-    expect(text.length).toBeLessThanOrEqual(MAX_TEXT);
-    expect((JSON.parse(text) as { features: unknown[] }).features).toHaveLength(80);
-    expect(notice).toBe('This file is large, so only its first 80 of 1000 entries were sent.');
+    const read = async (near?: typeof rome) => {
+      const { text, notice } = await readTextFile(new File([json], 'saved.json'), near);
+      expect(text.length).toBeLessThanOrEqual(MAX_TEXT);
+      const { type, features } = JSON.parse(text) as { type: string; features: ReturnType<typeof feature>[] };
+      expect(type).toBe('FeatureCollection');
+      return { names: features.map(({ properties }) => properties.name), notice };
+    };
+    const { names, notice } = await read(rome);
+    expect(names).toHaveLength(300);
+    expect(names.slice(-100)).toEqual(Array.from({ length: 100 }, (_, i) => `Place ${900 + i}`));
+    expect(notice).toBe(
+      'This file is large, so only the 300 of its 1000 places closest to your trip were read.',
+    );
+    const first = await read();
+    expect(first.names.at(-1)).toBe('Place 299');
+    expect(first.notice).toBe('This file is large, so only the first 300 of its 1000 places were read.');
   });
 
   it('keeps whole rows of an oversized list', async () => {
@@ -124,15 +138,40 @@ describe('text files', () => {
     expect(text).toMatch(/https:\/\/x\.example\/\d+$/);
   });
 
-  it('keeps the first placemarks of an oversized KML, without its styles', async () => {
+  it('is not misled by a quote nobody closes', async () => {
+    const lines = Array.from({ length: 30_000 }, (_, i) => `a bar in street ${i}`);
+    const { text } = await readTextFile(new File([`the 5" pizza\n${lines.join('\n')}`], 'notes.txt'));
+    expect(text.length).toBeGreaterThan(MAX_TEXT - 100);
+    expect(text).toMatch(/street \d+$/);
+  });
+
+  describe('an oversized KML', () => {
     const mark = (i: number) =>
-      `<Placemark><name>Place ${i}</name><Point><coordinates>12,41</coordinates></Point></Placemark>`;
-    const kml = `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Style id="s">${'<x/>'.repeat(60_000)}</Style>${Array.from({ length: 200 }, (_, i) => mark(i)).join('')}</Document></kml>`;
-    const { text, notice } = await readTextFile(new File([kml], 'map.kml'));
-    expect(text.length).toBeLessThanOrEqual(MAX_TEXT);
-    expect(text).toContain('Place 79');
-    expect(text).not.toContain('Place 80<');
-    expect(notice).toContain('first 80 of 200');
+      `<Placemark><name>Place ${i}</name><Point><coordinates>12,${41 + i / 1000}</coordinates></Point></Placemark>`;
+    const path = `<Placemark><name>Walk</name><LineString><coordinates>${'12,41 '.repeat(9000)}</coordinates></LineString></Placemark>`;
+    const kml = (count: number) =>
+      new File(
+        [
+          `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Style id="s">${'<x/>'.repeat(60_000)}</Style>${path}${Array.from({ length: count }, (_, i) => mark(i)).join('')}</Document></kml>`,
+        ],
+        'map.kml',
+      );
+
+    it('loses its styles and drawings first, which nobody has to be told', async () => {
+      const { text, notice } = await readTextFile(kml(200));
+      expect(text.length).toBeLessThanOrEqual(MAX_TEXT);
+      expect(text).not.toContain('Walk');
+      expect(text.match(/<Placemark/g)).toHaveLength(200);
+      expect(notice).toBeUndefined();
+    });
+
+    it('keeps the places closest to the trip', async () => {
+      const { text, notice } = await readTextFile(kml(400), { lat: 42, lng: 12 });
+      expect(text).not.toContain('>Place 99<');
+      expect(text).toContain('>Place 100<');
+      expect(text).toContain('>Place 399<');
+      expect(notice).toContain('only the 300 of its 400 places closest to your trip');
+    });
   });
 
   it('refuses what has no text in it', async () => {

@@ -112,7 +112,7 @@ export const useImportJobs = create<JobsState>()((set, get) => {
     const { source, context } = job;
     if (source.kind === 'link') return importUrl({ url: source.url, ...context }, { signal });
     if (source.kind === 'file') {
-      const { text, notice } = await readTextFile(source.file);
+      const { text, notice } = await readTextFile(source.file, context.near);
       signal.throwIfAborted();
       if (notice) patch(job.id, () => ({ fileNotice: notice }));
       return importText({ text, ...context }, { signal });
