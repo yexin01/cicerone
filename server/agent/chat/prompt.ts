@@ -64,7 +64,9 @@ export function systemPrompt(deps: AppDeps, req: ChatRequest, history: ChatHisto
     );
   }
   if (!canSearchWeb(deps)) {
-    rules.push('You cannot search the web. Say so when asked about strikes, closures, events or current prices.');
+    rules.push(
+      'You cannot search the web. Say so when asked about strikes, closures, events or current prices.',
+    );
   }
   if (!req.itinerary) rules.push('No trip is open, so you cannot propose changes to one.');
   if (history.omitted > 0) rules.push('Earlier messages of this conversation were left out to save space.');
