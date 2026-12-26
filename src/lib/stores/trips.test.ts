@@ -847,6 +847,19 @@ describe('budget and warnings', () => {
     expect(result.score).toBeLessThan(100);
     expect(tripWarningsOf(undefined).count).toBe(0);
   });
+
+  it('says once by how much a plan is over its budget, and only while it is', () => {
+    const stale = [
+      { code: 'over_budget' as const, message: 'About €70, €20 over.', severity: 'warn' as const },
+    ];
+    const over = (totalBudget: number) =>
+      tripWarningsOf({ ...sampleItinerary(), totalBudget }, stale).trip.filter(
+        (w) => w.code === 'over_budget',
+      );
+    expect(over(10)).toHaveLength(1);
+    expect(over(10)[0]?.message).toContain('over your €10 budget');
+    expect(over(1000)).toEqual([]);
+  });
 });
 
 describe('provider terms', () => {
