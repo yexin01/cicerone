@@ -947,6 +947,108 @@ describe('a change that names only the day', () => {
   });
 });
 
+describe('a stop with an hour of its own that moves to a day that begins later', () => {
+  const moved = (target: Activity[], stop: Activity, toIndex?: number) => {
+    const op = { op: 'move_activity' as const, activityId: stop.id, toDayNumber: 1 };
+    const ops = [{ ...op, ...(toIndex === undefined ? {} : { toIndex }) }];
+    return stops(apply(ops, {}, trip([target, [stop]])).itinerary, 0);
+  };
+  const lunch = act('lunch', '12:45', { type: 'food' });
+  const train = act('train', '09:15', { type: 'transport' });
+
+  it('starts at its hour, and the day with it', () => {
+    const museum = [act('museum', '10:00')];
+    expect(moved(museum, train)).toEqual(['train@09:15', 'museum@10:30']);
+    expect(moved(museum, act('tour', '08:00', { timeChosen: true }))).toEqual(['tour@08:00', 'museum@09:15']);
+    const dinner = [act('dinner', '19:30', { type: 'food', isLocked: true })];
+    expect(moved(dinner, lunch)).toEqual(['lunch@12:45', 'dinner@19:30']);
+  });
+
+  it('gives it up when it is dragged ahead of something earlier', () => {
+    expect(moved([act('museum', '10:00')], lunch, 0)).toEqual(['lunch@10:00', 'museum@11:15']);
+  });
+});
+
+describe('a day with plans for the evening only', () => {
+  const dinner = (patch: Parameters<typeof act>[2] = {}) =>
+    act('dinner', '19:30', { type: 'food', isLocked: true, ...patch });
+  const gallery: ItineraryOp = {
+    op: 'add_activity',
+    dayNumber: 1,
+    activityId: 'gallery',
+    activity: { title: 'Gallery', type: 'culture', durationMinutes: 90 },
+  };
+  const on = (source: Itinerary, ...ops: ItineraryOp[]) => stops(apply(ops, {}, source).itinerary, 0);
+
+  it('is free until then for what is added or moved there', () => {
+    for (const isLocked of [true, false]) {
+      const plan = trip([[dinner({ isLocked })], [act('park', '15:00'), act('late', '20:30')]]);
+      for (const op of [gallery, { ...gallery, index: 0 }]) {
+        expect(on(plan, op)).toEqual(['gallery@09:00', 'dinner@19:30']);
+      }
+      for (const activityId of ['park', 'late']) {
+        const move = { op: 'move_activity' as const, activityId, toDayNumber: 1 };
+        expect(on(plan, move)).toEqual([`${activityId}@09:00`, 'dinner@19:30']);
+      }
+    }
+  });
+
+  it('leaves the evening as it is', () => {
+    const plan = trip([[act('walk', '18:15'), dinner()]]);
+    expect(on(plan, { ...gallery, index: 0 })).toEqual(['gallery@09:00', 'walk@18:15', 'dinner@19:30']);
+  });
+
+  it('is not free ahead of an arrival or a journey', () => {
+    for (const type of ['logistics', 'transport'] as const) {
+      const plan = trip([[act('late', '18:30', { type }), dinner({ time: '20:30' })]]);
+      expect(on(plan, gallery)).toEqual(['late@18:30', 'dinner@20:30', 'gallery@21:45']);
+    }
+  });
+
+  it('begins when the traveler is there', () => {
+    const plan = trip([[dinner()]]);
+    plan.logistics.arrival = { type: 'flight', location: 'FCO', time: '14:10' };
+    expect(on(plan, gallery)).toEqual(['gallery@15:10', 'dinner@19:30']);
+  });
+
+  it('keeps an evening an evening when only its order changes', () => {
+    const plan = trip([[dinner({ isLocked: false, durationMinutes: 60 }), act('walk', '21:00')]]);
+    const swapped = on(plan, { op: 'reorder_day', dayNumber: 1, activityIds: ['walk', 'dinner'] });
+    expect(swapped).toEqual(['walk@19:30', 'dinner@20:45']);
+  });
+});
+
+describe('a booked table', () => {
+  const plan = (church: string) =>
+    trip([
+      [
+        act('church', church, { durationMinutes: 105 }),
+        act('dinner', '19:30', { type: 'food', isLocked: true }),
+      ],
+    ]);
+  const add = (source: Itinerary) =>
+    stops(
+      apply(
+        [
+          {
+            op: 'add_activity',
+            dayNumber: 1,
+            activityId: 'gallery',
+            activity: { title: 'Gallery', type: 'culture', durationMinutes: 90 },
+          },
+        ],
+        {},
+        source,
+      ).itinerary,
+      0,
+    );
+
+  it('is not run into by a visit there is no time for', () => {
+    expect(add(plan('14:00'))).toEqual(['church@14:00', 'gallery@16:00', 'dinner@19:30']);
+    expect(add(plan('16:40'))).toEqual(['church@16:40', 'dinner@19:30', 'gallery@20:45']);
+  });
+});
+
 describe('nights that run past midnight', () => {
   const evening = () => [act('museum', '10:00'), act('dinner', '20:00', { type: 'food' })];
   const withBar = () => trip([[...evening(), act('bar', '00:30', { type: 'nightlife' })]]);

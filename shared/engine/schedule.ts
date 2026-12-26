@@ -17,6 +17,7 @@ import {
   dinnerIndex,
   indexByTime,
   isForTheEvening,
+  isFreeByDay,
   isNightOwl,
   isTimeBound,
   nextActivityIds,
@@ -25,7 +26,7 @@ import {
   timelineStarts,
 } from './internal.ts';
 import { LAST_MINUTE, MINUTES_PER_DAY, formatTime, roundUpMinutes, tryParseTime } from './time.ts';
-import { getSelectedOption, legMinutes } from './transport.ts';
+import { UNKNOWN_LEG_MINUTES, getSelectedOption, legMinutes } from './transport.ts';
 
 export const DEFAULT_DAY_START = '09:00';
 export const DEFAULT_DAY_END = '22:00';
@@ -93,7 +94,7 @@ function earliestStart(activities: ReadonlyArray<Activity>): number | null {
 
 function retimeOnce(day: DayPlan, opts: RetimeOptions): RetimeResult {
   const step = opts.roundToMinutes !== undefined && opts.roundToMinutes > 0 ? opts.roundToMinutes : 5;
-  const defaultTravel = Math.max(0, opts.defaultTravelMinutes ?? 15);
+  const defaultTravel = Math.max(0, opts.defaultTravelMinutes ?? UNKNOWN_LEG_MINUTES);
   const dayStart = tryParseTime(opts.dayStart) ?? earliestStart(day.activities) ?? 9 * 60;
   const dayEnd = dayEndMinutes(opts.dayEnd, dayStart);
   const fixedIds = new Set(opts.fixedIds ?? []);
@@ -282,9 +283,9 @@ export function insertActivityAtBestSlot(
   const wanted = tryParseTime(activity.time);
   const existingStart = earliestStart(day.activities);
   const fallbackStart = tryParseTime(DEFAULT_DAY_START) ?? 0;
+  const firstStart = existingStart === null || isFreeByDay(day.activities) ? fallbackStart : existingStart;
   const dayStart =
-    tryParseTime(opts.dayStart) ??
-    (wanted !== null ? Math.min(wanted, existingStart ?? wanted) : (existingStart ?? fallbackStart));
+    tryParseTime(opts.dayStart) ?? (wanted !== null ? Math.min(wanted, existingStart ?? wanted) : firstStart);
 
   const notBefore: Record<string, string> = {};
   for (const existing of day.activities) notBefore[existing.id] = existing.time;
