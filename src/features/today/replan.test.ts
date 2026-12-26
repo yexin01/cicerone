@@ -543,9 +543,23 @@ describe('awkward days', () => {
     expect(shortened).toMatchObject({ after: '16:00', shortened: true, minutes: 75 });
   });
 
-  it('does not send a stop back into the afternoon when the new time is past midnight', () => {
-    const itinerary = dayOf('d 19:00 90 food | j 23:00 90 nightlife | k 00:45 60 nightlife');
-    const past = planReplan(
+  it('gives a stop pushed past midnight its true time', () => {
+    const itinerary = dayOf('d 19:00 90 food | j 23:30 90 nightlife | k 01:15 60 nightlife');
+    const late = planReplan(
+      request({
+        itinerary,
+        nowMin: at(23, 20),
+        mode: { kind: 'late', delayMinutes: 45 },
+        startId: 'j',
+        doneIds: new Set(['d']),
+      }),
+    )!;
+    expect(late.blocker).toBeNull();
+    expect(timesOf(late.itinerary)).toEqual(['d 19:00', 'j 00:15', 'k 02:00']);
+    expect(timelineStarts(late.itinerary.days[0]!.activities)).toEqual([at(19), at(24, 15), at(26)]);
+
+    // Also when it is midnight already.
+    const now = planReplan(
       request({
         itinerary,
         nowMin: at(24, 10),
@@ -554,16 +568,79 @@ describe('awkward days', () => {
         doneIds: new Set(['d']),
       }),
     )!;
-    expect(past.blocker).toMatch(/“j” would start after midnight/);
-    expect(past.ops).toEqual([]);
-    expect(past.rows).toEqual([]);
+    expect(now.blocker).toBeNull();
+    expect(timesOf(now.itinerary)).toEqual(['d 19:00', 'j 00:10', 'k 01:55']);
 
-    // What is planned for after midnight can still be moved.
-    const later = planReplan(
-      request({ itinerary, nowMin: at(24, 10), startId: 'k', doneIds: new Set(['d']) }),
+    // Each has its own time, rather than all of them 23:59.
+    const evening = planReplan(
+      request({
+        itinerary: dayOf('d 20:30 120 food | b 22:45 75 nightlife | c 00:15 90 nightlife'),
+        nowMin: at(20, 30),
+        mode: { kind: 'late', delayMinutes: 90 },
+        startId: 'd',
+        doneIds: new Set(),
+        choices: { d: 'keep' },
+      }),
     )!;
-    expect(later.blocker).toBeNull();
-    expect(timesOf(later.itinerary)).toEqual(['d 19:00', 'j 23:00', 'k 01:15']);
+    expect(timesOf(evening.itinerary)).toEqual(['d 22:00', 'b 00:15', 'c 01:45']);
+  });
+
+  it('refuses a time after midnight only where the plan would read it as the morning', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf('m 10:00 60 culture | k 00:15 60 nightlife'),
+        nowMin: at(24, 10),
+        mode: { kind: 'now' },
+        startId: 'm',
+        doneIds: new Set(),
+      }),
+    )!;
+    expect(plan.blocker).toMatch(/“m” would start after midnight/);
+    expect(plan.ops).toEqual([]);
+    expect(plan.rows).toEqual([]);
+  });
+
+  it('gives nothing a new time in the past, even behind a booking that has begun', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf('s0 14:00 120 culture B | s1 15:00 60 nature | s2 20:00 90 food'),
+        nowMin: at(17, 30),
+        mode: { kind: 'late', delayMinutes: 30 },
+        startId: 's0',
+        doneIds: new Set(),
+      }),
+    )!;
+    expect(timesOf(plan.itinerary)).toEqual(['s0 14:00', 's1 17:30', 's2 20:00']);
+  });
+
+  it('does not cut short the stop under way for a booking that stays where it is', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf('s0 12:30 60 food | s1 13:45 120 culture B | s2 16:15 90 nature'),
+        nowMin: at(12, 30),
+        mode: { kind: 'now' },
+        startId: 's1',
+        doneIds: new Set(),
+      }),
+    )!;
+    expect(plan.itinerary.days[0]!.activities[0]).toMatchObject({ time: '12:30', durationMinutes: 60 });
+    expect(plan.rows.map((r) => r.activityId)).toEqual(['s1', 's2']);
+  });
+
+  it('keeps the order of the stops that go after the same booking', () => {
+    const plan = planReplan(
+      request({
+        itinerary: dayOf(
+          's0 10:00 60 culture | s1 11:15 45 nature | s2 12:15 90 culture B | s3 20:00 60 food',
+        ),
+        // Both were missed.
+        nowMin: at(12, 5),
+        mode: { kind: 'late', delayMinutes: 30 },
+        startId: 's0',
+        doneIds: new Set(),
+      }),
+    )!;
+    expect(timesOf(plan.itinerary).map((t) => t.split(' ')[0])).toEqual(['s2', 's0', 's1', 's3']);
   });
 
   it('never adds a find earlier than now, late at night or past midnight', () => {
