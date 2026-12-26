@@ -411,7 +411,7 @@ interface Finalize {
 function wishlistWithAdded(itinerary: Itinerary): Itinerary['wishlist'] {
   const stops = allStops(itinerary.days).map((a) => a.title);
   // matching takes a comparison per place and stop: only as many places as planning read are matched
-  let left = CAPS.wishlistPlaces * 10;
+  let left: number = CAPS.importsRead;
   return itinerary.wishlist.map((item) => {
     const read = item.places?.slice(0, Math.max(0, left)) ?? [];
     left -= read.length;

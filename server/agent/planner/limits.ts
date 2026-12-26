@@ -94,8 +94,12 @@ export const CAPS = {
   areasPerRun: 80,
   /** Places of one trip the weather is looked up for. */
   forecasts: 6,
+  /** Must-sees and imported places planned with; a long trip gets as many as it has room for. */
   mustVisit: 15,
   wishlistPlaces: 20,
+  placesOfLongTrip: 60,
+  /** Imported places read, for the repeats among them and to say how many were not used. */
+  importsRead: 200,
   /** Edits accepted from one model answer. */
   edits: 30,
   /** Stops of one day, and of a whole trip, that a change can be worked out for. */

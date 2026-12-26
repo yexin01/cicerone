@@ -10,6 +10,7 @@ import {
   samePlaceName,
 } from './text.ts';
 import { wishedPlaces } from './context.ts';
+import { CAPS } from './limits.ts';
 
 describe('cleaning model text', () => {
   it('drops whole sentences that state what only code and providers may state', () => {
@@ -115,7 +116,7 @@ describe('cleaning text as long as a request can be', () => {
       note: 'a.'.repeat(500),
     }));
     const started = performance.now();
-    expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(20);
+    expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(CAPS.importsRead);
     expect(performance.now() - started).toBeLessThan(2000);
   });
 

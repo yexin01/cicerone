@@ -102,7 +102,7 @@ export function mustVisitNames(text: string | undefined): string[] {
     .split(/[\n;,•|]+/)
     .map((entry) => cleanName(entry.replace(/^\s*(?:\d{1,2}[.)]|[-*])\s+/, '')))
     .filter(Boolean);
-  return [...new Map(names.map((n) => [nameKey(n), n])).values()].slice(0, CAPS.mustVisit);
+  return [...new Map(names.map((n) => [nameKey(n), n])).values()];
 }
 
 /** Places found in the traveler's imports. All of it is untrusted text from outside. */
@@ -110,15 +110,15 @@ export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
   const found = (wishlist ?? []).flatMap((item) =>
     item.places?.length ? item.places : item.analysis ? [{ name: item.analysis.possibleName }] : [],
   );
-  // a request may list any number of places; far more than are kept are still read, for the repeats
-  const places = found.slice(0, CAPS.wishlistPlaces * 10).map((place): WishedPlace => ({
+  // a request may list any number of places
+  const places = found.slice(0, CAPS.importsRead).map((place): WishedPlace => ({
     name: cleanName(place.name),
     note: cleanProse('note' in place ? place.note : undefined, 200) || undefined,
     city: cleanName('city' in place ? place.city : undefined, 60) || undefined,
     category: 'category' in place ? place.category : undefined,
   }));
   const named = places.filter((p) => p.name);
-  return [...new Map(named.map((p) => [nameKey(p.name), p])).values()].slice(0, CAPS.wishlistPlaces);
+  return [...new Map(named.map((p) => [nameKey(p.name), p])).values()];
 }
 
 /** The request schemas only check the shape of a date: "2027-02-30" gets this far. */
@@ -142,6 +142,8 @@ export interface TripRequest {
   window: DayWindow;
   mustVisit: string[];
   wishlist: WishedPlace[];
+  /** Names of both kinds that this trip has no room for, so that they are not passed over in silence. */
+  overlooked: { mustVisit: string[]; wishlist: string[] };
   /** The traveler's own budget for the whole party, when they gave one. */
   budget?: number;
   currency?: string;
@@ -152,20 +154,27 @@ const currencyCode = (value: string | undefined) => {
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
 };
 
+const splitAt = <T>(list: T[], most: number): [T[], T[]] => [list.slice(0, most), list.slice(most)];
+
 export function readRequest(input: TripInput, profile: TravelerProfile | undefined): TripRequest {
   const preferences = mergePreferences(profile?.preferences, input.preferences);
   const legacy = input.budgetAmount === undefined ? parseLegacyBudget(input.budget) : {};
   const budget = input.budgetAmount ?? legacy.amount;
+  const pace = paceSettings(preferences.pace);
+  const room = Math.min(CAPS.placesOfLongTrip, input.durationDays * pace.maxActivitiesPerDay);
+  const [mustVisit, moreToSee] = splitAt(mustVisitNames(input.mustVisit), Math.max(CAPS.mustVisit, room));
+  const [wishlist, moreWishes] = splitAt(wishedPlaces(input.wishlist), Math.max(CAPS.wishlistPlaces, room));
   return {
     input,
     profile,
     destination: cleanName(input.destination, 200) || 'your destination',
     travelers: input.travelers,
     preferences,
-    pace: paceSettings(preferences.pace),
+    pace,
     window: dayWindow(preferences),
-    mustVisit: mustVisitNames(input.mustVisit),
-    wishlist: wishedPlaces(input.wishlist),
+    mustVisit,
+    wishlist,
+    overlooked: { mustVisit: moreToSee, wishlist: moreWishes.map((place) => place.name) },
     budget: budget !== undefined && budget > 0 ? budget : undefined,
     currency:
       currencyCode(input.currency) ??

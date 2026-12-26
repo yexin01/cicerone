@@ -3,6 +3,7 @@ import type { PlanStreamEvent } from '../../../shared/api.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
 import { createMockLlm } from '../../providers/llm/mock.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
+import { readRequest } from './context.ts';
 import { generateTrip } from './generate.ts';
 import { LIMITS } from './limits.ts';
 import { mockHandlers } from './mock.ts';
@@ -356,6 +357,48 @@ describe('generateTrip: scheduling', () => {
     for (const a of itinerary.days[1]?.activities ?? []) {
       expect(a.time < '14:00' || (a.warnings ?? []).some((w) => w.severity !== 'info')).toBe(true);
     }
+  });
+});
+
+describe('generateTrip: more wishes than a trip can hold', () => {
+  const parts = [
+    ['Bar', 'Cor', 'Del', 'Fan', 'Gir', 'Mol', 'Pas', 'Ruc', 'Sal', 'Tev', 'Vit'],
+    ['ban', 'ces', 'dit', 'fro', 'gul'],
+    ['a', 'etti', 'ona', 'ucci', 'ino', 'ale', 'oro'],
+  ];
+  /** Names of nothing real, no two alike. */
+  const names = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => parts.map((p) => p[(from + i) % p.length]).join(''));
+  const places = (list: string[]) =>
+    list.map((name, i) => ({ name, location: near(i / 5000), types: ['museum'] }));
+
+  it('says which must-sees and imports it did not plan', async () => {
+    const mustSee = names(18);
+    const saved = names(30, 18);
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Pantheon'), stop(saved[24] ?? '')]])),
+      places: fakePlaces([...romePlaces(), ...places([...mustSee, ...saved])]),
+    });
+    const wishlist = [
+      { id: 'w', type: 'text' as const, content: '', places: saved.map((name) => ({ name })) },
+    ];
+    const { changeSummary } = await plan(
+      { durationDays: 1, mustVisit: mustSee.join('\n'), wishlist },
+      { deps },
+    );
+    expect(changeSummary).toContain(`Not planned: ${mustSee.slice(15).join(', ')}.`);
+    expect(changeSummary).toContain(`not in this plan: ${saved.slice(0, 8).join(', ')} and 21 more.`);
+  });
+
+  it('plans with as many as a long trip has room for', () => {
+    const { input } = planRequest({
+      durationDays: 14,
+      mustVisit: names(40).join('\n'),
+      preferences: { pace: 'relaxed' },
+    });
+    const request = readRequest(input, undefined);
+    expect(request.mustVisit.length).toBeGreaterThan(30);
+    expect(request.overlooked.mustVisit.length + request.mustVisit.length).toBe(40);
   });
 });
 
