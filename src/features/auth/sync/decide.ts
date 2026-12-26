@@ -133,8 +133,9 @@ function decideAbsent(input: DecisionInput): Action {
   const { link, remote, pendingDelete } = input;
   if (pendingDelete !== null) {
     if (!remote || remote.deletedAt !== null) return { kind: 'forget' };
-    // Undo still has to find the place empty.
-    if (input.now - Date.parse(pendingDelete) < input.undoWindowMs) return { kind: 'wait' };
+    // Undo still has to find the place empty. A date ahead of now is from a clock set back since.
+    const since = input.now - Date.parse(pendingDelete);
+    if (since >= 0 && since < input.undoWindowMs) return { kind: 'wait' };
     const changedElsewhere = link
       ? link.version !== remote.version
       : isAfter(remote.editedAt ?? '', pendingDelete);
