@@ -230,10 +230,13 @@ test('clearing the browser reaches a trip and a conversation open in another tab
   const menu = await accountMenu(page);
   await menu.getByRole('button', { name: 'Sign out and clear this browser…' }).click();
   await page.getByRole('button', { name: 'Sign out and clear', exact: true }).click();
+  await page.waitForURL('/');
   await expect(other.getByRole('heading', { name: 'We could not find that trip' })).toBeVisible();
-  await expect((await accountMenu(other)).getByRole('button', { name: 'Sign in' })).toBeVisible();
-  await other.keyboard.press('Escape');
   await other.goto('/trips');
+  // Offered once a tab knows that the server has accounts, so both have finished loading, too.
+  for (const tab of [page, other]) {
+    await expect((await accountMenu(tab)).getByRole('button', { name: 'Sign in' })).toBeVisible();
+  }
   expect(await stored()).not.toMatch(/Rome|Trastevere|ann@example/);
   expect(project.travels).toMatchObject([{ destination: 'Rome', deleted_at: null }]);
 });
