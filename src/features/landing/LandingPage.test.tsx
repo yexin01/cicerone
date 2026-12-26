@@ -291,24 +291,28 @@ it('says that a plan is ready until its trip is opened or gone', async () => {
   expect(notice()).not.toBeInTheDocument();
 });
 
+/** A trip of one day, saved at a given moment. */
+const create = (title: string, at: string, date: string) => {
+  vi.setSystemTime(new Date(at));
+  return useTripsStore.getState().createTrip(
+    sampleItinerary({
+      id: title,
+      title,
+      startDate: date,
+      durationDays: 1,
+      days: [{ date, dayNumber: 1, activities: [] }],
+    }),
+  );
+};
+
 it('puts a trip under way and then the latest used first for someone coming back', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  const create = (title: string, at: string, date: string) => {
-    vi.setSystemTime(new Date(at));
-    return useTripsStore.getState().createTrip(
-      sampleItinerary({
-        id: title,
-        title,
-        startDate: date,
-        durationDays: 1,
-        days: [{ date, dayNumber: 1, activities: [] }],
-      }),
-    );
-  };
   const oldest = create('Opened again', '2026-05-01T10:00:00Z', '2026-09-01');
   create('Today', '2026-05-02T10:00:00Z', '2026-05-06');
   create('Middle', '2026-05-03T10:00:00Z', '2026-09-01');
   create('Newest', '2026-05-04T10:00:00Z', '2026-09-01');
+  // over: there is nothing left to plan about it
+  create('Last week', '2026-05-05T10:00:00Z', '2026-04-29');
   vi.setSystemTime(new Date('2026-05-06T10:00:00Z'));
   useTripsStore.getState().touchOpened(oldest);
   open();
@@ -322,5 +326,17 @@ it('puts a trip under way and then the latest used first for someone coming back
     'href',
     `/trip/${oldest}`,
   );
+  vi.useRealTimers();
+});
+
+it('does not ask someone whose trips are all over to continue planning them', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  create('Spring', '2026-03-01T10:00:00Z', '2026-04-10');
+  create('Winter', '2025-12-01T10:00:00Z', '2026-01-10');
+  vi.setSystemTime(new Date('2026-05-06T10:00:00Z'));
+  open();
+  expect(screen.queryByRole('region', { name: 'Continue planning' })).not.toBeInTheDocument();
+  const last = screen.getByRole('region', { name: 'Your last trips' });
+  expect(within(last).getAllByRole('listitem')).toHaveLength(2);
   vi.useRealTimers();
 });
