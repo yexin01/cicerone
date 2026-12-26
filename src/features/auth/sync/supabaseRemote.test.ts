@@ -2,7 +2,7 @@
 
 import { loadSupabase } from '../client.ts';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { sampleItinerary, setupMswServer } from '../../../test/msw/server.ts';
 import { RemoteError } from './remote.ts';
 import { createSupabaseRemote, remoteError } from './supabaseRemote.ts';
@@ -12,9 +12,21 @@ const TRAVELS = 'https://project.example/rest/v1/travels';
 const PROFILES = 'https://project.example/rest/v1/traveler_profiles';
 const VERSION = '2026-01-01T00:00:01.000123+00:00';
 
-// Built the way the app builds it.
+// Built the way the app builds it, for somebody who is signed in.
+const SESSION = 'sb-project-auth-token';
 const client = await loadSupabase({ url: 'https://project.example', anonKey: 'anon-key' });
 const remote = () => createSupabaseRemote(client, 'user-a');
+
+beforeEach(() => {
+  const session = {
+    access_token: 'token-a',
+    refresh_token: 'r',
+    token_type: 'bearer',
+    user: { id: 'user-a' },
+  };
+  const expires_at = Math.floor(Date.now() / 1000) + 3600;
+  localStorage.setItem(SESSION, JSON.stringify({ ...session, expires_in: 3600, expires_at }));
+});
 
 const row = (id: string) => ({
   id,
@@ -58,6 +70,14 @@ describe('reading', () => {
     expect(rows[0]).toMatchObject({ clientId: 'trip-1', version: VERSION, schemaVersion: 2 });
     expect(asked).toHaveLength(2);
     expect(asked[0]!.searchParams.get('user_id')).toBe('eq.user-a');
+  });
+
+  it('does not take the empty list a stranger gets for this account', async () => {
+    server.use(http.get(TRAVELS, () => HttpResponse.json([], { headers: { 'content-range': '*/0' } })));
+    await expect(remote().listTrips()).resolves.toEqual([]);
+    // Signed out in another tab, or the session cannot be renewed just now.
+    localStorage.removeItem(SESSION);
+    expect(await failureKind(remote().listTrips())).toBe('offline');
   });
 
   it('accepts rows the first version of the app wrote', async () => {
