@@ -19,6 +19,7 @@ export const movedText = (changes: readonly TimeChange[]): string | undefined =>
 export function heldText(reason: FixedReason | undefined): string {
   if (reason === 'locked') return 'Locked · stays';
   if (reason === 'blocked') return 'Blocked · stays';
+  if (reason === 'to-book') return 'Booking needed · stays';
   return reason === 'booked' ? 'Booked · stays' : 'Stays';
 }
 
