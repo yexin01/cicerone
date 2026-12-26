@@ -89,9 +89,10 @@ Google's content security policy guide for the Maps JavaScript API lists `'unsaf
 server adds it only when both Google keys are set. `vercel.json` cannot depend on your variables
 and always carries it: remove it there if you do not use a Google map.
 
-**Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops
-per client address and per server instance, but one import of a long list can still make about 25
-place lookups, and the photo endpoint (global mode only) is billed and cannot require sign-in.
+**Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops per
+visitor and per server instance, but those limits still let one visitor cause about 1,000 place lookups
+and 1,250 route elements a minute (a plan of a month alone may look up 250 places), and the photo
+endpoint (global mode only) is billed and cannot require sign-in.
 
 `GOOGLE_MAPS_EEA` follows your **billing account's** country, not your visitors'. In the European
 mode, only place ids and positions come from Google's place search: names are not compared, so a
@@ -138,9 +139,15 @@ themselves. Do not serve the API from anything that passes a client's own header
 
 **Whoever can open the site spends your Gemini key.** By default one visitor can send 30 AI requests a
 minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages and 30 imports in ten minutes,
-and every server instance counts for itself. Before you share the address widely, set `AUTH_REQUIRED=1`,
-add a rate limiting rule for `/api/` in the Vercel Firewall or your proxy, and give the key a budget alert
-and a quota in Google Cloud.
+and every server instance counts for itself. A plan of a week is about 8 model calls, one of a month
+about 31 and a chat message up to 10, so a visitor who tries can cause some 9,000 model calls an hour.
+Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/` in the
+Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
+
+A visitor is an account or, for people who are not signed in, an internet address: everybody in one
+hotel or office shares these limits. Do not put another proxy in front of Vercel (Cloudflare with its
+proxy switched on, for example). Vercel then sees the proxy's address, and strangers use up each
+other's limits.
 
 ## Upgrading from the old version
 
@@ -190,8 +197,9 @@ These come from the providers' terms; this is a description, not legal advice.
 
 ## Known limits
 
-- Nothing has run against a real Gemini key, a real Google Maps key or the live open-data services:
-  the tests use stand-ins. That includes the Content-Security-Policy with the Google map and UI Kit.
+- The tests use stand-ins for Gemini, Google and the open-data services, so they cannot notice when one
+  of those changes. The Google mode has never run with real keys, its map and UI Kit under the
+  Content-Security-Policy included.
 - Accounts, sync and short links have never run against a real Supabase project.
 - A link carries the whole trip in its address, so a long trip makes a long link; some chat apps
   cut it. Send a file, or use a short link.

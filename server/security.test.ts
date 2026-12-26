@@ -27,10 +27,16 @@ it('only a server with a Google map lets scripts evaluate strings', async () => 
 });
 
 it('vercel.json sends the same security headers as the Node server', async () => {
-  const res = await headersOf(true);
+  // with or without what only a Google map needs: the README says when to take that out
+  const servers = [await headersOf(true), await headersOf(false)];
   const rule = vercel.headers.find((h) => h.source === '/((?!api/).*)');
   expect(rule?.headers.length).toBeGreaterThan(0);
-  for (const { key, value } of rule?.headers ?? []) expect(res.headers.get(key), key).toBe(value);
+  for (const { key, value } of rule?.headers ?? []) {
+    expect(
+      servers.map((res) => res.headers.get(key)),
+      key,
+    ).toContain(value);
+  }
 });
 
 it('nobody remembers for a year that a file of another version was missing', async () => {
