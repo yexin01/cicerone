@@ -137,7 +137,7 @@ const CONTACT = new RegExp(
     String.raw`\+\d[\d\s().-]{6,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b|\b0\d{1,3}[\s.-]\d{3,}`,
     BARE_SITE,
   ].join('|'),
-  'iu',
+  'u',
 );
 
 const AMOUNT =

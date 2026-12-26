@@ -2,15 +2,14 @@
  * Cleaning for text that came from a model or an outside source before it reaches the traveler, and
  * the name matching that decides whether a provider's result is the place we asked for.
  */
-import { clip } from '../../lib/prompt.ts';
+import { BARE_SITE, clip } from '../../lib/prompt.ts';
 import { nameSimilarity, SAME_NAME, SAME_PLACE } from '../../providers/places/nameMatch.ts';
 
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 const HTML_TAG = /<\/?[a-z!][^<>]*>/gi;
 const MARKDOWN_LINK = /!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g;
 const URL_LIKE = /(?:\b[a-z][a-z0-9+.-]{1,20}:\/\/|\bwww\.|\b(?:javascript|data|mailto|tel):)[^\s<>")\]]*/gi;
-const DOMAIN_LIKE =
-  /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|org|net|info|travel|app|io|it|pt|fr|es|de|uk|jp|co)\b(?:\/\S*)?/gi;
+const DOMAIN_LIKE = new RegExp(BARE_SITE, 'gu');
 const COORDINATES = /-?\d{1,3}\.\d{3,}\s*°?\s*[NS]?\s*[,;/]\s*-?\d{1,3}\.\d{3,}/i;
 
 const WEEKDAY = '(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?';

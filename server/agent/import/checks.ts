@@ -9,7 +9,7 @@ import { oneLine } from '../../providers/web/text.ts';
 const MARKDOWN_LINK = /\[([^[\]]{0,200})\]\((?:[^()]|\([^()]{0,200}\)){0,500}\)/g;
 const URL_LIKE = /\b(?:https?|ftp|data|javascript|mailto|tel):(?:\/\/)?[^\s<>"']+|\bwww\.[^\s<>"']+/gi;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const SITES = new RegExp(BARE_SITE, 'giu');
+const SITES = new RegExp(BARE_SITE, 'gu');
 
 /** A single line of plain text without markup or addresses, at most `max` characters. */
 export function plain(text: string | undefined, max: number): string | undefined {

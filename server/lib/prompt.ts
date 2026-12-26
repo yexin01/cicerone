@@ -11,11 +11,18 @@ const FENCE_OPENER = /<(?=[\s/]*src-)/gi;
 /** Removing a tag can join the pieces around it into a new one ("</sr<src-1>c-2>"). */
 const REMOVAL_PASSES = 3;
 
+const ENDINGS = 'com|net|org|info|biz|xyz|top|shop|site|online|app|link|travel|tours|tickets|club|store';
+
 /**
- * The address of a site without its scheme: "best-tours.com", "rome-tickets.it/skip". A text for the
- * traveler names none that came from a model or from someone's page.
+ * The address of a site without its scheme: "best-tours.com", "rome-tickets.it/skip", "BEST-TOURS.COM".
+ * A text for the traveler names none that came from a model or from someone's page. Not for use with
+ * the `i` flag: a capital after the dot begins the next sentence ("Great pizza.We loved it").
  */
-export const BARE_SITE = String.raw`(?<![\p{L}\p{N}@.-])(?:[a-z0-9-]+\.)*[a-z0-9-]{3,}\.(?:com|net|org|info|biz|xyz|top|shop|site|online|app|link|travel|tours|tickets|club|store|[a-z]{2})(?![\p{L}\p{N}-]|\.\p{L})(?:/[^\s<>"']*)?`;
+export const BARE_SITE = [
+  String.raw`(?<![\p{L}\p{N}@.-])(?:[A-Za-z0-9-]+\.)*`,
+  String.raw`(?:[A-Za-z0-9-]+\.(?:${ENDINGS})|[A-Za-z0-9-]{3,}\.[a-z]{2}|[A-Z0-9-]{3,}\.(?:${ENDINGS.toUpperCase()}|[A-Z]{2}))`,
+  String.raw`(?![\p{L}\p{N}-]|\.\p{L})(?:/[^\s<>"']*)?`,
+].join('');
 
 /** Truncates to at most `max` characters, never splitting a surrogate pair. */
 export function clip(text: string, max: number): string {
