@@ -106,6 +106,19 @@ describe('refineTrip: more stops than a trip can have', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('says so when it cannot make all of the changes at once, however long the list of them is', async () => {
+    const all = Array.from({ length: 40 }, (_, i) => edit('remove', `s0-${i}`));
+    const { deps } = editing(all);
+    const itinerary = crowded(1, 50);
+    for (const stop of itinerary.days[0]!.activities) stop.title += ' of the Collegiate Church of Saint Mary';
+    const result = await refine({ itinerary, instruction: 'Remove most stops' }, { deps });
+    expect(result.itinerary.days[0]?.activities).toHaveLength(20);
+    expect(result.changeSummary?.length).toBeLessThanOrEqual(1200);
+    expect(result.changeSummary).toMatch(
+      /Mary from day 1\. And \d+ more changes\. Only the first 30 changes were made\. Ask again for the rest\.$/,
+    );
+  });
+
   it('still changes a very full day', async () => {
     const { deps } = editing([edit('remove', 's0-5')]);
     const result = await refine({ itinerary: crowded(1, 100), instruction: 'Remove stop 5' }, { deps });

@@ -16,7 +16,6 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
-import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
@@ -56,6 +55,7 @@ import {
   coverImage,
   dayTitle,
   forecast,
+  inBrief,
   namesUnconfirmed,
   plannedCost,
   providerWarnings,
@@ -431,13 +431,11 @@ async function planTrip(
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: clip(
-      [
-        `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
-        ...new Set([...notes, ...repairs.values()]),
-      ].join(' '),
-      1200,
-    ),
+    changeSummary: inBrief([
+      `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
+      ...notes,
+      ...repairs.values(),
+    ]),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(

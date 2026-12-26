@@ -24,7 +24,6 @@ import type {
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
-import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas } from './areas.ts';
 import { listed } from './assemble.ts';
@@ -45,6 +44,7 @@ import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
 import {
   dayTitle,
   forecast,
+  inBrief,
   namesUnconfirmed,
   providerWarnings,
   sealItinerary,
@@ -357,7 +357,7 @@ export async function refineTrip(
     await emit({
       type: 'result',
       itinerary: original,
-      changeSummary: clip(['No changes were made.', ...applied.rejected].join(' '), 1200),
+      changeSummary: inBrief(['No changes were made.'], applied.rejected),
     });
     return;
   }
@@ -424,10 +424,7 @@ export async function refineTrip(
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: clip(
-      [...new Set([...more, ...applied.notes.values(), ...applied.rejected])].join(' '),
-      1200,
-    ),
+    changeSummary: inBrief([...more, ...applied.notes.values()], applied.rejected),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(
