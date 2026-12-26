@@ -531,11 +531,13 @@ describe('editing', () => {
     );
     act(() => {
       toast.dismiss();
-      result.current.fix(
-        'uffizi',
-        [{ op: 'update_activity', activityId: 'uffizi', patch: { place } }],
-        'Set the place',
-      );
+      result.current.fix('uffizi', {
+        kind: 'apply',
+        text: 'Set the place',
+        label: 'Set the place',
+        ops: [{ op: 'update_activity', activityId: 'uffizi', patch: { place } }],
+        alsoMoves: [],
+      });
       expect(result.current.moveTo('uffizi', 1, 1)).toBe(false);
     });
     expect(depth()).toBe(1);

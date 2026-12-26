@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applyOps } from '../../../../shared/engine/ops.ts';
-import { validateItinerary } from '../../../../shared/engine/validate.ts';
-import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
-import { sampleItinerary } from '../../../test/msw/fixtures.ts';
+import { applyOps } from '../../../shared/engine/ops.ts';
+import { validateItinerary } from '../../../shared/engine/validate.ts';
+import type { ActivityWarning, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
+import { sampleItinerary } from '../../test/msw/fixtures.ts';
 import { fixesFor, type Fix, type FixContext } from './fixes.ts';
 
 type Patch = Record<string, unknown>;
@@ -169,6 +169,19 @@ describe('closed at the planned time', () => {
     // nothing else is pulled earlier to close the gaps
     expect(times(next)).toEqual({ ...times(before), duomo: '10:00' });
     expect(offered[0]?.alsoMoves).toEqual([]);
+  });
+
+  it('offers the smallest change first: an hour earlier rather than the morning', () => {
+    const late = trip({ uffizi: { place, time: '17:00', durationMinutes: 120 } });
+    const [warning] = warningsOf(late, 'uffizi', hours).filter((w) => w.code === 'closed');
+    const offered = (extra: Partial<FixContext> = {}) =>
+      changes(fixes(late, 'uffizi', warning!, { hours, ...extra })).map((f) => f.text);
+    expect(offered()).toEqual(['Start at 16:00 instead', 'Shorten to 1 h, until it closes']);
+    expect(offered({ most: 1 })).toEqual(['Start at 16:00 instead']);
+    // closed by then altogether: the last visit that still fits
+    const evening = trip({ uffizi: { place, time: '19:00', durationMinutes: 60 } });
+    const [shut] = warningsOf(evening, 'uffizi', hours).filter((w) => w.code === 'closed');
+    expect(changes(fixes(evening, 'uffizi', shut!, { hours }))[0]?.text).toBe('Start at 17:00 instead');
   });
 
   it('goes by the stated opening time when the hours are not at hand', () => {

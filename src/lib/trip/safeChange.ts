@@ -103,6 +103,18 @@ function serious(result: ValidationResult): Set<string> {
   return keys;
 }
 
+const known = new WeakMap<ChangeContext, Set<string>>();
+
+/** What is wrong with the plan as it is: looked at once for all the changes tried on it. */
+function seriousNow(context: ChangeContext): Set<string> {
+  const { trip, preferences, hours } = context;
+  const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
+  const found =
+    known.get(context) ?? serious(validateItinerary(withEstimatedLegs(trip, preferences), options));
+  known.set(context, found);
+  return found;
+}
+
 interface Window {
   from: number | null;
   until: number | null;
@@ -152,7 +164,6 @@ export function tryChange(
   const result = applyOps(trip, ops, { preferences });
   if (result.errors.length > 0 || result.applied === 0) return null;
   const options = { preferences, ...(hours ? { hoursByPlaceId: { ...hours } } : {}) };
-  const before = validateItinerary(withEstimatedLegs(trip, preferences), options);
   const next = withEstimatedLegs(result.itinerary, preferences);
   const after = validateItinerary(next, options);
 
@@ -174,8 +185,8 @@ export function tryChange(
 
   const family = CLASHES.has(code) ? CLASHES : new Set([code]);
   if (after.byActivity[id]?.some((w) => family.has(w.code) && w.severity !== 'info')) return null;
-  const known = serious(before);
-  if ([...serious(after)].some((key) => !known.has(key))) return null;
+  const before = seriousNow(context);
+  if ([...serious(after)].some((key) => !before.has(key))) return null;
 
   const alsoMoves: string[] = [];
   for (const day of trip.days) {

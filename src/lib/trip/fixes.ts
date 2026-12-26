@@ -1,11 +1,11 @@
 /**
- * The one-tap ways out of a warning. Each change is offered only once a dry run of it has passed
- * (`lib/trip/safeChange.ts`).
+ * The one-tap ways out of a warning, for the stop's card and the Health panel alike. Each change is
+ * offered only once a dry run of it has passed (`safeChange.ts`).
  */
 
-import { haversineMeters } from '../../../../shared/engine/geo.ts';
-import { checkOpen, openIntervalsForDate } from '../../../../shared/engine/hours.ts';
-import { isFixedActivity, timelineStarts } from '../../../../shared/engine/schedule.ts';
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { checkOpen, openIntervalsForDate } from '../../../shared/engine/hours.ts';
+import { isFixedActivity, timelineStarts } from '../../../shared/engine/schedule.ts';
 import {
   MINUTES_PER_DAY,
   addDays,
@@ -13,10 +13,10 @@ import {
   isValidDate,
   roundUpMinutes,
   tryParseTime,
-} from '../../../../shared/engine/time.ts';
-import { getSelectedOption, legMinutes } from '../../../../shared/engine/transport.ts';
-import { formatDuration } from '../../../../shared/format.ts';
-import type { ItineraryOp } from '../../../../shared/ops.ts';
+} from '../../../shared/engine/time.ts';
+import { getSelectedOption, legMinutes } from '../../../shared/engine/transport.ts';
+import { formatDuration } from '../../../shared/format.ts';
+import type { ItineraryOp } from '../../../shared/ops.ts';
 import type {
   Activity,
   ActivityWarning,
@@ -25,15 +25,8 @@ import type {
   Itinerary,
   OpeningHours,
   TravelPreferences,
-} from '../../../../shared/schemas.ts';
-import {
-  locate,
-  staysPut,
-  tryChange,
-  windowFor,
-  type Located,
-  type Trial,
-} from '../../../lib/trip/safeChange.ts';
+} from '../../../shared/schemas.ts';
+import { locate, staysPut, tryChange, windowFor, type Located, type Trial } from './safeChange.ts';
 
 export type Fix =
   /** A change code can make. `alsoMoves` names the other stops whose time it changes. */
@@ -59,6 +52,8 @@ export interface FixContext {
   canPlan: boolean;
   /** The date at the destination: nothing is sent to a day that is over. */
   today?: string;
+  /** How many changes are asked for, best first. */
+  most?: number;
 }
 
 const PERMANENT = /closed permanently/i;
@@ -68,7 +63,7 @@ const CLOSES_AT = /closes at (\d{1,2}:\d{2})/;
 /** Shorter visits than this are not worth offering. */
 const MIN_VISIT_MINUTES = 15;
 /** At most this many changes per warning, so that the choice stays quick. */
-const MAX_CHANGES = 2;
+const MOST_CHANGES = 2;
 /** Times a fix proposes are on the five minutes. */
 const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
 
@@ -110,7 +105,7 @@ function proven(
   const fixes: Fix[] = [];
   const seen = new Set<string>();
   for (const { text, label, ops, accept } of candidates) {
-    if (fixes.length >= MAX_CHANGES) break;
+    if (fixes.length >= (context.most ?? MOST_CHANGES)) break;
     const key = JSON.stringify(ops);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -159,12 +154,16 @@ function swap(day: DayPlan, index: number, offset: -1 | 1): Candidate | null {
   };
 }
 
-function otherDays(context: FixContext, at: Located, note: string): Candidate[] {
+function otherDays(context: FixContext, at: Located, note = '', hours?: OpeningHours): Candidate[] {
   const { activity, day } = at;
   if (staysPut(activity)) return [];
   const { today = '' } = context;
+  /** Trying a day out is slow, and pointless when the place does not open for long enough. */
+  const opens = (date: string) =>
+    !hours ||
+    openIntervalsForDate(hours, date).some((i) => i.endMin - i.startMin >= activity.durationMinutes);
   return context.trip.days
-    .filter((d) => d.dayNumber !== day.dayNumber && d.date >= today)
+    .filter((d) => d.dayNumber !== day.dayNumber && d.date >= today && opens(d.date))
     .sort((a, b) => Math.abs(a.dayNumber - day.dayNumber) - Math.abs(b.dayNumber - day.dayNumber))
     .map((d) => ({
       text: `Move to day ${d.dayNumber}${note}`,
@@ -233,35 +232,39 @@ function closedChanges(context: FixContext, at: Located, warning: ActivityWarnin
     return closes !== null && trial.at.end <= closes;
   };
 
-  const candidates: Candidate[] = [];
+  const moves: Array<{ to: number; change: Candidate }> = [];
   const open = hours ? openingFor(hours, at) : opens;
   if (open !== null && open !== start) {
-    candidates.push({
+    const change = {
       ...moveTo(activity, open, `Move to ${clock(open)}, when it is open`),
       // Not to be pulled back in front of a closed door by the next edit.
       ops: [
         {
-          op: 'update_activity',
+          op: 'update_activity' as const,
           activityId: activity.id,
           patch: { time: clock(open), timeChosen: true },
         },
       ],
-    });
+    };
+    moves.push({ to: open, change });
   }
-  if (closes !== null && closes > 0) {
-    const sooner = roundDown(closes - activity.durationMinutes);
-    if (sooner < start && sooner >= earliestStart(day, index)) {
-      candidates.push(moveTo(activity, sooner, `Start at ${clock(sooner)} instead`));
-    }
-    const length = closes - start;
-    if (fits(length, activity)) {
-      candidates.push(shorten(activity, length, `Shorten to ${formatDuration(length)}, until it closes`));
-    }
+  const sooner = closes === null ? 0 : roundDown(closes - activity.durationMinutes);
+  if (sooner > 0 && sooner !== open && sooner < start && sooner >= earliestStart(day, index)) {
+    moves.push({ to: sooner, change: moveTo(activity, sooner, `Start at ${clock(sooner)} instead`) });
   }
+  // The smallest change first: a visit late in the afternoon is not sent to the morning for an hour.
+  const [nearest, ...farther] = moves
+    .sort((a, b) => Math.abs(a.to - start) - Math.abs(b.to - start))
+    .map(({ change }) => change);
+  const length = (closes ?? start) - start;
+  const cut = fits(length, activity)
+    ? shorten(activity, length, `Shorten to ${formatDuration(length)}, until it closes`)
+    : null;
+  const candidates = compact([nearest ?? null, cut, ...farther]);
   // A new slot can only be vouched for with the hours in hand.
   if (hours) {
     candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
-    candidates.push(...otherDays(context, at, ', when it is open'));
+    candidates.push(...otherDays(context, at, ', when it is open', hours));
   }
   return proven(
     context,
@@ -314,7 +317,7 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
     });
   }
   candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
-  candidates.push(...otherDays(context, at, ''));
+  candidates.push(...otherDays(context, at));
   const found = proven(context, at, warning.code, candidates);
   return found.length > 0 ? found : proven(context, at, warning.code, lastResort);
 }
@@ -342,7 +345,7 @@ function windowChanges(context: FixContext, at: Located): Fix[] {
     }
   }
   candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
-  candidates.push(...otherDays(context, at, ''));
+  candidates.push(...otherDays(context, at));
   return proven(context, at, 'outside_day_window', candidates);
 }
 

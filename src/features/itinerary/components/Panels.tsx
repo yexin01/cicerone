@@ -67,7 +67,13 @@ export function Panels({ tripId, trip, panel, actions, focus, onClose }: PanelsP
     }
     case 'alternatives':
       return (
-        <AlternativesDialog tripId={tripId} activityId={panel.activityId} open onOpenChange={onOpenChange} />
+        <AlternativesDialog
+          tripId={tripId}
+          activityId={panel.activityId}
+          initialHint={panel.hint}
+          open
+          onOpenChange={onOpenChange}
+        />
       );
     case 'refine':
       return <RefinePanel tripId={tripId} dayNumber={panel.dayNumber} focus={focus} onClose={onClose} />;

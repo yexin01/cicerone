@@ -6,7 +6,7 @@ import { Button, cn, dayColor } from '../../../components/ui/index.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import type { ActivityWarning } from '../../../../shared/schemas.ts';
 import type { Stop } from '../../../lib/trip/selectors.ts';
-import type { Fix } from './fixes.ts';
+import type { Fix } from '../../../lib/trip/fixes.ts';
 import type { DayGroup, Item } from './report.ts';
 
 const SEVERITY = {

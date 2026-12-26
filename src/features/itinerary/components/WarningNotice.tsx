@@ -1,7 +1,7 @@
 import { CircleAlert, Info, TriangleAlert, Wrench } from 'lucide-react';
 import { Button, cn } from '../../../components/ui/index.ts';
 import type { ActivityWarning } from '../../../../shared/schemas.ts';
-import type { Fix } from '../model/fixes.ts';
+import type { CardFix } from '../model/warnings.ts';
 
 const LOOK = {
   error: {
@@ -21,8 +21,8 @@ const LOOK = {
 
 export interface WarningNoticeProps {
   warning: ActivityWarning;
-  fix?: Fix | null;
-  onFix?: (fix: Fix) => void;
+  fix?: CardFix | undefined;
+  onFix?: (fix: CardFix) => void;
 }
 
 export function WarningNotice({ warning, fix, onFix }: WarningNoticeProps) {

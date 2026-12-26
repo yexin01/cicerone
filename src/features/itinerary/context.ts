@@ -13,7 +13,7 @@ export type Panel =
   | { kind: 'add'; dayNumber: number; afterId?: string }
   | { kind: 'move'; activityId: string }
   | { kind: 'match'; activityId: string }
-  | { kind: 'alternatives'; activityId: string }
+  | { kind: 'alternatives'; activityId: string; hint?: string | undefined }
   | { kind: 'refine'; dayNumber?: number };
 
 export type EditField = 'title' | 'time' | 'cost' | 'notes';

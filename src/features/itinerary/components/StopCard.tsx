@@ -16,9 +16,11 @@ import {
 import { memo, useContext, useEffect, type FocusEvent, type MouseEvent } from 'react';
 import { Badge, Button, ExternalLink, IconButton, cn, dayColor } from '../../../components/ui/index.ts';
 import { usePlaceDetails } from '../../../lib/api/queries.ts';
+import { useCapabilities } from '../../../lib/config.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { useUiStore } from '../../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
+import { destinationNow } from '../../../lib/trip/selectors.ts';
 import { formatDuration, formatMoney } from '../../../../shared/format.ts';
 import { activitySearchUrl, isSafeHttpUrl, restaurantSearchUrl } from '../../../../shared/links.ts';
 import type { Activity, ActivityWarning, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
@@ -27,9 +29,9 @@ import { DraggingContext } from '../dnd/kit.ts';
 import { clockRange, daySpans } from '../model/clock.ts';
 import { stopDragId } from '../model/drag.ts';
 import { isAnchored } from '../model/edits.ts';
-import { fixFor, rankWarnings, type Fix } from '../model/fixes.ts';
 import { claimsAPlace } from '../model/lookups.ts';
 import type { Mark } from '../model/preview.ts';
+import { cardFix, rankWarnings, type CardFix } from '../model/warnings.ts';
 import { StopDetails } from './StopDetails.tsx';
 import { StopEditor } from './StopEditor.tsx';
 import { StopMenu } from './StopMenu.tsx';
@@ -335,21 +337,27 @@ const StopWarning = memo(function StopWarning({
   fixable: boolean;
 }) {
   const { actions, open, getTrip } = useTimeline();
+  const { status, canPlan } = useCapabilities();
   const { id, title } = activity;
   const wantsHours = fixable && warning.code === 'closed' && activity.place !== undefined;
   const hours = usePlaceDetails(wantsHours ? activity.place : null, { forDate: day.date, name: title }).data
     ?.openingHours;
 
-  let fix: Fix | null = null;
+  let fix: CardFix | undefined;
   if (fixable) {
     const trip = getTrip();
-    const preferences = effectivePreferences(trip, useProfileStore.getState().profile.preferences);
-    fix = fixFor({ trip, day, activity, warning, hours, preferences });
+    fix = cardFix(activity, warning, {
+      trip,
+      preferences: effectivePreferences(trip, useProfileStore.getState().profile.preferences),
+      hours,
+      // While the configuration is loading nothing is known to be missing.
+      canPlan: canPlan || status === 'loading',
+      today: destinationNow(trip).date,
+    });
   }
-  const applyFix = (chosen: Fix) => {
-    if (chosen.kind === 'apply') actions.fix(id, chosen.ops, chosen.label);
-    else if (chosen.kind === 'move-day') open({ kind: 'move', activityId: id });
-    else open({ kind: 'alternatives', activityId: id });
+  const applyFix = (chosen: CardFix) => {
+    if (chosen.kind === 'apply') actions.fix(id, chosen);
+    else open({ kind: 'alternatives', activityId: id, hint: chosen.hint });
   };
 
   return <WarningNotice warning={warning} fix={fix} onFix={applyFix} />;

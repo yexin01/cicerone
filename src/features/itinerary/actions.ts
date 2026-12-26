@@ -15,6 +15,7 @@ import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { locate, stopDrop, type DragSource, type DropTarget } from './model/drag.ts';
 import { addStopOp, clearDay, copyOf, moveStep, type Placement } from './model/edits.ts';
 import { startOf } from './model/lookups.ts';
+import type { CardFix } from './model/warnings.ts';
 import { bestDayFor, ideaActivity, savedIdeas, type SavedIdea } from './model/wishlist.ts';
 
 /** What the workspace does for the actions: focus, announcements and which dialog is open. */
@@ -234,12 +235,14 @@ export function createActions(tripId: string, host: ActionHost) {
     },
 
     /** A fix offered next to a warning. */
-    fix(activityId: string, ops: ItineraryOp[], label: string) {
-      const done = apply(ops, label);
+    fix(activityId: string, { ops, label, alsoMoves }: Extract<CardFix, { kind: 'apply' }>) {
+      const done = apply(ops, label, { taste: false });
       if (!done) return;
       host.announce(`${label}.`);
       host.focus([`title:${activityId}`]);
-      if (done === 'changed') toastWithUndo(tripId, label);
+      if (done !== 'changed') return;
+      const description = alsoMoves.length > 0 ? `Also moved ${alsoMoves.join(', ')}.` : undefined;
+      toastWithUndo(tripId, label, { description });
     },
 
     travelBy(fromId: string, optionId: string) {
