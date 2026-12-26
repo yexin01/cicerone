@@ -440,6 +440,8 @@ export interface GeocodeResult {
   displayName: string;
   location: LatLng;
   countryCode?: string;
+  /** Of an address: a large town has several streets of one name. */
+  postcode?: string;
   /** e.g. `city`, `country`, `poi`. */
   kind?: string;
   placeRef?: { provider: PlaceProviderId; id: string };
