@@ -26,7 +26,9 @@ import type { Session } from '../auth/index.ts';
 import { leaveForSetup, takeForSetup } from '../import/handoff.ts';
 import { useInboxStore } from '../import/inbox.ts';
 import { flexibleStart } from './dates.ts';
+import { loadDraft, saveDraft } from './draft.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
+import { emptyDraft } from './model.ts';
 
 const account = vi.hoisted((): { session: Session } => ({
   session: { status: 'signed-out', user: null },
@@ -604,8 +606,83 @@ describe('planning', () => {
     // a reload: the run is gone with the page, the draft is not
     useGenerationStore.setState({ generation: null });
     open();
-    expect(screen.getByText('Your last plan did not finish')).toBeInTheDocument();
+    expect(await screen.findByText('Your last plan did not finish')).toBeInTheDocument();
     expect(destination()).toHaveValue('Rome');
+  });
+
+  describe('with a second tab', () => {
+    /** The locks that the tabs of a browser share. jsdom has none. */
+    const held: Array<{ name: string }> = [];
+    beforeEach(() => {
+      held.length = 0;
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: async (name: string, _: LockOptions, task: () => Promise<void>) => {
+            const lock = { name };
+            held.push(lock);
+            await task();
+            held.splice(held.indexOf(lock), 1);
+          },
+          query: () => Promise.resolve({ held: [...held], pending: [] }),
+        },
+      });
+      return () => Reflect.deleteProperty(navigator, 'locks');
+    });
+    /** What a tab that has sent off this trip leaves in storage. */
+    const sentElsewhere = () =>
+      saveDraft({ ...emptyDraft(), destination: { name: 'Rome' }, revision: 5, submitted: 5 });
+
+    it('does not say that a plan was cut off while the other tab is writing it', async () => {
+      const { stream } = driven();
+      const first = open();
+      await ask(first.user);
+      await requested(stream);
+      const [lock] = held;
+      expect(lock).toBeDefined();
+      first.unmount();
+      useGenerationStore.getState().cancel();
+      await waitFor(() => expect(held).toEqual([]));
+      useGenerationStore.getState().dismiss();
+
+      sentElsewhere();
+      held.push(lock!);
+      const second = open();
+      expect(await screen.findByText('Another tab is planning this trip')).toBeInTheDocument();
+      expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
+      second.unmount();
+
+      held.length = 0;
+      open();
+      expect(await screen.findByText('Your last plan did not finish')).toBeInTheDocument();
+    });
+
+    it('keeps what is typed here when the plan of the other tab is done', async () => {
+      const { stream } = driven();
+      const first = open();
+      await ask(first.user);
+      await requested(stream);
+      first.unmount();
+      // a draft of another tab that happens to have seen as many edits
+      const { revision } = loadDraft();
+      saveDraft({ ...emptyDraft(), destination: { name: 'Oslo' }, revision });
+
+      stream.send({ type: 'result', itinerary: sampleItinerary() });
+      stream.end();
+      await waitFor(() => expect(useGenerationStore.getState().generation?.status).toBe('succeeded'));
+      expect(loadDraft().destination.name).toBe('Oslo');
+    });
+
+    it('does not take a changed form for the one that was sent', async () => {
+      sentElsewhere();
+      const { user, unmount } = open();
+      await user.type(destination(), '!');
+      unmount();
+      open();
+      expect(destination()).toHaveValue('Rome!');
+      await act(async () => {});
+      expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
+    });
   });
 
   it('opens an idea picked after a failure, not the failure', async () => {
