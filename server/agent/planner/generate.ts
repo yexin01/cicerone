@@ -32,14 +32,7 @@ import {
   travelModes,
   type TripRequest,
 } from './context.ts';
-import {
-  draftDays,
-  draftOutline,
-  hasFreeTime,
-  type DraftContext,
-  type DraftDay,
-  type TripOutline,
-} from './draft.ts';
+import { draftDays, draftOutline, hasFreeTime, type DraftContext, type DraftDay } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
@@ -185,7 +178,7 @@ export async function generateTrip(
   }
 
   const drafting: DraftContext = { llm, request, research, currency, dates, limits, within, signal };
-  const draft: TripOutline = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
+  const draft = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
     const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
       draftOutline(drafting),
     );
@@ -346,10 +339,9 @@ export async function generateTrip(
   const finished = await stage('finalize', 'Putting your trip together', async () => {
     const ms = within(limits.finishMs);
     const extra = <T>(work: (s: AbortSignal) => Promise<T>) => tolerate(work, undefined, ms, signal);
-    const [weather, coverImageUrl, model] = await Promise.all([
+    const [weather, coverImageUrl] = await Promise.all([
       extra((s) => forecast(deps, itinerary, limits.researchMs, s)),
       extra((s) => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, s)),
-      extra(async () => (await llm.describe()).smart),
     ]);
     return finalize(deps, {
       itinerary,
@@ -360,7 +352,7 @@ export async function generateTrip(
       proposedBudget: draft.proposedBudget,
       weather: weather ?? research.weather,
       coverImageUrl,
-      model,
+      model: draft.model,
     });
   });
 
@@ -418,8 +410,8 @@ interface Finalize {
   drafted: DraftDay[];
   proposedBudget: number | undefined;
   weather: Map<string, DailyWeather>;
-  /** The model that wrote the plan, when the provider can say. */
-  model: string | undefined;
+  /** The model that wrote the plan. */
+  model: string;
   coverImageUrl: string | undefined;
 }
 

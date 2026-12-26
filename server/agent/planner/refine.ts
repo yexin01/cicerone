@@ -286,13 +286,13 @@ export async function refineTrip(
       preferences,
     });
     return waiting('Still working on your request', limits.progressEveryMs, async () => {
-      const answer = await askModel(
+      const { object } = await askModel(
         llm,
         { tier: 'smart', thinking: 'low', purpose: 'planner.refine', schema: EditsSchema, system, prompt },
         within(limits.editMs, limits.afterDraftMs),
         signal,
       );
-      return answer.edits;
+      return object.edits;
     });
   };
 
