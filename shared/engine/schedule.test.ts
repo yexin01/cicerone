@@ -268,6 +268,25 @@ describe('insertActivityAtBestSlot', () => {
     expect(last.warnings).toEqual({});
   });
 
+  it('puts a sight where the fewest are seen after their usual hours, however near', () => {
+    const plan = day([
+      at('museum', '10:00', 0),
+      at('park', '12:30', 0.05, { type: 'nature', durationMinutes: 5 * 60 }),
+    ]);
+    const near = (extra: Partial<Activity>) => withoutTime(at('new', '00:00', 0.06, extra));
+    // Next to the park, so by distance alone it would be opened at half past five.
+    expect(ids(insertActivityAtBestSlot(plan, near({ type: 'culture' })).day)).toEqual([
+      'museum',
+      'new',
+      'park',
+    ]);
+    expect(ids(insertActivityAtBestSlot(plan, near({ type: 'culture', tags: ['outdoor'] })).day)).toEqual([
+      'museum',
+      'park',
+      'new',
+    ]);
+  });
+
   it('uses the day before an evening that is already planned', () => {
     const plan = day([act('dinner', '19:30', { type: 'food', isLocked: true })]);
     const result = insertActivityAtBestSlot(plan, withoutTime(act('new', '00:00')));

@@ -6,8 +6,10 @@ import {
   centroid,
   haversineMeters,
   isFixedActivity,
+  lostToClosing,
   openIntervalsForDate,
   optimizeDayOrder,
+  timelineStarts,
 } from '../../../shared/engine/index.ts';
 import type { Activity, ActivityType, DayPlan, LatLng, TravelLeg } from '../../../shared/schemas.ts';
 import type { AppDeps } from '../../types.ts';
@@ -172,7 +174,27 @@ const crowding = (count: number, rules: Rules) => 60 * Math.max(0, count - rules
 const dayCost = (day: DayPlan, rules: Rules) =>
   issueCost(issuesOf(day, rules)) + crowding(visits(day), rules);
 
-/** The order that travels least, unless it breaks opening hours or the day window. */
+/** On the scale of `ISSUE_WEIGHTS`: a little less than what is known to go wrong. */
+const DOUBT = 12;
+
+/**
+ * For every stop, how much it matters that it comes when such sights have usually closed, where nobody
+ * knows its hours: twice as much for what the trip is for.
+ */
+function doubtsOf(day: DayPlan, rules: Rules): number[] {
+  const starts = timelineStarts(day.activities);
+  return day.activities.map((stop, i) => {
+    if (rules.hours(stop) || !movable(rules, stop)) return 0;
+    const isMain = stop.bookingRequired || !droppable(rules, stop);
+    return DOUBT * (isMain ? 2 : 1) * lostToClosing(stop, starts[i] ?? 0);
+  });
+}
+
+const doubtOf = (day: DayPlan, rules: Rules) => doubtsOf(day, rules).reduce((sum, n) => sum + n, 0);
+
+const costWithDoubt = (day: DayPlan, rules: Rules) => dayCost(day, rules) + doubtOf(day, rules);
+
+/** The order that travels least, unless it breaks opening hours, likely ones too, or the day window. */
 export function orderDay(day: DayPlan, rules: Rules, legs: LegBook, anchor?: LatLng): DayPlan {
   const asProposed = settle(day, rules, legs);
   const best = optimizeDayOrder(day, { start: anchor, end: anchor });
@@ -183,7 +205,7 @@ export function orderDay(day: DayPlan, rules: Rules, legs: LegBook, anchor?: Lat
     rules,
     legs,
   );
-  return dayCost(reordered, rules) <= dayCost(asProposed, rules) ? reordered : asProposed;
+  return costWithDoubt(reordered, rules) <= costWithDoubt(asProposed, rules) ? reordered : asProposed;
 }
 
 /* Repair ----------------------------------------------------------------------------------------- */
@@ -210,15 +232,29 @@ interface Board {
  * this server answers nobody else. Only long trips with most days overfull come near it.
  */
 const MAX_TIMED_STOPS = 50_000;
+/** Kept back from that for what comes last: bringing back what was left out. */
+const TIMED_STOPS_AT_LAST = 12_500;
+
+/** What is to get better. */
+interface Goal {
+  trials: Trials;
+  /** How much there is to gain on a day. */
+  trouble: (day: DayPlan) => number;
+  /** The stops that might be better off elsewhere. */
+  stops: (day: DayPlan) => Activity[];
+}
 
 interface Trials {
+  /** What a day costs as it is timed. */
+  rate: (day: DayPlan) => number;
   /** What a day would cost once it is timed. */
   costOf: (day: DayPlan) => number;
   exhausted: () => boolean;
 }
 
 /** Remembers every order it was asked about: from one round to the next only a day or two changes. */
-function createTrials(rules: Rules, legs: LegBook): Trials {
+function createTrials(rules: Rules, legs: LegBook, judge: typeof dayCost, most: number): Trials {
+  const rate = (day: DayPlan) => judge(day, rules);
   const known = new Map<string, number>();
   let timed = 0;
   const costOf = (day: DayPlan): number => {
@@ -228,13 +264,13 @@ function createTrials(rules: Rules, legs: LegBook): Trials {
     const key = `${day.dayNumber}|${stops.join('|')}`;
     let cost = known.get(key);
     if (cost === undefined) {
-      cost = dayCost(settle(day, rules, legs), rules);
+      cost = rate(settle(day, rules, legs));
       known.set(key, cost);
       timed += day.activities.length;
     }
     return cost;
   };
-  return { costOf, exhausted: () => timed >= MAX_TIMED_STOPS };
+  return { rate, costOf, exhausted: () => timed >= most };
 }
 
 const without = (day: DayPlan, id: string): DayPlan => ({
@@ -428,21 +464,33 @@ export function repairDays(
   legs: LegBook,
   drafted: readonly DayPlan[] = input,
 ): DayPlan[] {
-  const trials = createTrials(rules, legs);
-
-  const problemStops = (day: DayPlan): Activity[] => {
-    const flagged = new Set(issuesOf(day, rules).map((i) => i.id));
-    const crowded = overload(day, rules) > 0;
-    return day.activities.filter(
-      (a) => movable(rules, a) && (flagged.has(a.id) || (crowded && !isMeal(rules, a))),
-    );
+  const trials = createTrials(rules, legs, dayCost, MAX_TIMED_STOPS);
+  const problems: Goal = {
+    trials,
+    trouble: trials.rate,
+    stops: (day) => {
+      const flagged = new Set(issuesOf(day, rules).map((i) => i.id));
+      const crowded = overload(day, rules) > 0;
+      return day.activities.filter(
+        (a) => movable(rules, a) && (flagged.has(a.id) || (crowded && !isMeal(rules, a))),
+      );
+    },
+  };
+  /** Sights that may have closed by the time the plan has them. */
+  const doubts: Goal = {
+    trials: createTrials(rules, legs, costWithDoubt, TIMED_STOPS_AT_LAST),
+    trouble: (day) => doubtOf(day, rules),
+    stops: (day) => {
+      const each = doubtsOf(day, rules);
+      return day.activities.filter((_, i) => (each[i] ?? 0) > 0);
+    },
   };
 
   /**
    * The day put together anew around its meals and fixed stops: first the visits with the fewest
    * hours to choose from, each where it works best and then where it is nearest.
    */
-  const rebuilt = (day: DayPlan): DayPlan => {
+  const rebuilt = (day: DayPlan, { costOf }: Trials): DayPlan => {
     const { start, end } = rules.windowFor(day);
     /** How many minutes there are in which the visit could begin. */
     const choice = (stop: Activity) => {
@@ -461,33 +509,34 @@ export function repairDays(
       .sort((a, b) => choice(a) - choice(b))
       .reduce((sofar, stop) => {
         const [best] = withStop(sofar, stop)
-          .map((order) => ({ order, cost: trials.costOf(order), meters: walkOf(order) }))
+          .map((order) => ({ order, cost: costOf(order), meters: walkOf(order) }))
           .sort((a, b) => a.cost - b.cost || a.meters - b.meters);
         return best ? best.order : sofar;
       }, around);
   };
 
   /** Moves and swaps the stops of these days for as long as that makes them work better. */
-  const rearrange = (start: DayPlan[]): DayPlan[] => {
+  const rearrange = (start: DayPlan[], { trials, trouble, stops } = problems): DayPlan[] => {
     let days = start;
     /** Days that no single change improves, until another day changes. */
     const stuck = new Set<number>();
     while (!trials.exhausted()) {
-      const costs = days.map((day) => dayCost(day, rules));
+      const costs = days.map(trials.rate);
+      const gains = days.map(trouble);
       // the worst day first, so that a search cut short has mended what mattered most
-      const from = costs.reduce(
-        (worst, cost, i) => (!stuck.has(i) && cost > (costs[worst] ?? 0) ? i : worst),
+      const from = gains.reduce(
+        (worst, gain, i) => (!stuck.has(i) && gain > (gains[worst] ?? 0) ? i : worst),
         -1,
       );
       const before = days[from];
       if (!before) break;
       const board: Board = { days, costs, middles: days.map(middleOf), rules, trials };
       let best: Change | undefined;
-      for (const stop of problemStops(before)) {
+      for (const stop of stops(before)) {
         best = bestChange(board, from, stop, best?.delta ?? 0) ?? best;
       }
       if (!best) {
-        const anew = rebuilt(before);
+        const anew = rebuilt(before, trials);
         if (trials.exhausted() || trials.costOf(anew) >= (costs[from] ?? 0)) {
           stuck.add(from);
           continue;
@@ -581,12 +630,15 @@ export function repairDays(
 
   /** The day with this stop in it, in place of `out` if given, when that costs the others nothing. */
   const seated = (day: DayPlan, stop: Activity, out?: Activity): DayPlan | undefined => {
+    const { trials } = doubts;
     const rest = out ? without(day, out.id) : day;
     if (trials.exhausted() || visits(rest) >= rules.maxStops) return undefined;
-    const cost = dayCost(day, rules);
+    const cost = trials.rate(day);
     const works = (next: DayPlan) => trials.costOf(next) <= cost;
     let order = withStop(rest, stop).find(works);
-    if (!order && lossOf(rules, stop) > LEAST_LOSS) order = [rebuilt(insert(rest, stop, 0))].find(works);
+    if (!order && lossOf(rules, stop) > LEAST_LOSS) {
+      order = [rebuilt(insert(rest, stop, 0), trials)].find(works);
+    }
     return order && settle(order, rules, legs);
   };
 
@@ -653,7 +705,8 @@ export function repairDays(
     before = days;
     days = rearrange(days).map(fit);
   }
-  return takeBack(days).map(untilClosing);
+  // nothing that does not work waits for what is only likely
+  return takeBack(rearrange(days, doubts)).map(untilClosing);
 }
 
 /**
