@@ -5,6 +5,7 @@ import {
   Pencil,
   Redo2,
   Share2,
+  Shield,
   ShieldAlert,
   Sun,
   Undo2,
@@ -32,12 +33,13 @@ import {
   useTripsStore,
   useTripWarnings,
 } from '../../lib/stores/trips.ts';
-import { useHydrationStore } from '../../lib/trip/hydrate.ts';
+import { useHydrationStore, type HydrationStatus } from '../../lib/trip/hydrate.ts';
 import { countLabel, formatTripDates, tripName, warningCounts } from '../../lib/trip/labels.ts';
 import { useLegSyncStore } from '../../lib/trip/legSync.ts';
-import { isTripHappeningToday } from '../../lib/trip/selectors.ts';
+import { isTripHappeningToday, placesOf } from '../../lib/trip/selectors.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
 import { formatMoney } from '../../../shared/format.ts';
+import type { Itinerary } from '../../../shared/schemas.ts';
 import { useTripWorkspace } from './workspaceContext.ts';
 
 // The file, not the feature's index, which would bring the whole planner along.
@@ -90,8 +92,13 @@ function TitleForm({ tripId, initial, onDone }: { tripId: string; initial: strin
   );
 }
 
+/** By a check of this session, or by one whose answers were kept with the trip, as Google's may not be. */
+const wasChecked = (trip: Itinerary, hydration: HydrationStatus | undefined): boolean =>
+  hydration === 'done' || (trip.verifiedAt !== undefined && !placesOf(trip).sources.includes('Google Maps'));
+
 function HealthChip({ tripId }: { tripId: string }) {
   const workspace = useTripWorkspace();
+  const trip = useTrip(tripId);
   const hydration = useHydrationStore((s) => s.byTrip[tripId]?.status);
   const routing = useLegSyncStore((s) => s.byTrip[tripId]?.status);
   const { attention, notes } = warningCounts(useTripWarnings(tripId));
@@ -110,6 +117,10 @@ function HealthChip({ tripId }: { tripId: string }) {
   } else if (notes > 0) {
     text = countLabel(notes, 'note');
     icon = <Info aria-hidden="true" className="text-info" />;
+  } else if (!trip || !wasChecked(trip, hydration)) {
+    // Nobody has looked, so this is no good news yet. The Health panel says the same.
+    text = 'No problems so far';
+    icon = <Shield aria-hidden="true" className="text-muted-foreground" />;
   }
 
   return (
