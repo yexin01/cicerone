@@ -278,7 +278,15 @@ export function chooseCompanions(
 /* ------------------------------------------------------------------ */
 
 export type FieldName =
-  'destination' | 'startDate' | 'month' | 'budget' | 'kidsAges' | 'dayEnd' | 'mustSee' | 'notes';
+  | 'destination'
+  | 'startDate'
+  | 'month'
+  | 'budget'
+  | 'kidsAges'
+  | 'dayEnd'
+  | 'departure'
+  | 'mustSee'
+  | 'notes';
 export type FormErrors = Partial<Record<FieldName, string>>;
 
 /** What a request has room for. The notes leave some of it for the sentence about flexible dates. */
@@ -339,6 +347,10 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
     }
   }
   if (!endsAfterStart(value)) errors.dayEnd = 'The day should end after it starts.';
+  const { arrival, departure } = draft;
+  if (draft.days === 1 && arrival.time && departure.time && departure.time <= arrival.time) {
+    errors.departure = 'You leave before you arrive. Change a time, or add a day.';
+  }
   return errors;
 }
 

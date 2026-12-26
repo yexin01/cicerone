@@ -9,12 +9,15 @@ function Transfer({
   legend,
   noun,
   value,
+  error,
   onChange,
 }: {
   legend: string;
   /** "Arrival" or "Departure", to name each field on its own. */
   noun: string;
   value: DraftTransfer;
+  /** What is wrong with the time. */
+  error?: string | undefined;
   onChange: (value: DraftTransfer) => void;
 }) {
   // A new time or station is not the booked one any more, so its pinned position goes.
@@ -30,7 +33,7 @@ function Transfer({
             options={TRANSFER_OPTIONS}
           />
         </Field>
-        <Field label={`${noun} time`} optional className="w-40">
+        <Field label={`${noun} time`} optional error={error} className="w-40">
           <TimeInput value={value.time} onValueChange={(time) => set({ time })} />
         </Field>
         <Field label={`${noun} airport or station`} optional className="min-w-48 flex-1">
@@ -64,7 +67,7 @@ export function Travel({
   /** Something about an imported booking that the form could not take over. */
   note?: string | undefined;
 }) {
-  const { draft, change } = form;
+  const { draft, errors, change } = form;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col">
@@ -98,6 +101,7 @@ export function Travel({
         legend="Going home"
         noun="Departure"
         value={draft.departure}
+        error={errors.departure}
         onChange={(departure) => change({ departure })}
       />
     </div>
