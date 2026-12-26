@@ -209,7 +209,7 @@ function buildActivity(data: NewActivity, id: string, time: string): Activity {
     estimatedCost: data.estimatedCost ?? 0,
     isLocked: data.isLocked ?? false,
     feedback: 'neutral',
-    verification: data.place ? 'verified' : 'unverified',
+    verification: data.place ? (data.verification ?? 'verified') : 'unverified',
   };
 }
 
@@ -331,7 +331,8 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     );
   }
 
-  const { selectedTransportOptionId, time, actualCost, ...fields } = changes;
+  // how sure a place is comes with the place, never on its own
+  const { selectedTransportOptionId, time, actualCost, verification, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
   if (actualCost === null) delete updated.actualCost;
   else if (actualCost !== undefined) updated.actualCost = actualCost;
@@ -363,7 +364,7 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     if (changes.googleMapsUrl === undefined) delete updated.googleMapsUrl;
     if (changes.imageUrl === undefined) delete updated.imageUrl;
     delete updated.warnings;
-    if (newPlace) updated.verification = 'verified';
+    if (newPlace) updated.verification = verification ?? 'verified';
     else {
       delete updated.place;
       updated.verification = 'unverified';

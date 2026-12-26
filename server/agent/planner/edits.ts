@@ -9,19 +9,18 @@ import {
   normalizeTime,
   parseTime,
   roundUpMinutes,
-  MINUTES_PER_DAY,
-  SMALL_HOURS_END,
   timelineStarts,
 } from '../../../shared/engine/index.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
-import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, DayPlan, Itinerary, PlaceRef } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { STRUCTURAL } from './board.ts';
 import { CAPS } from './limits.ts';
 import type { Edit } from './llmSchemas.ts';
 import type { Resolution } from './resolve.ts';
-import { priceOf, proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
-import { samePlaceName, isPlaceholderName } from './text.ts';
+import { onTimeline } from './schedule.ts';
+import { proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
+import { cleanName, isPlaceholderName, samePlaceName } from './text.ts';
 import type { Unconfirmed } from './judge.ts';
 
 export interface EditGuards {
@@ -52,13 +51,21 @@ export interface AppliedEdits {
 }
 
 interface Planned {
-  ops: ItineraryOp[];
+  /** For the trip as the edits before this one left it: a position counts the stops that are there. */
+  ops: (trip: Itinerary) => ItineraryOp[];
   /** Verified data to attach once the operation has been applied. */
   attach?: { id: string; proposal: Proposal; resolution: Resolution };
   note: string;
 }
 
-const locate = (itinerary: Itinerary, id: string) => {
+const placeKey = ({ provider, id }: Pick<PlaceRef, 'provider' | 'id'>) => `${provider}:${id}`;
+
+interface Located {
+  day: DayPlan;
+  activity: Activity;
+}
+
+const locate = (itinerary: Itinerary, id: string): Located | undefined => {
   for (const day of itinerary.days) {
     const activity = day.activities.find((a) => a.id === id);
     if (activity) return { day, activity };
@@ -67,13 +74,37 @@ const locate = (itinerary: Itinerary, id: string) => {
 };
 
 /** Where a stop starting at `time` belongs; a day may run past midnight, so not by the clock string. */
-function timeIndex(day: DayPlan, time: string, type: Activity['type'], skip?: string): number {
-  const others = day.activities.filter((a) => a.id !== skip);
-  let minutes = parseTime(time);
-  // a bar or a late bite in the small hours ends the evening; it does not start the morning
-  if (minutes < SMALL_HOURS_END && (type === 'nightlife' || type === 'food')) minutes += MINUTES_PER_DAY;
+function timeIndex(
+  itinerary: Itinerary,
+  dayNumber: number,
+  time: string,
+  type: Activity['type'],
+  skip?: string,
+): number {
+  const day = itinerary.days.find((d) => d.dayNumber === dayNumber);
+  const others = (day?.activities ?? []).filter((a) => a.id !== skip);
+  const minutes = onTimeline(type, parseTime(time));
   const later = timelineStarts(others).findIndex((start) => (start ?? 0) > minutes);
   return later === -1 ? others.length : later;
+}
+
+/** Taking a stop out and adding it again is moving it: it keeps its place, its price and any notes. */
+function readAsMoves(itinerary: Itinerary, edits: readonly Edit[]): Edit[] {
+  const read: (Edit | undefined)[] = [...edits];
+  edits.forEach((add, i) => {
+    const name = add.action === 'add' && cleanName(add.stop?.name);
+    if (!name) return;
+    const at = read.findIndex((e) => {
+      const stop = e?.action === 'remove' && e.activityId ? locate(itinerary, e.activityId) : undefined;
+      return stop !== undefined && samePlaceName(name, stop.activity.title);
+    });
+    const removal = read[at];
+    if (!removal) return;
+    const startTime = add.startTime ?? add.stop?.startTime ?? null;
+    read[i] = { ...add, action: 'move', activityId: removal.activityId, startTime, stop: null };
+    read[at] = undefined;
+  });
+  return read.filter((e) => e !== undefined);
 }
 
 /**
@@ -83,7 +114,7 @@ function timeIndex(day: DayPlan, time: string, type: Activity['type'], skip?: st
 function refusal(activity: Activity, action: Edit['action'], guards: EditGuards): string | undefined {
   const { title, id } = activity;
   const destroys = action === 'remove' || action === 'replace';
-  if (guards.frozen.has(id)) return `${title} has already started, so it stays.`;
+  if (guards.frozen.has(id)) return `${title} is already over or under way, so it stays.`;
   if (activity.type === 'blocked') return `${title} is a blocked time, so it stays.`;
   if (destroys && (activity.isMandatory || guards.keep.has(id))) {
     return `${title} is a must-see you asked for, so it stays. You can remove it yourself in the plan.`;
@@ -97,9 +128,8 @@ function refusal(activity: Activity, action: Edit['action'], guards: EditGuards)
 }
 
 function newActivity(proposal: Proposal, time: string, city: string, itinerary: Itinerary): NewActivity {
-  const travelers = itinerary.travelers ?? 1;
   const draft = proposedActivity(proposal, 'draft', city, parseTime(time), {
-    travelers,
+    travelers: itinerary.travelers ?? 1,
     currency: itinerary.currency,
   });
   return {
@@ -110,7 +140,7 @@ function newActivity(proposal: Proposal, time: string, city: string, itinerary: 
     time,
     durationMinutes: draft.durationMinutes,
     estimatedCost: draft.estimatedCost,
-    priceDetail: priceOf(proposal.cost, proposal.priceNote, { travelers, currency: itinerary.currency }),
+    priceDetail: draft.priceDetail,
     tags: draft.tags,
     why: draft.why,
     tips: draft.tips,
@@ -130,9 +160,12 @@ export async function applyEdits(
   { guards, verify, signal, nowIso }: EditOptions,
 ): Promise<AppliedEdits> {
   const rejected: string[] = [];
-  const titles = new Map(itinerary.days.flatMap((d) => d.activities.map((a) => [a.id, a.title])));
-  const ids = new Set(titles.keys());
+  const stops = itinerary.days.flatMap((d) => d.activities);
+  const ids = new Set(stops.map((a) => a.id));
   const touched = new Set<string>();
+  /** What is in the trip, to keep a stop from being added twice, under its own name or another. */
+  const titles = new Map(stops.map((a) => [a.id, a.title]));
+  const places = new Map(stops.map((a) => [a.id, a.place && placeKey(a.place)]));
   let counter = 0;
   const freshId = () => {
     do counter++;
@@ -143,12 +176,29 @@ export async function applyEdits(
 
   const inScope = (day: DayPlan) => guards.dayNumber === undefined || day.dayNumber === guards.dayNumber;
   const past = (day: DayPlan) => Boolean(guards.now && day.date < guards.now.date);
-  /** A time on the day that is not already over. */
-  const timeOn = (day: DayPlan, wanted: string | null, fallback: string) => {
+  /** A time on the day that is not already over; a bar at 00:30 is still to come at nine. */
+  const timeOn = (day: DayPlan, type: Activity['type'], wanted: string | null, fallback: string) => {
     const time = (wanted && normalizeTime(wanted)) || fallback;
-    if (!guards.now || day.date !== guards.now.date || time >= guards.now.time) return time;
-    return formatTime(Math.min(23 * 60 + 55, roundUpMinutes(parseTime(guards.now.time), 5)));
+    if (!guards.now || day.date !== guards.now.date) return time;
+    const now = parseTime(guards.now.time);
+    if (onTimeline(type, parseTime(time)) >= now) return time;
+    return formatTime(Math.min(23 * 60 + 55, roundUpMinutes(now, 5)));
   };
+  /** Why this edit may not touch the stop, or `undefined` when it may. */
+  const against = ({ activity, day }: Located, action: Edit['action']): string | undefined => {
+    return inScope(day)
+      ? refusal(activity, action, guards)
+      : `Only day ${guards.dayNumber} was open to changes.`;
+  };
+
+  const list = readAsMoves(itinerary, edits.slice(0, CAPS.edits));
+  // a stop that is about to be taken out does not stand in the way of a new one
+  for (const { action, activityId } of list) {
+    const found = action === 'remove' && activityId ? locate(itinerary, activityId) : undefined;
+    if (!found || against(found, 'remove')) continue;
+    titles.delete(found.activity.id);
+    places.delete(found.activity.id);
+  }
 
   async function plan(edit: Edit): Promise<Planned | string | undefined> {
     const found = edit.activityId ? locate(itinerary, edit.activityId) : undefined;
@@ -157,21 +207,19 @@ export async function applyEdits(
     if (edit.action !== 'add') {
       if (!found) return undefined;
       const { activity, day } = found;
-      if (!inScope(day)) return `Only day ${guards.dayNumber} was open to changes.`;
-      const reason = refusal(activity, edit.action, guards);
+      const reason = against(found, edit.action);
       if (reason) return reason;
-      if (past(day)) return `${activity.title} is in the past.`;
       if (touched.has(activity.id)) return undefined;
       touched.add(activity.id);
 
       if (edit.action === 'remove') {
         return {
-          ops: [{ op: 'remove_activity', activityId: activity.id }],
+          ops: () => [{ op: 'remove_activity', activityId: activity.id }],
           note: `Removed ${activity.title} from day ${day.dayNumber}.`,
         };
       }
       if (edit.action === 'retime') {
-        const time = timeOn(day, edit.startTime, activity.time);
+        const time = timeOn(day, activity.type, edit.startTime, activity.time);
         const length = edit.durationMinutes;
         const durationMinutes =
           typeof length === 'number' && Number.isFinite(length)
@@ -179,7 +227,7 @@ export async function applyEdits(
             : activity.durationMinutes;
         if (time === activity.time && durationMinutes === activity.durationMinutes) return undefined;
         return {
-          ops: [{ op: 'update_activity', activityId: activity.id, patch: { time, durationMinutes } }],
+          ops: () => [{ op: 'update_activity', activityId: activity.id, patch: { time, durationMinutes } }],
           note: `Changed the timing of ${activity.title} on day ${day.dayNumber}.`,
         };
       }
@@ -187,15 +235,15 @@ export async function applyEdits(
         const to = target ?? day;
         if (!inScope(to)) return `Only day ${guards.dayNumber} was open to changes.`;
         if (past(to)) return `Day ${to.dayNumber} is over.`;
-        const time = timeOn(to, edit.startTime, activity.time);
+        const time = timeOn(to, activity.type, edit.startTime, activity.time);
         if (to === day && time === activity.time) return undefined;
         return {
-          ops: [
+          ops: (trip) => [
             {
               op: 'move_activity',
               activityId: activity.id,
               toDayNumber: to.dayNumber,
-              toIndex: timeIndex(to, time, activity.type, activity.id),
+              toIndex: timeIndex(trip, to.dayNumber, time, activity.type, activity.id),
             },
             { op: 'update_activity', activityId: activity.id, patch: { time } },
           ],
@@ -229,27 +277,32 @@ export async function applyEdits(
     if (resolution.status === 'not_found' && isPlaceholderName(proposal.name, city)) {
       return `"${proposal.name}" is not a specific place.`;
     }
+    const place = resolution.status === 'matched' ? placeKey(resolution.place) : undefined;
+    const twin = place && [...places].find(([id, key]) => id !== replaced?.id && key === place)?.[0];
+    if (twin) return `${proposal.name} is already in the trip as ${titles.get(twin)}.`;
     const id = replaced?.id ?? freshId();
     titles.set(id, proposal.name);
+    places.set(id, place);
     const time = timeOn(
       day,
+      proposal.type,
       edit.startTime ?? edit.stop.startTime,
       replaced?.time ?? (proposal.start !== undefined ? formatTime(proposal.start) : '12:00'),
     );
     const activity = newActivity(proposal, time, city, itinerary);
     return replaced
       ? {
-          ops: [{ op: 'replace_activity', activityId: id, activity }],
+          ops: () => [{ op: 'replace_activity', activityId: id, activity }],
           attach: { id, proposal, resolution },
           note: `Swapped ${replaced.title} for ${proposal.name} on day ${day.dayNumber}.`,
         }
       : {
-          ops: [
+          ops: (trip) => [
             {
               op: 'add_activity',
               dayNumber: day.dayNumber,
               activityId: id,
-              index: timeIndex(day, time, activity.type),
+              index: timeIndex(trip, day.dayNumber, time, activity.type),
               activity,
             },
           ],
@@ -258,8 +311,8 @@ export async function applyEdits(
         };
   }
 
-  // lookups run side by side; the bookkeeping inside `plan` happens before and after each await
-  const planned = await mapLimit(edits.slice(0, CAPS.edits), 1, plan, signal);
+  // one after the other: whether a stop is already in the trip depends on the edits before it
+  const planned = await mapLimit(list, 1, plan, signal);
 
   // named stops are unlocked for this run only; the reducer still guards every other lock
   const unlocked: Itinerary = {
@@ -282,7 +335,7 @@ export async function applyEdits(
       rejected.push(item);
       continue;
     }
-    const result = applyOps(next, item.ops, { respectLocks: true, retime: false, now: nowIso });
+    const result = applyOps(next, item.ops(next), { respectLocks: true, retime: false, now: nowIso });
     if (result.errors.length > 0) {
       rejected.push(...result.errors.map((e) => e.message));
       continue;

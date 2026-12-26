@@ -114,8 +114,19 @@ function compare(query: PlaceQuery, found: string): NameMatch {
   };
 }
 
-const EATING = /restaurant|food|cafe|coffee|bar|pub|bakery|meal|market|ice_cream|winery|brewery/i;
-const SEEING = /attraction|museum|gallery|landmark|church|temple|shrine|park|market|shop|neighbou?rhood/i;
+/**
+ * Words of a place's types: `bar` is in `wine_bar` and `amenity=bar`, but not in `barber_shop`, and
+ * `pub` is not in `public_bath`.
+ */
+export const kindWords = (list: string) => new RegExp(`(?<![a-z])(?:${list})(?![a-z])`, 'i');
+
+const EATING = kindWords(
+  'restaurant|food|cafe|cafeteria|coffee|bar|pub|gastropub|bakery|meal|market|ice_cream|winery|brewery',
+);
+const SEEING = kindWords(
+  'attraction|museum|gallery|landmark|church|temple|shrine|park|market|neighbou?rhood',
+);
+const SELLING = kindWords('shop|shopping|shopping_mall|store|mall');
 
 /**
  * A shared word is not enough across kinds: "Armando al Pantheon" (a restaurant) and the Pantheon
@@ -124,9 +135,10 @@ const SEEING = /attraction|museum|gallery|landmark|church|temple|shrine|park|mar
 function wrongKind(query: PlaceQuery, place: PlaceSummary, whole: boolean): boolean {
   const types = place.types ?? [];
   if (types.length === 0 || !query.type || whole) return false;
-  if (query.type === 'food') return !types.some((t) => EATING.test(t));
-  const onlyEating = types.some((t) => EATING.test(t)) && !types.some((t) => SEEING.test(t));
-  return onlyEating && query.type !== 'nightlife' && query.type !== 'custom';
+  const is = (kind: RegExp) => types.some((t) => kind.test(t));
+  if (query.type === 'food') return !is(EATING);
+  if (query.type === 'shopping' && is(SELLING)) return false;
+  return is(EATING) && !is(SEEING) && query.type !== 'nightlife' && query.type !== 'custom';
 }
 
 type Picked = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' | 'located' } | 'elsewhere' | null;

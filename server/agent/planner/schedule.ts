@@ -102,7 +102,7 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
       if (!isFixedActivity(activity) && !fixed.has(activity.id)) {
         const previous = result.day.activities[i - 1];
         let wanted = previous
-          ? Math.max(start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
+          ? Math.max(start, o.window.start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
           : start;
         const hours = o.hours(activity);
         if (hours) {
@@ -175,15 +175,13 @@ export function dayIssues(
     const start = timeline[i] ?? 0;
     return { activity, start, end: start + activity.durationMinutes };
   });
-  const pinned = spans.filter((s) => isFixed(s.activity));
   let busyUntil = 0;
 
-  for (const { activity, start, end } of spans) {
-    // a fixed stop may sit later in the list than the one that runs into it
-    const overlap = pinned.reduce(
-      (most, p) => Math.max(most, Math.min(end, p.end) - Math.max(start, p.start)),
-      busyUntil - start,
-    );
+  for (const [i, { activity, start, end }] of spans.entries()) {
+    // the list is the order of the day: it must be over before any fixed stop further down
+    const overlap = spans
+      .slice(i + 1)
+      .reduce((most, s) => (isFixed(s.activity) ? Math.max(most, end - s.start) : most), busyUntil - start);
     busyUntil = Math.max(busyUntil, end);
     if (isFixed(activity)) continue;
 

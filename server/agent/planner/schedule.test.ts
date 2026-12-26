@@ -54,6 +54,18 @@ describe('dayWindow', () => {
 });
 
 describe('scheduleDay', () => {
+  it('starts nothing before the day does, whatever early thing is fixed', () => {
+    const early = at('run', '06:30', { isLocked: true, durationMinutes: 45 });
+    expect(schedule([early, at('museum', '10:00')], {})).toEqual({ times: ['06:30', '09:00'], issues: [] });
+  });
+
+  it('counts a stop listed before a fixed one that comes earlier as in its way', () => {
+    const early = at('tour', '09:00', { isLocked: true });
+    const window = { start: 16 * 60, end: 22 * 60 };
+    expect(schedule([at('museum', '16:00'), early], {}, { window }).issues).toEqual(['overlap']);
+    expect(schedule([early, at('museum', '16:00')], {}, { window }).issues).toEqual([]);
+  });
+
   it('waits for a bar that opens after the usual end of the day', () => {
     const bar = at('bar', '21:00', { type: 'nightlife' });
     const holds = new Map([['bar', 21 * 60]]);

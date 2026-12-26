@@ -12,7 +12,7 @@ import { fakeClock, settle, testContext } from '../../providers/places/testkit.t
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
 import { CAPS, LIMITS } from './limits.ts';
 import { verifyTrip } from './recheck.ts';
-import { createResolver } from './resolve.ts';
+import { createResolver, pickPlace, type PlaceQuery } from './resolve.ts';
 import {
   drafts,
   fakePlaces,
@@ -286,6 +286,35 @@ describe('several trips planned at once on one server', () => {
 });
 
 describe('what a provider returns is not taken on trust', () => {
+  const pick = (name: string, type: PlaceQuery['type'], found: { name: string; types: string[] }) => {
+    const place = { provider: 'osm' as const, id: 'x', location: near(0.001), ...found };
+    const area = { center: near(0), radiusMeters: 10_000 };
+    const picked = pickPlace([place], { name, query: name, type, area }, 'full');
+    return picked !== null;
+  };
+
+  it('tells a place to eat or drink from a sight by whole words of its type', () => {
+    expect(
+      pick('Szechenyi Baths', 'leisure', { name: 'Szechenyi Thermal Baths', types: ['public_bath'] }),
+    ).toBe(true);
+    expect(
+      pick('Grand Hotel', 'food', { name: 'Grand Hotel Barber', types: ['barber', 'shop=barber'] }),
+    ).toBe(false);
+    const cafe = { name: 'Armando al Pantheon', types: ['restaurant', 'food', 'amenity=restaurant'] };
+    expect(pick('Pantheon', 'culture', cafe)).toBe(false);
+    expect(pick('Armando Pantheon', 'food', cafe)).toBe(true);
+    // the key of a map tag is not what the place is
+    expect(pick('Pantheon', 'culture', { name: 'Forno al Pantheon', types: ['bakery', 'shop=bakery'] })).toBe(
+      false,
+    );
+  });
+
+  it('lets a shop sell food', () => {
+    const eataly = { name: 'Eataly Roma Ostiense', types: ['food_store', 'store', 'food'] };
+    expect(pick('Eataly', 'shopping', eataly)).toBe(true);
+    expect(pick('Eataly', 'culture', eataly)).toBe(false);
+  });
+
   it('ignores a position that cannot exist', async () => {
     const places = fakePlaces([
       { name: 'Pantheon', location: near(0) },

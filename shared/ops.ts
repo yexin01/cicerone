@@ -42,6 +42,8 @@ export const NewActivitySchema = z.object({
   priceDetail: PriceDetailSchema.optional(),
   coordinates: LatLngSchema.optional(),
   place: PlaceRefSchema.optional(),
+  /** Whether `place` is surely the one meant: `verified` when left out. Means nothing without a place. */
+  verification: z.enum(['verified', 'ambiguous']).optional(),
   googleMapsUrl: z.string().optional(),
   imageUrl: z.string().optional(),
   tags: z.array(z.string()).optional(),

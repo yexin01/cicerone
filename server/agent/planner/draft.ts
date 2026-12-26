@@ -137,7 +137,7 @@ function mergeDay(planned: Proposal[], detailed: Proposal[]): Proposal[] {
     return {
       ...stop,
       why: stop.why || before.why,
-      cost: stop.cost || before.cost,
+      cost: stop.cost || (before.cost ?? stop.cost),
       mustBook: stop.mustBook || before.mustBook,
     };
   });

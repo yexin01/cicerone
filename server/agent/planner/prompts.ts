@@ -136,7 +136,7 @@ export interface OutlineStopFacts {
   indoor: boolean;
   mustBook: boolean;
   why: string;
-  estimatedCost: number;
+  estimatedCost?: number;
 }
 
 export function dayPrompt(args: {
@@ -223,15 +223,18 @@ export function refinePrompt(args: {
   trip: TripRendering;
   instruction: string;
   dayNumber?: number;
+  /** For a trip that is under way. */
   now?: { date: string; time: string };
+  /** Plan the rest of today anew instead of answering one request. */
+  replan: boolean;
   /** Why the edits of a first answer could not be applied. */
   refused?: string[];
   profile?: TravelerProfile;
   preferences: TravelPreferences;
 }): Prompt {
   const scope = args.dayNumber ? `Change only day ${args.dayNumber}.` : 'Change only what the request needs.';
-  const replan = args.now
-    ? `The traveler is on the trip: it is ${args.now.time} on ${args.now.date}. Stops marked frozen are over or under way. Reshuffle, shorten or drop the remaining ones to fit the time left.`
+  const underWay = args.now
+    ? `The traveler is on the trip: it is ${args.now.time} on ${args.now.date}. Stops marked frozen are over or under way and stay as they are.`
     : '';
   return build({
     role: 'You edit an existing travel plan on request.',
@@ -239,7 +242,8 @@ export function refinePrompt(args: {
     task: [
       "Apply the traveler's request as edits.",
       scope,
-      replan,
+      underWay,
+      args.replan ? 'Reshuffle, shorten or drop the remaining stops to fit the time left.' : '',
       'Never move, replace or remove a locked stop unless the request names it.',
       'Never remove or replace a mustKeep stop; you may move it.',
       args.refused?.length
