@@ -168,10 +168,12 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
 function freeTime(itinerary: Itinerary, day: DayPlan, opts: TripViewOptions): string {
   const { now } = opts;
   if (now && day.date < now.date) return '';
-  const window = travelDayWindow(dayWindow(opts.preferences ?? {}), itinerary.logistics, {
-    isFirst: day === itinerary.days[0],
-    isLast: day === itinerary.days.at(-1),
-  });
+  const window = travelDayWindow(
+    dayWindow(opts.preferences ?? {}),
+    itinerary.logistics,
+    day.dayNumber,
+    itinerary.days.map((d) => d.dayNumber),
+  );
   if (now && day.date === now.date) window.start = Math.max(window.start, tryParseTime(now.time) ?? 0);
   if (window.start >= window.end) return '';
   return findFreeSlots(day, { ...windowPreferences(window), minMinutes: 60 })

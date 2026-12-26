@@ -622,7 +622,7 @@ async function hoursFor(
     )
     .slice(0, Math.max(0, MAX_HOURS - Object.keys(read).length));
 
-  await resolver.prefetch(stops.flatMap(({ place }) => place?.id ?? []));
+  await resolver.prefetch(unread.flatMap(({ activity: { place } }) => place?.id ?? []));
   const entries = await mapLimit(
     unread,
     3,
