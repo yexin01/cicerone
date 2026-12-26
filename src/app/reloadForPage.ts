@@ -1,5 +1,3 @@
-import { isPlanningNow } from './planning.ts';
-
 const KEY = 'cicerone:reloaded';
 const NOT_AGAIN_FOR_MS = 60_000;
 
@@ -15,13 +13,19 @@ function mayReload(): boolean {
 }
 
 /**
+ * A plan being made and an import nobody has reviewed end with the page. Whatever holds such work makes
+ * the browser ask before the page is left; this puts the same question to it without the browser.
+ */
+const nothingToLose = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+/**
  * For a page whose code did not arrive. After a deployment an open tab asks for files that are gone,
  * and the address it is going to is served by the new build, so the tab is reloaded there. Not
- * without a connection, nor while a plan is being made: a reload would only end those. The error
- * screen, with a button to reload, is what is left then.
+ * without a connection, nor when work would be lost. The error screen, with a button to reload, is
+ * what is left then.
  */
 export function reloadForPage(error: unknown): Promise<never> {
-  if (!navigator.onLine || isPlanningNow() || !mayReload()) return Promise.reject(error as Error);
+  if (!navigator.onLine || !nothingToLose() || !mayReload()) return Promise.reject(error as Error);
   window.location.reload();
   return new Promise(() => {}); // the page is on its way out
 }
