@@ -105,6 +105,13 @@ describe('planner prompts', () => {
     expect(prompt).not.toContain(String(itinerary.days[0]?.activities[0]?.coordinates?.lat));
   });
 
+  it('ask for the name that a map there has, wherever a new stop can be named', async () => {
+    const { of } = await prompts();
+    for (const purpose of ['planner.day', 'planner.refine', 'planner.alternatives']) {
+      expect(of(purpose).system).toContain('localName');
+    }
+  });
+
   it('give alternatives the hint and what is already planned', async () => {
     const { prompt } = (await prompts()).of('planner.alternatives');
     expect(prompt).toContain('cheaper');

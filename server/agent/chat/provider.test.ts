@@ -76,7 +76,7 @@ describe('tool failures', () => {
       ),
     );
     await done;
-    expect(told(requests[1])).toContain('Try a more specific name');
+    expect(told(requests[1])).toContain('Try the name that signs there have');
     expect(told(requests[2])).toContain('Invalid arguments');
   });
 });

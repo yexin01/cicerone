@@ -190,6 +190,7 @@ async function findPlace(
   const results = await places.searchText({
     // providers read what follows a comma as the town, which helps only while there is no other
     query: clip(town ? `${names[0].replace(/\s*,\s*/g, ' ')}, ${town}` : names[0], 200),
+    localName: names[1],
     near: pin ?? only?.point,
     radiusMeters: reach,
     limit: NAME_LOOKUP,

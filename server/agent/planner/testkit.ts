@@ -67,6 +67,7 @@ export const stop = (name: string, extra: Partial<DraftStop> = {}): DraftStop =>
   why: 'A highlight.',
   estimatedCost: 10,
   placeQuery: null,
+  localName: null,
   startTime: null,
   description: '',
   tags: [],

@@ -2,16 +2,18 @@
  * The pipeline against the ways a real places service behaves: Google without names (reference
  * mode), outages, a full request queue and slow answers.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ItinerarySchema, type LatLng, type PlaceSummary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
-import { nominatimPantheon, photonAnswer, photonFeature } from '../../providers/places/__fixtures__/open.ts';
+import { nominatimPantheon } from '../../providers/places/__fixtures__/open.ts';
+import { askMap, type Spot } from '../../providers/places/__fixtures__/openMap.ts';
 import { createOsmPlaces } from '../../providers/places/osm.ts';
 import { fakeClock, settle, testContext } from '../../providers/places/testkit.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
 import { generateTrip } from './generate.ts';
 import { CAPS, LIMITS } from './limits.ts';
+import type { DraftStop } from './llmSchemas.ts';
 import { verifyTrip } from './recheck.ts';
 import { createResolver, pickPlace, type PlaceQuery } from './resolve.ts';
 import {
@@ -370,10 +372,7 @@ describe('several trips planned at once on one server', () => {
     let id = 0;
     const { ctx } = testContext({}, ({ url }) => {
       const name = url.searchParams.get('q')?.split(',')[0] ?? '';
-      const place = { osm_key: 'tourism', osm_value: 'museum', city: 'Rome', countrycode: 'IT' };
-      return url.host === 'photon.komoot.io'
-        ? photonAnswer(photonFeature(12.48, 41.9, { osm_type: 'N', osm_id: ++id, name, ...place }))
-        : [];
+      return [{ ...nominatimPantheon, osm_id: ++id, name, namedetails: { name } }];
     });
     const deps = testDeps({ places: createOsmPlaces(ctx) });
     const area = { center: near(0), radiusMeters: 75_000 };
@@ -399,6 +398,55 @@ describe('several trips planned at once on one server', () => {
 
   it('share what there is when they are too many, and none is left with nothing', async () => {
     for (const stops of await confirmed(8, 30)) expect(stops).toBeGreaterThan(6);
+  });
+});
+
+describe('a stop looked up on the open map', () => {
+  beforeEach(fakeClock);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const inRome = { city: 'Rome', country: 'Italy' };
+  const onTheMap = async (map: Spot[], stops: DraftStop[], input?: Record<string, unknown>) => {
+    const { ctx, sent } = testContext({}, ({ url }) => askMap(map, url));
+    const deps = testDeps({ llm: scriptedModel(drafts([stops])), places: createOsmPlaces(ctx) });
+    const { itinerary } = await settle(plan(input, { deps }));
+    return { itinerary, sent };
+  };
+
+  it('is found by what signs there call it, and is the one that was meant', async () => {
+    const baths: Spot = {
+      ref: 'way/7',
+      at: near(0.004),
+      tags: { tourism: 'museum', name: 'Terme di Diocleziano' },
+      address: inRome,
+    };
+    const named = stop('Baths of the Emperor', { localName: 'Terme di Diocleziano' });
+    const { itinerary, sent } = await onTheMap([baths], [named]);
+    expect(stopNamed(itinerary, 'Baths of the Emperor')).toMatchObject({
+      verification: 'verified',
+      place: { id: 'osm:way/7', name: 'Terme di Diocleziano' },
+    });
+    expect(sent.map(({ url }) => url.searchParams.get('q'))).toEqual(['Terme di Diocleziano']);
+  });
+
+  it('is the one at the pin when an import says where it is', async () => {
+    const church = (id: number, at: LatLng, importance: number): Spot => ({
+      ref: `way/${id}`,
+      at,
+      tags: { amenity: 'place_of_worship', name: 'San Lorenzo' },
+      address: inRome,
+      importance,
+    });
+    const pin = near(0.01);
+    const map = [church(1, near(0), 0.5), church(2, near(0.0101), 0)];
+    const saved = { name: 'San Lorenzo', location: pin };
+    const wishlist = [{ id: 'w', type: 'url', content: '', places: [saved] }];
+    const { itinerary } = await onTheMap(map, [stop('San Lorenzo')], { wishlist });
+    expect(stopNamed(itinerary, 'San Lorenzo').place?.id).toBe('osm:way/2');
+    const { itinerary: other } = await onTheMap(map, [stop('San Lorenzo')]);
+    expect(stopNamed(other, 'San Lorenzo').place?.id).toBe('osm:way/1');
   });
 });
 

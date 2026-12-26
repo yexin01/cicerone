@@ -53,6 +53,10 @@ function build({ role, contract, task, profile, untrusted, payload, language }: 
 const interestLabels = (ids: readonly string[]) =>
   ids.map((id) => INTEREST_OPTIONS.find((o) => o.id === id)?.label ?? clip(id, 40));
 
+/** Open maps know a place by what signs there call it, and not by every translation. */
+const NAMES =
+  'a placeQuery ("name, city") and a localName: what signs and maps there call it, in the local script, such as "Galleria degli Uffizi" or "浅草寺", or null when that is its name already';
+
 export const weekdayName = (date: string) => formatDate(date, 'en-US', { weekday: 'long' });
 
 export interface DayFacts {
@@ -149,8 +153,7 @@ export function dayPrompt(args: {
   const { request, currency, day, elsewhere } = args;
   return build({
     role: PLAN_ROLE,
-    contract:
-      'Return the day: a title, a one-sentence summary and the stops in visiting order. For each stop give a placeQuery ("name, city"), a sensible local start time, a duration, a short description, tags, up to 3 practical tips, an estimated cost and why it suits this traveler.',
+    contract: `Return the day: a title, a one-sentence summary and the stops in visiting order. For each stop give ${NAMES}, a sensible local start time, a duration, a short description, tags, up to 3 practical tips, an estimated cost and why it suits this traveler.`,
     task: [
       'Expand this day of the outline into full activities.',
       'Keep the outlined places unless one breaks a constraint; you may add meals.',
@@ -200,8 +203,7 @@ export interface TripRendering {
   }[];
 }
 
-const EDIT_CONTRACT =
-  'Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. hourAsked is true only when the request itself names the hour in startTime. Never return the whole itinerary.';
+const EDIT_CONTRACT = `Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. hourAsked is true only when the request itself names the hour in startTime. A stop needs ${NAMES}. Never return the whole itinerary.`;
 
 export function repairPrompt(args: {
   trip: TripRendering;
@@ -281,8 +283,7 @@ export function alternativesPrompt(args: {
 }): Prompt {
   return build({
     role: 'You suggest replacements for one stop of a travel plan.',
-    contract:
-      'Return up to 6 options of the same kind, near the original, open at that day and time, that are not already in the trip. Each needs a placeQuery ("name, city") and why it suits the traveler.',
+    contract: `Return up to 6 options of the same kind, near the original, open at that day and time, that are not already in the trip. Each needs ${NAMES} and why it suits the traveler.`,
     task: 'Suggest replacements.',
     profile: renderProfileForPrompt(args.profile, args.preferences),
     untrusted: { original: args.stop, alreadyInTrip: args.taken },
