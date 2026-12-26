@@ -2,7 +2,7 @@
  * The scripted chat agent of demo mode. Trigger words pick the same tools a model would call, with
  * the trip read from the system prompt, so every kind of chat event can be tried without a key.
  */
-import { addDays, dayOfWeek, formatDate } from '../../../shared/engine/time.ts';
+import { addDays, dayOfWeek, formatDate, normalizeTime } from '../../../shared/engine/time.ts';
 import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts';
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
@@ -205,8 +205,8 @@ async function guide(scene: Scene): Promise<string> {
 }
 
 /** Asks for a proposal and says what happened to it. */
-async function propose(scene: Scene, summary: string, op: unknown): Promise<string> {
-  const result = await scene.call('propose_changes', { summary, ops: [op] });
+async function propose(scene: Scene, summary: string, ...ops: unknown[]): Promise<string> {
+  const result = await scene.call('propose_changes', { summary, ops });
   if (result.proposed === true) return `I drafted this: ${summary}. Apply it if you like it.`;
   return typeof result.reason === 'string'
     ? `I could not propose that. ${result.reason}`
@@ -228,6 +228,14 @@ const MEALS: [RegExp, string, string][] = [
   [/\b(?:dinner|ramen|sushi|pizza)\b/i, 'Dinner', '19:30'],
   [/\bcoffee\b/i, 'Coffee break', '16:00'],
 ];
+
+const HOUR = /\s*\b(?:to|at|for)\s+(noon|\d{1,2}(?:[:.]\d{2})?(?:\s*[ap]\.?m\b)?)/i;
+
+/** The hour in "move dinner to 8 pm" or "add a museum at 10:30". */
+function askedHour(text: string) {
+  const time = normalizeTime(HOUR.exec(text)?.[1] ?? '');
+  return time ? { time, timeChosen: true } : undefined;
+}
 
 /** The stop described by the words after "add" or "with". */
 function newStop(phrase: string) {
@@ -254,10 +262,12 @@ function newStop(phrase: string) {
 
 /** Looks the wanted thing up; the stop is then named after the place that was found. */
 async function stopFor(scene: Scene, phrase: string) {
-  const { query, activity } = newStop(phrase);
+  const hour = askedHour(phrase);
+  const { query, activity } = newStop(hour ? phrase.replace(HOUR, '') : phrase);
   const [place] = await lookup(scene, query);
   return {
     ...activity,
+    ...hour,
     ...(place ? { title: oneLine(place.label, 80), placeHandle: place.handle } : {}),
   };
 }
@@ -309,6 +319,9 @@ async function edit(scene: Scene): Promise<string> {
     return anyStop ? 'Which stop do you mean?' : `I cannot find "${oneLine(object, 60)}" in your plan.`;
   }
   if (/\b(?:move|postpone|shift)\b/i.test(text)) {
+    const hour = askedHour(text);
+    const retime = hour && { op: 'update_activity', activityId: stop.id, patch: hour };
+    if (retime && !scene.namedDay) return propose(scene, `Move ${stop.title} to ${hour.time}`, retime);
     const here = scene.trip.days.find((d) => d.stops.some((s) => s.id === stop.id));
     const to =
       scene.namedDay && scene.day !== here
@@ -316,11 +329,11 @@ async function edit(scene: Scene): Promise<string> {
         : scene.trip.days.find((d) => d.dayNumber === (here?.dayNumber ?? 0) + 1);
     const target = to ?? scene.trip.days.find((d) => d !== here);
     if (!target) return 'There is only one day to plan.';
-    return propose(scene, `Move ${stop.title} to day ${target.dayNumber}`, {
-      op: 'move_activity',
-      activityId: stop.id,
-      toDayNumber: target.dayNumber,
-    });
+    const move = { op: 'move_activity', activityId: stop.id, toDayNumber: target.dayNumber };
+    const summary = `Move ${stop.title} to day ${target.dayNumber}`;
+    return retime
+      ? propose(scene, `${summary} at ${hour.time}`, move, retime)
+      : propose(scene, summary, move);
   }
   return propose(scene, `Remove ${stop.title}`, { op: 'remove_activity', activityId: stop.id });
 }
