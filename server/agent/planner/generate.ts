@@ -41,6 +41,7 @@ import {
 } from './board.ts';
 import {
   languageCode,
+  pinnedPlaces,
   planningStart,
   planningWindow,
   readRequest,
@@ -190,13 +191,15 @@ async function planTrip(
   };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
-  const findStop = tripStopFinder(resolver, findArea, destination);
+  const pinned = pinnedPlaces(input.wishlist, deps.places.id);
+  const findStop = tripStopFinder(resolver, findArea, destination, pinned);
   const lookUp = createStopLookup(findStop, signal);
   const assembling: AssembleContext = {
     request,
     destination,
     resolver,
     findArea,
+    pinned,
     findStop,
     lookUp,
     money,

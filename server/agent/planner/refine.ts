@@ -33,6 +33,7 @@ import {
   dayWindow,
   freeTimeIn,
   languageCode,
+  pinnedPlaces,
   requireRealDates,
   travelDayWindow,
   type Moment,
@@ -275,12 +276,14 @@ export async function refineTrip(
   const edits: Edit[] = await stage('draft', 'Working out what to change', () => ask());
 
   const areas = storedAreas(createAreaFinder(deps, lookups), original);
+  const pinned = pinnedPlaces(original.wishlist, deps.places.id);
   const finders = new Map<number, Promise<FindStop>>();
   const finderFor = async (day: DayPlan) =>
     createStopFinder(resolver, {
       destination: original.destination,
       home: await areas.areaOf(day),
       locateTown: areas.locateTown,
+      pinned,
     });
   const verify: VerifyStop = async (proposal, day) => {
     const finder = finders.get(day.dayNumber) ?? finderFor(day);

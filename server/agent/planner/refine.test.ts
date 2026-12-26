@@ -573,6 +573,28 @@ describe('refineTrip: a trip that is under way', () => {
   });
 });
 
+describe('refineTrip: a stop from the imports', () => {
+  it('is the place the traveler confirmed', async () => {
+    const across = near(0.03);
+    const spy = editing([edit('add', null, { dayNumber: 2, stop: stop('Bar Nove', { type: 'food' }) })]);
+    const places = fakePlaces([
+      ...romePlaces(),
+      { name: 'Bar Nove', location: near(0.001), types: ['cafe'] },
+      { name: 'Bar Nove Prati', location: across, types: ['cafe'] },
+    ]);
+    const saved = { name: 'Bar Nove', location: across };
+    const itinerary: Itinerary = {
+      ...trip,
+      wishlist: [{ id: 'w', type: 'url', content: '', places: [saved] }],
+    };
+    const result = await refine(
+      { itinerary, instruction: 'add Bar Nove' },
+      { deps: { ...spy.deps, places } },
+    );
+    expect(stopNamed(result.itinerary, 'Bar Nove').coordinates).toEqual(across);
+  });
+});
+
 describe('refineTrip: a model that does not answer', () => {
   it('says what went wrong and changes nothing', async () => {
     const llm = scriptedModel({

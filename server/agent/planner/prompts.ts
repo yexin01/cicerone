@@ -114,7 +114,7 @@ export function outlinePrompt(args: {
       'Return a trip title, a 1-3 sentence summary, a proposed on-trip budget for the whole party (null if the traveler gave one), and one entry per day with a theme, the base city and an ordered list of stops. Each day concentrates on one area.',
     task: [
       'Outline the whole trip.',
-      'Include every must-visit place and, where they fit, places the traveler imported.',
+      'Include every must-visit place and, where they fit, places the traveler imported, under the names given for them.',
       'Plan lunch and dinner as real restaurants or food places, outdoor stops on dry days, and fewer stops on arrival and departure days.',
       'Never exceed the stop limit of a day, and never repeat a place.',
     ].join('\n'),

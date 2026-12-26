@@ -27,7 +27,14 @@ import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
-import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
+import {
+  kindWords,
+  tripStopFinder,
+  type FindStop,
+  type Resolution,
+  type Resolver,
+  type Whereabouts,
+} from './resolve.ts';
 import { byDay, holdFor, latestEnd, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
 import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
@@ -64,6 +71,8 @@ export interface AssembleContext {
   destination: Destination;
   resolver: Resolver;
   findArea: FindArea;
+  /** What the traveler's imports say about which place is meant. */
+  pinned: Whereabouts['pinned'];
   findStop: FindStop;
   lookUp: LookUpStop;
   money: PlanMoney;
@@ -210,7 +219,7 @@ export async function assembleDays(
   if (!destination.picked && destination.sure && nothingThere && !statuses.has('matched')) {
     // the map may know another place by the name the traveler typed: go by the cities the plan names
     destination = unplaced(destination);
-    findStop = tripStopFinder(resolver, findArea, destination);
+    findStop = tripStopFinder(resolver, findArea, destination, ctx.pinned);
     lookUp = createStopLookup(findStop, signal);
     lookups = await lookAll();
   }
@@ -258,7 +267,8 @@ export async function assembleDays(
       leaveOut(name, `not in ${day.city}`);
       return undefined;
     }
-    if (resolution.status === 'not_found' && !required && isPlaceholderName(name, day.city)) {
+    const at = 'at' in resolution ? resolution.at : undefined;
+    if (resolution.status === 'not_found' && !at && !required && isPlaceholderName(name, day.city)) {
       leaveOut(name, 'not a specific place');
       return undefined;
     }
@@ -281,6 +291,7 @@ export async function assembleDays(
       if (hours) out.hours[matched.place.id] = hours;
       if (matched.confidence === 'ambiguous') out.unconfirmed.set(id, 'ambiguous');
     } else {
+      if (at) activity = { ...activity, coordinates: at };
       out.unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');
     }
     seenNames.add(nameKey(name));

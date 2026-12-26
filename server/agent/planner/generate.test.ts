@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanStreamEvent } from '../../../shared/api.ts';
-import { ItinerarySchema } from '../../../shared/schemas.ts';
+import { ItinerarySchema, type PlaceProviderId } from '../../../shared/schemas.ts';
 import { toAppError } from '../../lib/errors.ts';
 import { createMockLlm, type MockLlmContext } from '../../providers/llm/mock.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
@@ -507,6 +507,66 @@ describe('generateTrip: more wishes than a trip can hold', () => {
     const request = readRequest(input, undefined);
     expect(request.mustVisit.length).toBeGreaterThan(30);
     expect(request.overlooked.mustVisit.length + request.mustVisit.length).toBe(40);
+  });
+});
+
+describe('generateTrip: imported places', () => {
+  const across = near(0.03);
+  const cafes = (provider: PlaceProviderId = 'mock') =>
+    fakePlaces(
+      [
+        ...romePlaces(),
+        { name: 'Bar Nove', location: near(0.001), types: ['cafe'] },
+        { name: 'Bar Nove Prati', location: across, types: ['cafe'] },
+      ],
+      { provider },
+    );
+  const planned = async (saved: Record<string, unknown>, places = cafes()) => {
+    const bar = stop('Bar Nove', { type: 'food', startTime: '12:45' });
+    const deps = testDeps({ llm: scriptedModel(drafts([[stop('Pantheon'), bar]])), places });
+    const wishlist = [{ id: 'w', type: 'url', content: '', places: [{ name: 'Bar Nove', ...saved }] }];
+    const { itinerary } = await plan({ wishlist }, { deps });
+    return stopNamed(itinerary, 'Bar Nove');
+  };
+  const place = { provider: 'mock', id: 'id-bar-nove-prati', name: 'Bar Nove Prati' };
+
+  it('are the ones the traveler confirmed, not others of that name', async () => {
+    expect((await planned({})).coordinates).toEqual(near(0.001));
+    const places = cafes();
+    const chosen = await planned({ place: { ...place, location: across } }, places);
+    expect(chosen).toMatchObject({ coordinates: across, verification: 'verified', place: { id: place.id } });
+    // read by its id, and not searched for
+    expect(places.log.filter((asked) => asked.toLowerCase().includes('nove'))).toEqual([place.id]);
+  });
+
+  it.each([
+    [
+      'another provider',
+      { place: { ...place, provider: 'google', id: 'ChIJabcdefghijk', location: across } },
+    ],
+    ['no provider', { location: across }],
+    ['an id that is no longer known', { place: { ...place, id: 'id-gone', location: across } }],
+  ])('are looked for where they are when they come from %s', async (_name, saved) => {
+    expect(await planned(saved)).toMatchObject({ coordinates: across, place: { id: place.id } });
+  });
+
+  it('are looked for by name when Google alone says where they are, and it finds nothing there', async () => {
+    const lost = { ...place, provider: 'google', location: near(-0.04) };
+    expect((await planned({ place: lost })).coordinates).toEqual(near(0.001));
+  });
+
+  it('stay where the traveler has them when the map knows nothing there', async () => {
+    const pin = near(-0.04);
+    const chosen = await planned({ location: pin });
+    expect(chosen).toMatchObject({ coordinates: pin, verification: 'unverified' });
+    expect(chosen.place).toBeUndefined();
+    expect(chosen.warnings?.map((w) => w.code)).toContain('unverified_place');
+  });
+
+  it('say nothing about a place of that name in another part of the world', async () => {
+    const inParis = { lat: 48.86, lng: 2.34 };
+    const chosen = await planned({ place: { ...place, id: 'id-paris', location: inParis } });
+    expect(chosen).toMatchObject({ coordinates: near(0.001), place: { id: 'id-bar-nove' } });
   });
 });
 

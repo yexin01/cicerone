@@ -283,7 +283,7 @@ export async function applyEdits(
     const resolution = await verify(proposal, day);
     if (resolution.status === 'closed_permanently') return `${proposal.name} has closed for good.`;
     if (resolution.status === 'elsewhere') return `${proposal.name} is not in ${city}.`;
-    if (resolution.status === 'not_found' && isPlaceholderName(proposal.name, city)) {
+    if (resolution.status === 'not_found' && !resolution.at && isPlaceholderName(proposal.name, city)) {
       return `"${proposal.name}" is not a specific place.`;
     }
     const place = resolution.status === 'matched' ? placeKey(resolution.place) : undefined;
@@ -395,7 +395,8 @@ function decorate(itinerary: Itinerary, id: string, proposal: Proposal, resoluti
           ...(proposal.mustBook ? { bookingRequired: true } : {}),
         };
         delete base.warnings;
-        return resolution.status === 'matched' ? withPlace(base, resolution) : base;
+        if (resolution.status === 'matched') return withPlace(base, resolution);
+        return 'at' in resolution && resolution.at ? { ...base, coordinates: resolution.at } : base;
       }),
     })),
   };
