@@ -21,12 +21,19 @@ export function printableUrl(url: string): string {
   return `${host}/maps/search/?api=1&query=${typed}`;
 }
 
-/** "112", or with the country it works in when the trip goes through several. */
+/**
+ * "112", or with the country it works in when the trip goes through several. A country whose number
+ * is not known is named as such; nothing is said when the briefing knows no country.
+ */
 function emergencyNumbers(brief: DestinationBrief | undefined): string | undefined {
-  if (!brief?.otherCountries?.length) return brief?.emergencyNumber?.trim() || undefined;
+  if (!brief?.otherCountries?.length) {
+    const number = brief?.emergencyNumber?.trim();
+    if (number) return number;
+    return brief?.countryName ? 'Not confirmed. Ask your hotel or host when you arrive.' : undefined;
+  }
   return [brief, ...brief.otherCountries]
     .flatMap(({ countryName, emergencyNumber }) =>
-      countryName && emergencyNumber ? [`${countryName}: ${emergencyNumber}`] : [],
+      countryName ? [`${countryName}: ${emergencyNumber ?? 'not confirmed'}`] : [],
     )
     .join('; ');
 }

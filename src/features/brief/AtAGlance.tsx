@@ -49,11 +49,15 @@ function OtherCountryFacts({ country }: { country: OtherCountry }) {
   return (
     <Fact label={`In ${country.countryName}`}>
       {changes.join(' · ')}
-      {emergencyNumber ? (
-        <span className="block">
-          Emergency <Dialable text={emergencyNumber} />
-        </span>
-      ) : null}
+      <span className="block">
+        {emergencyNumber ? (
+          <>
+            Emergency <Dialable text={emergencyNumber} />
+          </>
+        ) : (
+          'Emergency number not confirmed'
+        )}
+      </span>
     </Fact>
   );
 }
@@ -118,6 +122,11 @@ export function AtAGlance({
         {brief?.emergencyNumber ? (
           <Fact label="Emergency">
             <Dialable text={brief.emergencyNumber} />
+          </Fact>
+        ) : brief?.countryName ? (
+          // the country is known and its number is not: a missing row would look like an oversight
+          <Fact label="Emergency">
+            We could not confirm a number. Ask your hotel or host when you arrive.
           </Fact>
         ) : null}
         {brief?.otherCountries?.map((country) => (

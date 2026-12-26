@@ -140,6 +140,16 @@ describe('BriefPanel', () => {
     ]);
   });
 
+  it('says so when the emergency number of a country is not known', async () => {
+    const libya = { countryCode: 'LY', countryName: 'Libya' };
+    answer({ brief: { ...FULL.brief, emergencyNumber: undefined, otherCountries: [libya] } });
+    open();
+    expect((await screen.findByText('Emergency')).parentElement).toHaveTextContent(
+      'We could not confirm a number. Ask your hotel or host when you arrive.',
+    );
+    expect(screen.getByText('In Libya').parentElement).toHaveTextContent('Emergency number not confirmed');
+  });
+
   const eventsSource = (events: boolean) => {
     const config = publicConfig('openData');
     server.use(
