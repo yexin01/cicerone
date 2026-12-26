@@ -893,6 +893,26 @@ describe('a reply in progress', () => {
     expect(conversation().queryByText('Half an')).not.toBeInTheDocument();
   });
 
+  it('tells the assistant which suggestions are still there when it is asked again', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response(), { once: true }));
+    open();
+    await ask('Add gelato');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    stream.send(propose('A gelato stop', addGelato));
+    await card();
+    await userEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+
+    const sent = answer({ type: 'text', delta: 'It is above.' });
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    await said('It is above.');
+    expect(sent[0]?.messages.map((m) => m.text)).toEqual([
+      'Suggested change the traveler has not decided on yet: A gelato stop',
+      'Add gelato',
+    ]);
+    expect(await card()).toBeVisible();
+  });
+
   it('gives the words back when nothing could be sent, without doubling them', async () => {
     server.use(http.post(url(API_PATHS.chat), () => HttpResponse.error(), { once: true }));
     open();

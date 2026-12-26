@@ -151,7 +151,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
   };
 
   /** Sends the last of `history`, a message of the traveler, and fills a reply with what comes. */
-  const run = (tripId: string, history: Entry[], kept: Entry[], context: ContextChoice) => {
+  const run = (tripId: string, history: Entry[], kept: ReplyEntry[], context: ContextChoice) => {
     const reply = newReply(newId('msg'), new Date().toISOString());
     put(tripId, [...history, ...kept, reply]);
     persist(tripId);
@@ -166,6 +166,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     const basis = trip ? planSignature(trip) : '';
     const request = buildChatRequest({
       entries: history,
+      kept,
       trip,
       profile: useProfileStore.getState().learningEnabled ? getProfileForRequest() : undefined,
       context,
