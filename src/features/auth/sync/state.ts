@@ -65,6 +65,8 @@ const AccountSchema = z.object({
   /** Cloud row id -> version of rows this app cannot read; they are left alone until it is loaded again. */
   unreadable: z.record(z.string(), z.string()).catch({}),
   profile: ProfileBaseSchema.optional().catch(undefined),
+  /** The profile on its way to the cloud, until the answer is here. */
+  profileSent: ProfileBaseSchema.optional().catch(undefined),
   /** This account's profile, kept while another one uses the browser: it has changes not yet sent. */
   aside: TravelerProfileSchema.optional().catch(undefined),
   lastSyncedAt: z.string().optional().catch(undefined),

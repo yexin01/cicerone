@@ -71,6 +71,18 @@ export function profileBase(profile: TravelerProfile, version: string): ProfileB
   };
 }
 
+/** Whether a profile sent from here is in the cloud, if only as part of what another device made of it. */
+export function hasArrived(
+  sent: ProfileBase,
+  base: ProfileBase | undefined,
+  cloud: TravelerProfile,
+): boolean {
+  if (sent.hash === profileHash(cloud)) return true;
+  const before = new Set(base?.memories);
+  const there = new Set(cloud.memories.map((m) => m.id));
+  return sent.memories.some((id) => there.has(id) && !before.has(id));
+}
+
 /* Merging ----------------------------------------------------------------------------------- */
 
 /** `first` and what only `second` has, told apart by id and by wording. */
