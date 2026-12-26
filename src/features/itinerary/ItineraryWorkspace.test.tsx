@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { act } from 'react';
@@ -20,6 +20,7 @@ import {
   transportOptions,
   url,
 } from '../../test/msw/server.ts';
+import { createActions } from './actions.ts';
 import { ItineraryWorkspace } from './index.ts';
 
 const server = setupMswServer();
@@ -409,6 +410,30 @@ describe('editing', () => {
     expect(await screen.findByText(/The plan has changed since/)).toBeVisible();
   });
 
+  it('offers no Undo, which would take back the change before, when nothing changed', async () => {
+    const { user } = await open(
+      variant({ uffizi: { place: { provider: 'osm', id: 'osm:node/1', name: 'Uffizi Gallery' } } }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    expect(depth()).toBe(1);
+    const place = { provider: 'osm' as const, id: 'osm:node/1', name: 'Uffizi Gallery' };
+    const { result } = renderHook(() =>
+      createActions(ID, { focus: () => undefined, announce: () => undefined }),
+    );
+    act(() => {
+      toast.dismiss();
+      result.current.fix(
+        'uffizi',
+        [{ op: 'update_activity', activityId: 'uffizi', patch: { place } }],
+        'Set the place',
+      );
+      expect(result.current.moveTo('uffizi', 1, 1)).toBe(false);
+    });
+    expect(depth()).toBe(1);
+    expect(screen.queryByText('Set the place')).not.toBeInTheDocument();
+    expect(ids()).toEqual(['duomo', 'uffizi']);
+  });
+
   it('clears a day but keeps what was pinned down', async () => {
     const { user } = await open(variant({ uffizi: { isLocked: true } }));
     await user.click(screen.getByRole('button', { name: 'Day 1 actions' }));
@@ -734,6 +759,23 @@ describe('suggested changes', () => {
     expect(screen.queryByRole('region', { name: 'Suggested change' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
     expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
+  });
+
+  it('offers no Undo for one that the plan already has', async () => {
+    const { user } = await open();
+    act(() => {
+      useTripsStore.getState().addProposal(ID, {
+        id: 'change-2',
+        summary: 'Lock the cathedral',
+        ops: [{ op: 'update_activity', activityId: 'duomo', patch: { isLocked: true } }],
+      });
+    });
+    await user.click(screen.getByRole('button', { name: 'Lock Duomo' }));
+    await user.click(screen.getByRole('button', { name: 'Apply the suggestion' }));
+    expect(await screen.findByText('Your plan already has this change')).toBeVisible();
+    expect(screen.queryByText('Applied the suggestion')).not.toBeInTheDocument();
+    expect(activity('duomo').isLocked).toBe(true);
+    expect(depth()).toBe(1);
   });
 
   it('can be dismissed', async () => {

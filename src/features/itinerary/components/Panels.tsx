@@ -58,14 +58,14 @@ export function Panels({ tripId, trip, panel, actions, announce, focus, onClose 
           onChoose={(patch) => {
             const title = locate(trip, panel.activityId)?.activity.title ?? 'the stop';
             onClose();
-            const ok = actions.apply(
+            const done = actions.apply(
               [{ op: 'update_activity', activityId: panel.activityId, patch }],
               `Set the place for ${title}`,
             );
-            if (!ok) return;
+            if (!done) return;
             announce(`${title} is matched to a place.`);
             focus([`title:${panel.activityId}`]);
-            toastWithUndo(tripId, `Set the place for ${title}`);
+            if (done === 'changed') toastWithUndo(tripId, `Set the place for ${title}`);
           }}
           onClose={onClose}
         />

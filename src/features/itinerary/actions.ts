@@ -10,6 +10,7 @@ import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
+import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { locate, stopDrop, type DragSource, type DropTarget } from './model/drag.ts';
@@ -35,16 +36,20 @@ const preferencesOf = (trip: Itinerary) =>
   effectivePreferences(trip, useProfileStore.getState().profile.preferences);
 
 export function createActions(tripId: string, host: ActionHost) {
-  /** Applies operations as one step. `false`, with a message, when nothing could be done. */
-  const apply = (ops: ItineraryOp[], label: string): boolean => {
-    const before = tripOf(tripId);
-    if (!before || ops.length === 0) return false;
+  /**
+   * Applies operations as one step. `null`, with a message, when they could not be applied; `same`
+   * when the plan already was like that, so that no Undo is offered that would take back the
+   * change before.
+   */
+  const apply = (ops: ItineraryOp[], label: string): 'changed' | 'same' | null => {
+    const before = revisionOf(tripId);
+    if (before === undefined || ops.length === 0) return null;
     const result = editTrip(tripId, ops, { label });
     if (!result?.applied) {
       toast.error(result?.errors[0]?.message ?? 'That change could not be made.');
-      return false;
+      return null;
     }
-    return true;
+    return revisionOf(tripId) === before ? 'same' : 'changed';
   };
 
   const find = (activityId: string) => {
@@ -80,6 +85,7 @@ export function createActions(tripId: string, host: ActionHost) {
       host.focus(from === 'menu' ? [`menu:${activityId}`] : keys);
     },
 
+    /** True when the stop is somewhere else now. */
     moveTo(activityId: string, toDayNumber: number, toIndex?: number) {
       const found = find(activityId);
       if (!found) return false;
@@ -94,10 +100,13 @@ export function createActions(tripId: string, host: ActionHost) {
         toDayNumber,
         ...(toIndex === undefined ? {} : { toIndex }),
       };
-      if (!apply([op], label)) return false;
-      host.announce(`${label}.${nowAt(activityId)}`);
+      const done = apply([op], label);
+      if (!done) return false;
+      host.announce(
+        done === 'same' ? `${activity.title} is already there.` : `${label}.${nowAt(activityId)}`,
+      );
       host.focus([`title:${activityId}`, `day:${toDayNumber}`, `day:${day.dayNumber}`]);
-      return true;
+      return done === 'changed';
     },
 
     drop(source: DragSource, target: DropTarget) {
@@ -213,10 +222,11 @@ export function createActions(tripId: string, host: ActionHost) {
 
     /** A fix offered next to a warning. */
     fix(activityId: string, ops: ItineraryOp[], label: string) {
-      if (!apply(ops, label)) return;
+      const done = apply(ops, label);
+      if (!done) return;
       host.announce(`${label}.`);
       host.focus([`title:${activityId}`]);
-      toastWithUndo(tripId, label);
+      if (done === 'changed') toastWithUndo(tripId, label);
     },
 
     travelBy(fromId: string, optionId: string) {
@@ -230,9 +240,9 @@ export function createActions(tripId: string, host: ActionHost) {
     },
 
     editDay(dayNumber: number, patch: { title: string; summary: string }) {
-      const ok = apply([{ op: 'update_day', dayNumber, patch }], `Edit day ${dayNumber}`);
-      if (ok) host.announce(`Saved day ${dayNumber}.`);
-      return ok;
+      if (apply([{ op: 'update_day', dayNumber, patch }], `Edit day ${dayNumber}`)) {
+        host.announce(`Saved day ${dayNumber}.`);
+      }
     },
 
     /** Returns the new stop's id. */
