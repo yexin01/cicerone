@@ -8,17 +8,12 @@ import {
   activityMapPoint,
   activityMapsUrl,
   activitySearchUrl,
-  flightSearchUrl,
-  geoUri,
   googleMapsDayRouteUrl,
   googleMapsDirectionsUrl,
   googleMapsPlaceUrl,
   isSafeHttpUrl,
   isValidCoordinates,
-  openStreetMapUrl,
   restaurantSearchUrl,
-  staySearchUrl,
-  trainSearchUrl,
   webSearchUrl,
   wikimediaImageCredit,
 } from './links.ts';
@@ -400,30 +395,6 @@ describe('googleMapsDayRouteUrl', () => {
   });
 });
 
-describe('other maps', () => {
-  const colosseum = { name: 'Colosseo (Rome) & co', coordinates: at(41.8902, 12.4922) };
-
-  it('builds OpenStreetMap links', () => {
-    expect(openStreetMapUrl({ ...colosseum, placeId: 'osm:way/99' })).toBe(
-      'https://www.openstreetmap.org/way/99',
-    );
-    expect(openStreetMapUrl(colosseum)).toBe(
-      'https://www.openstreetmap.org/?mlat=41.8902&mlon=12.4922#map=17/41.8902/12.4922',
-    );
-    expect(openStreetMapUrl({ name: 'Ponte Vecchio', placeId: 'ChIJx' })).toBe(
-      'https://www.openstreetmap.org/search?query=Ponte+Vecchio',
-    );
-    expect(openStreetMapUrl({})).toBe('https://www.openstreetmap.org/');
-  });
-
-  it('builds geo URIs only from coordinates', () => {
-    expect(geoUri({ coordinates: at(41.8902, 12.4922) })).toBe('geo:41.8902,12.4922');
-    expect(geoUri(colosseum)).toBe('geo:41.8902,12.4922?q=41.8902,12.4922(Colosseo%20Rome%20%26%20co)');
-    expect(geoUri({ coordinates: at(1, 2), name: 'A+B' })).toBe('geo:1,2?q=1,2(A%2BB)');
-    expect(geoUri({ name: 'Nowhere' })).toBeNull();
-  });
-});
-
 describe('activity links', () => {
   const uffizi = act('uffizi', '10:00', {
     title: 'Uffizi Gallery',
@@ -495,63 +466,6 @@ describe('activity links', () => {
 });
 
 describe('booking searches', () => {
-  it('searches flights with a plain query', () => {
-    const link = flightSearchUrl({
-      from: 'London',
-      to: 'São Paulo',
-      departDate: '2027-04-02',
-      returnDate: '2027-04-09',
-      adults: 2,
-    });
-    expect(link).toMatchObject({ provider: 'google_flights', label: 'Search flights to São Paulo' });
-    expect(new URL(link.url).pathname).toBe('/travel/flights');
-    expect(read(link.url)).toEqual({
-      q: 'Flights to São Paulo from London on 2027-04-02 through 2027-04-09 for 2 adults',
-    });
-  });
-
-  it('leaves out what it does not know or cannot trust', () => {
-    const q = (departDate: string, returnDate?: string) =>
-      read(flightSearchUrl({ to: 'Tokyo', departDate, ...(returnDate ? { returnDate } : {}), adults: 1 }).url)
-        .q;
-    expect(q('2027-04-02')).toBe('Flights to Tokyo on 2027-04-02');
-    expect(q('2027-02-30', '2027-04-09')).toBe('Flights to Tokyo');
-    expect(q('2027-04-02', '2027-04-01')).toBe('Flights to Tokyo on 2027-04-02');
-  });
-
-  it('searches stays with dates and party size', () => {
-    const link = staySearchUrl({
-      destination: 'Kyoto, Japan',
-      checkIn: '2027-04-02',
-      checkOut: '2027-04-05',
-      adults: 3,
-      rooms: 2,
-    });
-    expect(link.provider).toBe('booking');
-    expect(link.url.startsWith('https://www.booking.com/searchresults.html?')).toBe(true);
-    expect(read(link.url)).toEqual({
-      ss: 'Kyoto, Japan',
-      checkin: '2027-04-02',
-      checkout: '2027-04-05',
-      group_adults: '3',
-      group_children: '0',
-      no_rooms: '2',
-    });
-  });
-
-  it('omits an impossible stay range and clamps the party', () => {
-    const params = read(
-      staySearchUrl({
-        destination: 'Oslo',
-        checkIn: '2027-04-05',
-        checkOut: '2027-04-05',
-        adults: Number.NaN,
-        rooms: 0,
-      }).url,
-    );
-    expect(params).toEqual({ ss: 'Oslo', group_adults: '2', group_children: '0', no_rooms: '1' });
-  });
-
   it('searches tickets without repeating the city or inventing a date parameter', () => {
     const link = activitySearchUrl({ query: 'Colosseum', destination: 'Rome', date: '2027-04-02' });
     expect(link.provider).toBe('getyourguide');
@@ -561,7 +475,7 @@ describe('booking searches', () => {
     );
   });
 
-  it('falls back to web searches for reservations and trains', () => {
+  it('falls back to a web search for reservations', () => {
     const table = restaurantSearchUrl({ name: 'Da Enzo al 29', destination: 'Rome' });
     expect(table).toMatchObject({
       provider: 'google_search',
@@ -569,11 +483,6 @@ describe('booking searches', () => {
     });
     expect(read(table.url).q).toBe('Da Enzo al 29 Rome reservation');
     expect(read(restaurantSearchUrl({ destination: 'Rome' }).url).q).toBe('restaurant reservations Rome');
-
-    const train = trainSearchUrl({ from: 'Roma', to: 'Firenze', date: '2027-04-02' });
-    expect(train.url.startsWith('https://www.google.com/search?')).toBe(true);
-    expect(read(train.url).q).toBe('trains from Roma to Firenze on 2027-04-02');
-    expect(read(trainSearchUrl({ from: 'A', to: 'B', date: 'soon' }).url).q).toBe('trains from A to B');
     expect(read(webSearchUrl('a & b')).q).toBe('a & b');
   });
 });
