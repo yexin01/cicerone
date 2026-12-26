@@ -106,6 +106,7 @@ describe('text files', () => {
     expect(kind('places.KML')).toBe('places');
     expect(kind('saved.csv', 'text/csv')).toBe('places');
     expect(kind('map.kmz')).toBe('kmz');
+    expect(kind('takeout-20260301.zip', 'application/x-zip-compressed')).toBe('zip');
     expect(kind('a.pdf')).toBe('pdf');
     expect(kind('photo.heic')).toBe('image');
     expect(kind('movie.mp4', 'video/mp4')).toBe('unsupported');

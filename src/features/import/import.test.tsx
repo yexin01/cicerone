@@ -458,8 +458,13 @@ describe('files', () => {
     show(<ImportInbox />);
     await userEvent
       .setup({ applyAccept: false })
-      .upload(picker(), [new File(['x'], 'map.kmz'), new File(['x'], 'clip.mp4', { type: 'video/mp4' })]);
+      .upload(picker(), [
+        new File(['x'], 'map.kmz'),
+        new File(['x'], 'takeout.zip'),
+        new File(['x'], 'clip.mp4', { type: 'video/mp4' }),
+      ]);
     expect(screen.getByText(/Export as KML/)).toBeVisible();
+    expect(screen.getByText(/takeout\.zip: unzip it first/)).toBeVisible();
     expect(screen.getByText(/clip\.mp4: not a picture or a map file/)).toBeVisible();
     expect(useImportJobs.getState().jobs).toEqual([]);
   });

@@ -30,10 +30,10 @@ export class AttachmentError extends Error {
   override name = 'AttachmentError';
 }
 
-export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'unsupported';
+export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'zip' | 'unsupported';
 
 export const ACCEPTED_FILES =
-  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md';
+  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md,.zip';
 
 const extensionOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif', 'bmp', 'avif']);
@@ -42,6 +42,7 @@ const TEXT_EXTENSIONS = new Set(['kml', 'gpx', 'geojson', 'json', 'csv', 'tsv', 
 export function attachmentKind(file: { name: string; type: string }): AttachmentKind {
   const extension = extensionOf(file.name);
   if (extension === 'kmz' || file.type === 'application/vnd.google-earth.kmz') return 'kmz';
+  if (extension === 'zip' || /zip/.test(file.type)) return 'zip';
   if (extension === 'pdf' || file.type === 'application/pdf') return 'pdf';
   if (TEXT_EXTENSIONS.has(extension)) return 'places';
   if (IMAGE_EXTENSIONS.has(extension) || file.type.startsWith('image/')) return 'image';
