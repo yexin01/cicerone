@@ -334,12 +334,15 @@ function bestChange(board: Board, from: number, stop: Activity, below: number): 
   return best;
 }
 
+/** One more thing to see, of many. */
+const LEAST_LOSS = 30;
+
 /**
  * What the traveler loses with a stop, on the scale of `ISSUE_WEIGHTS`: what has to be booked ahead is
  * what the trip is for, and a day keeps its meals.
  */
 const lossOf = (rules: Rules, stop: Activity) =>
-  stop.bookingRequired ? ISSUE_WEIGHTS.closed : isMeal(rules, stop) ? 60 : 30;
+  stop.bookingRequired ? ISSUE_WEIGHTS.closed : isMeal(rules, stop) ? 2 * LEAST_LOSS : LEAST_LOSS;
 
 const droppable = (rules: Rules, stop: Activity) =>
   movable(rules, stop) && !stop.isMandatory && !rules.keep.has(stop.id);
@@ -580,8 +583,8 @@ export function repairDays(
   };
 
   /**
-   * What one day had no room for goes wherever there is some, the nearest day first: a meal only
-   * where that meal is missing, and a main sight also in place of a lesser one.
+   * What one day had no room for goes wherever there is some, the nearest day first. A main sight
+   * may take the place of a lesser one, and so may a meal, on a day that has none like it.
    */
   const takeBack = (start: DayPlan[]): DayPlan[] => {
     let days = start;
@@ -609,10 +612,10 @@ export function repairDays(
         if (seat) put(day, seat);
         return seat !== undefined;
       });
-      if (free || !stop.bookingRequired) continue;
+      if (free || lossOf(rules, stop) <= LEAST_LOSS) continue;
       near.some((day) =>
         day.activities.some((out) => {
-          const lesser = droppable(rules, out) && !out.bookingRequired && !isMeal(rules, out);
+          const lesser = droppable(rules, out) && lossOf(rules, out) <= LEAST_LOSS;
           const seat = lesser ? seated(day, stop, out) : undefined;
           if (!seat) return false;
           put(day, seat);
