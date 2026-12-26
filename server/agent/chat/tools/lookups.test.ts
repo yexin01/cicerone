@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, trip } from '../../../../shared/__fixtures__/builders.ts';
+import type { ChatRequest } from '../../../../shared/api.ts';
 import { TravelerProfileSchema, type TravelerProfile } from '../../../../shared/profile.ts';
 import type { DailyWeather, OpeningHours } from '../../../../shared/schemas.ts';
 import { createMockKnowledge } from '../../../providers/knowledge/mock.ts';
@@ -305,9 +306,12 @@ describe('guide', () => {
       stay_safe: 'Watch your bag.',
     },
   };
-  function setup(guide: Awaited<ReturnType<KnowledgeProvider['travelGuide']>> = guideText) {
+  function setup(
+    guide: Awaited<ReturnType<KnowledgeProvider['travelGuide']>> = guideText,
+    request: Partial<ChatRequest> = {},
+  ) {
     const travelGuide = vi.fn<KnowledgeProvider['travelGuide']>().mockResolvedValue(guide);
-    const h = harness(chatRequest('metro?', { itinerary: romeTrip() }), {
+    const h = harness(chatRequest('metro?', { itinerary: romeTrip(), ...request }), {
       knowledge: { ...createMockKnowledge(), travelGuide },
     });
     return { ...h, travelGuide };
@@ -339,6 +343,21 @@ describe('guide', () => {
   it('falls back on the overview when no section matches', async () => {
     const h = setup({ ...guideText, sections: { get_in: 'Two airports.', understand: 'A big city.' } });
     expect((await h.call('guide', { topic: 'zzz' })).sections).toEqual(['Understand']);
+  });
+
+  it('looks up the place that is meant, not another one of that name', async () => {
+    const trip = romeTrip();
+    const asked = async (destination: string, cities: (string | undefined)[], selectedDayNumber?: number) => {
+      const days = trip.days.map((day, i) => ({ ...day, city: cities[i] }));
+      const h = setup(null, { itinerary: { ...trip, destination, days }, context: { selectedDayNumber } });
+      await h.call('guide', { topic: 'food' });
+      return h.travelGuide.mock.calls.map(([name]) => name);
+    };
+    expect(await asked('Paris, Texas', ['Paris', 'Paris'])).toEqual(['Paris, Texas']);
+    expect(await asked('Trinidad and Tobago', [])).toEqual(['Trinidad and Tobago', 'Trinidad']);
+    expect(await asked('Rome, Florence and Venice', ['Rome', 'Florence'], 2)).toEqual(['Florence']);
+    expect(await asked('Rome, Florence', ['Rome', 'Florence'])).toEqual(['Rome, Florence', 'Rome']);
+    expect(await asked('Rome, Italy', ['Rome', 'Tivoli'], 2)).toEqual(['Tivoli']);
   });
 
   it('reports a destination without a guide', async () => {

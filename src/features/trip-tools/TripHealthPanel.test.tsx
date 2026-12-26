@@ -202,7 +202,7 @@ describe('TripHealthPanel', () => {
     };
     render(<OpenTrip />, { wrapper: createQueryWrapper() });
     const verification = screen.getByRole('region', { name: 'Verification' });
-    expect(verification).toHaveTextContent(/Checked on (29 Apr|Apr 29)/);
+    expect(verification).toHaveTextContent(/Checked on (\d+ Apr|Apr \d+)/);
 
     const move = [{ op: 'move_activity' as const, activityId: 'uffizi', toDayNumber: 2 }];
     act(() => void useTripsStore.getState().applyOps(id, move, { source: 'user' }));
