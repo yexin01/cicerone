@@ -6,8 +6,10 @@ import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import { LlmError, type LlmObjectRequest, type LlmObjectResult, type LlmProvider } from '../../types.ts';
 import { withDeadline } from './async.ts';
 
-/** The shared error mapping covers the rest; these two are not worth trying again in a moment. */
+/** The shared error mapping covers the rest; the last two are not worth trying again in a moment. */
 export function planError(err: unknown): unknown {
+  // our own deadline, which the traveler need not tell from the provider's
+  if (err instanceof AppError && err.code === 'timeout') return new LlmError('timeout', err.message);
   if (!(err instanceof LlmError) || err.retryable) return err;
   if (err.code === 'rate_limited') {
     return new AppError('rate_limited', 'The AI quota of this server is used up. Please try again later.', {

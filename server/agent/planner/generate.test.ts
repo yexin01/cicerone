@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanStreamEvent } from '../../../shared/api.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
+import { toAppError } from '../../lib/errors.ts';
 import { createMockLlm } from '../../providers/llm/mock.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import { readRequest } from './context.ts';
@@ -687,6 +688,12 @@ describe('generateTrip: failing providers', () => {
     expect(text).toContain(`"type":"error","code":"${code}"`);
     expect(text).toContain(`"retryable":${retryable}`);
     expect(spy.calls).toEqual(['planner.outline']);
+  });
+
+  it('says that it was the AI service that took too long', async () => {
+    const llm = scriptedModel({ 'planner.outline': () => new Promise(() => undefined) });
+    const failure = await plan({}, { deps: testDeps({ llm }), limits: { outlineMs: 20 } }).catch(toAppError);
+    expect(failure).toMatchObject({ code: 'timeout', message: 'The AI service took too long to answer.' });
   });
 
   it('carries on without grounding when the key does not allow it', async () => {
