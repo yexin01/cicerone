@@ -9,6 +9,7 @@ import { MAX_TRIP_DAYS } from '../../../shared/schemas.ts';
 import { formatStay } from './dates.ts';
 import { StayFields } from './form/StayFields.tsx';
 import { TransferFields } from './form/TransferFields.tsx';
+import { stopAtUnfinished } from './form/unfinished.ts';
 import { changesTo, consequences, datesProblem, detailsOf, type TripDetails } from './tripDetails.ts';
 
 export interface TripDetailsDialogProps {
@@ -43,9 +44,9 @@ function DetailsForm({ tripId, trip, onClose }: TripDetailsDialogProps & { trip:
       }));
     if (dropped) onClose();
   };
-  const save = (event: FormEvent) => {
+  const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (locating) return;
+    if (locating || stopAtUnfinished(event.currentTarget)) return;
     if (problem) {
       setAttempted(true);
       return;

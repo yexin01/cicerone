@@ -115,6 +115,31 @@ describe('startGeneration', () => {
     expect(runs().generation?.status).toBe('failed');
   });
 
+  it('notes when a run ended, however it did', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    const end = async (at: string, finish: (stream: ReturnType<typeof drive>) => void) => {
+      const stream = drive(API_PATHS.tripsGenerate);
+      const done = runs()
+        .startGeneration(request)
+        .catch(() => {});
+      expect(runs().generation?.endedAt).toBeNull();
+      await requested(stream);
+      vi.setSystemTime(new Date(at));
+      finish(stream);
+      await done;
+      return runs().generation!;
+    };
+    const [one, two, three] = ['12:01', '12:02', '12:03'].map((time) => `2026-05-01T${time}:00.000Z`);
+    const failed = await end(one!, (s) => s.send({ type: 'error', code: 'internal', message: 'Oh.' }));
+    expect(failed).toMatchObject({ status: 'failed', endedAt: one });
+    const cancelled = await end(two!, () => runs().cancel());
+    expect(cancelled).toMatchObject({ status: 'cancelled', endedAt: two });
+    const succeeded = await end(three!, (s) => s.send({ type: 'result', itinerary: sampleItinerary() }));
+    expect(succeeded).toMatchObject({ status: 'succeeded', endedAt: three });
+    vi.useRealTimers();
+  });
+
   it('cancels without creating anything', async () => {
     const stream = drive(API_PATHS.tripsGenerate);
     const done = runs()

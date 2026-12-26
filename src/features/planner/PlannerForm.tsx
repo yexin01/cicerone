@@ -23,14 +23,19 @@ import type { FormApi } from './form/formApi.ts';
 import { IntakeNote } from './form/IntakeNote.tsx';
 import { MustSees, Notes, Stay } from './form/StayAndPlaces.tsx';
 import { Travel } from './form/Travel.tsx';
+import { stopAtUnfinished } from './form/unfinished.ts';
 import { WhereWhen } from './form/WhereWhen.tsx';
 import { WhoBudget } from './form/WhoBudget.tsx';
 import {
+  chooseCompanions,
   DraftSchema,
   effective,
+  overLimit,
   validate,
   withOverride,
+  type FieldName,
   type IntakeField,
+  type Overrides,
   type PlannerDraft,
 } from './model.ts';
 import { startPlanning } from './planning.ts';
@@ -54,7 +59,7 @@ function filledSections(draft: PlannerDraft): Set<SectionId> {
   const needs = ['dietary', 'mobility', 'avoid', 'transportModes', 'dayStart', 'dayEnd'] as const;
   if (needs.some((field) => overrides[field] !== undefined)) open.add('needs');
   if (travelSummary(draft)) open.add('travel');
-  if (draft.stay.name.trim()) open.add('stay');
+  if (draft.stay.name.trim() || draft.stay.address.trim()) open.add('stay');
   if (draft.mustSee.trim() || draft.savedPlaces.length > 0) open.add('places');
   if (draft.notes.trim()) open.add('notes');
   return open;
@@ -89,7 +94,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
   const value = effective(draft, profile, today);
 
   const [attempted, setAttempted] = useState(false);
-  const errors = attempted ? validate(draft, value, today) : {};
+  const errors = attempted ? validate(draft, value, today) : overLimit(draft);
   const [open, setOpen] = useState(() => filledSections(draft));
   const [importing, setImporting] = useState(false);
   // a booking for another day than the one chosen: said for as long as that day stays chosen
@@ -120,11 +125,17 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     today,
     errors,
     change,
-    override: (field, next) => change({ overrides: withOverride(latest.current, profile, field, next) }),
+    override: (field, next) =>
+      change(
+        field === 'companions'
+          ? chooseCompanions(latest.current, profile, next as Overrides['companions'])
+          : { overrides: withOverride(latest.current, profile, field, next) },
+      ),
   };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (stopAtUnfinished(element.current)) return;
     const current = latest.current;
     const found = validate(current, effective(current, profile, today), today);
     setAttempted(true);
@@ -181,9 +192,17 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
   };
 
   const chosenPlaces = saved.filter((place) => draft.savedPlaces.includes(place.key)).length;
-  const sections: Array<{ id: SectionId; title: string; summary: string; content: ReactNode }> = [
+  const sections: Array<{
+    id: SectionId;
+    title: string;
+    summary: string;
+    content: ReactNode;
+    /** The field in it that can be refused: the section stays open as long as it is. */
+    field?: FieldName;
+  }> = [
     {
       id: 'needs',
+      field: 'dayEnd',
       title: 'Daily rhythm and needs',
       summary: needsSummary(value),
       content: <DailyNeeds form={form} />,
@@ -208,11 +227,18 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     },
     {
       id: 'places',
+      field: 'mustSee',
       title: 'Must-sees and saved places',
       summary: placesSummary(draft, chosenPlaces),
       content: <MustSees form={form} saved={saved} />,
     },
-    { id: 'notes', title: 'Anything else', summary: draft.notes.trim(), content: <Notes form={form} /> },
+    {
+      id: 'notes',
+      field: 'notes',
+      title: 'Anything else',
+      summary: draft.notes.trim(),
+      content: <Notes form={form} />,
+    },
   ];
 
   return (
@@ -274,7 +300,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
                 key={section.id}
                 headingLevel={3}
                 title={<SectionTitle title={section.title} summary={section.summary} />}
-                open={open.has(section.id) || (section.id === 'needs' && !!errors.dayEnd)}
+                open={open.has(section.id) || !!(section.field && errors[section.field])}
                 onOpenChange={(next) =>
                   setOpen((current) => {
                     const sets = new Set(current);

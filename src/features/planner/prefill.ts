@@ -2,53 +2,66 @@
 
 import type { ParseTripResponse } from '../../../shared/api.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { isMonth, monthOf } from './dates.ts';
 import { loadDraft, saveDraft, storableDraft } from './draft.ts';
 import {
+  chooseTravelers,
   emptyDraft,
   INTAKE_FIELDS,
   isBlank,
   withOverride,
+  type Intake,
   type IntakeField,
   type PlannerDraft,
 } from './model.ts';
 
 /** Replaces the draft, keeping the old one at hand if it held anything. */
-function replaceDraft(
-  next: PlannerDraft,
-  intake: Omit<NonNullable<PlannerDraft['intake']>, 'replaced'>,
-): void {
-  const previous = loadDraft();
-  saveDraft({
-    ...next,
-    revision: previous.revision + 1,
-    intake: {
-      ...intake,
-      ...(isBlank(previous) ? {} : { replaced: storableDraft({ ...previous, intake: undefined }) }),
-    },
-  });
+function replaceDraft(next: PlannerDraft, intake: Pick<Intake, 'source' | 'open'>): void {
+  // a plan that came to nothing was about the details that are replaced here
+  const { generation, dismiss } = useGenerationStore.getState();
+  if (generation?.status === 'failed' || generation?.status === 'cancelled') dismiss();
+  const { intake: before, ...previous } = loadDraft();
+  const revision = previous.revision + 1;
+  // Trying again with other words: what was typed by hand before the first try is what counts.
+  const replaced =
+    before?.replaced !== undefined && before.revision === previous.revision
+      ? before.replaced
+      : isBlank(previous)
+        ? undefined
+        : storableDraft(previous);
+  saveDraft({ ...next, revision, intake: { ...intake, revision, replaced } });
 }
 
-const MONTHS = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
-/** A number that counts something else: "in May 5 days". */
-const NOT_A_COUNT = '(?!\\s*-?\\s*(?:days?|nights?|weeks?|people|adults|kids|travell?ers))';
+const { raw } = String;
+const MONTHS =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const DAY_NUMBER = '(?:0?[1-9]|[12]\\d|3[01])';
+/** A number that counts something else: "in May 5 days", "in May 1,500 euros". */
+const NOT_A_COUNT = raw`(?![.,]?\d|(?:\s*(?:-|–|to|or)\s*\d{1,2})?[\s-]*(?:[€$£]|(?:days?|nights?|weeks?|people|persons?|adults?|kids?|child(?:ren)?|friends?|couples?|families|of us|travell?ers?|stars?|euros?|dollars?|pounds?|eur|usd|gbp)\b))`;
 
 /** Words that name a day, not just a part of the year. */
 const DAY = new RegExp(
   [
-    '\\d{4}-\\d{2}-\\d{2}',
-    '\\d{1,2}[/.]\\d{1,2}',
-    '\\b\\d{1,2}(?:st|nd|rd|th)\\b',
-    '\\b(?:today|tonight|tomorrow|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b',
-    '\\b(?:next week|in \\w+ (?:days?|weeks?))\\b',
-    `\\b\\d{1,2}\\s+(?:of\\s+)?${MONTHS}\\b`,
-    `\\b${MONTHS}\\.?\\s+\\d{1,2}\\b${NOT_A_COUNT}`,
+    raw`\b\d{4}-\d{2}-\d{2}\b`,
+    // "10/05", but not "24/7"; "3.5." and "12.07.2027", but not "12.50" or "1.200"
+    raw`(?<![\d.,/])(?!24/7\b)${DAY_NUMBER}/${DAY_NUMBER}(?!\d)`,
+    raw`(?<![\d.,/])${DAY_NUMBER}\.\s?${DAY_NUMBER}\.(?!\d{3}\b)`,
+    // "the 3rd", but not "our 10th anniversary"
+    raw`\b${DAY_NUMBER}(?:st|nd|rd|th)\b(?!\s+(?:birthday|anniversary|century|time|visit|trip|arrondissement|district|floor))`,
+    raw`\b(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`,
+    // "next weekend", but not "a long weekend"
+    raw`(?<!\b(?:an?|long)\s+)\bweekend\b`,
+    raw`\b(?:next week|in \w+ (?:days?|weeks?))\b`,
+    raw`\b${DAY_NUMBER}\s+(?:of\s+)?${MONTHS}\b`,
+    raw`\b${MONTHS}\.?\s+${DAY_NUMBER}\b${NOT_A_COUNT}`,
   ].join('|'),
   'i',
 );
+/** "Late May" is not among these: the day the parser picked for it says more than the month does. */
 const LOOSE = new RegExp(
-  `\\b(?:in|during|around|this|next|early|late|mid)[\\s-]+(?:${MONTHS}|spring|summer|autumn|fall|winter)\\b`,
+  raw`\b(?:in|during|around|this|next)\s+(?:${MONTHS}|spring|summer|autumn|fall|winter)\b`,
   'i',
 );
 
@@ -83,6 +96,7 @@ export function startFromDescription({ draft, missing, questions }: ParseTripRes
   for (const field of ['pace', 'budgetStyle', 'companions', 'mobility'] as const) {
     if (said[field] !== undefined) next.overrides = withOverride(next, profile, field, said[field]);
   }
+  if (next.travelers !== undefined) Object.assign(next, chooseTravelers(next, next.travelers));
   // Something said once never removes what the profile already asks for: an allergy stays.
   for (const field of ['dietary', 'avoid'] as const) {
     if (!said[field]?.length) continue;

@@ -7,7 +7,7 @@ import { countLabel } from '../../lib/trip/labels.ts';
 import { parseAmount } from './amount.ts';
 import { formatMonth, formatStay } from './dates.ts';
 import { MOBILITY_OPTIONS, MODE_OPTIONS, TRANSFER_OPTIONS } from './options.ts';
-import type { DraftTransfer, Effective, PlannerDraft } from './model.ts';
+import { mustSees, type DraftTransfer, type Effective, type PlannerDraft } from './model.ts';
 
 type Labelled = readonly { id: string; label: string }[];
 
@@ -62,11 +62,11 @@ export function travelSummary(draft: PlannerDraft): string {
     .join(', ');
 }
 
-export const staySummary = (draft: PlannerDraft): string =>
-  draft.stay.booked ? draft.stay.name.trim() : 'Not booked yet';
+export const staySummary = ({ stay }: PlannerDraft): string =>
+  stay.booked ? stay.name.trim() || stay.address.trim() : 'Not booked yet';
 
 export function placesSummary(draft: PlannerDraft, savedCount: number): string {
-  const must = draft.mustSee.split(/[\n,;]/).filter((part) => part.trim()).length;
+  const must = mustSees(draft.mustSee).length;
   return [
     must > 0 ? countLabel(must, 'must-see') : '',
     savedCount > 0 ? countLabel(savedCount, 'saved place') : '',

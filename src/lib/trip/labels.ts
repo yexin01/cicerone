@@ -1,10 +1,12 @@
 /** Plain-language labels for a trip, shared by the app shell and the features that list trips. */
 
 import { formatDate } from '../../../shared/engine/time.ts';
-export { countLabel } from '../../../shared/format.ts';
+import { countLabel } from '../../../shared/format.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import type { TripWarnings } from '../stores/trips.ts';
 import { tripDateRange } from './selectors.ts';
+
+export { countLabel };
 
 export const tripName = (trip: Itinerary): string =>
   trip.title.trim() || trip.destination.trim() || 'Untitled trip';
@@ -29,4 +31,11 @@ export function warningCounts({ trip, byActivity }: TripWarnings): { attention: 
   const all = [...trip, ...Object.values(byActivity).flat()];
   const notes = all.filter((warning) => warning.severity === 'info').length;
   return { attention: all.length - notes, notes };
+}
+
+/** "45 seconds", "9 minutes". */
+export function waitLabel(seconds: number): string {
+  return seconds < 90
+    ? countLabel(Math.max(1, Math.ceil(seconds)), 'second')
+    : countLabel(Math.ceil(seconds / 60), 'minute');
 }

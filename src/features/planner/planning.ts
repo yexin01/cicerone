@@ -35,22 +35,18 @@ export const usePlanReports = create<ReportsState>()((set) => ({
 }));
 
 function settle(run: PlanRun<GenerateInput>): void {
-  const path = window.location.pathname;
-  const destination = run.request.input.destination;
-  if (run.status === 'failed') {
-    if (path !== '/plan') {
-      toast.error(`Planning ${destination} did not work`, {
-        action: { label: 'See why', onClick: () => navigate('/plan') },
-      });
-    }
-    return;
-  }
-
   const draft = loadDraft();
   // Edits made while the plan was being written are the start of the next one. (A retry plans the
   // same request again, so the revision it came from still counts.)
   if (run.status === 'succeeded' && draft.revision === requested) clearDraft();
   else if (draft.submitted !== undefined) saveDraft({ ...draft, submitted: undefined });
+
+  const path = window.location.pathname;
+  if (run.status === 'failed' && path !== '/plan') {
+    toast.error(`Planning ${run.request.input.destination} did not work`, {
+      action: { label: 'See why', onClick: () => navigate('/plan') },
+    });
+  }
 
   const { tripId } = run;
   if (run.status !== 'succeeded' || !tripId) return;
@@ -69,16 +65,17 @@ function settle(run: PlanRun<GenerateInput>): void {
 
 let watching = false;
 /** The revision of the draft that was last sent off. */
-let requested: number | null = null;
+let requested: number | undefined;
 
 function watch(): void {
   if (watching) return;
   watching = true;
   // Runs inside the store's update, so it is done before any screen reacts to the result.
-  useGenerationStore.subscribe(({ generation }, previous) => {
-    if (generation && previous.generation?.status === 'running' && generation.status !== 'running') {
-      settle(generation);
-    }
+  useGenerationStore.subscribe(({ generation }, { generation: before }) => {
+    if (!generation || generation.status === before?.status) return;
+    // also when it is tried again: without an outcome, the next page load says it was cut off
+    if (generation.status === 'running') saveDraft({ ...loadDraft(), submitted: requested });
+    else if (before?.status === 'running') settle(generation);
   });
 }
 
@@ -88,7 +85,7 @@ export function startPlanning(draft: PlannerDraft, today: string, wishlist: Wish
   requested = draft.revision;
   const profile = getProfileForRequest();
   const value = effective(draft, profile, today);
-  saveDraft({ ...draft, intake: undefined, submitted: draft.revision });
+  saveDraft({ ...draft, intake: undefined });
   useGenerationStore
     .getState()
     .startGeneration({
