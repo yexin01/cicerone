@@ -19,6 +19,8 @@ export type FailureKind =
   | 'overloaded'
   | 'server'
   | 'gateway_timeout'
+  /** It took the request and then said nothing for too long, which is how some of them are overloaded. */
+  | 'silent'
   | 'network'
   /** The key or its billing account is refused: neither a wait nor another model helps. */
   | 'auth'
@@ -87,6 +89,7 @@ const BUSY = new Set<FailureKind>([
   'overloaded',
   'server',
   'gateway_timeout',
+  'silent',
 ]);
 
 /** The model is open to this key but cannot serve it now. Another may: load and quotas are per model. */
@@ -327,6 +330,7 @@ const PUBLIC: Record<FailureKind, [LlmErrorCode, string, boolean]> = {
   overloaded: ['overloaded', 'The AI model is overloaded.', true],
   server: ['upstream', 'The AI service had a problem. Please try again.', true],
   gateway_timeout: ['timeout', 'The AI service did not answer in time.', true],
+  silent: ['timeout', 'The AI service did not answer in time.', true],
   network: ['upstream', 'The AI service could not be reached. Please try again.', true],
   auth: [
     'upstream',

@@ -1,6 +1,6 @@
 /** Error mapping, retries, timeouts and cancellation. */
 import { BlockedReason, FinishReason, type ApiError, type GenerateContentResponse } from '@google/genai';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LlmError,
   type LlmErrorCode,
@@ -15,13 +15,13 @@ import {
   createFakeGemini,
   errorInfo,
   failingStream,
+  jsonApiError,
   notFound,
   quotaFailure,
   reply,
   retryInfo,
   script,
   setup,
-  streamApiError,
   testContext,
   textReply,
   zeroQuota,
@@ -111,7 +111,7 @@ describe('error mapping', () => {
     // odd replies and empty ones get exactly one more attempt
     ['RECITATION', finished(FinishReason.RECITATION), 'upstream', true, 2],
     ['an empty candidate', () => reply([]), 'upstream', true, 2],
-    ['no candidate at all', () => Object.assign(textReply('x'), { candidates: [] }), 'upstream', true, 2],
+    ['no candidate at all', () => Object.assign(textReply('x'), { candidates: [] }), 'upstream', true, 3],
     [
       'nothing but the output limit',
       () => reply([], { finishReason: FinishReason.MAX_TOKENS }),
@@ -132,17 +132,17 @@ describe('error mapping', () => {
   });
 
   it.each<[string, ApiError, LlmErrorCode, boolean, number]>([
-    ['a long retry delay', streamApiError(429, 'x', [retryInfo('47s')]), 'rate_limited', true, 3],
+    ['a long retry delay', jsonApiError(429, 'x', [retryInfo('47s')]), 'rate_limited', true, 3],
     [
       'a daily quota',
-      streamApiError(429, 'x', [quotaFailure('50', 'GenerateRequestsPerDayPerProject')]),
+      jsonApiError(429, 'x', [quotaFailure('50', 'GenerateRequestsPerDayPerProject')]),
       'rate_limited',
       false,
       3,
     ],
-    ['a refused key', streamApiError(400, 'x', [errorInfo('API_KEY_INVALID')]), 'upstream', false, 1],
-    ['overload', streamApiError(503, 'The model is overloaded.'), 'overloaded', true, 5],
-  ])('reads %s from a streaming call too', async (_name, error, code, retryable, attempts) => {
+    ['a refused key', jsonApiError(400, 'x', [errorInfo('API_KEY_INVALID')]), 'upstream', false, 1],
+    ['overload', jsonApiError(503, 'The model is overloaded.'), 'overloaded', true, 5],
+  ])('reads %s from a JSON answer too', async (_name, error, code, retryable, attempts) => {
     const { llm, requests } = setup(() => error);
     await expect(collect(llm.streamText(ask))).rejects.toMatchObject({ code, retryable });
     expect(requests).toHaveLength(attempts);
@@ -447,13 +447,215 @@ describe('a model that cannot serve now', () => {
   });
 });
 
+describe('a silent model', () => {
+  const NEON = 'gemini-4-neon';
+  const CARBON = 'gemini-4-carbon';
+  const HELIUM = 'gemini-helium';
+  const smart = { tier: 'smart' as const, thinking: 'low' as const, prompt: 'x' };
+  const wait = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+  const never = () => new Promise<never>(() => {});
+
+  /** One chunk after each of the given pauses in seconds. */
+  async function* talks(...pauses: number[]) {
+    for (const [index, pause] of pauses.entries()) {
+      await new Promise((resolve) => setTimeout(resolve, pause * 1000));
+      yield index < pauses.length - 1 ? chunk([{ text: 'and ' }]) : textReply('so on');
+    }
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+
+  it.each<[string, () => Outcome]>([
+    ['does not even answer', () => 'hang'],
+    [
+      'opens a stream and leaves it at that',
+      async function* () {
+        yield await never();
+      },
+    ],
+    [
+      'stops in the middle of an answer nobody has seen yet',
+      async function* () {
+        yield chunk([{ text: 'Hel' }]);
+        yield await never();
+      },
+    ],
+  ])('gives way to the next one when it %s', async (_name, outcome) => {
+    const { llm, models, requests, logs } = setup(({ model }) => (model === NEON ? outcome() : ok()));
+    const result = llm.generateText(smart);
+    await wait(14.9);
+    expect(models()).toEqual([NEON]);
+    await wait(0.2);
+    expect(await result).toMatchObject({ text: 'ok', model: CARBON });
+    expect(models()).toEqual([NEON, CARBON]);
+    expect(requests[0]!.signal?.aborted).toBe(true);
+    expect(logs().filter((line) => line.msg === 'gemini: passing over a busy model')).toMatchObject([
+      { model: NEON, reason: 'silent' },
+    ]);
+  });
+
+  it('is left alone for five minutes once another one has taken the same request', async () => {
+    let silent = true;
+    const { llm, models } = setup(({ model }) => (model === NEON && silent ? 'hang' : ok()));
+    const first = llm.generateText(smart);
+    await wait(16);
+    await first;
+    silent = false;
+    await wait(270);
+    expect(await llm.generateText(smart)).toMatchObject({ model: CARBON });
+    await wait(31);
+    expect(await llm.generateText(smart)).toMatchObject({ model: NEON });
+    expect(models()).toEqual([NEON, CARBON, CARBON, NEON]);
+  });
+
+  it('keeps the turn when it was only thinking, and the others are let go', async () => {
+    const { llm, models, requests } = setup(() => talks(35));
+    const result = llm.generateText(smart);
+    await wait(36);
+    expect(await result).toMatchObject({ text: 'so on', model: NEON });
+    expect(models()).toEqual([NEON, CARBON, HELIUM]);
+    expect(requests.map((request) => request.signal?.aborted)).toEqual([false, true, true]);
+    // a request that takes everybody long is held against nobody
+    const next = llm.generateText(smart);
+    await wait(1);
+    expect(models().slice(3)).toEqual([NEON]);
+    await wait(35);
+    await next;
+  });
+
+  it('keeps the turn when it goes on before the next one has begun', async () => {
+    const { llm, models } = setup(({ model }) => (model === NEON ? talks(1, 20) : talks(30)));
+    const result = llm.generateText(smart);
+    await wait(22);
+    expect(await result).toMatchObject({ text: 'and so on', model: NEON });
+    expect(models()).toEqual([NEON, CARBON]);
+  });
+
+  it('is not one that takes long to say everything', async () => {
+    const { llm, models } = setup(() => talks(14, 14, 14, 14, 14, 14));
+    const result = llm.generateText(smart);
+    await wait(85);
+    expect(await result).toMatchObject({ text: 'and and and and and so on', model: NEON });
+    expect(models()).toEqual([NEON]);
+  });
+
+  it.each([
+    ['low', {}, 15],
+    ['medium', { thinking: 'medium' as const }, 30],
+    ['the usual', { thinking: undefined }, 30],
+    // whoever asks for a search does not wait much longer than for anything else
+    ['low, with a search', { grounding: { googleSearch: true } }, 15],
+  ])('gets the time that the effort asks for: %s', async (_name, extra, seconds) => {
+    const { llm, models } = setup(() => 'hang');
+    const result = failure(llm.generateText({ ...smart, ...extra }));
+    await wait(seconds - 0.1);
+    expect(models()).toEqual([NEON]);
+    await wait(0.2);
+    expect(models()).toEqual([NEON, CARBON]);
+    await wait(120);
+    await result;
+  });
+
+  it('may take as long as the whole turn to watch a video', async () => {
+    const { llm, models } = setup(() => talks(100));
+    const media = [{ fileUri: 'https://www.youtube.com/watch?v=abc' }];
+    const result = llm.generateText({ ...smart, media });
+    await wait(101);
+    expect(await result).toMatchObject({ model: NEON });
+    expect(models()).toEqual([NEON]);
+  });
+
+  it('may take as long when all the others refuse', async () => {
+    const { llm, models } = setup(({ model }) => (model === NEON ? talks(110) : zeroQuota()));
+    const result = llm.generateText(smart);
+    await wait(111);
+    expect(await result).toMatchObject({ model: NEON });
+    expect(models().filter((model) => model === NEON)).toHaveLength(1);
+  });
+
+  it('is replaced at once by the one after next when the next one is busy', async () => {
+    const { llm, models } = setup(({ model }) =>
+      model === NEON ? 'hang' : model === CARBON ? apiError(503) : ok(),
+    );
+    const result = llm.generateText(smart);
+    await wait(15.1);
+    expect(await result).toMatchObject({ model: HELIUM });
+    expect(models()).toEqual([NEON, CARBON, CARBON, HELIUM]);
+  });
+
+  it.each<[string, () => Outcome, number]>([
+    ['has nothing to say', () => reply([]), 2],
+    ['stops half-way', () => [chunk([])], 3],
+    ['refuses the request', () => apiError(400), 1],
+    ['refuses the topic', () => textReply('no', { finishReason: FinishReason.SAFETY }), 1],
+  ])('is still heard when the next one %s', async (_name, outcome, attempts) => {
+    const { llm, models } = setup(({ model }) => {
+      if (model === NEON) return talks(25);
+      return model === CARBON ? outcome() : 'hang';
+    });
+    const result = llm.generateText(smart);
+    await wait(26);
+    expect(await result).toMatchObject({ text: 'so on', model: NEON });
+    expect(models()).toEqual([NEON, ...Array.from({ length: attempts }, () => CARBON), HELIUM]);
+  });
+
+  it.each<[string, () => Outcome, LlmErrorCode]>([
+    ['the key is refused', () => apiError(401), 'upstream'],
+    ['the network is down', () => new TypeError('fetch failed'), 'upstream'],
+    [
+      'a search is not to be had',
+      () => apiError(400, 'Google Search is not supported.'),
+      'grounding_unavailable',
+    ],
+  ])('is not waited for when %s', async (_name, outcome, code) => {
+    const { llm } = setup(({ model }) => (model === NEON ? 'hang' : outcome()));
+    const result = failure(llm.generateText({ ...smart, grounding: { googleSearch: true } }));
+    await wait(35);
+    expect(await result).toMatchObject({ code });
+  });
+
+  it('is asked together with two others at most, and for no longer than the turn', async () => {
+    const { llm, models, requests } = setup(() => 'hang');
+    const result = failure(llm.generateText(smart));
+    await wait(119.9);
+    expect(models()).toEqual([NEON, CARBON, HELIUM]);
+    await wait(0.1);
+    expect(await result).toMatchObject({ code: 'timeout', retryable: true });
+    expect(requests.every((request) => request.signal?.aborted)).toBe(true);
+    // nobody took the request, so it is held against nobody
+    const next = failure(llm.generateText(smart));
+    await wait(1);
+    expect(models().at(-1)).toBe(NEON);
+    await wait(120);
+    await next;
+  });
+
+  it('keeps an answer that is already being read', async () => {
+    const { llm, models } = setup(() => talks(1, 50));
+    const events: LlmStreamEvent[] = [];
+    const reading = (async () => {
+      for await (const event of llm.streamText(smart)) events.push(event);
+    })();
+    await wait(52);
+    await reading;
+    expect(events.map((event) => event.type)).toEqual(['text-delta', 'text-delta', 'finish']);
+    expect(models()).toEqual([NEON]);
+  });
+});
+
 describe('timeouts', () => {
   it.each([
     ['fast' as const, 60_000],
     ['smart' as const, 120_000],
-  ])('gives the %s tier %i ms', async (tier, limit) => {
+  ])('gives the %s tier %i ms, however much there is to say', async (tier, limit) => {
     vi.useFakeTimers();
-    const { llm, requests } = setup(() => 'hang');
+    async function* endless() {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 7000));
+        yield chunk([{ text: 'and ' }]);
+      }
+    }
+    const { llm, requests } = setup(endless);
     const result = failure(llm.generateText({ tier, prompt: 'x' }));
     await vi.advanceTimersByTimeAsync(limit - 1);
     expect(requests[0]!.signal?.aborted).toBe(false);
@@ -463,13 +665,13 @@ describe('timeouts', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('covers a stream that stalls halfway', async () => {
+  it('covers an answer that stops while it is being read', async () => {
     vi.useFakeTimers();
     async function* stalls() {
       yield chunk([{ text: 'Hel' }]);
       await new Promise(() => {});
     }
-    const { llm } = setup(() => stalls());
+    const { llm, requests } = setup(() => stalls());
     const events: LlmStreamEvent[] = [];
     const result = failure(
       (async () => {
@@ -479,6 +681,7 @@ describe('timeouts', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await result).toMatchObject({ code: 'timeout' });
     expect(events).toEqual([{ type: 'text-delta', text: 'Hel' }]);
+    expect(requests).toHaveLength(1);
   });
 });
 

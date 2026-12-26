@@ -10,7 +10,6 @@ import {
 /** The SDK methods the provider calls: the seam tests replace. */
 export interface GeminiClientLike {
   models: {
-    generateContent(params: GenerateContentParameters): Promise<GenerateContentResponse>;
     generateContentStream(params: GenerateContentParameters): Promise<AsyncIterable<GenerateContentResponse>>;
     list(params?: ListModelsParameters): Promise<AsyncIterable<Model>>;
   };

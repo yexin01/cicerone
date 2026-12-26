@@ -28,7 +28,7 @@ const THINKING_LEVELS: Record<string, readonly ThinkingLevel[]> = {
 export type Effort = NonNullable<LlmBaseRequest['thinking']>;
 
 const WANTED: Record<Effort, ThinkingLevel> = { off: MINIMAL, low: LOW, medium: MEDIUM, high: HIGH };
-const DEFAULT_EFFORT: Record<LlmTier, Effort> = { smart: 'medium', fast: 'low' };
+export const DEFAULT_EFFORT: Record<LlmTier, Effort> = { smart: 'medium', fast: 'low' };
 
 /**
  * The supported level nearest to the requested effort (`off` is the lowest one: these models cannot

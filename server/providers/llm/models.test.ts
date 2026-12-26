@@ -6,6 +6,7 @@ import {
   apiError,
   errorInfo,
   notFound,
+  reply,
   script,
   setup,
   textReply,
@@ -237,10 +238,19 @@ describe('describe', () => {
   });
 });
 
-it('keeps the model of a conversation: a repair turn never falls back', async () => {
-  const { llm, models } = setup(script(textReply('{}'), notFound('gemini-4-neon'), ok));
-  await expect(
-    llm.generateObject({ ...ask('smart'), schema: z.object({ a: z.string() }) }),
-  ).rejects.toMatchObject({ code: 'upstream' });
-  expect(models()).toEqual(['gemini-4-neon', 'gemini-4-neon']);
+it('has a reply corrected by the model that wrote it, or by the next one when that is gone', async () => {
+  const wrong = () => reply([{ text: '{}', thoughtSignature: 'sig' }]);
+  const right = () => textReply('{"a":"b"}');
+  const request = { ...ask('smart'), schema: z.object({ a: z.string() }) };
+
+  const same = setup(script(wrong(), right()));
+  await same.llm.generateObject(request);
+  expect(same.models()).toEqual(['gemini-4-neon', 'gemini-4-neon']);
+  expect(same.requests[1]!.contents[1]!.parts).toEqual([{ text: '{}', thoughtSignature: 'sig' }]);
+
+  const gone = setup(script(wrong(), notFound('gemini-4-neon'), right()));
+  expect(await gone.llm.generateObject(request)).toMatchObject({ object: { a: 'b' } });
+  expect(gone.models()).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-carbon']);
+  // the signature means something to its author only
+  expect(gone.requests[2]!.contents[1]!.parts).toEqual([{ text: '{}' }]);
 });

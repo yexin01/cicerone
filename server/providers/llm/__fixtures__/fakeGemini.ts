@@ -64,33 +64,33 @@ const STATUS_NAMES: Record<number, string> = {
   504: 'DEADLINE_EXCEEDED',
 };
 
+const errorBody = (status: number, message: string, details: Record<string, unknown>[]) => ({
+  error: { code: status, message, status: STATUS_NAMES[status] ?? 'UNKNOWN', details },
+});
+
+/**
+ * An error as the SDK reports it for a streaming call: the API answers without a JSON content type, so
+ * the whole body arrives as the text of a second envelope.
+ */
 export function apiError(
   status: number,
   message = 'Something failed.',
   details: Record<string, unknown>[] = [],
 ): ApiError {
-  return new ApiError({
-    status,
-    message: JSON.stringify({
-      error: { code: status, message, status: STATUS_NAMES[status] ?? 'UNKNOWN', details },
-    }),
-  });
-}
-
-/**
- * The same error as the SDK reports it for a streaming call: the API answers without a JSON content type,
- * so the whole body arrives as the text of a second envelope.
- */
-export function streamApiError(
-  status: number,
-  message?: string,
-  details?: Record<string, unknown>[],
-): ApiError {
-  const body = JSON.stringify(JSON.parse(apiError(status, message, details).message), null, 2);
+  const body = JSON.stringify(errorBody(status, message, details), null, 2);
   return new ApiError({
     status,
     message: JSON.stringify({ error: { message: `${body}\n`, code: status, status: 'Bad Request' } }),
   });
+}
+
+/** The same error where the API calls its answer JSON. */
+export function jsonApiError(
+  status: number,
+  message = 'Something failed.',
+  details: Record<string, unknown>[] = [],
+): ApiError {
+  return new ApiError({ status, message: JSON.stringify(errorBody(status, message, details)) });
 }
 
 export const quotaFailure = (quotaValue: string, quotaId: string) => ({
@@ -124,13 +124,12 @@ export const zeroQuota = () =>
 
 export interface Recorded {
   model: string;
-  stream: boolean;
   contents: Content[];
   config: GenerateContentConfig;
   signal?: AbortSignal;
 }
 
-/** One response, a stream of chunks, an error, or a stream the test drives itself. */
+/** A stream of one response or of several chunks, an error, or a stream the test drives itself. */
 export type Outcome =
   | GenerateContentResponse
   | GenerateContentResponse[]
@@ -164,11 +163,10 @@ export function createFakeGemini(handler: Handler, listed: string[] | Error = []
   const requests: Recorded[] = [];
   let listCalls = 0;
 
-  const run = async (params: GenerateContentParameters, stream: boolean): Promise<Outcome> => {
+  const run = async (params: GenerateContentParameters): Promise<Outcome> => {
     const { abortSignal, ...config } = params.config ?? {};
     const request: Recorded = {
       model: params.model,
-      stream,
       // a snapshot, so that later changes to the history do not rewrite what was sent
       contents: structuredClone(params.contents as Content[]),
       config: structuredClone(config),
@@ -184,13 +182,8 @@ export function createFakeGemini(handler: Handler, listed: string[] | Error = []
 
   const client: GeminiClientLike = {
     models: {
-      async generateContent(params) {
-        const outcome = await run(params, false);
-        if (outcome instanceof GenerateContentResponse) return outcome;
-        throw new Error('Scripted a stream for a unary call');
-      },
       async generateContentStream(params) {
-        const outcome = await run(params, true);
+        const outcome = await run(params);
         if (Array.isArray(outcome)) return iterate(outcome);
         if (outcome instanceof GenerateContentResponse) return iterate([outcome]);
         return outcome as AsyncIterable<GenerateContentResponse>;

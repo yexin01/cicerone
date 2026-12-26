@@ -4,7 +4,6 @@
  */
 import {
   FunctionCallingConfigMode,
-  type Content,
   type FunctionCall,
   type FunctionDeclaration,
   type Part,
@@ -20,10 +19,11 @@ import {
   type LlmToolDef,
   type Logger,
 } from '../../types.ts';
+import { raceAbort } from './calls.ts';
 import { Failure } from './errors.ts';
-import { assertMedia, baseConfig, toContents } from './request.ts';
+import { assertMedia, baseConfig, historyFor, toContents, type Said } from './request.ts';
 import { toGeminiSchema, type JsonSchema } from './schema.ts';
-import { raceAbort, TIMEOUT_MS, type CallStats, type CompletedTurn, type TurnRunner } from './turn.ts';
+import { patienceFor, TIMEOUT_MS, type CallStats, type CompletedTurn, type TurnRunner } from './turn.ts';
 
 const DEFAULT_MAX_STEPS = 8;
 const MAX_CALLS_PER_TURN = 16;
@@ -124,7 +124,9 @@ export async function* agentLoop(
 ): AsyncGenerator<LlmAgentEvent> {
   const { runTurn, logger, stats } = deps;
   const maxSteps = Math.max(1, Math.floor(req.maxSteps ?? DEFAULT_MAX_STEPS) || DEFAULT_MAX_STEPS);
-  const contents: Content[] = toContents({ messages: req.messages, media: req.media });
+  const said: Said[] = toContents({ messages: req.messages, media: req.media }).map((content) => ({
+    content,
+  }));
   const stop = new AbortController();
   const execute = createExecutor(req, logger, stop.signal);
   const closing = new Set(req.tools.filter((tool) => tool.closing).map((tool) => tool.name));
@@ -152,6 +154,7 @@ export async function* agentLoop(
           tier: req.tier,
           signal: req.signal,
           streamed: true,
+          patienceMs: patienceFor(req),
           model,
           traits: {
             grounding: [],
@@ -162,7 +165,7 @@ export async function* agentLoop(
           request: (candidate) => {
             assertMedia(req, candidate);
             return {
-              contents,
+              contents: historyFor(candidate, said),
               config: {
                 ...baseConfig(req, candidate),
                 ...(declarations.length > 0 ? { tools: [{ functionDeclarations: declarations }] } : {}),
@@ -195,8 +198,7 @@ export async function* agentLoop(
         yield finish(turn.text, wrapUp ? 'max-steps' : 'complete');
         return;
       }
-      // exactly as received, thought signatures included
-      contents.push({ role: 'model', parts: turn.parts });
+      said.push({ content: { role: 'model', parts: turn.parts }, by: model });
 
       const calls = turn.calls.map((call, index) => ({ call, id: call.id ?? `call-${step}-${index + 1}` }));
       for (const { call, id } of calls) {
@@ -231,7 +233,7 @@ export async function* agentLoop(
           durationMs,
         };
       }
-      contents.push({ role: 'user', parts: responses });
+      said.push({ content: { role: 'user', parts: responses } });
 
       const answered = turn.text.trim() !== '' && calls.every(({ call }) => closing.has(call.name ?? ''));
       if (last || answered) {

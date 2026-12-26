@@ -103,7 +103,8 @@ are rendered by Google's own UI kit.
 
 Use a key from a project with billing enabled, so that what travelers type is not used to train
 models. `GEMINI_MODEL_SMART` and `GEMINI_MODEL_FAST` pin the models; without them the app picks
-from the ones your key can use.
+from the ones your key can use. When a model is busy the next one answers. When it says nothing for 15
+or 30 seconds, depending on the task, the next one is asked as well and the first answer counts.
 
 ### Accounts and sync (optional)
 
@@ -141,7 +142,7 @@ themselves. Do not serve the API from anything that passes a client's own header
 minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages, 30 imports and 30 briefings in
 ten minutes, and every server instance counts for itself. A plan of a week is about 8 model calls, one of
 a month about 31 and a chat message up to 10, so a visitor who tries can cause some 8,000 model calls an
-hour.
+hour, and more while models are slow to answer.
 Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/` in the
 Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
 

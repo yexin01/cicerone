@@ -1,4 +1,4 @@
-/** Reads Gemini responses (one, or a stream of chunks) into one model turn. */
+/** Reads the chunks of a Gemini stream into one model turn. */
 import {
   FinishReason,
   UrlRetrievalStatus,
@@ -148,10 +148,10 @@ const isNoise = (part: Part) => {
 };
 
 export interface TurnCollector {
-  /** Takes in one response or stream chunk and returns the text it added. */
-  add(response: GenerateContentResponse): string;
+  /** Takes in one chunk and returns the text it added, or nothing at all if the model said nothing. */
+  add(response: GenerateContentResponse): string | undefined;
   /** Throws a `Failure` unless the turn is complete and usable. */
-  finish(opts: { streamed: boolean }): Turn;
+  finish(): Turn;
 }
 
 export function createTurnCollector(): TurnCollector {
@@ -183,31 +183,32 @@ export function createTurnCollector(): TurnCollector {
       // within one turn every chunk reports the running total, so the last one wins
       usage = toUsage(response.usageMetadata) ?? usage;
       const candidate = response.candidates?.[0];
-      if (!candidate) return '';
+      if (!candidate) return undefined;
       if (candidate.finishReason && candidate.finishReason !== FinishReason.FINISH_REASON_UNSPECIFIED) {
         finishReason = candidate.finishReason;
       }
       grounding.add(candidate);
       // blocked content must not be passed on, even the part that came with the verdict
-      if (candidate.finishReason && BLOCKED.has(candidate.finishReason)) return '';
+      if (candidate.finishReason && BLOCKED.has(candidate.finishReason)) return undefined;
 
+      const said = (candidate.content?.parts ?? []).filter((part) => !isNoise(part));
       let delta = '';
-      for (const part of candidate.content?.parts ?? []) {
-        if (isNoise(part)) continue;
+      for (const part of said) {
         parts.push(part);
         if (part.functionCall) calls.push(part.functionCall);
         else if (part.text && !part.thought) delta += part.text;
       }
       text += delta;
-      return pass(delta);
+      const passed = pass(delta);
+      return passed || said.length > 0 ? passed : undefined;
     },
 
-    finish({ streamed }) {
+    finish() {
       if (blocked || (finishReason && BLOCKED.has(finishReason))) throw new Failure('safety');
       if (finishReason && BROKEN.has(finishReason)) {
         throw new Failure('bad_reply', { detail: `finishReason ${finishReason}` });
       }
-      if (streamed && !finishReason) throw new Failure('truncated');
+      if (!finishReason) throw new Failure('truncated');
       if (isCode && calls.length === 0) throw new Failure('bad_reply', { detail: 'call written as text' });
       if (isCode) text = '';
       if (!text && calls.length === 0) {

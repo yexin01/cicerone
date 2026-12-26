@@ -1,13 +1,22 @@
 /**
  * One model turn: pick the model, call it under a deadline, retry what is transient, fall back when the
- * model is busy or not available to this key. Every provider method is built from these turns.
+ * model is busy or not available to this key, and ask another one as well when it says nothing for long.
+ * Every provider method is built from these turns.
  *
- * Two rules hold everywhere: nothing is retried once text has reached the caller, and nothing outlives
+ * Two rules hold everywhere: nobody is asked again once text has reached the caller, and nothing outlives
  * the caller's abort signal.
  */
 import type { Content, GenerateContentConfig } from '@google/genai';
 import { anySignal } from '../../lib/abort.ts';
-import { LlmError, type Cache, type LlmTier, type LlmUsage, type Logger } from '../../types.ts';
+import {
+  LlmError,
+  type Cache,
+  type LlmBaseRequest,
+  type LlmTier,
+  type LlmUsage,
+  type Logger,
+} from '../../types.ts';
+import { createCalls, raceAbort } from './calls.ts';
 import type { GeminiClientLike } from './client.ts';
 import {
   attribute,
@@ -20,20 +29,30 @@ import {
   type RequestTraits,
   worthReporting,
 } from './errors.ts';
-import type { ModelSelector } from './models.ts';
+import { DEFAULT_EFFORT, type Effort, type ModelSelector } from './models.ts';
 import { addUsage, createTurnCollector, type Turn } from './response.ts';
 
 /** Per turn, covering retries and model fallback. */
 export const TIMEOUT_MS: Record<LlmTier, number> = { smart: 120_000, fast: 60_000 };
+/**
+ * How long all may be quiet before another model is asked as well. With too much to do, some take a
+ * request and never answer it. The first to speak gets the turn, so one that was only thinking loses
+ * nothing. A caller with a limit of its own has to leave room for this, or the next one comes too late.
+ */
+const PATIENCE_MS: Record<Effort, number> = { off: 10_000, low: 15_000, medium: 30_000, high: 60_000 };
+/** How many may work on one request at the same time. */
+const MAX_AT_ONCE = 3;
 const MAX_RETRIES = 2;
 /** A model that asks to wait longer than this is passed over, or left to the caller. */
 const MAX_RETRY_DELAY_MS = 10_000;
-/** A conversation is tied to its model: it sits out a limit per minute, or all its steps were in vain. */
-const MAX_TIED_RETRY_DELAY_MS = 65_000;
+/** A conversation is best continued by its own model, so it sits out a limit per minute. */
+const MAX_OWN_RETRY_DELAY_MS = 65_000;
 const DEFAULT_RETRY_BASE_MS = 1000;
 const GROUNDING_OFF_TTL_S = 600;
 /** How long a busy model is passed over when it does not say so itself. */
 const REST_MS = 60_000;
+/** To find a model still silent takes far longer than to be told that it is busy. */
+const SILENT_REST_MS = 300_000;
 const MIN_REST_MS = 10_000;
 /** A used-up daily quota, which names a delay of seconds as well, is looked at once an hour. */
 const MAX_REST_MS = 3600_000;
@@ -48,6 +67,15 @@ const TRANSIENT = new Set<FailureKind>([
 ]);
 /** Odd replies get one more chance. */
 const ONCE = new Set<FailureKind>(['empty', 'bad_reply']);
+/** These can come from what the request asks as well as from the model. */
+const UNSURE = new Set<FailureKind>(['server', 'gateway_timeout', 'silent']);
+/** What would hold for every model, or what the caller has another way for. */
+const FINAL = new Set<FailureKind>(['auth', 'network', 'grounding', 'schema_rejected']);
+
+/** See `PATIENCE_MS`. Endless for a video, which takes as long as it takes to watch. */
+export function patienceFor(req: Pick<LlmBaseRequest, 'tier' | 'thinking' | 'media'>): number {
+  return req.media?.length ? Infinity : PATIENCE_MS[req.thinking ?? DEFAULT_EFFORT[req.tier]];
+}
 
 /** What one provider call did, for its log line. */
 export interface CallStats {
@@ -61,8 +89,10 @@ export interface CallStats {
 export interface TurnSpec {
   tier: LlmTier;
   signal?: AbortSignal;
+  /** Whether the caller gets the text as it comes. */
   streamed: boolean;
-  /** Set once the conversation has a reply: thought signatures tie it to that model. */
+  patienceMs: number;
+  /** Who has spoken in this conversation so far. Another model goes on with it only if this one cannot. */
   model?: string;
   traits: Omit<RequestTraits, 'modelKnownGood'>;
   request: (model: string) => { contents: Content[]; config: GenerateContentConfig };
@@ -73,34 +103,7 @@ export type TextDelta = { type: 'text-delta'; text: string };
 export type CompletedTurn = Turn & { model: string };
 export type TurnRunner = (spec: TurnSpec) => AsyncGenerator<TextDelta, CompletedTurn>;
 
-/** Settles with `promise`, or rejects as soon as `signal` aborts, whether or not the work listens. */
-export function raceAbort<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Failure('aborted'));
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (err: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
-  });
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const waited = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
-  });
-  return raceAbort(waited, signal).finally(() => clearTimeout(timer));
-}
-
-export function createDeadline(ms: number, caller: AbortSignal | undefined) {
+function createDeadline(ms: number, caller: AbortSignal | undefined) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   const endsAt = Date.now() + ms;
@@ -125,43 +128,25 @@ export function createTurnRunner(deps: {
   const { client, selector, cache, logger } = deps;
   const retryBaseMs = deps.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
 
-  async function* attempt(
-    spec: TurnSpec,
-    model: string,
-    signal: AbortSignal,
-    progress: { emitted: boolean },
-  ): AsyncGenerator<TextDelta, Turn> {
-    const release = new AbortController();
-    const attemptSignal = anySignal([signal, release.signal]);
+  /** One call of one model: the text of each chunk that says anything, a tool call too, then the turn. */
+  async function* call(spec: TurnSpec, model: string, signal: AbortSignal): AsyncGenerator<string, Turn> {
     const { contents, config } = spec.request(model);
     // a copy: the agent loop keeps appending to its history
-    const params = { model, contents: [...contents], config: { ...config, abortSignal: attemptSignal } };
+    const params = { model, contents: [...contents], config: { ...config, abortSignal: signal } };
     const collector = createTurnCollector();
+    // streamed whoever asks: only that tells a long answer from none at all
+    const stream = await raceAbort(client().models.generateContentStream(params), signal);
+    const chunks = stream[Symbol.asyncIterator]();
     try {
-      const { models } = client();
-      if (!spec.streamed) {
-        collector.add(await raceAbort(models.generateContent(params), attemptSignal));
-      } else {
-        const stream = await raceAbort(models.generateContentStream(params), attemptSignal);
-        const chunks = stream[Symbol.asyncIterator]();
-        try {
-          for (;;) {
-            const next = await raceAbort(chunks.next(), attemptSignal);
-            if (next.done) break;
-            const text = collector.add(next.value);
-            if (!text) continue;
-            progress.emitted = true;
-            yield { type: 'text-delta', text };
-          }
-        } finally {
-          // not awaited: a stream stuck on a read must not hold the caller up
-          void chunks.return?.()?.then(undefined, () => {});
-        }
+      for (;;) {
+        const next = await raceAbort(chunks.next(), signal);
+        if (next.done) return collector.finish();
+        const text = collector.add(next.value);
+        if (text !== undefined) yield text;
       }
-      return collector.finish({ streamed: spec.streamed });
     } finally {
-      // closes the connection when the caller stopped listening
-      release.abort();
+      // not awaited: a stream stuck on a read must not hold the caller up
+      void chunks.return?.()?.then(undefined, () => {});
     }
   }
 
@@ -172,8 +157,11 @@ export function createTurnRunner(deps: {
     return Math.max(backoff, failure.retryDelayMs ?? 0);
   }
 
-  const restMs = ({ kind, retryDelayMs = REST_MS }: Failure): number =>
-    kind === 'quota_exhausted' ? MAX_REST_MS : Math.min(Math.max(retryDelayMs, MIN_REST_MS), MAX_REST_MS);
+  const restMs = ({ kind, retryDelayMs = REST_MS }: Failure): number => {
+    if (kind === 'quota_exhausted') return MAX_REST_MS;
+    if (kind === 'silent') return SILENT_REST_MS;
+    return Math.min(Math.max(retryDelayMs, MIN_REST_MS), MAX_REST_MS);
+  };
 
   async function rememberRefusal(failure: Failure, tier: LlmTier): Promise<void> {
     for (const tool of failure.tools ?? []) {
@@ -190,18 +178,39 @@ export function createTurnRunner(deps: {
     }
 
     const deadline = createDeadline(TIMEOUT_MS[tier], spec.signal);
-    const progress = { emitted: false };
     // a refusal of a request with extras may be about the extras, so the model is not blamed for it
     const scope = [...traits.grounding, ...(traits.media ? ['media'] : [])].join('+') || undefined;
+    const calls = createCalls((model, signal) => call(spec, model, signal), deadline.signal);
     /** What to hold against the models passed over once another one has taken the same request. */
     const suspicions: Array<() => void> = [];
     let refusal: Failure | undefined;
+    let patience = spec.patienceMs;
+    let emitted = false;
     let retries = 0;
     let retriedOddReply = false;
 
+    async function* everyone(): AsyncGenerator<string> {
+      const own = spec.model;
+      if (own) yield own;
+      // a single request can hang by chance: silent so far, it gets another one
+      if (own && !refusal) yield own;
+      for await (const model of selector.candidates(tier, scope)) if (model !== own) yield model;
+    }
+    const candidates = everyone();
+
+    const ask = (model: string, opts?: { pauseMs: number; again: boolean }) => {
+      // the log names the last model asked, also when the call fails
+      stats.model = model;
+      calls.ask(model, opts);
+    };
+    const askNext = async (): Promise<boolean> => {
+      const next = await raceAbort(candidates.next(), deadline.signal);
+      if (!next.done) ask(next.value);
+      return !next.done;
+    };
+
     /** Notes for later requests why a model is passed over. */
     const passOver = (model: string, failure: Failure) => {
-      refusal = worthReporting(refusal, failure);
       const { kind, status } = failure;
       if (isModelUnavailable(kind)) {
         if (kind === 'model_missing' || !scope) selector.markUnavailable(model);
@@ -209,62 +218,72 @@ export function createTurnRunner(deps: {
         return;
       }
       const rest = () => selector.rest(model, restMs(failure), scope);
-      // an internal error or a timeout on their side can also come from what this request asks
-      if (kind === 'server' || kind === 'gateway_timeout') suspicions.push(rest);
+      if (UNSURE.has(kind)) suspicions.push(rest);
       else rest();
       logger.warn('gemini: passing over a busy model', { tier, model, reason: kind, status });
     };
 
     try {
-      const candidates = spec.model ? [spec.model][Symbol.iterator]() : selector.candidates(tier, scope);
-      for (;;) {
-        const candidate = await raceAbort(Promise.resolve(candidates.next()), deadline.signal);
-        if (candidate.done) break;
-        const model = candidate.value;
+      await askNext();
+      while (calls.size() > 0) {
+        const heard = await calls.next(patience);
+        if (!heard) {
+          // with nobody else to ask, those who have the request get all the time there is
+          if (emitted || calls.size() >= MAX_AT_ONCE || !(await askNext())) patience = Infinity;
+          continue;
+        }
 
-        // the log names the last model tried, also when the call fails
-        stats.model = model;
-        let retriedHere = false;
-        for (;;) {
-          try {
-            const turn = yield* attempt(spec, model, deadline.signal, progress);
+        const { from } = heard;
+        if ('next' in heard) {
+          for (const model of heard.outwaited) passOver(model, new Failure('silent'));
+          if (heard.next.done) {
+            const turn = heard.next.value;
             for (const settle of suspicions) settle();
-            selector.confirm(tier, model, scope);
+            selector.confirm(tier, from.model, scope);
+            stats.model = from.model;
             stats.steps++;
             stats.usage = addUsage(stats.usage, turn.usage);
-            return { ...turn, model };
-          } catch (err) {
-            if (deadline.signal.aborted || err instanceof LlmError) throw err;
-            const failure = attribute(classify(err), {
-              ...traits,
-              modelKnownGood: selector.isKnownGood(model),
-            });
-            stats.detail = failure.detail;
-            if (!progress.emitted) {
-              const elsewhere = isModelUnavailable(failure.kind) || isModelBusy(failure.kind);
-              const tied = spec.model !== undefined;
-              const delay = retryDelay(failure, retries, tied ? MAX_TIED_RETRY_DELAY_MS : MAX_RETRY_DELAY_MS);
-              // with another model to turn to, one second chance is enough
-              const spent = elsewhere && !tied ? retriedHere : ONCE.has(failure.kind) && retriedOddReply;
-              if (delay !== undefined && !spent && delay < deadline.remaining()) {
-                retriedOddReply ||= ONCE.has(failure.kind);
-                retriedHere = true;
-                retries++;
-                stats.retries++;
-                await sleep(delay, deadline.signal);
-                continue;
-              }
-              if (elsewhere) {
-                passOver(model, failure);
-                if (!tied) break;
-                // the day is over for this model only: asked again, another one starts the conversation
-                if (failure.kind === 'quota_exhausted') throw new Failure('rate_limited', failure);
-              }
-            }
-            if (failure.kind === 'grounding') await rememberRefusal(failure, tier);
-            throw failure;
+            return { ...turn, model: from.model };
+          }
+          if (heard.next.value && spec.streamed) {
+            emitted = true;
+            yield { type: 'text-delta', text: heard.next.value };
+          }
+          continue;
+        }
+
+        const { error } = heard;
+        if (deadline.signal.aborted || error instanceof LlmError) throw error;
+        const failure = attribute(classify(error), {
+          ...traits,
+          modelKnownGood: selector.isKnownGood(from.model),
+        });
+        stats.detail = failure.detail;
+        if (!emitted) {
+          const isOwn = from.model === spec.model;
+          const elsewhere = isModelUnavailable(failure.kind) || isModelBusy(failure.kind);
+          const delay = retryDelay(failure, retries, isOwn ? MAX_OWN_RETRY_DELAY_MS : MAX_RETRY_DELAY_MS);
+          // with another model to turn to, one second chance is enough
+          const spent = elsewhere && !isOwn ? from.again : ONCE.has(failure.kind) && retriedOddReply;
+          if (delay !== undefined && !spent && delay < deadline.remaining()) {
+            retriedOddReply ||= ONCE.has(failure.kind);
+            retries++;
+            stats.retries++;
+            ask(from.model, { pauseMs: delay, again: true });
+            continue;
+          }
+          if (elsewhere) passOver(from.model, failure);
+          // a stranger may not get on with this conversation, and one of several speaks only for itself
+          const isStranger = spec.model !== undefined && !isOwn;
+          const isOneOfSeveral = calls.size() > 0 && !FINAL.has(failure.kind);
+          if (elsewhere || isStranger || isOneOfSeveral) {
+            refusal = worthReporting(refusal, failure);
+            await askNext();
+            continue;
           }
         }
+        if (failure.kind === 'grounding') await rememberRefusal(failure, tier);
+        throw failure;
       }
 
       const failure = refusal ?? new Failure('model_missing');
@@ -281,6 +300,7 @@ export function createTurnRunner(deps: {
       if (deadline.expired()) throw new Failure('timeout');
       throw err;
     } finally {
+      calls.hangUp();
       deadline.dispose();
     }
   };
