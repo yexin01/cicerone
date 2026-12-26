@@ -148,7 +148,7 @@ describe('closed at the planned time', () => {
     expect(offered[0]?.ops[0]).toEqual({
       op: 'update_activity',
       activityId: 'duomo',
-      patch: { time: '10:00' },
+      patch: { time: '10:00', timeChosen: true },
     });
     const next = after(before, offered[0]!);
     expect(warningsOf(next, 'duomo', hours).map((w) => w.code)).not.toContain('closed');

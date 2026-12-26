@@ -24,6 +24,7 @@ export function renderTrip(
         durationMinutes: a.durationMinutes,
         cost: a.estimatedCost,
         locked: a.isLocked,
+        hourSet: a.timeChosen === true,
         mustKeep: Boolean(a.isMandatory) || keep.has(a.id),
         frozen: frozen.has(a.id),
         // codes only: warning messages may quote opening hours

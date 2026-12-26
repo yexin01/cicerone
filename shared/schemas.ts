@@ -253,6 +253,8 @@ export const ActivitySchema = z.object({
   id: z.string().min(1),
   /** Local start time. */
   time: TimeSchema,
+  /** The traveler asked for this hour: other edits may push the stop later, but never pull it earlier. */
+  timeChosen: z.boolean().optional(),
   title: z.string(),
   description: z.string().default(''),
   /** Human readable address or area. */

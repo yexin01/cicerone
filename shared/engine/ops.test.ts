@@ -183,6 +183,57 @@ describe('a stop that is meant for the evening', () => {
   });
 });
 
+describe('an hour the traveler asked for', () => {
+  /** A guided tour at half past three, after a morning with room to spare. */
+  const planned = (time = '15:30') =>
+    trip([
+      [
+        act('museum', '09:30'),
+        act('lunch', '13:00', { type: 'food' }),
+        act('tour', time, { timeChosen: true }),
+      ],
+    ]);
+  const tour = (itinerary: Itinerary) => find(itinerary, 'tour');
+
+  it('is kept when what came before it is gone, at any time of day', () => {
+    for (const time of ['15:30', '20:00']) {
+      const { itinerary } = apply([{ op: 'remove_activity', activityId: 'lunch' }], {}, planned(time));
+      expect(tour(itinerary)).toMatchObject({ time, timeChosen: true });
+    }
+  });
+
+  it('comes with a stop that is added or edited by hand, and with one that takes its place', () => {
+    const added = apply(
+      [
+        {
+          op: 'add_activity',
+          dayNumber: 2,
+          activityId: 'show',
+          activity: { title: 'Show', type: 'culture', durationMinutes: 60, time: '16:00', timeChosen: true },
+        },
+        { op: 'update_activity', activityId: 'boboli', patch: { time: '11:00', timeChosen: true } },
+      ],
+      {},
+    ).itinerary;
+    const alone = apply([{ op: 'remove_activity', activityId: 'boboli' }], {}, added).itinerary;
+    expect(find(added, 'boboli')).toMatchObject({ time: '11:00', timeChosen: true });
+    expect(find(alone, 'show')?.time).toBe('16:00');
+
+    const other = { title: 'Another tour', type: 'culture' as const, durationMinutes: 60 };
+    const swapped = (activity: typeof other & { time?: string }) =>
+      tour(apply([{ op: 'replace_activity', activityId: 'tour', activity }], {}, planned()).itinerary);
+    expect(swapped(other)?.timeChosen).toBe(true);
+    expect(swapped({ ...other, time: '17:00' })?.timeChosen).toBeUndefined();
+  });
+
+  it('gives way when the stop is put ahead of something earlier', () => {
+    const ahead: ItineraryOp = { op: 'move_activity', activityId: 'tour', toDayNumber: 1, toIndex: 1 };
+    const { itinerary } = apply([ahead], {}, planned());
+    expect(stops(itinerary, 0)).toEqual(['museum@09:30', 'tour@10:45', 'lunch@13:00']);
+    expect(tour(itinerary)).not.toHaveProperty('timeChosen');
+  });
+});
+
 describe('update_activity', () => {
   const update = (
     activityId: string,

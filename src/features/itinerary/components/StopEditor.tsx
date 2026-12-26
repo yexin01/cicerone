@@ -69,7 +69,7 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
     if (name !== opened.title) patch.title = name;
     if (type !== opened.type) patch.type = type;
     if (!locked) {
-      if (time !== opened.time) patch.time = time;
+      if (time !== opened.time) Object.assign(patch, { time, timeChosen: true });
       if (Number(duration) !== opened.durationMinutes) patch.durationMinutes = Number(duration);
       if (location.trim() !== opened.location) patch.location = location.trim();
     }

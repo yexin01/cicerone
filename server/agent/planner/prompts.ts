@@ -191,6 +191,8 @@ export interface TripRendering {
       durationMinutes: number;
       cost: number;
       locked: boolean;
+      /** The traveler gave it this hour. */
+      hourSet: boolean;
       mustKeep: boolean;
       frozen: boolean;
       warnings: string[];
@@ -211,7 +213,7 @@ export function repairPrompt(args: {
   return build({
     role: 'You repair a travel plan. Code has checked it and found problems it could not fix itself.',
     contract: EDIT_CONTRACT,
-    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep.',
+    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep. A stop marked hourSet keeps its time if at all possible.',
     profile: renderProfileForPrompt(args.profile, args.preferences),
     untrusted: { trip: args.trip },
     payload: { problems: args.problems },
@@ -251,6 +253,7 @@ export function refinePrompt(args: {
         ? 'Nothing is planned yet on the days in "emptyDays". When the request is about one of them, plan all of it with "add": real places close to each other, in a sensible order within its free time, lunch and dinner included, and no more stops than its limit.'
         : '',
       'Never move, replace or remove a locked stop unless the request names it.',
+      'A stop marked hourSet keeps its time, which the traveler chose, unless the request is about it.',
       'Never remove or replace a mustKeep stop; you may move it.',
       args.refused?.length
         ? 'Your first edits were refused for the reasons in "refused". Meet the request another way.'

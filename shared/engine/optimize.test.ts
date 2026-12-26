@@ -42,6 +42,12 @@ describe('optimizeDayOrder', () => {
     expect(order('11:00')).toEqual(['far', 'sunset', 'museum']);
   });
 
+  it('leaves a stop where it is when the traveler gave it its time', () => {
+    const plan = day([at('far', 0.05), at('tour', 0.045, { timeChosen: true }), at('near', 0.04)]);
+    const from = { start: { lat: 0, lng: 0 } };
+    expect(optimizeDayOrder(plan, from).activityIds[1]).toBe('tour');
+  });
+
   it('uses the travel matrix when given', () => {
     const plan = day([at('a', 0), at('b', 0.01), at('c', 0.02)]);
     // By road, b is a dead end: a -> c -> b is much quicker.

@@ -33,6 +33,8 @@ export const NewActivitySchema = z.object({
   type: ActivityTypeSchema,
   /** Desired start time. Omit to let the scheduler place it. */
   time: TimeSchema.optional(),
+  /** Whether the hour was the traveler's own wish and later edits have to respect it. */
+  timeChosen: z.boolean().optional(),
   durationMinutes: z
     .number()
     .int()

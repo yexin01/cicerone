@@ -50,6 +50,13 @@ describe('migrateItinerary with a v1 save', () => {
     expect(trip.logistics.departure.time).toBe('');
   });
 
+  it('keeps an hour the traveler asked for', () => {
+    const [first] = trip.days;
+    const chosen = first!.activities.map((a) => ({ ...a, timeChosen: true }));
+    const saved = { ...trip, days: [{ ...first!, activities: chosen }] };
+    expect(migrateItinerary(saved)?.days[0]?.activities).toEqual(chosen);
+  });
+
   it('works with the engine straight away', () => {
     expect(validateItinerary(trip).score).toBeGreaterThan(50);
   });

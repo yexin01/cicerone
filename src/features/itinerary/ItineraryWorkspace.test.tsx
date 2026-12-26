@@ -399,6 +399,20 @@ describe('editing', () => {
     expect(await screen.findByText(`Trattoria Mario starts at ${actual}, not 09:30`)).toBeVisible();
   });
 
+  it('keeps a time that was typed when another stop goes', async () => {
+    const { user } = await open();
+    await user.click(inStop('Uffizi').getByRole('button', { name: /^Change time/ }));
+    const starts = screen.getByLabelText('Starts');
+    await user.clear(starts);
+    await user.type(starts, '17:15');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(activity('uffizi')).toMatchObject({ time: '17:15', timeChosen: true });
+
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    expect(ids()).toEqual(['duomo', 'uffizi']);
+    expect(activity('uffizi').time).toBe('17:15');
+  });
+
   it('records locks, must-dos and reactions, and learns from the reaction', async () => {
     const { user } = await open();
     await user.click(screen.getByRole('button', { name: 'Lock Duomo' }));
@@ -711,6 +725,19 @@ describe('adding a stop', () => {
     expect(added).toMatchObject({ type: 'blocked', durationMinutes: 60 });
     expect(added.verification).not.toBe('verified');
     expect(screen.getByRole('button', { name: 'Call home' })).toHaveFocus();
+  });
+
+  it('takes a start time that is typed for the wish it is', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop to day 1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Concert');
+    await screen.findByRole('option', { name: /^Use “Concert” as typed/ });
+    await user.keyboard('{Escape}');
+    await user.type(dialog.getByLabelText(/^Starts/), '20:00');
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+    const concert = trip().days[0]!.activities.at(-1)!;
+    expect(concert).toMatchObject({ title: 'Concert', time: '20:00', timeChosen: true });
   });
 
   it('adds a place picked from the search, checked and located', async () => {

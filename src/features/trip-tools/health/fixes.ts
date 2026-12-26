@@ -238,7 +238,17 @@ function closedChanges(context: FixContext, at: Located, warning: ActivityWarnin
   const candidates: Candidate[] = [];
   const open = hours ? openingFor(hours, at) : opens;
   if (open !== null && open !== start) {
-    candidates.push(moveTo(activity, open, `Move to ${clock(open)}, when it is open`));
+    candidates.push({
+      ...moveTo(activity, open, `Move to ${clock(open)}, when it is open`),
+      // Not to be pulled back in front of a closed door by the next edit.
+      ops: [
+        {
+          op: 'update_activity',
+          activityId: activity.id,
+          patch: { time: clock(open), timeChosen: true },
+        },
+      ],
+    });
   }
   if (closes !== null && closes > 0) {
     const sooner = roundDown(closes - activity.durationMinutes);

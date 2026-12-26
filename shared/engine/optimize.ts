@@ -2,7 +2,7 @@
 
 import type { Activity, DayPlan, LatLng } from '../schemas.ts';
 import { haversineMeters, TRAVEL_PROFILES } from './geo.ts';
-import { isForTheEvening } from './internal.ts';
+import { isTimeBound } from './internal.ts';
 
 export interface OptimizeOptions {
   /** `matrixMinutes[i][j]` = travel from `day.activities[i]` to `day.activities[j]`; null = unknown. */
@@ -29,20 +29,11 @@ type Node = number | 'start' | 'end';
 type Cost = (from: Node | null, to: Node | null) => number;
 
 /**
- * Stops that keep their position: fixed or structural ones, meals, nights out and what is meant for
- * the evening (their time of day is the point), and anything that cannot be placed on the map.
+ * Stops that keep their position: fixed ones, those bound to their hour (journeys, meals, nights out,
+ * what is meant for the evening or was given a time), and anything that cannot be placed on the map.
  */
 export function isOrderAnchor(activity: Activity): boolean {
-  return (
-    activity.isLocked ||
-    activity.type === 'blocked' ||
-    activity.type === 'logistics' ||
-    activity.type === 'transport' ||
-    activity.type === 'food' ||
-    activity.type === 'nightlife' ||
-    isForTheEvening(activity) ||
-    !activity.coordinates
-  );
+  return activity.isLocked || activity.type === 'blocked' || isTimeBound(activity) || !activity.coordinates;
 }
 
 function walkingMinutes(a: LatLng, b: LatLng): number {

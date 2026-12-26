@@ -26,9 +26,9 @@ export const EARLIEST_EVENING = 17 * 60;
 export const isForTheEvening = ({ tags, time }: Pick<Activity, 'tags' | 'time'>): boolean =>
   (tags?.includes(EVENING_TAG) ?? false) && (tryParseTime(time) ?? 0) >= EARLIEST_EVENING;
 
-/** Whether a stop is never pulled earlier to close a gap: its time of day is the point of it. */
-export const isTimeBound = (activity: Pick<Activity, 'type' | 'tags' | 'time'>): boolean =>
-  TIME_BOUND.has(activity.type) || isForTheEvening(activity);
+/** Whether a stop is never pulled earlier to close a gap: its hour is the point of it, or was asked for. */
+export const isTimeBound = (activity: Pick<Activity, 'type' | 'tags' | 'time' | 'timeChosen'>): boolean =>
+  TIME_BOUND.has(activity.type) || activity.timeChosen === true || isForTheEvening(activity);
 
 /** Whether a stop of this type in the small hours is a late one, not an early one. */
 export const isNightOwl = (type: ActivityType) => type === 'nightlife' || type === 'food';

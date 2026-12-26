@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ActivitySchema, type Activity, type OpeningHours } from '../../../shared/schemas.ts';
 import { dayWindow, travelDayWindow, windowPreferences } from './context.ts';
-import { dayIssues, scheduleDay, type ScheduleOptions } from './schedule.ts';
+import { dayIssues, fileStop, scheduleDay, type ScheduleOptions, type Slot } from './schedule.ts';
 import { hours, MONDAY } from './testkit.ts';
 
 const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =>
@@ -53,6 +53,30 @@ describe('dayWindow', () => {
     // the way to the airport starts at eleven the evening before
     const evening = travelDayWindow({ start: 9 * 60, end: 24 * 60 }, logistics, 2, [1, 2, 3]);
     expect(evening).toEqual({ start: 9 * 60, end: 23 * 60, cutoff: 23 * 60 });
+  });
+});
+
+describe('fileStop', () => {
+  const filed = (stop: Activity) => {
+    const plan = { slots: new Map<string, Slot>(), holds: new Map<string, number>() };
+    fileStop(stop, plan);
+    return [plan.slots.get(stop.id), plan.holds.get(stop.id)];
+  };
+
+  it('holds a stop at the hour the traveler gave it, whatever the time of day', () => {
+    expect(filed(at('tour', '15:30'))).toEqual(['any', undefined]);
+    expect(filed(at('tour', '15:30', { timeChosen: true }))).toEqual(['any', 930]);
+    expect(filed(at('early lunch', '11:15', { type: 'food', timeChosen: true }))).toEqual(['lunch', 675]);
+    expect(filed(at('bar', '00:30', { type: 'nightlife', timeChosen: true }))).toEqual(['night', 1470]);
+  });
+
+  it('gives up an evening the planner chose for a view by day, but not one the traveler chose', () => {
+    const sunset = { type: 'nature', tags: ['outdoor', 'evening'] } as const;
+    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags] }))).toEqual(['evening', 1125]);
+    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags], timeChosen: true }))).toEqual([
+      'any',
+      1125,
+    ]);
   });
 });
 

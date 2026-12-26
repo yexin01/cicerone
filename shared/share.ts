@@ -349,11 +349,12 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
     const travel = a.type === 'transport' || a.type === 'logistics';
     const price = a.priceDetail;
     // Tags can say what the traveler needs ("vegan", "step-free") and are shown nowhere. The weather
-    // check reads these two.
-    const setting = (a.tags ?? []).filter((tag) => /^(in|out)door$/i.test(tag.trim()));
+    // check and the schedule read these three.
+    const setting = (a.tags ?? []).filter((tag) => /^(indoor|outdoor|evening)$/i.test(tag.trim()));
     return defined({
       id: a.id,
       time: a.time,
+      timeChosen: a.timeChosen,
       // A title that was nothing but a flight number still needs a name.
       title: text(a.title, { travel, atStay: stay }) || (a.title && 'Travel'),
       description: text(a.description, { atStay: stay }),

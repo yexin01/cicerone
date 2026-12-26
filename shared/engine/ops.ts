@@ -3,9 +3,9 @@
  *
  * How edited days are rescheduled (when `retime` is on): an edit never moves anything that comes
  * before it; a time the operation asked for is honoured as the earliest start; meals, nights out,
- * what is meant for the evening, transfers and logistics are never pulled earlier than they were;
- * everything else after the edit starts as early as `retimeDay` allows. A day that begins in the
- * small hours keeps its gaps, so that the daytime is not pulled into the night.
+ * what is meant for the evening, what the traveler gave a time, transfers and logistics are never
+ * pulled earlier than they were; everything else after the edit starts as early as `retimeDay` allows.
+ * A day that begins in the small hours keeps its gaps, so that the daytime is not pulled into the night.
  */
 
 import { ItineraryOpSchema } from '../ops.ts';
@@ -414,6 +414,7 @@ function replaceActivity(state: State, op: Extract<ItineraryOp, { op: 'replace_a
   requireOptional(state, activity, 'replaced');
   const replacement = buildActivity(op.activity, activity.id, op.activity.time ?? activity.time);
   replacement.isLocked = op.activity.isLocked ?? activity.isLocked;
+  if (activity.timeChosen && replacement.time === activity.time) replacement.timeChosen = true;
   day.activities = day.activities.map((a) => (a === activity ? replacement : a));
   state.relocated.add(activity.id);
   day.altered.add(activity.id);
@@ -604,6 +605,8 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
 
   const notBefore: Record<string, string> = {};
   const fixedIds: string[] = [];
+  /** Stops whose own hour gave way to a new order. */
+  const givenUp = new Set<string>();
   /** Timeline positions from which the day's start is taken. */
   const starts: number[] = [];
   const originalOf = (id: string) => (state.added.has(id) ? undefined : originals.get(id));
@@ -625,7 +628,7 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {
           notBefore[activity.id] = original.activity.time;
-        }
+        } else if (activity.timeChosen) givenUp.add(activity.id);
       }
     } else if (requested !== original.activity.time) return;
     // What comes before the edit stays exactly where it was, tight connections and all.
@@ -648,7 +651,15 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
       if (original) notBefore[activity.id] ??= original.activity.time;
     }
   }
-  return retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  const next = retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  if (givenUp.size === 0) return next;
+  return { ...next, activities: next.activities.map((a) => (givenUp.has(a.id) ? withoutChosenTime(a) : a)) };
+}
+
+function withoutChosenTime(activity: Activity): Activity {
+  const next = { ...activity };
+  delete next.timeChosen;
+  return next;
 }
 
 export function applyOps(
