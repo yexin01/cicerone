@@ -624,7 +624,7 @@ export interface WebFetcher {
 }
 
 export class WebFetchError extends Error {
-  readonly code: 'blocked_url' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
+  readonly code: 'blocked_url' | 'not_found' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
   constructor(code: WebFetchError['code'], message: string) {
     super(message);
     this.name = 'WebFetchError';

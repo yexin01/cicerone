@@ -242,16 +242,19 @@ describe('platform handlers', () => {
     await expect(page).resolves.toMatchObject({ via: 'oembed', title: 'Video' });
   });
 
-  it('takes the name from a listing address when the site refuses bots', async () => {
+  it.each([403, 404])('takes the name from a listing address when the site answers %i', async (status) => {
     const url =
       'https://www.tripadvisor.com/Restaurant_Review-g187791-d1234567-Reviews-Da_Enzo_al_29-Rome_Lazio.html';
-    const refused = read(url, { [url]: { status: 403 } });
+    const refused = read(url, { [url]: { status } });
     await expect(refused.page).resolves.toMatchObject({
       via: 'preview_only',
       siteName: 'Tripadvisor',
       title: 'Da Enzo al 29',
       text: 'Da Enzo al 29, Rome',
     });
+  });
+
+  it('takes the name from a listing address when the site asks whether we are human', async () => {
     const challenge = 'https://www.booking.com/hotel/it/hotel-artemide.en-gb.html';
     const bot = read(challenge, { [challenge]: { body: '<p>Verify you are human</p>' } });
     await expect(bot.page).resolves.toMatchObject({ via: 'preview_only', title: 'hotel artemide' });
@@ -325,7 +328,10 @@ describe('hosted reader', () => {
   });
 
   it('is never used for a page that was not readable or a login wall', async () => {
-    const net = scripted({ 'https://www.instagram.com/p/a/': { body: '<p></p>' } });
+    const net = scripted({
+      'https://www.instagram.com/p/a/': { body: '<p></p>' },
+      'https://down.example.com/': { status: 503 },
+    });
     const web = fetcher({ client: net.client }, { jinaApiKey: 'k' });
     await web.fetchPage('https://www.instagram.com/p/a/');
     await expect(web.fetchPage('https://down.example.com/')).rejects.toMatchObject({ code: 'upstream' });
@@ -390,8 +396,8 @@ describe('createPageFetcher', () => {
 
   it('remembers a failure for a while', async () => {
     const web = local();
-    await expect(web.fetchPage(`${srv.base}/gone`)).rejects.toMatchObject({ code: 'upstream' });
-    await expect(web.fetchPage(`${srv.base}/gone`)).rejects.toMatchObject({ code: 'upstream' });
+    await expect(web.fetchPage(`${srv.base}/gone`)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(web.fetchPage(`${srv.base}/gone`)).rejects.toMatchObject({ code: 'not_found' });
     expect(hits('/gone')).toBe(1);
     await expect(web.fetchPage(`${srv.base}/inward`)).rejects.toMatchObject({ code: 'blocked_url' });
   });

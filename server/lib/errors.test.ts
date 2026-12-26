@@ -40,6 +40,7 @@ describe('toAppError', () => {
 
   it.each([
     ['blocked_url', 'blocked_url'],
+    ['not_found', 'not_found'],
     ['too_large', 'too_large'],
     ['timeout', 'timeout'],
     ['unsupported', 'bad_request'],
