@@ -268,6 +268,17 @@ describe('insertActivityAtBestSlot', () => {
     expect(last.warnings).toEqual({});
   });
 
+  it('does not count on a check-in to wait, however well a stop would lie ahead of it', () => {
+    const plan = day([
+      at('museum', '09:00', 0, { durationMinutes: 120 }),
+      at('checkin', '11:15', 0.05, { type: 'logistics', durationMinutes: 30 }),
+    ]);
+    const result = insertActivityAtBestSlot(plan, withoutTime(at('new', '00:00', 0.025)));
+    expect(ids(result.day)).toEqual(['museum', 'checkin', 'new']);
+    expect(times(result.day)).toEqual(['09:00', '11:15', '12:00']);
+    expect(result.warnings).toEqual({});
+  });
+
   it('puts a sight where the fewest are seen after their usual hours, however near', () => {
     const plan = day([
       at('museum', '10:00', 0),

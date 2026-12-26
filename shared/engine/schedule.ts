@@ -298,11 +298,15 @@ export function insertActivityAtBestSlot(
   const item = stripLeg({ ...activity, time: formatTime(wanted ?? dayStart) });
   const previousNext = nextActivityIds([day.activities]);
 
+  // An edit leaves arrivals, departures and check-ins where they are.
+  const settled = day.activities.filter((a) => a.type === 'logistics').map((a) => a.id);
+  const fixedIds = [...settled, ...(opts.fixedIds ?? [])];
+
   const insertAt = (index: number) => {
     const list = [...day.activities.slice(0, index), item, ...day.activities.slice(index)];
     const result = retimeDay(
       { ...day, activities: clearStaleLegs(previousNext, list) },
-      { ...opts, dayStart: formatTime(dayStart), notBefore },
+      { ...opts, dayStart: formatTime(dayStart), notBefore, fixedIds },
     );
     return { ...result, index };
   };
