@@ -217,6 +217,26 @@ describe('BriefPanel', () => {
     expect(converter.getByRole('status')).toHaveTextContent('€22');
   });
 
+  it.each([
+    ['IDR', 'EUR', 18_500, '100000', '€5.41'],
+    ['VND', 'USD', 26_000, '100000', '$3.85'],
+    ['JPY', 'USD', 155, '1000', '$6.45'],
+    ['KWD', 'USD', 0.31, '10', '$32.26'],
+    ['EUR', 'IDR', 1 / 18_500, '10', 'IDR 185,000'],
+  ])('starts with an amount in %s that is worth something in %s', async (code, home, rate, amount, worth) => {
+    useProfileStore.getState().updateProfile({ homeCurrency: home });
+    server.use(
+      http.get(url(API_PATHS.fx), () =>
+        HttpResponse.json({ base: home, quote: code, rate, date: '2026-05-01', provider: 'Frankfurter' }),
+      ),
+    );
+    answer({ ...FULL, brief: { ...FULL.brief, currency: { code } } });
+    open();
+    const converter = within(await screen.findByRole('group', { name: 'Currency converter' }));
+    expect(converter.getByRole('textbox', { name: `Amount in ${code}` })).toHaveValue(amount);
+    expect(converter.getByRole('status').textContent?.replace(/\s/g, ' ')).toBe(worth);
+  });
+
   it('falls back to the rate in the briefing, with its date, when the live rate fails', async () => {
     useProfileStore.getState().updateProfile({ homeCurrency: 'USD' });
     server.use(http.get(url(API_PATHS.fx), () => new HttpResponse(null, { status: 502 })));
