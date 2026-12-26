@@ -48,7 +48,7 @@ describe('runChat', () => {
     const seen: LlmAgentRequest[] = [];
     await run(chatRequest('hi', { itinerary: romeTrip() }), { llm: replay([finish('Hello')], seen) });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ tier: 'smart', thinking: 'low', purpose: 'chat.agent', maxSteps: 8 });
+    expect(seen[0]).toMatchObject({ tier: 'fast', thinking: 'off', purpose: 'chat.agent', maxSteps: 8 });
     expect(seen[0]?.tools.map((t) => t.name)).toEqual([
       'lookup_places',
       'check_opening',

@@ -176,9 +176,9 @@ export async function runChat(
   const timer = setTimeout(() => budget.abort(), budgetMs);
   try {
     const events = llm.runAgent({
-      tier: 'smart',
-      // the traveler waits for every step, and the tools check what is proposed
-      thinking: 'low',
+      tier: 'fast',
+      // the traveler waits for every step, and the tools work out and check what is proposed
+      thinking: 'off',
       purpose: 'chat.agent',
       system: systemPrompt(deps, req, history),
       messages: history.messages,
