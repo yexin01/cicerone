@@ -8,11 +8,11 @@ import { addDays, formatDate, isValidDate, normalizeTime, parseTime } from '../.
 import type { PlaceRef } from '../../../shared/schemas.ts';
 import { UNTRUSTED_RULE } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
+import { findStay } from '../shared/stay.ts';
 import { readAttachment } from './attachment.ts';
 import { fold, plain } from './checks.ts';
 import { evidenceIn, TRUSTING, type Evidence } from './evidence.ts';
 import { quarantine } from './extraction.ts';
-import { findStay } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 const Said = z.string().optional();
@@ -313,7 +313,8 @@ async function assemble(
 
   const stay = there.find((s) => s.name || s.address);
   if (stay) {
-    const { place, location } = (await findStay(run, stay, destination)) ?? {};
+    const until = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
+    const { place, location } = (await findStay(run.deps, stay, { destination, signal: until })) ?? {};
     let ref: PlaceRef | undefined;
     if (place) {
       // the document's own words fill the logistics; a Google name or address is never copied

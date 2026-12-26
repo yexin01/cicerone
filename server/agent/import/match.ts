@@ -15,8 +15,8 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
-import { townIn } from '../../providers/web/mapsLabel.ts';
-import { fold, keyWords } from './checks.ts';
+import { around, findArea, NEARBY, type Area } from '../shared/area.ts';
+import { fold } from './checks.ts';
 import type { Run } from './run.ts';
 
 export interface Seed {
@@ -51,13 +51,7 @@ export interface MatchResult {
 /** One import looks up this many places: map services are shared, and some are paid for by the search. */
 export const MAX_LOOKUPS = 25;
 
-const NEARBY = 30_000;
 const DAY_TRIP = 100_000;
-/** How far a region reaches when nobody tells its borders. */
-const REGION = 150_000;
-const WIDE = 300_000;
-/** From the middle of the United States to Hawaii and Alaska, but not to Europe. */
-const WIDEST = 6_000_000;
 /** Two maps put the same place within this distance. */
 const PIN_RADIUS = 500;
 /** The same when no name comes back to compare: hardly further than next door. */
@@ -73,52 +67,10 @@ const errorName = (err: unknown) => (err instanceof Error ? err.name : 'unknown'
 
 /* Where to look --------------------------------------------------------------------------------- */
 
-/** A part of the world a place is expected in. */
-interface Area {
-  name: string;
-  /** What kind of thing the geocoder found: `city`, `region`, `country`, `poi`, ... */
-  kind?: string;
-  /** Its middle; absent when it is so wide that a distance from there says nothing. */
-  point?: LatLng;
-  has: (at: LatLng) => boolean;
-  /** A wide country, which a search all over it has to name. */
-  country?: string;
-}
-
 interface Where {
   /** Where to look for one place: its own town, or else the trip. */
   areas: readonly Area[];
   trip: readonly Area[];
-}
-
-const around = (name: string, point: LatLng, radius: number, kind?: string): Area => ({
-  name,
-  kind,
-  point,
-  has: (at) => haversineMeters(point, at) <= radius,
-});
-
-async function areaOf(
-  run: Run,
-  query: string,
-  signal: AbortSignal,
-  near?: LatLng,
-): Promise<Area | undefined> {
-  const [hit] = await run.deps.geocoding.geocode({ query: clip(query, 200), near, limit: 1, signal });
-  if (!hit) return undefined;
-  const { name, kind, location, boundingBox: box } = hit;
-  const country = kind === 'country' ? name : undefined;
-  if (!box && country) return { name, kind, country, has: () => true };
-  if (!box) return around(name, location, kind === 'region' ? REGION : NEARBY, kind);
-
-  const { south, west, north, east } = box;
-  const half = haversineMeters({ lat: south, lng: west }, { lat: north, lng: east }) / 2;
-  if (half <= WIDE) return around(name, location, Math.max(NEARBY, half), kind);
-  // a box across the date line has its west side east of its east side, or goes all the way round
-  const between = (lng: number) => (west <= east ? lng >= west && lng <= east : lng >= west || lng <= east);
-  const has = (at: LatLng) =>
-    at.lat >= south && at.lat <= north && between(at.lng) && haversineMeters(location, at) <= WIDEST;
-  return { name, kind, country, has };
 }
 
 /** "Rome, Florence and Venice" is several places, "Trinidad and Tobago" is one, "Rome, Italy" too. */
@@ -311,7 +263,7 @@ export async function matchSeeds(
     }
   }
 
-  const find = (query: string) => attempt(() => areaOf(run, query, signal, context.near));
+  const find = (query: string) => attempt(() => findArea(run.deps, query, { near: context.near, signal }));
   const trip = seeds.every((seed) => seed.location) ? [] : await tripAreas(context, find);
 
   async function findTown(name: string): Promise<Area | undefined> {
@@ -372,110 +324,4 @@ export async function matchSeeds(
   const places = withoutTwins(looked);
   const matched = places.filter(({ place }) => place).length;
   return { places, matched, incomplete, untried: searchable.length - wanted.size };
-}
-
-/* Where a stay is ------------------------------------------------------------------------------- */
-
-const LODGING = /lodging|hotel|hostel|motel|guest_?house|bed_and_breakfast|resort|apartment/i;
-const NOT_A_BED =
-  /church|worship|mosque|temple|synagogue|museum|gallery|restaurant|caf[eé]|^bar$|food|store|shop|market|^park$|beach|zoo|monument|castle|theat|nightclub|station|airport/i;
-
-/** A hotel named after a church or a square must not be located at the church or the square. */
-const couldBeAStay = (place: PlaceSummary) => {
-  const types = place.types ?? [];
-  return types.some((t) => LODGING.test(t)) || !types.some((t) => NOT_A_BED.test(t));
-};
-
-/** What can be a street with its number: "Palazzo Rossi, Via Roma 12, Lucca", "Calle Mayor, 5". */
-function streetsIn(address = ''): string[] {
-  const parts = address.split(/\s*[,;]\s*/);
-  const streets = parts.flatMap((part, i) => {
-    const next = parts[i + 1] ?? '';
-    if (!/\p{L}{3}/u.test(part)) return [];
-    if (/\d/.test(part)) return [part];
-    return /^(?:n[°º.]? ?)?\d{1,5}(?: ?[-/]? ?\p{L})?$/iu.test(next) ? [`${part} ${next}`] : [];
-  });
-  return streets.slice(0, 2);
-}
-
-/** Whether a found address is that street and number, in whichever order the country writes them. */
-function isStreet(found: string, street: string, town: string): boolean {
-  const numbers = (text: string): string[] => text.match(/\d+/g) ?? [];
-  const own = numbers(found);
-  const inTown = fold(town).split(' ');
-  const [name = ''] = keyWords(street)
-    .filter((word) => !/\d/.test(word) && !inTown.includes(word))
-    .sort((a, b) => b.length - a.length);
-  return (
-    name !== '' &&
-    // "Hauptstr." is short for "Hauptstraße"
-    ` ${fold(found)}`.includes(` ${name.slice(0, 5)}`) &&
-    own.length > 0 &&
-    own.every((number) => numbers(street).includes(number))
-  );
-}
-
-/**
- * Where the stay a document names is: the place the map knows by that name in its town, or else its
- * street address, as for a rented flat. `undefined` when neither is found: the document's own words are
- * still used.
- */
-export async function findStay(
-  run: Run,
-  { name, address, city }: { name?: string; address?: string; city?: string },
-  destination: string | undefined,
-): Promise<{ location: LatLng; place?: PlaceSummary } | undefined> {
-  const where = city ?? townIn(address) ?? destination;
-  if (!where || (!name && !address)) return undefined;
-  throwIfAborted(run.caller);
-  const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
-  const { geocoding, places } = run.deps;
-  async function attempt<T>(task: () => Promise<T>): Promise<T | undefined> {
-    if (signal.aborted) return undefined;
-    try {
-      return await task();
-    } catch (err) {
-      if (run.caller.aborted) throw err;
-      run.deps.logger.debug('import: a stay lookup failed', { error: errorName(err) });
-      return undefined;
-    }
-  }
-
-  const town = await attempt(() => areaOf(run, where, signal));
-  if (!town) return undefined;
-  const { has, point } = town;
-
-  let spot: LatLng | undefined;
-  for (const street of streetsIn(address)) {
-    const query = clip(`${street}, ${town.name}`, 200);
-    const hits = await attempt(() => geocoding.geocode({ query, near: point, limit: 3, signal }));
-    spot = hits?.find(
-      ({ location, displayName }) =>
-        has(location) &&
-        // the next town has a street of that name as well
-        ` ${fold(displayName)} `.includes(` ${fold(town.name)} `) &&
-        isStreet(displayName, street, `${where} ${town.name}`),
-    )?.location;
-    if (spot) break;
-  }
-
-  const found = await attempt(async () =>
-    name
-      ? places.searchText({
-          query: clip(`${name.replace(/\s*,\s*/g, ' ')}, ${town.name}`, 200),
-          near: spot ?? point,
-          radiusMeters: spot && PIN_RADIUS,
-          limit: NAME_LOOKUP,
-          signal,
-        })
-      : [],
-  );
-  const named = places.content === 'full';
-  for (const place of (found ?? []).slice(0, named ? NAME_LOOKUP : 1)) {
-    const right = !named || nameSimilarity(name ?? '', place.name) >= SAME_PLACE;
-    if (right && couldBeAStay(place) && place.location && has(place.location)) {
-      return { location: place.location, place };
-    }
-  }
-  return spot && { location: spot };
 }
