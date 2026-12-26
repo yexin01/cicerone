@@ -20,6 +20,7 @@ import {
   isFreeByDay,
   isNightOwl,
   isTimeBound,
+  lostToClosing,
   nextActivityIds,
   quoted,
   stripLeg,
@@ -38,6 +39,8 @@ export const DEFAULT_DAY_END = '22:00';
 export { SMALL_HOURS_END, timelineStarts };
 /** What closing gaps and saving steps leave at its time of day. */
 export { EARLIEST_EVENING, EVENING_TAG, isForTheEvening, isTimeBound };
+/** What to go by where the hours of a sight are not known. */
+export { lostToClosing };
 
 export interface RetimeOptions {
   /** Start of the first activity. Default: the earliest time already on the day, else 09:00. */
@@ -272,8 +275,8 @@ function detourMeters(activities: ReadonlyArray<Activity>, index: number, point:
 /**
  * Adds an activity to a day and reschedules it. An activity with a `time` goes where that time
  * belongs, a night out without one at the end; any other goes where it causes the fewest conflicts, then
- * ahead of dinner, then with the least detour, then the earliest finish. Existing stops are only ever
- * pushed later, never pulled earlier.
+ * ahead of dinner, then where the fewest sights come after their usual hours, then with the least detour,
+ * then the earliest finish. Existing stops are only ever pushed later, never pulled earlier.
  */
 export function insertActivityAtBestSlot(
   day: DayPlan,
@@ -295,11 +298,15 @@ export function insertActivityAtBestSlot(
   const item = stripLeg({ ...activity, time: formatTime(wanted ?? dayStart) });
   const previousNext = nextActivityIds([day.activities]);
 
+  // An edit leaves arrivals, departures and check-ins where they are.
+  const settled = day.activities.filter((a) => a.type === 'logistics').map((a) => a.id);
+  const fixedIds = [...settled, ...(opts.fixedIds ?? [])];
+
   const insertAt = (index: number) => {
     const list = [...day.activities.slice(0, index), item, ...day.activities.slice(index)];
     const result = retimeDay(
       { ...day, activities: clearStaleLegs(previousNext, list) },
-      { ...opts, dayStart: formatTime(dayStart), notBefore },
+      { ...opts, dayStart: formatTime(dayStart), notBefore, fixedIds },
     );
     return { ...result, index };
   };
@@ -325,12 +332,15 @@ export function insertActivityAtBestSlot(
   for (let index = item.type === 'nightlife' ? lastIndex : 0; index <= lastIndex; index++) {
     const result = insertAt(index);
     const conflicts = Object.values(result.warnings).flat().length;
+    const begins = timelineStarts(result.day.activities);
+    const closed = result.day.activities.filter((a, i) => lostToClosing(a, begins[i] ?? 0) > 0).length;
     // A late-night stop would otherwise give every candidate the same finish.
     const finish = latestEnd(result.day, MINUTES_PER_DAY) ?? 0;
     // Distances are compared in 100 m steps so that rounding noise cannot outweigh the finish time.
     const score = [
       conflicts,
       dinner !== -1 && index > dinner ? 1 : 0,
+      closed,
       Math.round(detourMeters(day.activities, index, item.coordinates) / 100),
       finish,
       -index,

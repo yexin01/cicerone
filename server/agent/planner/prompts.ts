@@ -157,7 +157,7 @@ export function dayPrompt(args: {
     task: [
       'Expand this day of the outline into full activities.',
       'Keep the outlined places unless one breaks a constraint; you may add meals.',
-      'Eat lunch and dinner at the local customary times.',
+      'Eat lunch and dinner at the local customary times, and visit museums, churches and other sights indoors while they are usually open.',
     ].join('\n'),
     profile: renderProfileForPrompt(request.profile, request.preferences),
     untrusted: { outline: { theme: day.theme, city: day.city, stops: day.stops }, alreadyPlanned: elsewhere },

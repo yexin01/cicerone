@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, parseTime } from '../../../shared/engine/index.ts';
 import { ActivitySchema, type Activity, type DayPlan, type OpeningHours } from '../../../shared/schemas.ts';
-import { createLegBook, issuesOf, repairDays, repairNotes, type Rules } from './board.ts';
+import { createLegBook, issuesOf, orderDay, repairDays, repairNotes, type Rules } from './board.ts';
 import { LIMITS } from './limits.ts';
 import type { Slot } from './schedule.ts';
 import { departureTimes } from './travel.ts';
@@ -45,13 +45,15 @@ function rules(opening: Record<string, OpeningHours> = {}, extra: Partial<Rules>
   };
 }
 
-function repair(plan: DayPlan[], r: Rules, drafted = plan) {
-  const legs = createLegBook(
+const legBook = () =>
+  createLegBook(
     testDeps(),
     { modes: ['walk'], preferences: {}, currency: 'EUR' },
     { limits: LIMITS, signal: live(), left: () => 1_000 },
   );
-  const days = repairDays(plan, r, legs, drafted);
+
+function repair(plan: DayPlan[], r: Rules, drafted = plan) {
+  const days = repairDays(plan, r, legBook(), drafted);
   return {
     days,
     notes: [...repairNotes(drafted, days, r).values()],
@@ -403,6 +405,92 @@ describe('repairDays', () => {
     );
     const result = repair(month, rules(opening));
     expect(result.days.every((day) => day.activities.length <= 4)).toBe(true);
+  });
+});
+
+describe('sights of which nobody knows the hours', () => {
+  const inside = (id: string, time: string, durationMinutes: number, extra: Partial<Activity> = {}) =>
+    at(id, time, { tags: ['indoor'], durationMinutes, ...extra });
+
+  const endOf = (day: DayPlan | undefined, id: string) => {
+    const stop = day?.activities.find((a) => a.id === id);
+    return stop ? parseTime(stop.time) + stop.durationMinutes : NaN;
+  };
+
+  it('are seen by day when they were planned for the time after such sights close', () => {
+    const held = {
+      ...meals(
+        { cathedral: hours('10:15', '15:45'), gallery: hours('08:15', '18:30') },
+        { lunch: ['lunch', '14:00'], dinner: ['dinner', '20:00'] },
+      ),
+      maxStops: 6,
+    };
+    const plan = days([
+      inside('cathedral', '10:15', 90),
+      at('square', '12:10', { tags: ['outdoor'], durationMinutes: 30, coordinates: near(0.002) }),
+      at('lunch', '14:00', { type: 'food', durationMinutes: 75, coordinates: near(0.004) }),
+      inside('gallery', '15:40', 150, { coordinates: near(0.003) }),
+      inside('basilica', '18:40', 75, { coordinates: near(0.005) }),
+      at('dinner', '20:15', { type: 'food' }),
+    ]);
+    const { days: result, issues } = repair(plan, held);
+    expect(issues).toEqual([]);
+    expect(result[0]?.activities).toHaveLength(6);
+    expect(endOf(result[0], 'basilica')).toBeLessThanOrEqual(18 * 60);
+  });
+
+  it('trade places with what another day has out in the open', () => {
+    const full = (id: string) => inside(id, '09:00', 420, { isMandatory: true });
+    const garden = at('garden', '16:00', { tags: ['outdoor'], type: 'nature' });
+    const plan = days(
+      [full('palace'), garden, inside('crypt', '17:30', 90)],
+      [full('castle'), at('park', '16:00', { type: 'nature' }), at('hill', '17:30', { type: 'nature' })],
+    );
+    const { days: result, ids } = repair(plan, rules());
+    expect(ids.map((day) => day.length)).toEqual([3, 3]);
+    const day = result.find((d) => d.activities.some((a) => a.id === 'crypt'));
+    expect(endOf(day, 'crypt')).toBeLessThanOrEqual(18 * 60);
+  });
+
+  it('come late rather than what the trip is for', () => {
+    const lesser = ['a', 'b', 'c'].map((id, i) => inside(id, `${9 + 2 * i}:00`.padStart(5, '0'), 150));
+    const palace = inside('palace', '16:30', 150, { bookingRequired: true });
+    const { ids } = repair(days([...lesser, palace]), rules());
+    expect(ids[0]).toHaveLength(4);
+    expect(ids[0]?.at(-1)).not.toBe('palace');
+  });
+
+  it.each([
+    ['is out in the open', { tags: ['outdoor'] }, undefined],
+    ['is meant for the evening', { tags: ['indoor', 'evening'] }, undefined],
+    ['is known to be open', {}, hours('09:00', '22:00')],
+    ['has been booked', { isLocked: true }, undefined],
+    ['loses little', { durationMinutes: 40 }, undefined],
+  ])('are the only ones: what %s stays where it is', (_what, extra, opening) => {
+    const last = inside('last', '17:30', 120, extra);
+    const plan = days([at('park', '09:00', { type: 'nature', durationMinutes: 510 }), last]);
+    const { ids } = repair(plan, rules(opening ? { last: opening } : {}));
+    expect(ids).toEqual([['park', 'last']]);
+  });
+
+  it('do not take the place of what would find closed doors for it', () => {
+    const plan = days([inside('museum', '09:00', 510), inside('church', '17:30', 90)]);
+    const { ids, issues } = repair(plan, rules({ museum: hours('09:00', '17:30') }));
+    expect(ids).toEqual([['museum', 'church']]);
+    expect(issues).toEqual([]);
+  });
+
+  it('are not put last for a shorter way to the dinner', () => {
+    const [plan] = days([
+      inside('church', '09:00', 60, { coordinates: near(0.02) }),
+      at('park', '10:30', { type: 'nature', durationMinutes: 420, coordinates: near(0) }),
+      at('garden', '18:00', { type: 'nature', durationMinutes: 60, coordinates: near(0.01) }),
+      at('dinner', '20:30', { type: 'food', isLocked: true, coordinates: near(0.03) }),
+    ]);
+    const ordered = (r: Rules) => orderDay(plan!, r, legBook()).activities.map((a) => a.id);
+    expect(ordered(rules())).toEqual(['church', 'park', 'garden', 'dinner']);
+    const open = rules({ church: hours('09:00', '22:00') });
+    expect(ordered(open)).toEqual(['park', 'garden', 'church', 'dinner']);
   });
 });
 

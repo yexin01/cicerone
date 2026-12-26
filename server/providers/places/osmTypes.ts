@@ -283,6 +283,12 @@ export const isSightTag = (keyAndValue: string) =>
     keyAndValue,
   );
 
+/** What has no door to close: squares, bridges, fountains, streets, and towns and their quarters. */
+export const isOutdoorTag = (keyAndValue: string) =>
+  /^(highway=|landuse=residential$|man_made=bridge$|amenity=fountain$|place=(square|city|town|village|hamlet|suburb|quarter|neighbourhood)$)/.test(
+    keyAndValue,
+  );
+
 const WORSHIP: Record<string, string> = {
   christian: 'Church',
   buddhist: 'Temple',

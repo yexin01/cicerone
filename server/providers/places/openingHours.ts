@@ -16,6 +16,7 @@ import {
   zonedDateTimeToUtc,
 } from '../../../shared/engine/time.ts';
 import type { LatLng, OpeningHours } from '../../../shared/schemas.ts';
+import { ALWAYS_OPEN } from './common.ts';
 
 /** The length limit of an OSM tag value; anything longer is not a real schedule. */
 const MAX_VALUE_LENGTH = 255;
@@ -169,12 +170,7 @@ function toOpeningHours(spans: Span[], first: string): OpeningHours {
     minute: minutes % 60,
   });
 
-  if (spans.some((s) => s.start <= 0 && s.end >= WEEK)) {
-    return {
-      periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
-      weekdayDescriptions: [1, 2, 3, 4, 5, 6, 0].map((day) => `${DAY_NAMES[day]}: Open 24 hours`),
-    };
-  }
+  if (spans.some((s) => s.start <= 0 && s.end >= WEEK)) return ALWAYS_OPEN;
 
   const pieces = weekSpans(spans);
   const periods = pieces

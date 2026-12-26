@@ -151,6 +151,22 @@ describe('opening hours', () => {
     expect(codes(result, 'park')).toEqual([]);
   });
 
+  it('says so when a sight of unknown hours comes after most of them have closed', () => {
+    const said = (time: string, extra: Partial<Activity> = {}) =>
+      check([act('church', time, { ...verified, ...extra })], { hoursByPlaceId: {} }).byActivity.church;
+    expect(said('10:00')?.[0]?.message).toBe('Opening hours for "church" are unknown; check before you go.');
+    expect(said('18:40')).toEqual([
+      {
+        code: 'hours_unknown',
+        severity: 'info',
+        message:
+          'Opening hours for "church" are unknown, and many sights close by 18:00: check before you go.',
+      },
+    ]);
+    expect(said('20:00', { tags: ['evening'] })?.[0]?.message).not.toContain('18:00');
+    expect(said('20:00', { type: 'food' })?.[0]?.message).not.toContain('18:00');
+  });
+
   it('is not confused by ids that collide with object properties', () => {
     const odd = act('a', '10:00', { place: { provider: 'mock', id: 'constructor' } });
     expect(codes(check([odd], { hoursByPlaceId: {} }), 'a')).toEqual(['hours_unknown']);

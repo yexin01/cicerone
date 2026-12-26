@@ -1,7 +1,7 @@
 /** What a map feature is, where it is and how well known it is, in our terms. */
 import type { LatLng } from '../../../shared/schemas.ts';
 import type { OsmFeature } from './openServices.ts';
-import { describeTag, tellingTag } from './osmTypes.ts';
+import { describeTag, isOutdoorTag, tellingTag } from './osmTypes.ts';
 import { boxAround, countryName } from './proximity.ts';
 
 /** What a feature is to a traveler, whichever of its tags a map service lists it under. */
@@ -13,6 +13,9 @@ export function describe(feature: OsmFeature) {
   const tag = tagOf(feature);
   return tag && describeTag(tag[0], tag[1], feature.tags);
 }
+
+/** Whether it is there at any hour, which is seldom said of it. */
+export const isOutdoors = (feature: OsmFeature) => isOutdoorTag(tagOf(feature)?.join('=') ?? '');
 
 /** Whether it has one of these tags, given as `key=value`, also where it is listed under another one. */
 export const hasTag = ({ tags, tagKey, tagValue }: OsmFeature, wanted: readonly string[]) =>
