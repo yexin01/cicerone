@@ -587,6 +587,32 @@ describe('before and after the trip', () => {
     expect(list.getByRole('link', { name: 'Open the briefing' })).toHaveAttribute('href', `/trip/${TRIP}`);
   });
 
+  it('leaves what is booked at its time when the plan changes', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-04-20T10:00:00Z');
+    const booked = screen.getByRole('checkbox', { name: /^Uffizi/ });
+    // In the plan, lunch takes two and a half hours longer.
+    const longerLunch = () => {
+      const patch = { durationMinutes: 210 };
+      act(() => {
+        useTripsStore
+          .getState()
+          .applyOps(TRIP, [{ op: 'update_activity', activityId: 'lunch', patch }], { source: 'user' });
+      });
+    };
+    await user.click(booked);
+    longerLunch();
+    expect(day()).toContain('uffizi 14:30');
+
+    act(() => void useTripsStore.getState().undo(TRIP));
+    await user.click(booked);
+    longerLunch();
+    expect(day()).not.toContain('uffizi 14:30');
+  });
+
   it('sums the trip up afterwards', () => {
     create(withFirstDay((list) => list.map((a) => (a.id === 'duomo' ? { ...a, actualCost: 18 } : a))));
     localStorage.setItem(TODAY_STORAGE_KEY, JSON.stringify({ trips: { [TRIP]: { done: ['duomo'] } } }));

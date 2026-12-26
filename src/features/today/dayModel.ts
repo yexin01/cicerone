@@ -13,9 +13,9 @@ import type { TripClock } from './clock.ts';
 export type FixedReason = 'locked' | 'blocked' | 'booked' | 'to-book' | 'transport' | 'logistics';
 
 export function fixedReason(activity: Activity, booked: ReadonlySet<string>): FixedReason | undefined {
+  if (booked.has(activity.id)) return 'booked';
   if (activity.isLocked) return 'locked';
   if (activity.type === 'blocked') return 'blocked';
-  if (booked.has(activity.id)) return 'booked';
   if (activity.bookingRequired) return 'to-book';
   if (activity.type === 'transport') return 'transport';
   if (activity.type === 'logistics') return 'logistics';
