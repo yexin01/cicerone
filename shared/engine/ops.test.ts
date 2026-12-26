@@ -740,6 +740,30 @@ describe('start date and protected time', () => {
     ]);
     expect(itinerary.days[0]!.activities[0]?.time).toBe('10:30');
   });
+
+  it('starts an empty day of arrival once the traveler is there', () => {
+    const fill = (time: string, dayNumber: number, dayStart = '08:00') => {
+      const source = trip([[], []], {
+        preferences: { dayStart },
+        logistics: {
+          arrival: { type: 'flight', location: 'FLR', time },
+          departure: { type: 'flight', location: 'FLR', time: '' },
+          accommodation: { name: '', address: '' },
+        },
+      });
+      const add = (activityId: string): ItineraryOp => ({
+        op: 'add_activity',
+        dayNumber,
+        activityId,
+        activity: { title: activityId, type: 'culture', durationMinutes: 45 },
+      });
+      return stops(apply([add('a'), add('b')], {}, source).itinerary, dayNumber - 1);
+    };
+    expect(fill('14:10', 1)).toEqual(['a@15:10', 'b@16:10']);
+    // here before the day begins, not said, or a time that leaves nothing of the day
+    for (const time of ['06:30', '', '23:30']) expect(fill(time, 1)[0], time).toBe('a@08:00');
+    expect(fill('14:10', 2)[0]).toBe('a@08:00');
+  });
 });
 
 describe('nights that run past midnight', () => {
