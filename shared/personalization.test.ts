@@ -134,10 +134,10 @@ describe('updateAffinities', () => {
     expect(scores.tag).toBeGreaterThanOrEqual(-1);
   });
 
-  it('ignores structural types, chat signals and does not mutate', () => {
+  it('ignores structural types and does not mutate', () => {
     const start = { a: 0.5 };
     expect(updateAffinities(start, signal('like', undefined, 'logistics'))).toEqual(start);
-    expect(updateAffinities(start, { kind: 'chat', at: 'now', text: 'hi' })).toEqual(start);
+    expect(updateAffinities(start, { kind: 'like', at: 'now' })).toEqual(start);
     updateAffinities(start, signal('like', ['a']));
     expect(start).toEqual({ a: 0.5 });
   });
