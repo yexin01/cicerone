@@ -1,4 +1,5 @@
 /** Small helpers shared by the live place and geocoding providers. */
+import type { OpeningHours } from '../../../shared/schemas.ts';
 import { abortedError, AppError } from '../../lib/errors.ts';
 
 /**
@@ -51,3 +52,10 @@ export function webUrl(value: unknown): string | undefined {
     return undefined;
   }
 }
+
+const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+export const ALWAYS_OPEN: OpeningHours = {
+  periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+  weekdayDescriptions: WEEK.map((day) => `${day}: Open 24 hours`),
+};

@@ -6,10 +6,11 @@ import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { LatLng, OpeningHours } from '../../../shared/schemas.ts';
 import type { ProviderContext } from '../context.ts';
+import { ALWAYS_OPEN } from './common.ts';
 import { closestName, SAME_NAME, SAME_PLACE, tellingWords } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData } from './openServices.ts';
-import { tagOf, viewbox } from './osmFeature.ts';
+import { isOutdoors, tagOf, viewbox } from './osmFeature.ts';
 import { isBusinessTag } from './osmTypes.ts';
 import { splitQuery } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
@@ -64,7 +65,11 @@ export async function lookupOsmHours(
         value && parseOsmOpeningHours(value, { location: feature.location, timeZone, date });
       if (openingHours) return { openingHours, osmId: `osm:${feature.ref}` };
     }
-    return null;
+    // a square of that very name, where nothing with a door goes by it as well
+    const [first] = matches;
+    return first?.score === 1 && matches.every(({ feature }) => isOutdoors(feature))
+      ? { openingHours: ALWAYS_OPEN, osmId: `osm:${first.feature.ref}` }
+      : null;
   } catch (err) {
     // hours are a bonus: a busy map service must not fail the lookup of the place
     ctx.logger.debug('no opening hours from OpenStreetMap', { error: err });

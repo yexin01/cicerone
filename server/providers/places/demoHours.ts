@@ -1,5 +1,6 @@
 /** Opening hours for demo data. Real pipelines use the shared engine. */
 import type { OpeningHours } from '../../../shared/schemas.ts';
+import { ALWAYS_OPEN } from './common.ts';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MINUTES_PER_DAY = 24 * 60;
@@ -9,12 +10,7 @@ const clock = (hour: number, minute: number) =>
 
 /** `spec` is `always` or ranges such as `12:00-15:00,19:00-23:00`; a range may end after midnight. */
 export function weeklyHours(spec: string, closedDays: readonly number[] = []): OpeningHours {
-  if (spec === 'always') {
-    return {
-      periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
-      weekdayDescriptions: [1, 2, 3, 4, 5, 6, 0].map((day) => `${DAY_NAMES[day]}: Open 24 hours`),
-    };
-  }
+  if (spec === 'always') return ALWAYS_OPEN;
   const ranges = spec.split(',').map((range) => {
     const [from = '', to = ''] = range.split('-');
     const [openHour = 0, openMinute = 0] = from.split(':').map(Number);
