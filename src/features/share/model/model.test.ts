@@ -304,4 +304,33 @@ describe('print helpers', () => {
     expect(knownEmergencyNumber([], kept('Florence', 'US'), trip)).toBeUndefined();
     expect(knownEmergencyNumber([], kept('Rome', 'IT'), trip)).toBeUndefined();
   });
+
+  it('says in which country each number works on a trip through several', () => {
+    const brief = {
+      destination: 'Florence',
+      summary: '',
+      countryName: 'Italy',
+      emergencyNumber: '112',
+      otherCountries: [
+        { countryCode: 'CH', countryName: 'Switzerland', emergencyNumber: '117 (police), 144 (ambulance)' },
+        { countryCode: 'LY', countryName: 'Libya' },
+      ],
+      sources: [],
+    };
+    const saved = { savedAt: '2026-05-01T00:00:00Z', signature: '', brief };
+    expect(knownEmergencyNumber([], saved, sampleItinerary())).toBe(
+      'Italy: 112; Switzerland: 117 (police), 144 (ambulance); Libya: not confirmed',
+    );
+  });
+
+  it('says so on paper when the number of the country is not known', () => {
+    const kept = (countryName?: string) => ({
+      savedAt: '2026-05-01T00:00:00Z',
+      signature: '',
+      brief: { destination: 'Tripoli', countryName, summary: '', sources: [] },
+    });
+    const trip = sampleItinerary({ destination: 'Tripoli' });
+    expect(knownEmergencyNumber([], kept('Libya'), trip)).toMatch(/^Not confirmed\. Ask/);
+    expect(knownEmergencyNumber([], kept(), trip)).toBeUndefined();
+  });
 });

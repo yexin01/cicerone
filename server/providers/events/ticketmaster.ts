@@ -4,9 +4,9 @@
  * which the HTTP client redacts from its logs.
  */
 import { z } from 'zod';
+import { addDays, diffDays, isValidDate } from '../../../shared/engine/time.ts';
 import { isValidCoordinates } from '../../../shared/links.ts';
 import type { LatLng, TripEvent } from '../../../shared/schemas.ts';
-import { addDays, daysBetween, isValidDate } from '../../lib/dates.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { EventsProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
@@ -125,7 +125,7 @@ function mergeShowings(events: TripEvent[]): TripEvent[] {
     if (!first) return [];
     const dates = [...new Set(run.map((e) => e.date ?? ''))];
     if (others.length === 0 || dates.length === 1) return [first];
-    const daily = dates.every((date, i) => i === 0 || daysBetween(dates[i - 1] ?? date, date) === 1);
+    const daily = dates.every((date, i) => i === 0 || diffDays(dates[i - 1] ?? date, date) === 1);
     if (daily) return [{ ...first, endDate: dates.at(-1) }];
     const note = 'Also on other dates during your stay.';
     return [{ ...first, description: [note, first.description].filter(Boolean).join(' ') }];

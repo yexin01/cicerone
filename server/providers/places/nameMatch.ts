@@ -137,16 +137,16 @@ const wordsOf = (text: string) =>
 
 /** Length of the longest common subsequence. */
 function commonLength(a: string, b: string): number {
-  let previous = new Array<number>(b.length + 1).fill(0);
-  for (let i = 1; i <= a.length; i++) {
-    const current = new Array<number>(b.length + 1).fill(0);
+  const row = new Array<number>(b.length + 1).fill(0);
+  for (let i = 0; i < a.length; i++) {
+    let before = 0;
     for (let j = 1; j <= b.length; j++) {
-      current[j] =
-        a[i - 1] === b[j - 1] ? (previous[j - 1] ?? 0) + 1 : Math.max(previous[j] ?? 0, current[j - 1] ?? 0);
+      const above = row[j] ?? 0;
+      row[j] = a[i] === b[j - 1] ? before + 1 : Math.max(above, row[j - 1] ?? 0);
+      before = above;
     }
-    previous = current;
   }
-  return previous[b.length] ?? 0;
+  return row[b.length] ?? 0;
 }
 
 const firstLetter = (word: string) => (word.startsWith('k') ? 'c' : word[0]);
@@ -253,10 +253,11 @@ export function nameSimilarity(wanted: string, found: string, known: Known = {})
 
   const distinctive = (list: string[]) => told(list).filter((word) => !KIND_OF.has(word));
   const areas = (known.areas ?? []).flatMap((area) => (area ? told(wordsOf(area)) : []));
-  const names = [
-    [a, b],
-    [wordsOf(mainPart(wanted)), wordsOf(mainPart(found))],
-  ].map(([mine = [], theirs = []]) => compareWords(distinctive(mine), distinctive(theirs), areas));
+  const main = [mainPart(wanted), mainPart(found)];
+  const isWhole = main[0] === wanted && main[1] === found;
+  const names = [[a, b], ...(isWhole ? [] : [main.map(wordsOf)])].map(([mine = [], theirs = []]) =>
+    compareWords(distinctive(mine), distinctive(theirs), areas),
+  );
 
   const tagged = known.types && kindsIn(known.types.flatMap((type) => type.split('=')));
   let score = Math.min(0.95, Math.max(...names)) * compareKinds(kindsIn(a), kindsIn(b), tagged);

@@ -30,13 +30,15 @@ const rome = (names: string[]) =>
   testDeps({ llm: scriptedModel(drafts([names.map((n) => stop(n))])), places: fakePlaces(romePlaces()) });
 
 describe('a request that cannot be right', () => {
-  it.each([{ startDate: '2027-02-30' }, { startDate: '2027-13-01' }, { destination: '   ' }])(
-    'is refused before any work: %o',
-    async (input) => {
-      const run = collect((emit) => generateTrip(testDeps(), planRequest(input), emit, live()));
-      await expect(run).rejects.toMatchObject({ code: 'bad_request' });
-    },
-  );
+  it.each([
+    { startDate: '2027-02-30' },
+    { startDate: '2027-13-01' },
+    { startDate: '9999-12-30', durationDays: 5 },
+    { destination: '   ' },
+  ])('is refused before any work: %o', async (input) => {
+    const run = collect((emit) => generateTrip(testDeps(), planRequest(input), emit, live()));
+    await expect(run).rejects.toMatchObject({ code: 'bad_request' });
+  });
 
   it('is refused for a stored trip with an impossible date too', async () => {
     const { itinerary } = await plan({}, { deps: rome(['Pantheon']) });

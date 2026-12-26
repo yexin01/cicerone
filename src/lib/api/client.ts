@@ -5,9 +5,6 @@ import { abortedError, errorFromResponse, invalidResponseError, isApiError } fro
 import { assertSameOrigin, buildHeaders, createDeadline, failureOf, reportUnauthorized } from './request.ts';
 
 export { setAuthTokenProvider, setUnauthorizedListener } from './request.ts';
-export type { AuthTokenProvider } from './request.ts';
-export { ApiError, isAbortError, isApiError, toApiError } from './errors.ts';
-export type { ApiClientErrorCode } from './errors.ts';
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 

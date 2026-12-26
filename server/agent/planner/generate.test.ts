@@ -118,6 +118,28 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
   });
 
+  it('does not take a must-see for the town it is named after, or for a neighbor of its name', async () => {
+    const places = [
+      { name: 'Rome Cathedral', location: near(0.003) },
+      { name: 'Ponte Vecchio', location: near(0.004) },
+      { name: 'Palazzo Vecchio', location: near(0.005) },
+    ];
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Pantheon'), stop('Ponte Vecchio')]])),
+      places: fakePlaces([...romePlaces(), ...places]),
+    });
+    const mustVisit = 'Rome Cathedral, Palazzo Vecchio, Rome';
+    const { itinerary } = await plan({ durationDays: 1, mustVisit }, { deps });
+    expect(titlesOf(itinerary).flat().toSorted()).toEqual([
+      'Palazzo Vecchio',
+      'Pantheon',
+      'Ponte Vecchio',
+      'Rome Cathedral',
+    ]);
+    const mandatory = stopsOf(itinerary).filter((a) => a.isMandatory);
+    expect(mandatory.map((a) => a.title).toSorted()).toEqual(['Palazzo Vecchio', 'Rome Cathedral']);
+  });
+
   it('cuts an overloaded day to something that fits, keeping the must-see', async () => {
     const names = romePlaces()
       .map((p) => p.name)
