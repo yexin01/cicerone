@@ -16,16 +16,18 @@ import type {
   RoutingProvider,
 } from '../../types.ts';
 import { isOutage } from '../upstream.ts';
-import type { ChainedProvider } from './common.ts';
+import type { ChainedProvider, LegAnswer } from './common.ts';
 
 const COOL_DOWN_MS = 60_000;
 
 const hasRoute = (matrix: MatrixResult) =>
   matrix.durationsMinutes.some((row, i) => row.some((value, j) => i !== j && value !== null));
 
-/** One options array per pair. A provider without a batch form is asked pair by pair. */
-async function ask(provider: ChainedProvider, q: ChainQuery): Promise<TransportOption[][]> {
-  if (provider.computeChain) return provider.computeChain(q);
+/** One answer per pair. A provider without a batch form is asked pair by pair. */
+async function ask(provider: ChainedProvider, q: ChainQuery): Promise<LegAnswer[]> {
+  if (provider.routeLegs) return provider.routeLegs(q);
+  const known = (options: TransportOption[]): LegAnswer => ({ options, unreachable: [] });
+  if (provider.computeChain) return (await provider.computeChain(q)).map(known);
   const { points, departureTimes, ...rest } = q;
   let answered = false;
   let failure: unknown;
@@ -41,11 +43,11 @@ async function ask(provider: ChainedProvider, q: ChainQuery): Promise<TransportO
           departureTime: departureTimes?.[i] ?? rest.departureTime,
         });
         answered = true;
-        return options;
+        return known(options);
       } catch (err) {
         throwIfAborted(q.signal);
         failure = err;
-        return [];
+        return known([]);
       }
     },
     q.signal,
@@ -81,6 +83,7 @@ export function createFallbackRouting(
       { length: Math.max(0, q.points.length - 1) },
       () => new Map<TravelMode, TransportOption[]>(),
     );
+    const unreachable = legs.map(() => new Set<TravelMode>());
     let answered = false;
     let failure: unknown;
 
@@ -110,7 +113,8 @@ export function createFallbackRouting(
             for (const mode of group) downUntil.delete(key(index, mode));
             for (const i of missing) {
               const leg = legs[i];
-              const options = found[i - from] ?? [];
+              const { options, unreachable: none } = found[i - from] ?? { options: [], unreachable: [] };
+              for (const mode of none) unreachable[i]?.add(mode);
               for (const mode of group) {
                 const own = options.filter((o) => o.mode === mode);
                 if (!leg || leg.has(mode) || own.length === 0) continue;
@@ -126,7 +130,15 @@ export function createFallbackRouting(
       );
     }
 
-    return { legs: legs.map((leg) => modes.flatMap((mode) => leg.get(mode) ?? [])), answered, failure };
+    const chosen = legs.map((leg, i) => {
+      const all = modes.map((mode) => ({ mode, options: leg.get(mode) ?? [] }));
+      // no estimate stands against a router that found no way, unless a pair would be left with nothing
+      const possible = all.filter(
+        ({ mode, options }) => !unreachable[i]?.has(mode) || options.some((o) => o.source !== 'estimate'),
+      );
+      return (possible.some(({ options }) => options.length > 0) ? possible : all).flatMap((m) => m.options);
+    });
+    return { legs: chosen, answered, failure };
   }
 
   async function computeLeg(q: LegQuery): Promise<TransportOption[]> {

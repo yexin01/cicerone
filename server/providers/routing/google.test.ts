@@ -296,8 +296,28 @@ describe('public transport', () => {
 
   it('leaves a leg without transit where Google has none', async () => {
     stubFetch((call) => (isTransit(call) ? {} : dayFixture));
-    const legs = await createGoogleRouting(testContext()).computeChain?.(query(timed));
-    expect(legs?.[0]?.map((o) => o.id)).toEqual(['walk']);
+    const legs = await createGoogleRouting(testContext()).routeLegs?.(query(timed));
+    expect(legs?.[0]?.options.map((o) => o.id)).toEqual(['walk']);
+    expect(legs?.[0]?.unreachable).toEqual(['transit']);
+  });
+
+  it('takes "no route" for a fact only where Google knows the streets', async () => {
+    const modeOf = (call: Call) => (call.body as { travelMode: string }).travelMode;
+    const modes = ['walk' as const, 'drive' as const];
+    // a town without cars
+    stubFetch((call) => (modeOf(call) === 'DRIVE' ? {} : dayFixture));
+    const town = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(town?.[0]).toMatchObject({ options: [{ id: 'walk' }], unreachable: ['drive'] });
+    // South Korea, where it has neither
+    stubFetch(() => ({}));
+    const seoul = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(seoul?.[0]).toEqual({ options: [], unreachable: [] });
+    // a request that Google does not accept says nothing about the way
+    stubFetch((call) =>
+      modeOf(call) === 'DRIVE' ? status(400, { error: { code: 400, message: 'Bad' } }) : dayFixture,
+    );
+    const refused = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(refused?.[0]).toMatchObject({ options: [{ id: 'walk' }], unreachable: [] });
   });
 });
 
