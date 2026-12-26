@@ -133,7 +133,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       return;
     }
     // those in the destination go first: a plan has room for only so many
-    const places = sortForDestination(saved, current.destination.name);
+    const places = sortForDestination(saved, current.destination);
     startPlanning(current, today, chosenWishlist(places, current.savedPlaces));
   };
 

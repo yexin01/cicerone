@@ -54,7 +54,7 @@ export function Stay({ form }: { form: FormApi }) {
 
 export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }) {
   const { draft, change } = form;
-  const places = sortForDestination(saved, draft.destination.name);
+  const places = sortForDestination(saved, draft.destination);
   const chosen = places.filter((place) => draft.savedPlaces.includes(place.key)).length;
   return (
     <div className="flex flex-col gap-4">
