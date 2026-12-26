@@ -104,6 +104,24 @@ describe('the facts', () => {
     ]);
   });
 
+  it('name the language of the phrases only when the model gave a real tag', async () => {
+    const phrasesIn = async (phrasesLanguage: string | undefined, language?: string) => {
+      const phrases = [{ phrase: 'Bonjour', translation: 'Hello' }];
+      const { deps } = setup({}, { object: () => ({ summary: 'Busy.', phrases, phrasesLanguage }) });
+      const { brief: result } = await brief(deps, { ...rome, ...(language ? { language } : {}) });
+      return [result.phrases?.length, result.phrasesLanguage];
+    };
+    expect(await phrasesIn('fr-ca')).toEqual([1, 'fr-CA']);
+    expect(await phrasesIn('zh-hant-hk')).toEqual([1, 'zh-Hant-HK']);
+    for (const useless of [undefined, 'French', '', 'fr_CA', '<b>']) {
+      expect(await phrasesIn(useless)).toEqual([1, undefined]);
+    }
+    // phrases in the traveler's own language help nobody
+    expect(await phrasesIn('en-GB')).toEqual([undefined, undefined]);
+    expect(await phrasesIn('fr', 'fr-CH')).toEqual([undefined, undefined]);
+    expect(await phrasesIn('en-GB', 'fr-CH')).toEqual([1, 'en-GB']);
+  });
+
   it('are never overridden by the model', async () => {
     const { deps } = setup(
       {},

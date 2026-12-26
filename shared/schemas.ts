@@ -620,6 +620,8 @@ export const DestinationBriefSchema = z.object({
   phrases: z
     .array(z.object({ phrase: z.string(), translation: z.string(), pronunciation: z.string().optional() }))
     .optional(),
+  /** BCP 47 tag of the language the phrases are in: not always the first one of the country. */
+  phrasesLanguage: z.string().optional(),
   /** Public holidays that fall inside the trip dates: empty when there are none, absent when unknown. */
   holidays: z
     .array(z.object({ date: DateSchema, name: z.string(), localName: z.string().optional() }))

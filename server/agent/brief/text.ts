@@ -18,7 +18,8 @@ export function plain(value: string | undefined, max: number): string | undefine
     .replace(MARKDOWN_LINK, '$1')
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>()]+/gi, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
-    .replace(/\p{Cf}|\*\*|__|`/gu, '')
+    // zero-width joiners stay between letters: Sinhala and Persian are misspelled without them
+    .replace(/(?!(?<=[\p{L}\p{M}])[\u200C\u200D](?=\p{L}))\p{Cf}|\*\*|__|`/gu, '')
     .replace(/\(\s*\)/g, '')
     .replace(/ {2,}/g, ' ')
     .trim();

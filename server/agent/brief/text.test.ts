@@ -18,6 +18,10 @@ describe('model text', () => {
       'See the site or now',
     );
     expect(plain('   ', 10)).toBeUndefined();
+    expect(plain('\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645', 40)).toBe(
+      '\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+    );
+    expect(plain('a\u200D b\u200C\u200Dc \u200Dd', 20)).toBe('a bc d');
     expect(plain('zero​width‮', 20)).toBe('zerowidth');
   });
 
