@@ -3,7 +3,7 @@
  * second, so every request goes through one queue per server, and every routed pair is cached
  * (OpenStreetMap data may be stored). Neither has public transport.
  */
-import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { encodePolyline, haversineMeters, simplifyPath } from '../../../shared/engine/geo.ts';
 import type { LatLng, TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
@@ -84,6 +84,14 @@ function checked(leg: OpenLeg, from: LatLng, to: LatLng, mode: OpenMode): OpenLe
   }
   // no use where walking to the car and from it is as far as the whole way
   return before + after > 0 && before + after >= direct ? null : route;
+}
+
+/**
+ * The line to draw. Routers describe every bend, which for a tour by car is more than a browser can
+ * store. What is left out is not seen at the size that shows the whole way, nor in its streets.
+ */
+export function lineOf(path: readonly LatLng[], meters: number): string | undefined {
+  return path.length > 1 ? encodePolyline(simplifyPath(path, Math.max(3, meters / 10_000))) : undefined;
 }
 
 /** About one metre: enough to recognise the same stop again. */

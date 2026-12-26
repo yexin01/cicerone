@@ -3,12 +3,12 @@
  * points at another root with the same `routed-foot` / `routed-bike` / `routed-car` layout.
  */
 import { z } from 'zod';
-import { decodePolyline, encodePolyline } from '../../../shared/engine/geo.ts';
+import { decodePolyline } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { ProviderContext } from '../context.ts';
 import type { ChainedProvider } from './common.ts';
-import { createOpenRouter, type OpenMode } from './openRouter.ts';
+import { createOpenRouter, lineOf, type OpenMode } from './openRouter.ts';
 
 const PUBLIC_ROOT = 'https://routing.openstreetmap.de';
 const PROFILES: Record<OpenMode, string> = {
@@ -59,7 +59,7 @@ function read<T extends { code: string }>(schema: z.ZodType<T>, data: unknown): 
 }
 
 /** The line of one leg, joined from its steps (the overview geometry is not split by leg). */
-function legLine(steps: { geometry: string }[]): string | undefined {
+function legLine(steps: { geometry: string }[], meters: number): string | undefined {
   const path: LatLng[] = [];
   for (const step of steps) {
     for (const point of decodePolyline(step.geometry)) {
@@ -67,7 +67,7 @@ function legLine(steps: { geometry: string }[]): string | undefined {
       if (last?.lat !== point.lat || last.lng !== point.lng) path.push(point);
     }
   }
-  return path.length > 1 ? encodePolyline(path) : undefined;
+  return lineOf(path, meters);
 }
 
 export function createOsrmRouting(ctx: ProviderContext): ChainedProvider {
@@ -105,7 +105,7 @@ export function createOsrmRouting(ctx: ProviderContext): ChainedProvider {
       return legs.map((leg, i) => ({
         seconds: leg.duration,
         meters: leg.distance,
-        polyline: legLine(leg.steps),
+        polyline: legLine(leg.steps, leg.distance),
         gaps: [gap(i), gap(i + 1)],
       }));
     },

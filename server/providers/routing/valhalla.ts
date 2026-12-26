@@ -1,11 +1,11 @@
 /** Valhalla. By default the public FOSSGIS server; `VALHALLA_URL` points at another one. */
 import { z } from 'zod';
-import { decodePolyline, encodePolyline, haversineMeters } from '../../../shared/engine/geo.ts';
+import { decodePolyline, haversineMeters } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { ProviderContext } from '../context.ts';
 import type { ChainedProvider } from './common.ts';
-import { createOpenRouter, type OpenLeg, type OpenMode } from './openRouter.ts';
+import { createOpenRouter, lineOf, type OpenLeg, type OpenMode } from './openRouter.ts';
 
 const PUBLIC_ROOT = 'https://valhalla1.openstreetmap.de';
 const COSTING: Record<OpenMode, string> = { walk: 'pedestrian', bicycle: 'bicycle', drive: 'auto' };
@@ -45,11 +45,15 @@ const location = ({ lat, lng }: LatLng) => ({ lat, lon: lng });
 const metres = (km: number | null) => (km === null ? null : km * 1000);
 
 /** Valhalla encodes with precision 6; everything we hand on uses 5. */
-function line(shape: string | undefined, from: LatLng, to: LatLng): Pick<OpenLeg, 'polyline' | 'gaps'> {
+function line(
+  shape: string | undefined,
+  meters: number,
+  [from, to]: [LatLng, LatLng],
+): Pick<OpenLeg, 'polyline' | 'gaps'> {
   const path = shape ? decodePolyline(shape, 6) : [];
   const [start, end] = [path[0], path.at(-1)];
   return {
-    polyline: path.length > 1 ? encodePolyline(path) : undefined,
+    polyline: lineOf(path, meters),
     gaps: start && end && [haversineMeters(from, start), haversineMeters(end, to)],
   };
 }
@@ -104,7 +108,7 @@ export function createValhallaRouting(ctx: ProviderContext): ChainedProvider {
       return legs.map((leg, i) => ({
         seconds: leg.summary.time,
         meters: leg.summary.length * 1000,
-        ...line(leg.shape, points[i] as LatLng, points[i + 1] as LatLng),
+        ...line(leg.shape, leg.summary.length * 1000, [points[i] as LatLng, points[i + 1] as LatLng]),
       }));
     },
     async table(points, mode, signal) {
