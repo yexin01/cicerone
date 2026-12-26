@@ -181,7 +181,7 @@ interface Board {
   /** The middle of each day's stops. */
   middles: (LatLng | null)[];
   rules: Rules;
-  trials: ReturnType<typeof createTrials>;
+  trials: Trials;
   editable: (day: DayPlan) => boolean;
 }
 
@@ -191,24 +191,28 @@ interface Board {
  */
 const MAX_TIMED_STOPS = 50_000;
 
-/** Times orders and remembers them all: from one round to the next only a day or two changes. */
-function createTrials(rules: Rules, legs: LegBook) {
+interface Trials {
+  /** What a day would cost once it is timed. */
+  costOf: (day: DayPlan) => number;
+  exhausted: () => boolean;
+}
+
+/** Remembers every order it was asked about: from one round to the next only a day or two changes. */
+function createTrials(rules: Rules, legs: LegBook): Trials {
   const known = new Map<string, number>();
   let timed = 0;
-  return {
-    costOf(day: DayPlan): number {
-      const stops = day.activities.map((a) => `${a.id}@${a.time}+${a.durationMinutes}`);
-      const key = `${day.dayNumber}|${stops.join('|')}`;
-      let cost = known.get(key);
-      if (cost === undefined) {
-        cost = dayCost(settle(day, rules, legs), rules);
-        known.set(key, cost);
-        timed += day.activities.length;
-      }
-      return cost;
-    },
-    exhausted: () => timed >= MAX_TIMED_STOPS,
+  const costOf = (day: DayPlan): number => {
+    const stops = day.activities.map((a) => `${a.id}@${a.time}+${a.durationMinutes}`);
+    const key = `${day.dayNumber}|${stops.join('|')}`;
+    let cost = known.get(key);
+    if (cost === undefined) {
+      cost = dayCost(settle(day, rules, legs), rules);
+      known.set(key, cost);
+      timed += day.activities.length;
+    }
+    return cost;
   };
+  return { costOf, exhausted: () => timed >= MAX_TIMED_STOPS };
 }
 
 const without = (day: DayPlan, id: string): DayPlan => ({
@@ -303,7 +307,7 @@ function bestChange(board: Board, from: number, stop: Activity, below: number): 
  * Which stop an overfull day loses first: the one without which it works best, and of several the
  * least certain, sights before meals, the latest.
  */
-function dropCandidate(day: DayPlan, rules: Rules, costOf: (day: DayPlan) => number): Activity | undefined {
+function dropCandidate(day: DayPlan, rules: Rules, costOf: Trials['costOf']): Activity | undefined {
   const rank = (a: Activity, i: number) =>
     (a.verification === 'verified' ? 0 : 1000) +
     (isMeal(rules, a) ? 0 : 500) +
