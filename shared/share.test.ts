@@ -415,6 +415,28 @@ describe('toShareable redaction judgement', () => {
     ]);
   });
 
+  it.each(['food', 'nightlife'] as const)(
+    'does not take the stay for a sight because of a %s stop there that is not on the map',
+    (type) => {
+      const plan = trip(
+        [
+          [
+            act('there', '09:00', { title: 'An hour at Casa Maria', type }),
+            act('walk', '10:00', { title: 'Forum', description: 'Ten minutes from Casa Maria.' }),
+          ],
+        ],
+        { logistics: stay({ name: 'Casa Maria, Trastevere' }) },
+      );
+      plan.days[0]!.title = 'Settling in at Casa Maria';
+      const shared = toShareable(plan);
+      expect(JSON.stringify(shared)).not.toContain('Casa Maria');
+      expect(stops(shared)).toMatchObject([
+        { title: 'An hour at the accommodation' },
+        { description: 'Ten minutes from the accommodation.' },
+      ]);
+    },
+  );
+
   it('finds a stay without "hotel" in its name by the first part of it', () => {
     const shared = shareStop(
       { title: 'Leave the bags at Casa Maria', type: 'logistics' },

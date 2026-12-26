@@ -36,6 +36,8 @@ const STAY_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
   'custom',
   'leisure',
 ]);
+/** Activities that go to see something, so their titles name a sight. Breakfast can be at the stay. */
+const SIGHT_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>(['culture', 'nature', 'shopping']);
 const STAY_RADIUS_METERS = 150;
 /** This close it is the hotel's own breakfast room, whatever the stop is called. */
 const SAME_BUILDING_METERS = 30;
@@ -244,19 +246,16 @@ function createRedactor(itinerary: Itinerary): Redactor {
       : Infinity;
   const mentions = (value: string, patterns: RegExp[]) =>
     patterns.some((p) => value.normalize('NFC').search(p) !== -1);
-  const elsewhere = itinerary.days
-    .flatMap((day) => [
-      day.title ?? '',
-      ...day.activities
-        .filter((a) => !STAY_TYPES.has(a.type) && metersFromStay(a) > SAME_BUILDING_METERS)
-        .map((a) => a.title),
-    ])
+  const sights = itinerary.days
+    .flatMap((day) => day.activities)
+    .filter((a) => SIGHT_TYPES.has(a.type) && metersFromStay(a) > SAME_BUILDING_METERS)
+    .map((a) => a.title)
     .join('\n');
   // "Hotel Artemide, Rome" is called "Hotel Artemide" everywhere else. What "Colosseum - cozy studio"
   // is named after is a sight, which the plan goes to.
   const names = typed.flatMap((name) => {
     const first = name.split(/[,;\n(|]|\s[-–—]\s/)[0]?.trim() ?? '';
-    const isName = distinctive(first) && (IS_HOTEL.test(first) || !mentions(elsewhere, [nameNeedle(first)]));
+    const isName = distinctive(first) && (IS_HOTEL.test(first) || !mentions(sights, [nameNeedle(first)]));
     return isName ? [name, first] : [name];
   });
   const addresses = [accommodation.address, place?.address ?? ''].map((address) => address.trim());
