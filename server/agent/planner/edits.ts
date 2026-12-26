@@ -187,6 +187,9 @@ export async function applyEdits(
     if (onTimeline(type, parseTime(time)) >= now) return time;
     return formatTime(Math.min(23 * 60 + 55, roundUpMinutes(now, 5)));
   };
+  /** Marks a time as the traveler's own when it is the one that was asked for. */
+  const asChosen = ({ hourAsked, startTime, stop }: Edit, time: string) =>
+    hourAsked && normalizeTime(startTime ?? stop?.startTime ?? '') === time ? { timeChosen: true } : {};
   /** Why this edit may not touch the stop, or `undefined` when it may. */
   const against = ({ activity, day }: Located, action: Edit['action']): string | undefined => {
     return inScope(day)
@@ -232,7 +235,13 @@ export async function applyEdits(
         if (time === activity.time && durationMinutes === activity.durationMinutes) return undefined;
         return {
           id: activity.id,
-          ops: () => [{ op: 'update_activity', activityId: activity.id, patch: { time, durationMinutes } }],
+          ops: () => [
+            {
+              op: 'update_activity',
+              activityId: activity.id,
+              patch: { time, durationMinutes, ...asChosen(edit, time) },
+            },
+          ],
           note: `Changed the timing of ${activity.title} on day ${day.dayNumber}.`,
         };
       }
@@ -252,7 +261,11 @@ export async function applyEdits(
               toDayNumber: to.dayNumber,
               toIndex: timeIndex(trip, to.dayNumber, time, activity.type, activity.id),
             },
-            { op: 'update_activity', activityId: activity.id, patch: { time } },
+            {
+              op: 'update_activity',
+              activityId: activity.id,
+              patch: { time, ...asChosen(edit, time) },
+            },
           ],
           note:
             to === day
@@ -298,7 +311,7 @@ export async function applyEdits(
       edit.startTime ?? edit.stop.startTime,
       replaced?.time ?? (proposal.start !== undefined ? formatTime(proposal.start) : '12:00'),
     );
-    const activity = newActivity(proposal, time, city, itinerary);
+    const activity = { ...newActivity(proposal, time, city, itinerary), ...asChosen(edit, time) };
     return replaced
       ? {
           id,

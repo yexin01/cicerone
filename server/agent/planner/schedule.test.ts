@@ -90,20 +90,13 @@ describe('fileStop', () => {
     return [plan.slots.get(stop.id), plan.holds.get(stop.id)];
   };
 
-  it('holds a stop at the hour the traveler gave it, whatever the time of day', () => {
+  it('holds a view at sunset and a bar past midnight for their part of the day, and no tour', () => {
     expect(filed(at('tour', '15:30'))).toEqual(['any', undefined]);
-    expect(filed(at('tour', '15:30', { timeChosen: true }))).toEqual(['any', 930]);
-    expect(filed(at('early lunch', '11:15', { type: 'food', timeChosen: true }))).toEqual(['lunch', 675]);
-    expect(filed(at('bar', '00:30', { type: 'nightlife', timeChosen: true }))).toEqual(['night', 1470]);
-  });
-
-  it('gives up an evening the planner chose for a view by day, but not one the traveler chose', () => {
-    const sunset = { type: 'nature', tags: ['outdoor', 'evening'] } as const;
-    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags] }))).toEqual(['evening', 1125]);
-    expect(filed(at('view', '18:45', { ...sunset, tags: [...sunset.tags], timeChosen: true }))).toEqual([
-      'any',
+    expect(filed(at('view', '18:45', { type: 'nature', tags: ['outdoor', 'evening'] }))).toEqual([
+      'evening',
       1125,
     ]);
+    expect(filed(at('bar', '00:30', { type: 'nightlife' }))).toEqual(['night', 23 * 60]);
   });
 });
 

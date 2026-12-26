@@ -32,16 +32,12 @@ export const onTimeline = (type: ActivityType, minutes: number) =>
     : minutes;
 
 /** Which part of the day a stop belongs to, from its kind and the time the planner had in mind. */
-export function slotOf(
-  activity: Pick<Activity, 'type' | 'tags' | 'time' | 'timeChosen'>,
-  time: number | undefined,
-): Slot {
+export function slotOf(activity: Pick<Activity, 'type' | 'tags' | 'time'>, time: number | undefined): Slot {
   const { type } = activity;
   const proposed = time === undefined ? undefined : onTimeline(type, time);
   if (type === 'nightlife') return 'night';
   if (proposed === undefined) return 'any';
-  // an hour that was asked for is kept as it is, and never given up for one by day
-  if (type !== 'food') return isForTheEvening(activity) && !activity.timeChosen ? 'evening' : 'any';
+  if (type !== 'food') return isForTheEvening(activity) ? 'evening' : 'any';
   if (proposed < 11 * 60) return 'breakfast';
   if (proposed < 15 * 60) return 'lunch';
   return proposed >= 17 * 60 + 30 ? 'dinner' : 'any';
@@ -82,11 +78,10 @@ export function fileStop(
   activity: Activity,
   { slots, holds }: { slots: Map<string, Slot>; holds: Map<string, number> },
 ): void {
-  const { id, type, time, timeChosen } = activity;
+  const { id, type, time } = activity;
   const minutes = tryParseTime(time) ?? undefined;
   const slot = slotOf(activity, minutes);
-  const proposed = minutes === undefined ? undefined : onTimeline(type, minutes);
-  const hold = timeChosen ? proposed : holdFor(slot, proposed);
+  const hold = holdFor(slot, minutes === undefined ? undefined : onTimeline(type, minutes));
   slots.set(id, slot);
   if (hold === undefined) holds.delete(id);
   else holds.set(id, hold);

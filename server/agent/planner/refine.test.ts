@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addMinutesToTime, parseTime } from '../../../shared/engine/index.ts';
+import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
@@ -47,6 +47,7 @@ const edit = (action: Edit['action'], activityId: string | null, extra: Partial<
   activityId,
   dayNumber: null,
   startTime: null,
+  hourAsked: false,
   durationMinutes: null,
   stop: null,
   ...extra,
@@ -595,6 +596,27 @@ describe('refineTrip: a trip that is under way', () => {
       );
       expect(titlesOf(result.itinerary)[0]).not.toContain('Pantheon');
     }
+  });
+});
+
+describe('refineTrip: an hour in the request', () => {
+  /** The hours of the first day once a stop before the change is taken out. */
+  const afterwards = async (hourAsked: boolean, change: (asked: Partial<Edit>) => Edit) => {
+    const { deps } = editing([change({ startTime: '18:30', hourAsked })]);
+    const { itinerary } = await refine({ itinerary: trip, instruction: 'later' }, { deps });
+    const earlier = { op: 'remove_activity', activityId: idOf('Trevi Fountain') } as const;
+    return applyOps(itinerary, [earlier]).itinerary.days[0]?.activities.map((a) => a.time);
+  };
+
+  it.each<[string, (asked: Partial<Edit>) => Edit]>([
+    ['retime', (asked) => edit('retime', idOf('Spanish Steps'), asked)],
+    ['move', (asked) => edit('move', idOf('Colosseum'), { dayNumber: 1, ...asked })],
+    ['add', (asked) => edit('add', null, { dayNumber: 1, stop: stop('Piazza Navona'), ...asked })],
+    ['replace', (asked) => edit('replace', idOf('Spanish Steps'), { stop: stop('Piazza Navona'), ...asked })],
+  ])('is left alone by later changes: %s', async (_action, change) => {
+    expect(await afterwards(true, change)).toContain('18:30');
+    // one that the model picked gives way like any other
+    expect(await afterwards(false, change)).not.toContain('18:30');
   });
 });
 

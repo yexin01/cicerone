@@ -436,7 +436,7 @@ function detailDay(ctx: MockLlmContext) {
 
 type Stop = TripRendering['days'][number]['stops'][number];
 
-const NO_EDIT = { dayNumber: null, startTime: null, durationMinutes: null, stop: null };
+const NO_EDIT = { dayNumber: null, startTime: null, hourAsked: false, durationMinutes: null, stop: null };
 
 interface Picker {
   trip: TripRendering;

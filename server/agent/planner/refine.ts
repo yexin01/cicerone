@@ -57,7 +57,7 @@ import { askModel } from './model.ts';
 import { refinePrompt, type DayFacts } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
-import { fileStop, type Slot } from './schedule.ts';
+import { slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
 
@@ -423,10 +423,10 @@ function refineRules(
   const slots = new Map<string, Slot>();
   const holds = new Map<string, number>();
   for (const activity of checked.days.flatMap((d) => d.activities)) {
-    fileStop(activity, { slots, holds });
-    const time = tryParseTime(activity.time);
+    const time = tryParseTime(activity.time) ?? undefined;
+    slots.set(activity.id, slotOf(activity, time));
     // an edit keeps the rest of the plan where it was
-    if (time !== null) holds.set(activity.id, time);
+    if (time !== undefined) holds.set(activity.id, time);
   }
   const pace = paceSettings(preferences.pace);
   return {

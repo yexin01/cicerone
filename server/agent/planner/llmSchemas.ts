@@ -61,6 +61,8 @@ export const EditSchema = z.object({
   activityId: z.string().nullable(),
   dayNumber: z.number().nullable(),
   startTime: z.string().nullable(),
+  /** Whether the hour is the traveler's own, which later changes leave alone. */
+  hourAsked: z.boolean(),
   durationMinutes: z.number().nullable(),
   stop: DraftStopSchema.nullable(),
 });

@@ -109,7 +109,8 @@ export async function repairWithModel(
       call.ms,
       signal,
     );
-    edits = object.edits;
+    // nobody asked for an hour here
+    edits = object.edits.map((edit) => ({ ...edit, hourAsked: false }));
   } catch {
     // the plan stands as code left it, with its warnings
     throwIfAborted(signal);

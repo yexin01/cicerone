@@ -138,7 +138,7 @@ function holdsOn(day: DayPlan, rules: Rules, window: DayWindow): ReadonlyMap<str
     if (hold === undefined) continue;
     const about = { date: day.date, window, hours: rules.hours(stop) };
     const slot = rules.slots.get(stop.id) ?? 'any';
-    holds.set(stop.id, stop.timeChosen ? hold : easedHold(hold, slot, stop, about));
+    holds.set(stop.id, easedHold(hold, slot, stop, about));
   }
   return holds;
 }

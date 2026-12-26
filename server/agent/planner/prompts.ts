@@ -201,7 +201,7 @@ export interface TripRendering {
 }
 
 const EDIT_CONTRACT =
-  'Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. Never return the whole itinerary.';
+  'Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. hourAsked is true only when the request itself names the hour in startTime. Never return the whole itinerary.';
 
 export function repairPrompt(args: {
   trip: TripRendering;
@@ -213,7 +213,7 @@ export function repairPrompt(args: {
   return build({
     role: 'You repair a travel plan. Code has checked it and found problems it could not fix itself.',
     contract: EDIT_CONTRACT,
-    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep. A stop marked hourSet keeps its time if at all possible.',
+    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep.',
     profile: renderProfileForPrompt(args.profile, args.preferences),
     untrusted: { trip: args.trip },
     payload: { problems: args.problems },
