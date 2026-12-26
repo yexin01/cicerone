@@ -19,19 +19,14 @@ import { usePlaceSearch } from '../../lib/api/queries.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { estimateTravel, haversineMeters } from '../../../shared/engine/geo.ts';
 import { googleMapsDirectionsUrl } from '../../../shared/links.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
 import { scoreForProfile } from '../../../shared/personalization.ts';
-import type {
-  ActivityType,
-  Itinerary,
-  LatLng,
-  PlaceSummary,
-  TravelPreferences,
-} from '../../../shared/schemas.ts';
+import type { Itinerary, LatLng, PlaceSummary, TravelPreferences } from '../../../shared/schemas.ts';
 import { PlaceCard, standingOut } from '../places/index.ts';
 import { applyChange, type Change } from './actions.ts';
 import { movedText } from './format.ts';
@@ -41,20 +36,20 @@ import type { TodayLocation } from './useTodayLocation.ts';
 interface Category {
   label: string;
   type: string;
-  kind: ActivityType;
-  minutes: number;
+  /** Where a visit on the way is shorter than one that was planned. */
+  minutes?: number;
 }
 
 const CATEGORIES: readonly Category[] = [
-  { label: 'Coffee', type: 'cafe', kind: 'food', minutes: 30 },
-  { label: 'Food', type: 'restaurant', kind: 'food', minutes: 60 },
-  { label: 'Museum', type: 'museum', kind: 'culture', minutes: 90 },
-  { label: 'Viewpoint', type: 'viewpoint', kind: 'nature', minutes: 30 },
-  { label: 'Park', type: 'park', kind: 'nature', minutes: 45 },
-  { label: 'Pharmacy', type: 'pharmacy', kind: 'custom', minutes: 15 },
-  { label: 'ATM', type: 'atm', kind: 'custom', minutes: 10 },
-  { label: 'Toilets', type: 'toilets', kind: 'custom', minutes: 10 },
-  { label: 'Supermarket', type: 'supermarket', kind: 'shopping', minutes: 30 },
+  { label: 'Coffee', type: 'cafe' },
+  { label: 'Food', type: 'restaurant', minutes: 60 },
+  { label: 'Museum', type: 'museum' },
+  { label: 'Viewpoint', type: 'viewpoint' },
+  { label: 'Park', type: 'park' },
+  { label: 'Pharmacy', type: 'pharmacy' },
+  { label: 'ATM', type: 'atm' },
+  { label: 'Toilets', type: 'toilets' },
+  { label: 'Supermarket', type: 'supermarket' },
 ];
 
 /** Distances within one step count as equal, so that the traveler's taste can decide. */
@@ -120,8 +115,12 @@ export function NearMe({
   const meters = (place: PlaceSummary) =>
     place.location && around ? haversineMeters(around.at, place.location) : undefined;
   const step = (place: PlaceSummary) => Math.floor((meters(place) ?? Number.MAX_SAFE_INTEGER) / STEP_METERS);
+  const asStop = (place: PlaceSummary): NewActivity => ({
+    ...stopFromPlace(place, { searched: category?.label }),
+    ...(category?.minutes ? { durationMinutes: category.minutes } : {}),
+  });
   const suits = (place: PlaceSummary) =>
-    category ? scoreForProfile({ type: category.kind, tags: place.types ?? [] }, profile) : 0;
+    scoreForProfile({ type: asStop(place).type, tags: place.types ?? [] }, profile);
   const results = (query.data?.places ?? [])
     .filter((place) => closedToo || place.openNow !== false)
     .sort(
@@ -138,19 +137,9 @@ export function NearMe({
     ownWords(place) ? `${category?.label ?? 'Place'}, result ${index + 1}` : place.name;
 
   const add = (place: PlaceSummary) => {
-    if (!category || dayNumber === undefined) return;
-    const google = place.provider === 'google';
-    const activity: NewActivity = {
-      // A Google name or address may not be kept: the stop keeps our words and the place id.
-      title: google ? category.label : place.name,
-      ...(google || !place.address ? {} : { location: place.address }),
-      type: category.kind,
-      durationMinutes: category.minutes,
-      place: { provider: place.provider, id: place.id },
-      ...(place.location ? { coordinates: place.location } : {}),
-    };
+    if (dayNumber === undefined) return;
     const walk = estimateTravel('walk', meters(place) ?? 0).durationMinutes;
-    const insertion = planInsert(trip, dayNumber, activity, freeFrom + walk, booked, preferences);
+    const insertion = planInsert(trip, dayNumber, asStop(place), freeFrom + walk, booked, preferences);
     if (!insertion) {
       toast.info('There is no room for it now', {
         description: 'It would push a stop that is booked, locked or a journey.',
@@ -311,6 +300,7 @@ export function NearMe({
                                   useUiStore.getState().openDetails({
                                     place: { provider: place.provider, id: place.id },
                                     name,
+                                    stop: asStop(place),
                                   })
                                 }
                               >

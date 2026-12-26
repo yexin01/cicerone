@@ -344,6 +344,18 @@ describe('a place that is not in the plan yet', () => {
     expect(screen.getByText('Added to day 2')).toBeInTheDocument();
   });
 
+  it('is added as the card it was opened from would add it', async () => {
+    details({ name: 'Da Enzo', primaryTypeLabel: 'Restaurant' });
+    const place = { provider: 'osm', id: 'osm:way/1' } as const;
+    const stop = { title: 'Da Enzo', type: 'food', time: '19:30', durationMinutes: 90, place } as const;
+    open({ place, name: 'Da Enzo', stop });
+    await screen.findByText('Restaurant');
+    await userEvent.click(screen.getByRole('button', { name: 'Add to day' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Day 2/ }));
+    const added = useTripsStore.getState().trips['trip-florence']?.days[1]?.activities;
+    expect(added?.find((a) => a.title === 'Da Enzo')).toMatchObject({ time: '19:30', durationMinutes: 90 });
+  });
+
   it('is added once to the only day of a trip, also with a double click', async () => {
     details({ name: 'Gelato Lab', primaryTypeLabel: 'Ice cream shop' });
     open(

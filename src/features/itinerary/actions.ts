@@ -283,10 +283,10 @@ export function createActions(tripId: string, host: ActionHost) {
       const best = dayNumber === undefined ? bestDayFor(trip, idea) : null;
       const target = dayNumber ?? best?.dayNumber;
       if (target === undefined) return;
-      const added = actions.add(ideaActivity(idea), {
-        dayNumber: target,
-        ...(index === undefined ? {} : { index }),
-      });
+      const stop = ideaActivity(idea);
+      // dropped between two stops, it goes there and not to the usual hour of such a meal
+      if (index !== undefined) delete stop.time;
+      const added = actions.add(stop, { dayNumber: target, ...(index === undefined ? {} : { index }) });
       if (!added) return;
       toastWithUndo(tripId, `Added ${idea.name} to day ${target}`, {
         description:

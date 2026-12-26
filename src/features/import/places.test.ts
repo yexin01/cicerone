@@ -99,7 +99,7 @@ describe('into the plan', () => {
     expect(activity).toEqual({
       title: 'gelato place',
       type: 'food',
-      durationMinutes: 75,
+      durationMinutes: 30,
       description: 'Pistachio',
       place: { provider: 'google', id: 'ChIJ1' },
       coordinates: { lat: 43.767, lng: 11.25 },

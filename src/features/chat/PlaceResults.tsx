@@ -5,8 +5,9 @@ import { Badge, Button, IconButton, Menu, MenuItem } from '../../components/ui/i
 import { useCapabilities } from '../../lib/config.ts';
 import { useTrip, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import { PlaceCard, addToDay } from '../places/index.ts';
-import { activityFor, dayFor, dayWith } from './places.ts';
+import { dayFor, dayWith } from './places.ts';
 
 const FIRST = 3;
 
@@ -34,13 +35,19 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
   }, [added]);
 
   const pin = (activeId?: string) =>
-    useUiStore.getState().setPreviewPlaces({ source: 'chat', places, ...(activeId ? { activeId } : {}) });
+    useUiStore.getState().setPreviewPlaces({
+      source: 'chat',
+      places,
+      ...(searched ? { searched } : {}),
+      ...(activeId ? { activeId } : {}),
+    });
+  const asStop = (place: PlaceSummary) =>
+    stopFromPlace(place, { searched, title: ownName ? place.name : undefined });
 
   const add = (place: PlaceSummary, dayNumber: number) => {
     const current = useTripsStore.getState().trips[tripId];
     if (!current) return;
-    const activity = activityFor(place, { ownName, ...(searched ? { searched } : {}) });
-    if (addToDay(current, tripId, dayNumber, activity)) setAdded(place.id);
+    if (addToDay(current, tripId, dayNumber, asStop(place))) setAdded(place.id);
   };
 
   const shown = all ? places : places.slice(0, FIRST);
@@ -109,6 +116,7 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
                         useUiStore.getState().openDetails({
                           place: { provider: place.provider, id: place.id },
                           name: place.name,
+                          stop: asStop(place),
                         })
                       }
                     >

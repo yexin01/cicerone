@@ -9,6 +9,7 @@ import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
 import { useActivityCheck } from '../../lib/trip/hydrate.ts';
 import { allStops, findStop, type Stop } from '../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import { activityMapPoint, type MapPoint } from '../../../shared/links.ts';
 import type { PlaceDetails, PlaceRef } from '../../../shared/schemas.ts';
@@ -18,8 +19,6 @@ import { GooglePlace } from './GooglePlace.tsx';
 import { MatchPlace } from './MatchPlace.tsx';
 import { PlaceActions } from './PlaceActions.tsx';
 import { PlanContext } from './PlanContext.tsx';
-import { activityFromPlace } from './activityFromPlace.ts';
-import { wordsOfResult } from './nearby.ts';
 import { addToDay } from './planActions.ts';
 
 /** Stops of these kinds need no place: a free afternoon is not a lookup that failed. */
@@ -128,10 +127,8 @@ function Details({
       ? {
           days,
           onPick: (dayNumber: number) => {
-            const summary = details ?? { ...ref, name: target.name ?? '' };
-            // In full mode a Google name may be what we were handed: it is not copied into a stop.
-            const own = googleOnly ? wordsOfResult(target.name ?? '') : '';
-            addToDay(trip, tripId, dayNumber, activityFromPlace(summary, own));
+            const found = details ?? { ...ref, name: target.name ?? '' };
+            addToDay(trip, tripId, dayNumber, target.stop ?? stopFromPlace(found));
           },
         }
       : undefined;

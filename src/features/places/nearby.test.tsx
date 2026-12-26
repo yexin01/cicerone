@@ -130,7 +130,8 @@ describe('nearby search', () => {
   });
 
   it('adds a result to the day where it fits, for as long as such a visit takes', async () => {
-    searches([placeSummary({ name: 'Caffè Gilli', location: { lat: 43.7715, lng: 11.2554 } })]);
+    const cafe = { name: 'Caffè Gilli', primaryType: 'cafe', primaryTypeLabel: 'Café' };
+    searches([placeSummary({ ...cafe, location: { lat: 43.7715, lng: 11.2554 } })]);
     open();
     await userEvent.click(chip('Coffee'));
     await userEvent.dblClick(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
@@ -203,7 +204,7 @@ describe('nearby search', () => {
   });
 
   it('stays between two stops after something was added between them', async () => {
-    const asked = searches();
+    const asked = searches([placeSummary({ primaryType: 'cafe', primaryTypeLabel: 'Café' })]);
     open();
     const around = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Search around' });
     await userEvent.selectOptions(around(), 'Between Trattoria Mario and Uffizi');
@@ -215,14 +216,15 @@ describe('nearby search', () => {
     expect(around().selectedOptions[0]).toHaveTextContent('Between Trattoria Mario and Uffizi');
   });
 
-  it('opens the details of a result', async () => {
-    searches();
+  it('opens the details of a result, which add what its card adds', async () => {
+    searches([placeSummary({ name: 'Da Enzo', primaryType: 'restaurant', primaryTypeLabel: 'Restaurant' })]);
     open();
-    await userEvent.click(chip('Coffee'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Details for Mercato Centrale' }));
-    expect(useUiStore.getState().detailsTarget).toEqual({
+    await userEvent.click(chip('Dinner'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Details for Da Enzo' }));
+    expect(useUiStore.getState().detailsTarget).toMatchObject({
       place: { provider: 'osm', id: 'osm:node/1' },
-      name: 'Mercato Centrale',
+      name: 'Da Enzo',
+      stop: { title: 'Da Enzo', type: 'food', time: '19:30', durationMinutes: 90 },
     });
   });
 

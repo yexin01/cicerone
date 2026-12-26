@@ -16,6 +16,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { IconButton, useReducedMotion, useResizeObserver, useTheme } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useGeolocation } from '../../lib/hooks/useGeolocation.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -37,6 +38,8 @@ import {
   buildMapModel,
   initialView,
   isStopPin,
+  keptTitle,
+  stopFromPin,
   type MapPin,
   type PreviewPin,
   type SavedPin,
@@ -95,6 +98,7 @@ function zIndexOf(pin: MapPin, selected: boolean, hovered: boolean): number {
 export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }: MapViewProps) {
   // Anything from Google stays off a map that is not Google's.
   const withholdGoogle = provider.kind !== 'google';
+  const ownLabels = useCapabilities().placeDetailsUi === 'google_ui_kit';
   const selectedDay = useUiStore((s) => s.selectedDayNumber);
   const selectedId = useUiStore((s) => s.selectedActivityId);
   const hoveredId = useUiStore((s) => s.hoveredActivityId);
@@ -324,10 +328,14 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
         forDate: pin.date,
         ...(place ? { place } : {}),
       });
-    } else {
-      const place = pin.kind === 'preview' ? pin.place : pin.kind === 'saved' ? pin.saved.place : undefined;
+    } else if (pin.kind !== 'stay') {
+      const place = pin.kind === 'preview' ? pin.place : pin.saved.place;
       if (place) {
-        ui.openDetails({ place: { provider: place.provider, id: place.id }, name: pin.title });
+        ui.openDetails({
+          place: { provider: place.provider, id: place.id },
+          name: pin.title,
+          stop: stopFromPin(pin, keptTitle(pin, ownLabels)),
+        });
       }
     }
   };

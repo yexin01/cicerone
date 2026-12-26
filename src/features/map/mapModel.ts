@@ -6,10 +6,12 @@
 import { boundsOf, decodePolyline, haversineMeters } from '../../../shared/engine/geo.ts';
 import { getSelectedOption } from '../../../shared/engine/transport.ts';
 import { isValidCoordinates } from '../../../shared/links.ts';
+import type { NewActivity } from '../../../shared/ops.ts';
 import type { Activity, ExtractedPlace, Itinerary, LatLng, PlaceSummary } from '../../../shared/schemas.ts';
 import { isGooglePlace } from '../../../shared/storage.ts';
 import type { PreviewPlaces } from '../../lib/stores/ui.ts';
 import { allStops, dayColorNumber, type Stop } from '../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 
 export type PinKind = 'stop' | 'transfer' | 'stay' | 'saved' | 'preview';
 export type LineMode = 'walk' | 'transit' | 'drive' | 'bicycle' | 'taxi' | 'other';
@@ -52,11 +54,28 @@ export interface PreviewPin extends PinBase {
   /** Missing where nothing on the map was matched to it. */
   place?: PlaceSummary;
   source: PreviewPlaces['source'];
+  /** What it was searched with. */
+  searched?: string;
   /** The one its source is pointing at. */
   active: boolean;
 }
 
 export type MapPin = StopPin | StayPin | SavedPin | PreviewPin;
+
+/**
+ * What a pin is called in words that may be kept. A name of Google's may not; what strict mode calls
+ * a suggestion (`ownLabels`) and what the traveler pasted may.
+ */
+export const keptTitle = (pin: PreviewPin | SavedPin, ownLabels: boolean): string | undefined =>
+  pin.kind === 'preview' && pin.place?.provider === 'google' && !ownLabels ? undefined : pin.title;
+
+/** The stop that a suggestion or a saved place becomes. */
+export function stopFromPin(pin: PreviewPin | SavedPin, title: string | undefined): NewActivity {
+  const known =
+    pin.kind === 'saved' ? { type: pin.saved.category } : pin.searched ? { searched: pin.searched } : {};
+  const place = pin.kind === 'saved' ? pin.saved.place : pin.place;
+  return { ...stopFromPlace(place, { title, ...known }), coordinates: pin.at };
+}
 
 export const isStopPin = (pin: MapPin): pin is StopPin => pin.kind === 'stop' || pin.kind === 'transfer';
 
@@ -284,6 +303,7 @@ function previewPins(preview: PreviewPlaces | null, withholdGoogle: boolean) {
       name: `${PREVIEW_PREFIX[preview!.source]}: ${place.name}`,
       place,
       source: preview!.source,
+      ...(preview!.searched ? { searched: preview!.searched } : {}),
       active: preview!.activeId === place.id,
     });
   }

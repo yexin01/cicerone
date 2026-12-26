@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import { z } from 'zod';
+import type { NewActivity } from '../../../shared/ops.ts';
 import type { ExtractedPlace, LatLng, PlaceRef, PlaceSummary } from '../../../shared/schemas.ts';
 import { browserStorage, parseJson, readItem, tabStorage, watchStorage, writeItem } from './persistence.ts';
 import { useProfileStore } from './profile.ts';
@@ -25,6 +26,8 @@ export interface FocusRequest {
 export interface PreviewPlaces {
   source: 'chat' | 'search' | 'alternatives' | 'wishlist' | 'import';
   places: PlaceSummary[];
+  /** What they were searched with. */
+  searched?: string;
   /** Places nothing on the map was matched to: pinned where the traveler's own file puts them. */
   unmatched?: ExtractedPlace[];
   activeId?: string;
@@ -44,6 +47,8 @@ export interface DetailsTarget {
   place?: PlaceRef;
   name?: string;
   forDate?: string;
+  /** What the card it was opened from puts into a plan: the details add the same. */
+  stop?: NewActivity;
 }
 
 export interface UserLocation {

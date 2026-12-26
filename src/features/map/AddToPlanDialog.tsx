@@ -3,12 +3,10 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Dialog, Field, Input, Select } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
-import { guessStopType } from '../../lib/trip/stopType.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
-import type { NewActivity } from '../../../shared/ops.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { addToDay } from '../places/index.ts';
-import type { PreviewPin, SavedPin } from './mapModel.ts';
+import { keptTitle, stopFromPin, type PreviewPin, type SavedPin } from './mapModel.ts';
 
 export function AddToPlanDialog({
   tripId,
@@ -23,32 +21,16 @@ export function AddToPlanDialog({
   initialDay: number;
   onClose: () => void;
 }) {
-  const { placeDetailsUi } = useCapabilities();
-  const place = pin.kind === 'preview' ? pin.place : pin.saved.place;
-  // A Google name is never written into a trip. A saved place is named by what the traveler pasted,
-  // and in strict mode a suggestion's name is already our own.
-  const borrowed =
-    pin.kind === 'preview' && place?.provider === 'google' && placeDetailsUi !== 'google_ui_kit';
+  const kept = keptTitle(pin, useCapabilities().placeDetailsUi === 'google_ui_kit');
+  const borrowed = kept === undefined;
   const [day, setDay] = useState(String(initialDay));
   const [name, setName] = useState('');
-  const title = (borrowed ? name : pin.title).trim().slice(0, 200);
+  const title = (kept ?? name).trim();
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!title) return;
-    const saved = pin.kind === 'saved' ? pin.saved : undefined;
-    const activity: NewActivity = {
-      title,
-      type:
-        saved?.category ??
-        guessStopType(place?.primaryTypeLabel, place?.primaryType, ...(place?.types ?? []), title) ??
-        'custom',
-      durationMinutes: 60,
-      coordinates: pin.at,
-      ...(place ? { place: { provider: place.provider, id: place.id } } : {}),
-      ...(place?.address && place.provider !== 'google' ? { location: place.address.slice(0, 300) } : {}),
-    };
-    if (addToDay(trip, tripId, Number(day), activity)) onClose();
+    if (addToDay(trip, tripId, Number(day), stopFromPin(pin, title))) onClose();
   };
 
   return (

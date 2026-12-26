@@ -737,6 +737,32 @@ describe('adding a stop', () => {
     expect(screen.getByRole('button', { name: 'Call home' })).toHaveFocus();
   });
 
+  it('knows when a dinner is and how long it takes, and lets both be changed', async () => {
+    const { user } = await open();
+    const type = async (button: string) => {
+      await user.click(screen.getByRole('button', { name: button }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+      await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Dinner with Anna');
+      await screen.findByRole('option', { name: /^Use “Dinner with Anna” as typed/ });
+      await user.keyboard('{Escape}');
+      return dialog;
+    };
+    const dialog = await type('Add a stop to day 1');
+    expect(dialog.getByLabelText('Type')).toHaveValue('food');
+    expect(dialog.getByLabelText('Length')).toHaveValue('90');
+    await user.selectOptions(dialog.getByLabelText('Length'), '120');
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+    const dinner = trip().days[0]!.activities.at(-1)!;
+    expect(dinner).toMatchObject({ title: 'Dinner with Anna', time: '19:30', durationMinutes: 120 });
+    // the usual hour is a guess, not a wish
+    expect(dinner.timeChosen).toBeUndefined();
+
+    // where "+" was pressed counts for more than the usual hour
+    const again = await type('Add a stop after Duomo');
+    await user.click(again.getByRole('button', { name: 'Add stop' }));
+    expect(titles().slice(0, 2)).toEqual(['Duomo', 'Dinner with Anna']);
+  });
+
   it('takes a start time that is typed for the wish it is', async () => {
     const { user } = await open();
     await user.click(screen.getByRole('button', { name: 'Add a stop to day 1' }));

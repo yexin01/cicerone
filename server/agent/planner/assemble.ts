@@ -8,6 +8,7 @@ import {
   checkOpen,
   haversineMeters,
   isForTheEvening,
+  kindOfPlace,
   parseTime,
 } from '../../../shared/engine/index.ts';
 import type {
@@ -25,7 +26,7 @@ import { planningWindow, type TripRequest } from './context.ts';
 import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
-import type { StopType } from './llmSchemas.ts';
+import { STOP_TYPES, type StopType } from './llmSchemas.ts';
 import { unsuitable } from './needs.ts';
 import {
   kindWords,
@@ -154,22 +155,10 @@ function withoutStrays<T extends { day: DraftDay; resolution: Resolution }>(look
   });
 }
 
-/** What the types of a place make of it; the first that fits counts. */
-const KINDS: [StopType, RegExp][] = [
-  ['culture', kindWords('museum|gallery|church|temple|shrine|castle|palace|monument|theat(?:er|re)')],
-  // somewhere to look around, though people eat there too
-  ['shopping', kindWords('market|marketplace|bazaar')],
-  ['nightlife', kindWords('night_club|nightclub|bar|pub')],
-  ['food', kindWords('restaurant|cafe|coffee|food|bakery')],
-  ['leisure', kindWords('bath|spa|sauna|hot_spring|(?:theme|amusement|water)_park|zoo|aquarium')],
-  ['nature', kindWords('park|viewpoint|natural|garden|beach')],
-  ['shopping', kindWords('shopping|store|shop|mall')],
-];
-
-function kindOfPlace(place: PlaceSummary | undefined): StopType {
-  const kindOf = (types: readonly string[]) =>
-    KINDS.find(([, words]) => types.some((t) => words.test(t)))?.[0];
-  return (place?.primaryType && kindOf([place.primaryType])) || kindOf(place?.types ?? []) || 'culture';
+/** The kind of stop a must-see makes. A station somebody wants to see is a sight. */
+function kindOfWish(place: PlaceSummary | undefined): StopType {
+  const kind = STOP_TYPES.find((type) => type === kindOfPlace(place ?? {}));
+  return kind ?? 'culture';
 }
 
 const SNACKS = kindWords('cafe|coffee|tea|bakery|ice_cream|dessert');
@@ -450,7 +439,7 @@ function addMissingWishes(
       if (visitsTown(out, wish)) continue;
       const { resolution } = wish;
       const place = resolution.status === 'matched' ? resolution.place : undefined;
-      const type = kindOfPlace(place);
+      const type = kindOfWish(place);
       const snack = place !== undefined && type === 'food' && isSnackBar(place);
       const table =
         resolution.status === 'matched' && type === 'food' && !snack

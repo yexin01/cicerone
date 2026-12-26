@@ -6,13 +6,13 @@
 
 import { slotFor } from '../../lib/trip/placing.ts';
 import { destinationNow } from '../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import { bestDayForPlace, sameName } from '../../../shared/engine/bestDay.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type {
-  ActivityType,
   ExtractedPlace,
   Itinerary,
   LatLng,
@@ -110,14 +110,6 @@ export function reviewRows(
 
 /* Becoming a stop ----------------------------------------------------------------------------- */
 
-const MINUTES: Partial<Record<ActivityType, number>> = {
-  culture: 90,
-  food: 75,
-  nature: 90,
-  leisure: 90,
-  nightlife: 120,
-};
-
 /** The page something came from, when it may be linked to. */
 export function sourceLink(item: WishlistItem): { url: string; label: string } | undefined {
   const url = [item.source?.url, item.type === 'url' ? item.content : undefined].find(isSafeHttpUrl);
@@ -127,18 +119,11 @@ export function sourceLink(item: WishlistItem): { url: string; label: string } |
 }
 
 export function activityFor(extracted: ExtractedPlace, item: WishlistItem): NewActivity {
-  const type = extracted.category ?? 'custom';
-  const { place } = extracted;
-  const address = place && place.provider !== 'google' ? place.address : undefined;
   const coordinates = coordinatesOf(extracted);
   const source = sourceLink(item);
   return {
-    title: extracted.name.trim().slice(0, 200) || 'Saved place',
-    type,
-    durationMinutes: MINUTES[type] ?? 60,
+    ...stopFromPlace(extracted.place, { title: extracted.name, type: extracted.category }),
     ...(extracted.note ? { description: extracted.note.slice(0, 2000) } : {}),
-    ...(address ? { location: address.slice(0, 300) } : {}),
-    ...(place ? { place: { provider: place.provider, id: place.id } } : {}),
     ...(coordinates ? { coordinates } : {}),
     ...(source ? { links: [{ kind: 'info', label: source.label, url: source.url }] } : {}),
   };

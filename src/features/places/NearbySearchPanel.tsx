@@ -21,9 +21,9 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { allStops, findStop } from '../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { PlaceCard } from './PlaceCard.tsx';
-import { activityFromPlace } from './activityFromPlace.ts';
 import { CATEGORIES, anchorsOf, rankNearby, resultName, type Anchor, type Category } from './nearby.ts';
 import { addToDay } from './planActions.ts';
 
@@ -90,6 +90,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
         }
       : null,
   );
+  const searched = wanted?.words;
   const places = wanted ? results.data?.places : undefined;
   const ranked = places && anchor ? rankNearby(places, anchor.at, wanted?.words ?? '', profile) : [];
 
@@ -100,9 +101,9 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const pinned = open || followed;
   useEffect(() => {
     if (!pinned || !places?.length) return;
-    useUiStore.getState().setPreviewPlaces({ source: 'search', places });
+    useUiStore.getState().setPreviewPlaces({ source: 'search', places, ...(searched ? { searched } : {}) });
     return () => useUiStore.getState().clearPreviewPlaces('search');
-  }, [pinned, places]);
+  }, [pinned, places, searched]);
 
   if (!trip) return null;
 
@@ -123,11 +124,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
 
   const add = (place: PlaceSummary) => {
     if (day === undefined || !wanted) return;
-    const activity = activityFromPlace(place, wanted.words);
-    addToDay(trip, tripId, day, {
-      ...activity,
-      ...(wanted.category ? { durationMinutes: wanted.category.minutes } : {}),
-    });
+    addToDay(trip, tripId, day, stopFromPlace(place, { searched: wanted.words }));
   };
 
   const planned = new Set(allStops(trip).flatMap((s) => s.activity.place?.id ?? []));
@@ -319,6 +316,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
                             useUiStore.getState().openDetails({
                               place: { provider: place.provider, id: place.id },
                               name,
+                              stop: stopFromPlace(place, { searched }),
                             })
                           }
                         >
