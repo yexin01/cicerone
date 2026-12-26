@@ -18,6 +18,9 @@ export function effectivePreferences(req: ChatRequest): TravelPreferences {
   return mergePreferences(req.profile?.preferences, req.itinerary?.preferences);
 }
 
+/** The units the whole app shows this traveler: miles and °F, or kilometers and °C. */
+export const isImperial = (req: ChatRequest): boolean => req.profile?.units === 'imperial';
+
 const RULES = [
   'Use your tools for anything factual or current: places, opening hours, travel times, weather, closures, strikes, events and prices. If a tool cannot tell, say that you do not know.',
   'You know of this trip only what is shown below. Where it says "not known", or that the stops of a day are not listed, say so or ask; never guess. The stops of a day are always listed while the traveler has that day open.',
@@ -40,7 +43,12 @@ export function systemPrompt(deps: AppDeps, req: ChatRequest, history: ChatHisto
   const now = `${formatDate(date, 'en-US', { weekday: 'long' })} ${date}${
     context?.localTime ? `, ${context.localTime} local time` : ''
   }`;
-  const rules = [...RULES];
+  const rules = [
+    ...RULES,
+    isImperial(req)
+      ? 'Give distances in miles or feet and temperatures in °F.'
+      : 'Give distances in kilometers or meters and temperatures in °C.',
+  ];
   if (deps.places.content === 'reference') {
     rules.push(
       'Place lookups return positions but no names or details. Search for particular places by the names you know, one name per query, and describe them in your own words.',

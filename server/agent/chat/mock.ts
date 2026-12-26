@@ -7,6 +7,7 @@ import type { MockAgentHandler, MockHandlers } from '../../providers/llm/mock.ts
 import { chunks } from '../payload.ts';
 import { nameWords, oneLine, words } from './text.ts';
 import { BY_MODE } from './tools/travel.ts';
+import type { DayWeather } from './tools/weather.ts';
 import { readTripView, type ViewedStop, type ViewedTrip } from './trip.ts';
 
 type Outcome = Record<string, unknown>;
@@ -108,15 +109,10 @@ async function research(scene: Scene): Promise<string> {
 
 async function weather(scene: Scene): Promise<string> {
   const result = await scene.call('weather', scene.namedDay && scene.day ? { date: scene.day.date } : {});
-  const [first] = (result.days ?? []) as {
-    date: string;
-    condition: string;
-    tempMaxC: number;
-    kind: string;
-  }[];
+  const { days: [first] = [], unit } = result as { days?: DayWeather[]; unit?: string };
   if (!first) return 'I could not get the weather for that.';
   const typical = first.kind === 'climate' ? 'Typically' : 'The forecast says';
-  return `${typical} ${first.condition.replaceAll('_', ' ')} and about ${first.tempMaxC}°C on ${said(first.date)}.`;
+  return `${typical} ${first.condition.replaceAll('_', ' ')} and about ${first.tempMax}${unit} on ${said(first.date)}.`;
 }
 
 /** An argument for `travel_time`: a stop, the hotel, or whatever a lookup finds. */

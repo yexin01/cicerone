@@ -2,10 +2,10 @@
 import { z } from 'zod';
 import { addDays, formatDate, isValidDate } from '../../../../shared/engine/time.ts';
 import { haversineMeters } from '../../../../shared/engine/geo.ts';
-import { DateSchema, type DailyWeather, type LatLng } from '../../../../shared/schemas.ts';
+import { DateSchema, type LatLng } from '../../../../shared/schemas.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { attempt } from '../../planner/async.ts';
-import { today } from '../prompt.ts';
+import { isImperial, today } from '../prompt.ts';
 import { oneLine } from '../text.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
 import { placeInView, placeOfDay } from './where.ts';
@@ -68,7 +68,22 @@ async function stretches(turn: Turn, date: string | undefined, signal: AbortSign
 
 const readable = (condition: string) => condition.replaceAll('_', ' ');
 
+/** One day of the answer, in the traveler's degrees. */
+export interface DayWeather {
+  date: string;
+  city?: string;
+  kind: string;
+  condition: string;
+  tempMax: number;
+  tempMin: number;
+  rainChancePercent?: number;
+}
+
 export function weatherTool(turn: Turn): ChatTool {
+  const imperial = isImperial(turn.req);
+  const degrees = (celsius: number) => Math.round(imperial ? celsius * 1.8 + 32 : celsius);
+  const unit = imperial ? '°F' : '°C';
+
   return defineTool({
     name: 'weather',
     description:
@@ -106,13 +121,14 @@ export function weatherTool(turn: Turn): ChatTool {
       turn.flags.weather = true;
       return {
         ...(turn.deps.env.mock ? {} : { credit: turn.deps.weather.attribution() }),
-        days: forecast.slice(0, MAX_DAYS).map((d) => ({
+        unit,
+        days: forecast.slice(0, MAX_DAYS).map((d): DayWeather => ({
           date: d.date,
           ...(places.length > 1 && d.city ? { city: oneLine(d.city, 60) } : {}),
           kind: d.kind,
           condition: d.condition,
-          tempMaxC: Math.round(d.tempMaxC),
-          tempMinC: Math.round(d.tempMinC),
+          tempMax: degrees(d.tempMaxC),
+          tempMin: degrees(d.tempMinC),
           ...(d.precipProbability === undefined ? {} : { rainChancePercent: d.precipProbability }),
         })),
         ...(forecast.some((d) => d.kind === 'climate')
@@ -123,18 +139,17 @@ export function weatherTool(turn: Turn): ChatTool {
     },
     summarize: (result) => {
       if (!Array.isArray(result.days)) return undefined;
-      const days = result.days as (Pick<DailyWeather, 'condition' | 'tempMaxC' | 'tempMinC'> & {
-        kind: string;
-      })[];
+      const days = result.days as DayWeather[];
       const [only] = days;
       if (!only) return undefined;
       const typical = days.every((d) => d.kind === 'climate') ? 'Typically ' : '';
       // the line shows the provider's numbers, so it says whose they are
       const credit = typeof result.credit === 'string' ? ` · ${result.credit}` : '';
-      if (days.length === 1) return `${typical}${readable(only.condition)}, ${only.tempMaxC}°C${credit}`;
-      const low = Math.min(...days.map((d) => d.tempMaxC));
-      const high = Math.max(...days.map((d) => d.tempMaxC));
-      return `${typical}highs of ${low} to ${high}°C over ${days.length} days${credit}`;
+      if (days.length === 1) return `${typical}${readable(only.condition)}, ${only.tempMax}${unit}${credit}`;
+      const low = Math.min(...days.map((d) => d.tempMax));
+      const high = Math.max(...days.map((d) => d.tempMax));
+      const highs = low === high ? high : `${low} to ${high}`;
+      return `${typical}highs of ${highs}${unit} over ${days.length} days${credit}`;
     },
   });
 }
