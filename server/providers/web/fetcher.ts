@@ -5,6 +5,7 @@
  * `platforms.ts` knows the sites that need special handling. This file picks the handler, caches by
  * normalized address and limits how much runs at once.
  */
+import { anySignal } from '../../lib/abort.ts';
 import { abortedError, throwIfAborted } from '../../lib/errors.ts';
 import { createQueue, type Queue } from '../../lib/concurrency.ts';
 import { buildUserAgent } from '../../lib/http.ts';
@@ -197,7 +198,7 @@ export function createPageFetcher(ctx: ProviderContext, options: PageFetcherOpti
       }
 
       const deadline = AbortSignal.timeout(timeoutMs);
-      const waiting = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const waiting = anySignal([signal, deadline]);
       const queuedAt = performance.now();
       let waited: number | undefined;
       try {

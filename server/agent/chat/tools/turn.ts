@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 import type { ChatRequest, ChatStreamEvent } from '../../../../shared/api.ts';
+import { anySignal } from '../../../lib/abort.ts';
 import { abortedError, AppError, throwIfAborted, toAppError } from '../../../lib/errors.ts';
 import { clip } from '../../../lib/prompt.ts';
 import { LlmError, type AppDeps, type LlmProvider, type LlmToolDef } from '../../../types.ts';
@@ -127,8 +128,8 @@ async function runGuarded(
   callSignal: AbortSignal | undefined,
 ): Promise<ToolResult> {
   const timeout = new AbortController();
-  const signal = AbortSignal.any([turn.signal, timeout.signal, ...(callSignal ? [callSignal] : [])]);
-  throwIfAborted(AbortSignal.any([turn.signal, ...(callSignal ? [callSignal] : [])]));
+  const signal = anySignal([turn.signal, timeout.signal, callSignal]);
+  throwIfAborted(signal);
 
   let open = true;
   const guardedEmit: ChatEmit = async (event) => {

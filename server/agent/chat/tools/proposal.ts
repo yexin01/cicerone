@@ -36,6 +36,7 @@ import {
   type PlaceRef,
   type TripLogistics,
 } from '../../../../shared/schemas.ts';
+import { anySignal } from '../../../lib/abort.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { isNamedIn } from '../../../providers/places/nameMatch.ts';
@@ -588,7 +589,7 @@ async function attachPlaces(
     const found = await findStay(turn.deps, stay, {
       destination: townOfStay(itinerary),
       near: itinerary.center,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(LOOKUPS.verifyStageMs)]),
+      signal: anySignal([signal, AbortSignal.timeout(LOOKUPS.verifyStageMs)]),
     });
     // the object is shared with the logistics of the operation
     if (found) {

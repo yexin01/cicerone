@@ -10,6 +10,7 @@
  * backend for applications, and refuse the clouds that these run in.
  */
 import { z } from 'zod';
+import { anySignal } from '../../lib/abort.ts';
 import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
@@ -111,7 +112,7 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
             throw err;
           }
         },
-        signal ? AbortSignal.any([signal, turn.signal]) : turn.signal,
+        anySignal([signal, turn.signal]),
         first,
       );
     } catch (err) {

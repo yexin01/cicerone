@@ -42,6 +42,15 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
   {
+    files: ['server/**/*.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { object: 'AbortSignal', property: 'any', message: 'Node keeps these for good. Use anySignal.' },
+      ],
+    },
+  },
+  {
     // isomorphic code: no platform globals
     files: ['shared/**/*.ts'],
     rules: { 'no-restricted-globals': ['error', 'window', 'document', 'process', 'localStorage'] },

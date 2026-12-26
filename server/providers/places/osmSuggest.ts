@@ -4,6 +4,7 @@
  */
 import type { AutocompleteSuggestion } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { toAppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { PlaceAutocomplete } from '../../types.ts';
@@ -148,7 +149,7 @@ export function createOsmSuggestions(data: OpenData) {
     let regions: AutocompleteSuggestion[] = [];
     if (input.length >= 3 && !cities.some(isLarge)) {
       const soon = AbortSignal.timeout(REGIONS_MS);
-      const signal = q.signal ? AbortSignal.any([q.signal, soon]) : soon;
+      const signal = anySignal([q.signal, soon]);
       const tags = failure ? [...REGION_TAGS, ...TOWN_TAGS] : REGION_TAGS;
       regions = await photon({ near: q.near, signal }, input, language, tags).catch((err: unknown) => {
         if (q.signal?.aborted) throw err;

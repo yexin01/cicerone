@@ -7,6 +7,7 @@ import {
   type LatLng,
   type PlaceSummary,
 } from '../../../../shared/schemas.ts';
+import { anySignal } from '../../../lib/abort.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { oneLine, words } from '../text.ts';
@@ -99,7 +100,7 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
     },
     run: async ({ queries, near, type, openNow, limit = 3 }, { signal: caller, emit }) => {
       const anchor = await anchorFor(turn, near, caller);
-      const signal = AbortSignal.any([caller, AbortSignal.timeout(SEARCH_MS)]);
+      const signal = anySignal([caller, AbortSignal.timeout(SEARCH_MS)]);
       let failures = 0;
       const found = await mapLimit(
         queries,

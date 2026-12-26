@@ -10,6 +10,7 @@ import {
   type Part,
 } from '@google/genai';
 import { z } from 'zod';
+import { anySignal } from '../../lib/abort.ts';
 import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import {
@@ -94,7 +95,7 @@ function createExecutor(req: LlmAgentRequest, logger: Logger, stop: AbortSignal)
 
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
-    const signal = AbortSignal.any([stop, timeout.signal, ...(req.signal ? [req.signal] : [])]);
+    const signal = anySignal([stop, timeout.signal, req.signal]);
     try {
       const run = async () => {
         const parsed = await (tool.parameters as z.ZodType).safeParseAsync(call.args ?? {});

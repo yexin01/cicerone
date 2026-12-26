@@ -3,6 +3,7 @@
  * Tools report through `emit`; changes to the trip are only ever proposed.
  */
 import type { ChatRequest } from '../../../shared/api.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { abortedError, AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { LlmError, type AppDeps, type LlmAgentEvent } from '../../types.ts';
@@ -151,7 +152,7 @@ export async function runChat(
   if (signal.aborted) return;
 
   const budget = new AbortController();
-  const stop = AbortSignal.any([signal, budget.signal]);
+  const stop = anySignal([signal, budget.signal]);
   const produced = new Set<string>();
   const watched: ChatEmit = async (event) => {
     if (CONTENT.has(event.type)) produced.add(event.type);

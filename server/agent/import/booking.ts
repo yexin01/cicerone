@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { ImportBookingItem, ImportBookingRequest, ImportBookingResponse } from '../../../shared/api.ts';
 import { addDays, formatDate, isValidDate, normalizeTime, parseTime } from '../../../shared/engine/time.ts';
 import type { PlaceRef } from '../../../shared/schemas.ts';
+import { anySignal } from '../../lib/abort.ts';
 import { UNTRUSTED_RULE } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { findStay } from '../shared/stay.ts';
@@ -314,7 +315,7 @@ async function assemble(
 
   const stay = there.find((s) => s.name || s.address);
   if (stay) {
-    const until = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
+    const until = anySignal([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
     const { place, location } = (await findStay(run.deps, stay, { destination, signal: until })) ?? {};
     let ref: PlaceRef | undefined;
     if (place) {
