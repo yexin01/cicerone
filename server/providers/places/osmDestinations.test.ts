@@ -191,12 +191,51 @@ describe('destinations', () => {
       expect(found.map((s) => s.location)).toEqual([{ lat: -34.6, lng: -68.7 }]);
     });
 
+    it('with the town before the area that is named after it', async () => {
+      const peru = { country: 'Peru', countrycode: 'PE' };
+      const cusco = row('Cusco', 428_450, [-13.53, -71.97], { admin1: 'Cusco', country: 'Peru' });
+      const map = [
+        onMap('Department of Cusco', ['place', 'state'], [-12.5, -72.5], {
+          ...peru,
+          extent: [-74, -11, -70.3, -15.5],
+        }),
+        // the same trip as Cusco
+        onMap('Province of Cusco', ['place', 'region'], [-13.55, -71.99], peru),
+        // the same town as in the table
+        onMap('Cuzco', ['place', 'city'], [-13.52, -71.98], peru),
+      ];
+      await expect(offered('cusco', [cusco], map)).resolves.toMatchObject({
+        lines: ['Cusco — Peru', 'Department of Cusco — Peru'],
+      });
+    });
+
+    it('with the area first when all of its name was typed', async () => {
+      const prefecture = onMap('Kyoto Prefecture', ['place', 'province'], [35.24, 135.45], {
+        country: 'Japan',
+        extent: [134.8, 35.8, 136.1, 34.7],
+      });
+      const city = onMap('Kyoto', ['place', 'city'], [35.01, 135.77], {
+        state: 'Kyoto Prefecture',
+        country: 'Japan',
+      });
+      const both = ['Kyoto Prefecture — Japan', 'Kyoto — Kyoto Prefecture, Japan'];
+      await expect(offered('Kyoto Prefecture', [], [prefecture, city])).resolves.toMatchObject({
+        lines: both,
+      });
+      await expect(offered('京都', [], [prefecture, city])).resolves.toMatchObject({
+        lines: both.toReversed(),
+      });
+    });
+
     it('as the island or the country rather than its capital', async () => {
       const island = onMap('Rhodes', ['place', 'island'], [36.2, 27.96], {
         extent: [27.7, 36.5, 28.3, 35.8],
       });
       const { found } = await offered('Rhodes', [row('Rhodes', 56_128, [36.44, 28.22])], [island]);
       expect(found.map((s) => s.location)).toEqual([{ lat: 36.2, lng: 27.96 }]);
+      const port = onMap('Rhodes', ['place', 'city'], [36.44, 28.22]);
+      const swapped = await offered('Rhodes', [], [port, island]);
+      expect(swapped.found.map((s) => s.location)).toEqual([{ lat: 36.2, lng: 27.96 }]);
 
       const country = onMap('Luxembourg', ['place', 'country'], [49.8, 6.1], {
         country: 'Luxembourg',

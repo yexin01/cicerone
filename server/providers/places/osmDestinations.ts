@@ -20,10 +20,12 @@ const SUGGESTIONS = 8;
 const FROM_EACH = '20';
 /** How long the table waits for the map, whose requests can be queued behind the lookups of a plan. */
 const MAP_MS = 2_000;
+/** As far as the middle of a town and that of the area around it can be apart. */
+const AROUND_METERS = 25_000;
 /** Two sources do not agree to the metre on where the middle of a town is. */
-const SAME_PLACE_METERS = 25_000;
+const SAME_SPOT_METERS = 3_000;
 
-type Kind = 'country' | 'area' | 'town' | 'nature' | 'sight';
+type Kind = 'country' | 'island' | 'town' | 'area' | 'nature' | 'sight';
 
 /**
  * What people travel to, by its tag on the map, and how much it weighs, as a power of ten: about as
@@ -31,23 +33,23 @@ type Kind = 'country' | 'area' | 'town' | 'nature' | 'sight';
  */
 const TAGS: Record<string, [Kind, number]> = {
   'place:country': ['country', 6],
-  'place:state': ['area', 6],
-  'place:region': ['area', 6],
-  'place:province': ['area', 6],
-  'place:county': ['area', 4],
+  'place:archipelago': ['island', 6],
+  'place:island': ['island', 5],
   'place:city': ['town', 5],
   'place:town': ['town', 4],
   'place:municipality': ['town', 4],
   'place:village': ['town', 3],
+  'place:state': ['area', 6],
+  'place:region': ['area', 6],
+  'place:province': ['area', 6],
+  'place:county': ['area', 4],
   // many towns and regions are on the map with their borders only
   'boundary:administrative': ['area', 4],
   'boundary:ceremonial': ['area', 5],
-  'place:archipelago': ['nature', 6],
-  'place:island': ['nature', 5],
-  'water:lake': ['nature', 5],
   'boundary:national_park': ['nature', 5],
   'boundary:protected_area': ['nature', 5],
   'leisure:nature_reserve': ['nature', 5],
+  'water:lake': ['nature', 5],
   'natural:desert': ['nature', 5],
   'natural:mountain_range': ['nature', 5],
   'natural:peninsula': ['nature', 5],
@@ -66,19 +68,25 @@ const MAIN_TOWN_SIZE = 4;
 /** The table also lists airports, dams and graveyards. */
 const IN_TABLE: readonly [RegExp, Kind][] = [
   [/^PCL/, 'country'],
-  [/^ADM/, 'area'],
+  [/^ISL/, 'island'],
   [/^PPL/, 'town'],
-  [/^(ISL|LK|MT|PK|RK|VLC|PEN|CAPE|VAL|CNYN|DSRT|RGN)/, 'nature'],
+  [/^ADM/, 'area'],
+  [/^(LK|MT|PK|RK|VLC|PEN|CAPE|VAL|CNYN|DSRT|RGN)/, 'nature'],
 ];
 
 const TYPES: Partial<Record<Kind, string>> = { country: 'country', area: 'administrative_area' };
 
 interface Candidate {
+  source: 'map' | 'table';
   kind: Kind;
   /** How much it weighs, see `TAGS`. */
   size: number;
   /** Its place in the answer of the map; endlessly far down when only the table has it. */
   rank: number;
+  /** As it is compared. */
+  name: string;
+  /** All of its name was typed. */
+  isExact: boolean;
   borders?: BoundingBox;
   location: NonNullable<AutocompleteSuggestion['location']>;
   suggestion: AutocompleteSuggestion;
@@ -90,25 +98,29 @@ function whereabouts(name: string, kind: Kind, region: string | undefined, count
   return [region, country].filter((part) => part && part !== name).join(', ') || country;
 }
 
-function fromTable(city: City): Candidate[] {
-  const { name, admin1, population = 0, feature_code: code = 'PPL' } = city;
+function fromTable(city: City, wanted: string): Candidate[] {
+  const { admin1, population = 0, feature_code: code = 'PPL' } = city;
   const kind = IN_TABLE.find(([codes]) => codes.test(code))?.[1];
   if (!kind) return [];
+  const name = normalizeName(city.name);
   const location = { lat: city.latitude, lng: city.longitude };
   const countryCode = city.country_code?.toUpperCase();
   // the table names no country for territories such as Puerto Rico
   const country = city.country ?? countryName(countryCode);
   return [
     {
+      source: 'table',
       kind,
       size: kind === 'country' ? COUNTRY_SIZE : Math.log10(Math.max(FEW_PEOPLE, population)),
       rank: Infinity,
+      name,
+      isExact: name === wanted,
       location,
       suggestion: {
         provider: 'osm',
         placeId: `osm:geonames/${city.id}`,
-        primaryText: name,
-        secondaryText: whereabouts(name, kind, admin1, country),
+        primaryText: city.name,
+        secondaryText: whereabouts(city.name, kind, admin1, country),
         types: [TYPES[kind] ?? 'locality'],
         location,
         countryCode,
@@ -117,24 +129,28 @@ function fromTable(city: City): Candidate[] {
   ];
 }
 
-function fromMap(feature: OsmFeature, rank: number): Candidate[] {
-  const { name, address, location, boundingBox: borders } = feature;
+function fromMap(feature: OsmFeature, rank: number, wanted: string): Candidate[] {
+  const { address, location, boundingBox: borders } = feature;
   const known = TAGS[`${feature.tagKey}:${feature.tagValue}`];
-  if (!name || !known) return [];
+  if (!feature.name || !known) return [];
   const [kind, size] = known;
+  const name = normalizeName(feature.name);
   const { state, countryCode, country = countryName(countryCode) } = address;
   return [
     {
+      source: 'map',
       kind,
       size,
       rank,
+      name,
+      isExact: name === wanted,
       borders,
       location,
       suggestion: {
         provider: 'osm',
         placeId: `osm:${feature.ref}`,
-        primaryText: name,
-        secondaryText: whereabouts(name, kind, state, country),
+        primaryText: feature.name,
+        secondaryText: whereabouts(feature.name, kind, state, country),
         types: describe(feature)?.types,
         location,
         countryCode,
@@ -143,26 +159,56 @@ function fromMap(feature: OsmFeature, rank: number): Candidate[] {
   ];
 }
 
-const nameOf = ({ suggestion }: Candidate) => normalizeName(suggestion.primaryText);
+const isNear = (a: Candidate, b: Candidate, meters: number) =>
+  haversineMeters(a.location, b.location) <= meters;
 
-const isWithin = ({ lat, lng }: Candidate['location'], box: BoundingBox | undefined) =>
-  box !== undefined &&
-  lat >= box.south &&
-  lat <= box.north &&
+function isWithin({ location: { lat, lng } }: Candidate, { borders: box }: Candidate): boolean {
+  if (!box || lat < box.south || lat > box.north) return false;
   // across the date line the west is further east
-  (box.west <= box.east ? lng >= box.west && lng <= box.east : lng >= box.west || lng <= box.east);
-
-/** Whether they are the same place, or one lies in the other and shares its name. */
-const isSame = (a: Candidate, b: Candidate) =>
-  nameOf(a) === nameOf(b) &&
-  (haversineMeters(a.location, b.location) <= SAME_PLACE_METERS ||
-    isWithin(b.location, a.borders) ||
-    isWithin(a.location, b.borders));
+  return box.west <= box.east ? lng >= box.west && lng <= box.east : lng >= box.west || lng <= box.east;
+}
 
 /**
- * Every place once. An area named after its main town means the town: the middle of the province of
- * Mendoza is two hundred kilometres away from it.
+ * Many areas are named after a town in them, which is then what people mean: the middle of the province
+ * of Mendoza is two hundred kilometres away from Mendoza. So the town takes the place of the area in the
+ * answer of the map. The area stays besides it only when it is much larger, as anything else would lead
+ * to the same trip. All this unless the whole name of the area was typed.
  */
+function townsFirst(candidates: readonly Candidate[]): Candidate[] {
+  const found = candidates.map((candidate) => ({ ...candidate }));
+  return found.filter((area) => {
+    if (area.kind !== 'area') return true;
+    const isAround = (town: Candidate) => isNear(area, town, AROUND_METERS);
+    const isNamedAfter = (town: Candidate) => ` ${area.name} `.includes(` ${town.name} `);
+    const town = found.find(
+      (other) =>
+        other.kind === 'town' &&
+        other.size >= MAIN_TOWN_SIZE &&
+        (other.isExact || !area.isExact) &&
+        (isAround(other) || (isNamedAfter(other) && isWithin(other, area))),
+    );
+    if (!town) return true;
+    if (isNamedAfter(town)) {
+      town.size = Math.max(town.size, area.size);
+      town.rank = Math.min(town.rank, area.rank);
+      area.rank += 1;
+    }
+    return !isAround(town) && area.name !== town.name;
+  });
+}
+
+/** What a name that several share is taken for first: the island and not its port. */
+const FIRST_MEANT: Record<Kind, number> = { country: 0, island: 0, town: 1, area: 2, nature: 2, sight: 2 };
+
+const isPartOf = (part: Candidate, whole: Candidate) =>
+  (whole.kind === 'country' || whole.kind === 'island') && isWithin(part, whole);
+
+/** Whether they are one place: with one name, or listed by both sources with two spellings. */
+function isSame(a: Candidate, b: Candidate): boolean {
+  if (a.name === b.name) return isNear(a, b, AROUND_METERS) || isPartOf(a, b) || isPartOf(b, a);
+  return a.source !== b.source && a.kind === b.kind && isNear(a, b, SAME_SPOT_METERS);
+}
+
 function merge(candidates: readonly Candidate[]): Candidate[] {
   const merged: Candidate[] = [];
   for (const next of candidates) {
@@ -172,9 +218,10 @@ function merge(candidates: readonly Candidate[]): Candidate[] {
       merged.push(next);
       continue;
     }
-    const isMainTown = known.kind === 'area' && next.kind === 'town' && next.size >= MAIN_TOWN_SIZE;
+    const isBetter =
+      next.isExact === known.isExact ? FIRST_MEANT[next.kind] < FIRST_MEANT[known.kind] : next.isExact;
     merged[at] = {
-      ...(isMainTown ? next : known),
+      ...(isBetter ? next : known),
       size: Math.max(known.size, next.size),
       rank: Math.min(known.rank, next.rank),
     };
@@ -201,20 +248,12 @@ export function createDestinationSuggestions(data: OpenData) {
     });
     for (const tag of Object.keys(TAGS)) params.append('osm_tag', tag);
     const patience = anySignal([signal, AbortSignal.timeout(MAP_MS)]);
-    return (await data.photonSearch(params, patience, true)).flatMap(fromMap);
-  }
-
-  async function inTable({ signal }: PlaceAutocomplete, input: string, language: string) {
-    // the table knows names only, so what follows a comma is compared here: "Paris, Tex"
-    const [name = '', ...areas] = input.split(',').map((part) => part.trim());
-    if (!name) return [];
-    const params = new URLSearchParams({ name, count: FROM_EACH, language, format: 'json' });
-    const found = (await data.cities(params, signal)).flatMap(fromTable);
-    const isThere = ({ suggestion: { secondaryText = '', countryCode = '' } }: Candidate) =>
-      areas.every((area) =>
-        ` ${normalizeName(`${secondaryText} ${countryCode}`)}`.includes(` ${normalizeName(area)}`),
-      );
-    return found.filter(isThere);
+    try {
+      return await data.photonSearch(params, patience, true);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return [];
+    }
   }
 
   /** `isShort`: too little for the map, which would guess; the table takes it as a whole name. */
@@ -222,29 +261,35 @@ export function createDestinationSuggestions(data: OpenData) {
     q: PlaceAutocomplete,
     { input, language, isShort }: { input: string; language: string; isShort: boolean },
   ): Promise<AutocompleteSuggestion[]> {
+    // the table knows names only, so what follows a comma is compared here: "Paris, Tex"
+    const [name = '', ...areas] = input.split(',').map((part) => part.trim());
+    const wanted = normalizeName(name);
+    if (!wanted) return [];
+
     let failure: unknown;
-    const [mapped, listed] = await Promise.all([
-      isShort
-        ? []
-        : onMap(q, input, language).catch((err: unknown) => {
-            if (q.signal?.aborted) throw err;
-            return [];
-          }),
-      inTable(q, input, language).catch((err: unknown) => {
+    const inTable = () => {
+      const params = new URLSearchParams({ name, count: FROM_EACH, language, format: 'json' });
+      return data.cities(params, q.signal).catch((err: unknown): City[] => {
         if (isAbortError(err) || q.signal?.aborted) throw err;
         failure = err;
         return [];
-      }),
-    ]);
-    const wanted = normalizeName(input.split(',')[0] ?? '');
-    const isExact = (candidate: Candidate) => nameOf(candidate) === wanted;
-    const weigh = (candidate: Candidate) =>
-      candidate.size + 2 / (candidate.rank + 1) + (isExact(candidate) ? 1 : 0);
-    // a sight can be worth the trip, but is in the way of the towns until its whole name is there
-    const found = merge([...mapped, ...listed])
-      .filter((candidate) => candidate.kind !== 'sight' || isExact(candidate))
-      .map((candidate) => ({ ...candidate, weight: weigh(candidate) }))
-      .sort((a, b) => b.weight - a.weight);
+      });
+    };
+    const [mapped, listed] = await Promise.all([isShort ? [] : onMap(q, input, language), inTable()]);
+
+    const isThere = ({ suggestion: { secondaryText = '', countryCode = '' } }: Candidate) =>
+      areas.every((area) =>
+        ` ${normalizeName(`${secondaryText} ${countryCode}`)}`.includes(` ${normalizeName(area)}`),
+      );
+    const candidates = [
+      ...mapped.flatMap((feature, rank) => fromMap(feature, rank, wanted)),
+      ...listed.flatMap((city) => fromTable(city, wanted)).filter(isThere),
+    ];
+    const weigh = ({ size, rank, isExact }: Candidate) => size + 2 / (rank + 1) + (isExact ? 1 : 0);
+    const found = merge(townsFirst(candidates))
+      // a sight can be worth the trip, but is in the way of the towns until its whole name is there
+      .filter(({ kind, isExact }) => kind !== 'sight' || isExact)
+      .sort((a, b) => weigh(b) - weigh(a));
     if (failure && found.length === 0) throw toAppError(failure);
     return readDifferently(found.map(({ suggestion }) => suggestion)).slice(0, SUGGESTIONS);
   };
