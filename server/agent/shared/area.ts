@@ -2,7 +2,7 @@
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
-import type { AppDeps } from '../../types.ts';
+import type { AppDeps, GeocodeResult } from '../../types.ts';
 
 export interface Area {
   name: string;
@@ -29,6 +29,13 @@ export const around = (name: string, point: LatLng, radius: number, kind?: strin
   point,
   has: (at) => haversineMeters(point, at) <= radius,
 });
+
+/**
+ * The borders of a region, an island or a park, whose middle may be a mountain. A town is where its
+ * centre is, whatever else belongs to it.
+ */
+export const bordersOf = (found: GeocodeResult | undefined): GeocodeResult['boundingBox'] =>
+  found?.kind === 'city' ? undefined : found?.boundingBox;
 
 export async function findArea(
   { geocoding }: Pick<AppDeps, 'geocoding'>,

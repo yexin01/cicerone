@@ -13,7 +13,7 @@ import { knownTimeZone } from '../../../shared/storage.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { AppDeps, WikiSummary } from '../../types.ts';
-import { DAY_TRIP_METERS, middleOf, townLocator, type Destination, type FindArea } from './areas.ts';
+import { centralStop, DAY_TRIP_METERS, townLocator, type Destination, type FindArea } from './areas.ts';
 import { tolerate } from './async.ts';
 import { CAPS } from './limits.ts';
 import { nameKey, withoutStops } from './text.ts';
@@ -111,11 +111,11 @@ const SAME_WEATHER_METERS = 60_000;
  * one was.
  */
 function basesOf(days: readonly DayPlan[], center: LatLng | undefined): Base[] {
-  const middles = days.map(middleOf);
+  const stops = days.map(centralStop);
   const bases: Base[] = [];
-  let last = middles.find((middle) => middle) ?? center;
+  let last = stops.find((stop) => stop) ?? center;
   days.forEach((day, i) => {
-    last = middles[i] ?? last;
+    last = stops[i] ?? last;
     if (!last) return;
     const location = last;
     const base = bases.find((b) => haversineMeters(b.location, location) <= SAME_WEATHER_METERS);
@@ -158,8 +158,8 @@ export async function forecast(
 }
 
 /**
- * The centre, time zone and country a trip goes by. A trip through a country, or to a place the map
- * is not sure of, goes by where most of its days are spent.
+ * The centre, time zone and country a trip goes by. A trip through a country or a region, or to a
+ * place the map is not sure of, goes by where most of its days are spent.
  */
 export async function whereabouts(
   deps: AppDeps,
@@ -169,14 +169,17 @@ export async function whereabouts(
   signal: AbortSignal,
 ): Promise<Pick<Itinerary, 'center' | 'timeZone' | 'countryCode'>> {
   const { destination, findArea, timeZone } = trip;
-  const { center, wide, sure } = destination;
+  const { center, wide, sure, box } = destination;
   const [countryCode] = destination.countryCodes;
   const [base] = basesOf(days, undefined);
   const within = (point: LatLng | undefined) =>
     base && point && haversineMeters(point, base.location) <= DAY_TRIP_METERS ? point : undefined;
-  if (!base || (!wide && within(center))) return { center, timeZone, countryCode };
+  if (!base || (!wide && !box && within(center))) return { center, timeZone, countryCode };
 
-  const town = await townLocator(findArea, destination)(base.city ?? '');
+  // a day named after the whole region says nothing about where in it
+  const region = box ? [destination.name, destination.name.split(',')[0] ?? ''].map(nameKey) : [];
+  const city = base.city ?? '';
+  const town = region.includes(nameKey(city)) ? undefined : await townLocator(findArea, destination)(city);
   // Google positions expire, and so does the middle of several of them
   const location = within(town?.center) ?? (deps.places.id === 'google' ? center : base.location);
   const [zone, place] = await Promise.all([
