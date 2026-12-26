@@ -7,6 +7,7 @@ import { centroid, haversineMeters } from '../../../shared/engine/index.ts';
 import type { DayPlan, Itinerary, LatLng } from '../../../shared/schemas.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import type { AppDeps, GeocodeResult } from '../../types.ts';
+import { bordersOf } from '../shared/area.ts';
 import { attempt, busyClock, stageClock, tolerate, type LookupOptions } from './async.ts';
 import type { TripRequest } from './context.ts';
 import { CAPS, type Limits } from './limits.ts';
@@ -44,6 +45,8 @@ export interface Destination {
   name: string;
   center?: LatLng;
   area: Area;
+  /** Its borders when it is an area and not a town, see `bordersOf`. */
+  box?: GeocodeResult['boundingBox'];
   /** The places it names, when it names several. */
   places: { name: string; area: Area }[];
   /** Its days may be spent far apart, so the city of a day says better where to look. */
@@ -219,6 +222,7 @@ function onePlace(name: string, found: GeocodeResult | undefined, sure: boolean)
     name,
     center: placed?.location,
     area: placed ? areaOf(placed) : ANYWHERE,
+    box: bordersOf(placed),
     places: [],
     wide: !sure || !placed || isWide(placed),
     countryCodes: codesOf([placed?.countryCode]),
@@ -260,6 +264,7 @@ export async function locateDestination(
       name,
       center: location ?? own?.location,
       area: cityState ? cityArea(location ?? own.location) : ANYWHERE,
+      box: cityState ? bordersOf(own) : undefined,
       places: [],
       wide: !cityState,
       countryCodes: [country.code],
@@ -279,6 +284,7 @@ export async function locateDestination(
       name: usual && !isIt(usual) ? inFull : name,
       center: location,
       area: found && isWide(found) ? areaOf(found) : cityArea(location),
+      box: bordersOf(found),
       places: [],
       wide: found !== undefined && isWide(found),
       countryCodes: codesOf([code ?? found?.countryCode]),
@@ -356,6 +362,16 @@ const pointsOf = (day: DayPlan) => day.activities.flatMap((a) => (a.coordinates 
 
 /** The middle of what a day visits; `null` when none of it has a position. */
 export const middleOf = (day: DayPlan) => centroid(pointsOf(day));
+
+/** The stop closest to that: the point between two valleys or coasts is up a mountain. */
+export function centralStop(day: DayPlan): LatLng | undefined {
+  const middle = middleOf(day);
+  if (!middle) return undefined;
+  const [first] = pointsOf(day)
+    .map((point) => ({ point, meters: haversineMeters(middle, point) }))
+    .sort((a, b) => a.meters - b.meters);
+  return first?.point;
+}
 
 /** Where the days of a stored trip are spent, which says less about itself than a request does. */
 export function storedAreas(find: FindArea, { destination, center, countryCode }: Itinerary) {

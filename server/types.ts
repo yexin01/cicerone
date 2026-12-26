@@ -427,6 +427,11 @@ export interface WeatherProvider {
   /** Daily weather for an inclusive date range. Falls back to climate normals beyond the forecast horizon. */
   getDaily(q: {
     location: LatLng;
+    /**
+     * Its borders when an area is meant and not a place. The weather is then that of its lower parts:
+     * people stay there, while the middle of Bali or Tenerife is a mountain.
+     */
+    area?: GeocodeResult['boundingBox'];
     start: string;
     end: string;
     hourly?: boolean;

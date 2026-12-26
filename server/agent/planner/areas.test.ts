@@ -44,6 +44,16 @@ const TOWNS: Town[] = [
   { name: 'San Francisco', country: 'US', at: { lat: 37.77, lng: -122.42 }, zone: 'America/Los_Angeles' },
   // a village that carries the name of a famous lake
   { name: 'Lake Como', country: 'US', at: { lat: 29.48, lng: -81.57 }, zone: 'America/New_York' },
+  // the middle of the island is a volcano, 3,700 m high
+  {
+    name: 'Tenerife',
+    country: 'ES',
+    at: { lat: 28.29, lng: -16.62 },
+    zone: 'Atlantic/Canary',
+    kind: 'region',
+    half: 0.3,
+  },
+  { name: 'Puerto de la Cruz', country: 'ES', at: { lat: 28.41, lng: -16.55 }, zone: 'Atlantic/Canary' },
   {
     name: 'United States',
     country: 'US',
@@ -59,6 +69,7 @@ const COUNTRY_NAMES: Record<string, string[]> = {
   FR: ['France'],
   US: ['United States', 'USA'],
   GB: ['United Kingdom', 'UK'],
+  ES: ['Spain'],
 };
 
 const SIGHTS: { name: string; at: LatLng; city: string; country: string; food?: boolean }[] = [
@@ -77,6 +88,9 @@ const SIGHTS: { name: string; at: LatLng; city: string; country: string; food?: 
   { name: 'Central Park', at: { lat: 40.783, lng: -73.965 }, city: 'New York', country: 'US' },
   { name: 'Statue of Liberty', at: { lat: 40.689, lng: -74.045 }, city: 'New York', country: 'US' },
   { name: 'Coit Tower', at: { lat: 37.802, lng: -122.406 }, city: 'San Francisco', country: 'US' },
+  { name: 'Loro Parque', at: { lat: 28.408, lng: -16.564 }, city: 'Puerto de la Cruz', country: 'ES' },
+  { name: 'Lago Martiánez', at: { lat: 28.418, lng: -16.542 }, city: 'Puerto de la Cruz', country: 'ES' },
+  { name: 'Siam Park', at: { lat: 28.072, lng: -16.726 }, city: 'Adeje', country: 'ES' },
 ];
 
 const partsOf = (query: string) => query.split(',').map((part) => fold(part.trim()));
@@ -190,6 +204,7 @@ async function planDays(destination: string, days: Day[], extra: Record<string, 
   const { knowledge, ...input } = extra as { knowledge?: Partial<KnowledgeProvider> };
   const spy = model(days);
   const weather: LatLng[] = [];
+  const areas: unknown[] = [];
   const base = testDeps();
   const deps = testDeps({
     llm: spy.llm,
@@ -200,12 +215,13 @@ async function planDays(destination: string, days: Day[], extra: Record<string, 
       ...base.weather,
       getDaily: (q) => {
         weather.push(q.location);
+        areas.push(q.area);
         return base.weather.getDaily(q);
       },
     },
   });
   const result = await plan({ destination, durationDays: days.length, ...input }, { deps });
-  return { ...result, deps, weather, prompts: spy.prompts };
+  return { ...result, deps, weather, areas, prompts: spy.prompts };
 }
 
 const km = (a: LatLng | undefined, b: LatLng) => (a ? haversineMeters(a, b) / 1000 : Infinity);
@@ -316,6 +332,38 @@ describe('a country', () => {
     // the one in Paris is not in this country
     expect(stopsOf(itinerary).find((a) => a.title === 'Eiffel Tower')?.place).toBeUndefined();
     expect(changeSummary).not.toMatch(/Left out (?:Central Park|Coit Tower)/);
+  });
+});
+
+describe('an island', () => {
+  const tenerife = townNamed('Tenerife');
+  const at = (name: string) => SIGHTS.find((sight) => sight.name === name)?.at as LatLng;
+
+  it('goes by where its days are spent, not by the mountain in its middle', async () => {
+    const { itinerary, weather, areas } = await planDays('Tenerife', [
+      ['Puerto de la Cruz', 'Loro Parque', 'Lago Martiánez'],
+      ['Tenerife', 'Siam Park'],
+    ]);
+    expect(stopsOf(itinerary).map((a) => a.verification)).toEqual(['verified', 'verified', 'verified']);
+    // before there is a plan, the weather of the island as a whole
+    expect(weather[0]).toEqual(tenerife.at);
+    expect(areas).toEqual([toResult(tenerife).boundingBox, undefined]);
+    expect(km(itinerary.center, townNamed('Puerto de la Cruz').at)).toBeLessThan(5);
+  });
+
+  it.each([
+    ['Tenerife', {}],
+    ['Tenerife, Spain', {}],
+    ['Tenerife', { destinationPlace: { name: 'Tenerife', location: tenerife.at, countryCode: 'ES' } }],
+  ])('is not taken for a town when a day is named after it: "%s" %o', async (destination, extra) => {
+    const { itinerary, areas } = await planDays(destination, [['Tenerife', 'Siam Park']], extra);
+    expect(km(itinerary.center, at('Siam Park'))).toBeLessThan(5);
+    expect(areas[0]).toEqual(toResult(tenerife).boundingBox);
+  });
+
+  it('has the weather of a stop, not of the heights between two', async () => {
+    const { weather } = await planDays('Tenerife', [['Puerto de la Cruz', 'Loro Parque', 'Siam Park']]);
+    expect([at('Loro Parque'), at('Siam Park')]).toContainEqual(weather.at(-1));
   });
 });
 

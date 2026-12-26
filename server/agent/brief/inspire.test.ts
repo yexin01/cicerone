@@ -211,6 +211,23 @@ describe('inspire', () => {
     expect(first?.weatherNote).toBeUndefined();
   });
 
+  it('gives an island the weather of its coast, not of the mountain in its middle', async () => {
+    const tenerife = { south: 28, west: -16.92, north: 28.59, east: -16.12 };
+    const lisbon = { south: 38.69, west: -9.23, north: 38.8, east: -9.09 };
+    const { geocoding } = geocoder({
+      'Tenerife, Spain': [{ ...at('Tenerife', 28.29, -16.62, 'ES'), kind: 'region', boundingBox: tenerife }],
+      'Lisbon, Portugal': [{ ...at('Lisbon', 38.72, -9.14, 'PT'), kind: 'city', boundingBox: lisbon }],
+    });
+    const { weather } = createTestDeps();
+    const getDaily = vi.fn((q: Parameters<typeof weather.getDaily>[0]) => weather.getDaily(q));
+    const { deps } = setup([idea('Tenerife', 'Spain'), idea('Lisbon', 'Portugal')], {
+      geocoding,
+      weather: { ...weather, getDaily },
+    });
+    await run(deps, { when: '2027-05' });
+    expect(getDaily.mock.calls.map(([q]) => q.area)).toEqual([tenerife, undefined]);
+  });
+
   it('does not hang on a slow source', async () => {
     vi.useFakeTimers();
     const base = createTestDeps();

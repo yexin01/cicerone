@@ -203,7 +203,7 @@ export async function researchTrip(
     countries.then((facts) => holidaysIn(deps, facts, codes, start, end, ms, signal)),
     hub
       ? tolerate(
-          (s) => deps.weather.getDaily({ location: hub, start, end, signal: s }),
+          (s) => deps.weather.getDaily({ location: hub, area: destination.box, start, end, signal: s }),
           [] as DailyWeather[],
           ms,
           signal,
