@@ -253,6 +253,23 @@ describe('warnings', () => {
     expect(warningsOf(fixed, 'duomo', hours).some((w) => w.code === 'closed')).toBe(false);
   });
 
+  it('does not let the next edit pull that visit back in front of the closed door', () => {
+    const t = withPlace('duomo');
+    const walk = { id: 'walk', time: '08:00', title: 'Walk', type: 'nature', durationMinutes: 45 } as const;
+    day1(t).activities.unshift(sampleActivity(walk));
+    const activity = day1(t).activities[1]!;
+    const warning = warningsOf(t, 'duomo', hours).find((w) => w.code === 'closed')!;
+    const fix = fixFor({ trip: t, day: day1(t), activity, warning, hours });
+    if (fix?.kind !== 'apply') throw new Error('expected a fix');
+    const shorterWalk = {
+      op: 'update_activity',
+      activityId: 'walk',
+      patch: { durationMinutes: 30 },
+    } as const;
+    const { itinerary } = applyOps(applyOps(t, fix.ops).itinerary, [shorterWalk]);
+    expect(day1(itinerary).activities[1]).toMatchObject({ id: 'duomo', time: '11:00' });
+  });
+
   it('works from the message alone when no hours are at hand', () => {
     const t = trip();
     const warning: ActivityWarning = {
