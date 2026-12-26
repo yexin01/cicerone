@@ -276,6 +276,14 @@ describe('editing', () => {
     expect(activity('gelato').time).toBe('20:00');
   });
 
+  it('says what was paid for a stop that is removed', async () => {
+    const { user } = await open(variant({ uffizi: { actualCost: 50, isMandatory: true } }));
+    await user.click(screen.getByRole('button', { name: 'Remove Uffizi' }));
+    expect(
+      await screen.findByText('It was a must-do. €50 you recorded as paid is no longer counted.'),
+    ).toBeVisible();
+  });
+
   it('closes a dialog about a stop that is gone, for good', async () => {
     const { user } = await open();
     await fromMenu(user, 'Uffizi', /^Move to/);

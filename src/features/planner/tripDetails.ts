@@ -4,7 +4,7 @@ import { isValidDate } from '../../../shared/engine/time.ts';
 import type { ItineraryOp } from '../../../shared/ops.ts';
 import type { Activity, Itinerary, TripLogistics } from '../../../shared/schemas.ts';
 import { isEqual } from '../../lib/trip/itinerary.ts';
-import { countLabel } from '../../lib/trip/labels.ts';
+import { countLabel, paidFor } from '../../lib/trip/labels.ts';
 import { accommodation, transfer, type DraftStay, type DraftTransfer } from './model.ts';
 
 export interface TripDetails {
@@ -80,6 +80,8 @@ export function consequences(trip: Itinerary, before: TripDetails, after: TripDe
     const with_ = stops.length > 0 ? ` with ${countLabel(stops.length, 'stop')}` : '';
     const among = pinned > 0 ? `, ${pinned} of them locked or a must-do` : '';
     notes.push(`${daysLabel(lost[0]!.dayNumber, last)} will be removed${with_}${among}.`);
+    const paid = paidFor(stops, trip.currency);
+    if (paid) notes.push(`${paid} for ${stops.length === 1 ? 'it' : 'them'} will no longer be counted.`);
   } else if (after.days !== before.days && after.days > trip.days.length) {
     const added = after.days - trip.days.length;
     notes.push(
