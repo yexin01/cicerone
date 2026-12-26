@@ -327,7 +327,8 @@ async function planTrip(
   };
   const notes = [...plan.notes];
   notes.push(...leftFreeNotes(request, days));
-  if (!destination.sure && !destination.center && confirmed === 0) {
+  const unknown = !destination.sure && !destination.center && confirmed === 0;
+  if (unknown && ![...plan.unconfirmed.values()].includes('failed')) {
     notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
   }
   /** What the repairs did to each stop and day. */
