@@ -585,25 +585,39 @@ async function attachPlaces(
 
 /* Feasibility -------------------------------------------------------------------------------- */
 
-/** Opening hours of the located stops on the edited days, so that the check can see closures. */
+interface Visit {
+  activity: Activity;
+  date: string;
+}
+
+/** The stops a change adds or puts at another time. What is known of the hours of the others still holds. */
+function newVisits(before: Itinerary, after: Itinerary): Visit[] {
+  const visits = ({ days }: Itinerary): Visit[] =>
+    days.flatMap(({ date, activities }) => activities.map((activity) => ({ activity, date })));
+  const key = ({ activity: { id, place, time, durationMinutes }, date }: Visit) =>
+    JSON.stringify([id, place?.id, date, time, durationMinutes]);
+  const known = new Set(visits(before).map(key));
+  return visits(after).filter((visit) => !known.has(key(visit)));
+}
+
+/** Their opening hours, so that the check can see closures. */
 async function hoursFor(
   turn: Turn,
-  itinerary: Itinerary,
-  dayNumbers: number[],
+  visits: Visit[],
   read: Attached['hours'],
   resolver: Resolver,
   signal: AbortSignal,
 ): Promise<Attached['hours']> {
-  const stops = itinerary.days
-    .filter((day) => dayNumbers.includes(day.dayNumber))
-    .flatMap((day) => day.activities.map(({ place, title }) => ({ place, title, date: day.date })))
-    .filter(({ place }) => place?.provider === turn.deps.places.id && !Object.hasOwn(read, place.id))
+  const unread = visits
+    .filter(
+      ({ activity: { place } }) => place?.provider === turn.deps.places.id && !Object.hasOwn(read, place.id),
+    )
     .slice(0, Math.max(0, MAX_HOURS - Object.keys(read).length));
 
   const entries = await mapLimit(
-    stops,
+    unread,
     3,
-    async ({ place, title, date }) => {
+    async ({ activity: { place, title }, date }) => {
       const id = place?.id ?? '';
       return [id, (await resolver.details(id, title, date))?.openingHours] as const;
     },
@@ -618,9 +632,11 @@ function warningsAfter(
   turn: Turn,
   itinerary: Itinerary,
   dayNumbers: number[],
+  visits: Visit[],
   hoursByPlaceId: Record<string, OpeningHours | undefined>,
 ) {
   const openData = hoursAreOpenData(turn.deps.places);
+  const checkedNow = new Set(visits.map(({ activity }) => activity.id));
   const result = validateItinerary(itinerary, {
     hoursByPlaceId,
     preferences: effectivePreferences(turn.req),
@@ -632,7 +648,12 @@ function warningsAfter(
     ...checked.days
       .filter((day) => dayNumbers.includes(day.dayNumber))
       .flatMap((day) =>
-        day.activities.flatMap((a) => (a.warnings ?? []).map((w) => ({ ...w, stop: oneLine(a.title, 80) }))),
+        day.activities.flatMap((a) =>
+          (a.warnings ?? [])
+            // nobody looked up the hours of the others just now
+            .filter((w) => w.code !== 'hours_unknown' || checkedNow.has(a.id))
+            .map((w) => ({ ...w, stop: oneLine(a.title, 80) })),
+        ),
       ),
   ];
   return found
@@ -707,14 +728,15 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       await emit({ type: 'proposal', change });
 
       // after the card, which does not need them: the open map answers for one place a second
-      const hours = await hoursFor(turn, edited, changedDayNumbers, attached.hours, resolver, signal);
+      const visits = newVisits(itinerary, edited);
+      const hours = await hoursFor(turn, visits, attached.hours, resolver, signal);
 
       return {
         proposed: true,
         changeId: change.id,
         changedDays: changedDayNumbers,
         changes: describeOps(itinerary, change.ops).slice(0, 12),
-        warningsAfter: warningsAfter(turn, edited, changedDayNumbers, hours),
+        warningsAfter: warningsAfter(turn, edited, changedDayNumbers, visits, hours),
         ...(attached.unverified.length > 0 ? { unverified: attached.unverified } : {}),
         note: 'Pending: the trip is unchanged until the traveler accepts this in the app. Do not say it is done.',
       };
