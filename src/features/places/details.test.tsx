@@ -321,6 +321,20 @@ describe('a place that is not in the plan yet', () => {
     expect(screen.getByText('Added to day 2')).toBeInTheDocument();
   });
 
+  it('is added once to the only day of a trip, also with a double click', async () => {
+    details({ name: 'Gelato Lab', primaryTypeLabel: 'Ice cream shop' });
+    open(
+      { place: { provider: 'osm', id: 'osm:way/1' }, name: 'Gelato Lab' },
+      trip((t) => {
+        t.days.splice(1);
+      }),
+    );
+    await screen.findByText('Ice cream shop');
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Add to day 1' }));
+    const planned = useTripsStore.getState().trips['trip-florence']?.days[0]?.activities;
+    expect(planned?.filter((a) => a.title === 'Gelato Lab')).toHaveLength(1);
+  });
+
   it('gets a plain title of our own when its name is Google’s', async () => {
     details({ provider: 'google', id: 'ChIJx', name: 'Google Given Name', primaryTypeLabel: 'Coffee shop' });
     open({ place: { provider: 'google', id: 'ChIJx' }, name: 'Google Given Name' });

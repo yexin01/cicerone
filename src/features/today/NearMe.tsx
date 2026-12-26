@@ -283,7 +283,10 @@ export function NearMe({
                                   size="sm"
                                   leadingIcon={<Plus aria-hidden="true" />}
                                   aria-label={`Add ${name} to today`}
-                                  onClick={() => add(place)}
+                                  onClick={(event) => {
+                                    // a double click adds it once
+                                    if (event.detail <= 1) add(place);
+                                  }}
                                 >
                                   Add to today
                                 </Button>

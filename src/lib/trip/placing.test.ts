@@ -1,42 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import type { Activity, DayPlan } from '../../../shared/schemas.ts';
-import { sampleActivity } from '../../test/msw/fixtures.ts';
-import { slotOnDay } from './placing.ts';
+import type { NewActivity } from '../../../shared/ops.ts';
+import { sampleActivity, sampleItinerary } from '../../test/msw/fixtures.ts';
+import { slotFor } from './placing.ts';
 
-const stop = (id: string, time: string, changes: Partial<Activity> = {}) =>
-  sampleActivity({ id, title: id, time, type: 'culture', durationMinutes: 60, ...changes });
+const at = (lat: number) => ({ lat, lng: 12.5 });
+const stop = (id: string, time: string, lat: number) =>
+  sampleActivity({ id, title: id, time, type: 'culture', durationMinutes: 120, coordinates: at(lat) });
 
-const day = (...activities: Activity[]): DayPlan => ({ dayNumber: 2, date: '2026-05-05', activities });
+describe('the place of a new stop on a day', () => {
+  const day = {
+    dayNumber: 1,
+    date: '2026-05-04',
+    activities: [
+      stop('museum', '09:00', 41.9),
+      stop('market', '14:00', 41.91),
+      stop('church', '16:15', 41.93),
+    ],
+  };
+  // next to the church
+  const gallery: NewActivity = {
+    title: 'Gallery',
+    type: 'culture',
+    durationMinutes: 90,
+    coordinates: at(41.931),
+  };
+  const on = (dayEnd: string, added = gallery) =>
+    slotFor({ ...sampleItinerary(), days: [day], preferences: { dayEnd } }, day, added);
 
-const full = day(
-  stop('museum', '10:00'),
-  stop('lunch', '12:30', { type: 'food' }),
-  stop('park', '14:30'),
-  stop('dinner', '20:00', { type: 'food', durationMinutes: 90 }),
-);
-
-describe('the place of a stop that comes from another day', () => {
-  it('is not behind dinner for a sight, whatever the hour it had', () => {
-    for (const time of ['09:00', '15:00', '21:30']) {
-      expect(slotOnDay(full, stop('gallery', time), { dayEnd: '22:00' })).toBeLessThan(4);
-    }
+  it('is the shortest way round, unless that is after the hour the traveler wants to be done', () => {
+    expect(on('22:00')).toBe(3);
+    expect(on('18:30')).toBeLessThan(3);
   });
 
-  it('is where the hour belongs for what has one', () => {
-    expect(slotOnDay(full, stop('lunch2', '13:00', { type: 'food' }))).toBe(2);
-    expect(slotOnDay(full, stop('bar', '22:30', { type: 'nightlife' }))).toBe(4);
-    expect(slotOnDay(full, stop('call', '15:45', { type: 'blocked' }))).toBe(3);
-    expect(slotOnDay(full, stop('sunset', '18:30', { type: 'nature', tags: ['evening'] }))).toBe(3);
-    expect(slotOnDay(full, stop('concert', '21:45', { tags: ['evening'] }))).toBe(4);
-    expect(slotOnDay(full, stop('tour', '09:00', { isLocked: true }))).toBe(0);
-  });
-
-  it('is ahead of the stops after midnight', () => {
-    const night = day(...full.activities, stop('club', '00:30', { type: 'nightlife' }));
-    expect(slotOnDay(night, stop('gallery', '15:00'))).toBeLessThan(5);
-  });
-
-  it('is the only one on an empty day', () => {
-    expect(slotOnDay(day(), stop('gallery', '15:00'))).toBe(0);
+  it('is where its time belongs when it has one', () => {
+    expect(on('22:00', { ...gallery, time: '12:00' })).toBe(1);
   });
 });

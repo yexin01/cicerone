@@ -302,7 +302,10 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
                           <Button
                             size="sm"
                             leadingIcon={<Plus aria-hidden="true" />}
-                            onClick={() => add(place)}
+                            onClick={(event) => {
+                              // the button stays, for a second visit: a double click is still one
+                              if (event.detail <= 1) add(place);
+                            }}
                             aria-label={`Add to day ${day}: ${name}`}
                           >
                             Add to day {day}

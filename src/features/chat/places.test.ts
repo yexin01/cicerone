@@ -29,4 +29,14 @@ describe('the kind of stop a place card becomes', () => {
   ])('%o searched as %s is %s', (found, searched, type) => {
     expect(activityFor(found, { ownName: false, ...(searched ? { searched } : {}) }).type).toBe(type);
   });
+
+  it('has its hour when it is a meal and the search said which', () => {
+    const found = of('Da Enzo', 'restaurant', ['amenity=restaurant'], 'Restaurant');
+    const time = (searched: string, place = found) => activityFor(place, { ownName: false, searched }).time;
+    expect(time('dinner in Trastevere')).toBe('19:30');
+    expect(time('lunch near the Forum')).toBe('12:30');
+    expect(time('gluten-free restaurants')).toBeUndefined();
+    const museum = of('Palazzo Braschi', 'museum', ['tourism=museum'], 'Museum');
+    expect(time('museums near our lunch spot', museum)).toBeUndefined();
+  });
 });

@@ -1,28 +1,17 @@
 /** The edits that put a place into a trip, each one step that can be undone from its toast. */
 
 import { editWithUndo } from '../../components/trip/undo.ts';
-import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
+import { slotFor } from '../../lib/trip/placing.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
-import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import type { PlaceSelection } from './PlaceAutocomplete.tsx';
 
-/** Where in the day the stop fits with the fewest clashes and the shortest detour. */
-export function bestSlot(day: DayPlan, activity: NewActivity): number {
-  return insertActivityAtBestSlot(day, {
-    description: '',
-    location: '',
-    estimatedCost: 0,
-    isLocked: false,
-    feedback: 'neutral',
-    ...activity,
-    id: 'candidate',
-  }).index;
-}
-
+/** Adds the stop where it fits the day best. */
 export function addToDay(trip: Itinerary, tripId: string, dayNumber: number, activity: NewActivity): boolean {
   const day = trip.days.find((d) => d.dayNumber === dayNumber);
   if (!day) return false;
-  return editWithUndo(tripId, [{ op: 'add_activity', dayNumber, index: bestSlot(day, activity), activity }], {
+  const index = slotFor(trip, day, activity);
+  return editWithUndo(tripId, [{ op: 'add_activity', dayNumber, index, activity }], {
     label: `Add ${activity.title} to day ${dayNumber}`,
     title: `Added to day ${dayNumber}`,
   });

@@ -3,6 +3,7 @@
  * private to the engine.
  */
 
+import type { NewActivity } from '../ops.ts';
 import type { Activity, ActivityType } from '../schemas.ts';
 import { MINUTES_PER_DAY, tryParseTime } from './time.ts';
 
@@ -23,11 +24,11 @@ export const EVENING_TAG = 'evening';
 export const EARLIEST_EVENING = 17 * 60;
 
 /** A marked stop that has been moved to an earlier part of the day is one like any other. */
-export const isForTheEvening = ({ tags, time }: Pick<Activity, 'tags' | 'time'>): boolean =>
+export const isForTheEvening = ({ tags, time }: Pick<NewActivity, 'tags' | 'time'>): boolean =>
   (tags?.includes(EVENING_TAG) ?? false) && (tryParseTime(time) ?? 0) >= EARLIEST_EVENING;
 
 /** Whether a stop is never pulled earlier to close a gap: its hour is the point of it, or was asked for. */
-export const isTimeBound = (activity: Pick<Activity, 'type' | 'tags' | 'time' | 'timeChosen'>): boolean =>
+export const isTimeBound = (activity: Pick<NewActivity, 'type' | 'tags' | 'time' | 'timeChosen'>): boolean =>
   TIME_BOUND.has(activity.type) || activity.timeChosen === true || isForTheEvening(activity);
 
 /** Whether a stop of this type in the small hours is a late one, not an early one. */
@@ -51,6 +52,12 @@ export function timelineStarts(activities: ReadonlyArray<Activity>): Array<numbe
   return clock.map((start, i) =>
     pastMidnight && i >= tail && start !== null ? start + MINUTES_PER_DAY : start,
   );
+}
+
+/** The first stop of an evening out, or -1. By the time dinner is over, a museum is closed and a park is dark. */
+export function dinnerIndex(activities: ReadonlyArray<Activity>): number {
+  const starts = timelineStarts(activities);
+  return activities.findIndex((a, i) => isNightOwl(a.type) && (starts[i] ?? 0) >= EVENING);
 }
 
 /** Index at which an activity asked to start at `time` keeps the list in timeline order. */

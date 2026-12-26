@@ -32,3 +32,15 @@ export function guessStopType(...texts: Array<string | undefined>): ActivityType
   const text = texts.filter(Boolean).join(' ').replaceAll('_', ' ');
   return HINTS.find(([pattern]) => pattern.test(text))?.[1] ?? null;
 }
+
+const MEALS: ReadonlyArray<readonly [RegExp, string]> = [
+  [anyOf('breakfast'), '08:30'],
+  [anyOf('lunch'), '12:30'],
+  [anyOf('dinner|supper'), '19:30'],
+];
+
+/** The hour a meal is planned for when only the search says which one it is. */
+export const mealTime = (type: ActivityType, searched = ''): { time?: string } => {
+  const time = type === 'food' && MEALS.find(([pattern]) => pattern.test(searched))?.[1];
+  return time ? { time } : {};
+};

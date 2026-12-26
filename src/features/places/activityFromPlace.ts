@@ -1,4 +1,4 @@
-import { guessStopType } from '../../lib/trip/stopType.ts';
+import { guessStopType, mealTime } from '../../lib/trip/stopType.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
 import type { ActivityType, PlaceSummary } from '../../../shared/schemas.ts';
 
@@ -25,6 +25,7 @@ export function activityFromPlace(place: PlaceSummary, searched: string): NewAct
     title: google ? own.charAt(0).toUpperCase() + own.slice(1) : place.name,
     ...(google || !place.address ? {} : { location: place.address }),
     type,
+    ...mealTime(type, searched),
     durationMinutes: 60,
     place: { provider: place.provider, id: place.id },
     ...(place.location ? { coordinates: place.location } : {}),

@@ -10,7 +10,7 @@
 
 import { ItineraryOpSchema } from '../ops.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../ops.ts';
-import type { Activity, ActivityType, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
+import type { Activity, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
 import { countLabel, formatDuration, formatMoney } from '../format.ts';
 import { newId } from '../id.ts';
 import { mergePreferences } from '../personalization.ts';
@@ -18,13 +18,14 @@ import { haversineMeters } from './geo.ts';
 import {
   SMALL_HOURS_END,
   clearStaleLegs,
+  dinnerIndex,
   indexByTime,
   isTimeBound,
   nextActivityIds,
   quoted,
   timelineStarts,
 } from './internal.ts';
-import { retimeDay } from './schedule.ts';
+import { retimeDay, slotOnDay } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
   addDays,
@@ -186,17 +187,16 @@ function dropStaleWarnings(
 }
 
 /**
- * Where a stop goes when the operation names no position: at the end, but ahead of any
- * past-midnight stops unless it is itself a late one.
+ * Where a new stop goes when the operation names neither a position nor a time: a night out at the end,
+ * everything else ahead of any past-midnight stops, and a sight ahead of dinner.
  */
-function appendIndex(activities: Activity[], late: boolean): number {
-  if (late) return activities.length;
+function appendIndex(activities: Activity[], added: NewActivity): number {
+  if (added.type === 'nightlife') return activities.length;
+  const dinner = isTimeBound(added) ? -1 : dinnerIndex(activities);
+  if (dinner !== -1) return dinner;
   const tail = timelineStarts(activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   return tail === -1 ? activities.length : tail;
 }
-
-const isLate = (type: ActivityType, time: string | undefined) =>
-  time === undefined ? type === 'nightlife' : (tryParseTime(time) ?? 0) < SMALL_HOURS_END;
 
 function buildActivity(data: NewActivity, id: string, time: string): Activity {
   return {
@@ -241,7 +241,7 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     throw new OpError(`An activity with id ${proposed} already exists.`);
   }
   const list = day.activities;
-  let index = appendIndex(list, isLate(op.activity.type, op.activity.time));
+  let index = appendIndex(list, op.activity);
   if (op.afterActivityId !== undefined) {
     const after = list.findIndex((a) => a.id === op.afterActivityId);
     if (after === -1) throw new OpError(`The activity to insert after is not on day ${op.dayNumber}.`);
@@ -433,11 +433,16 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
   requireUnlocked(state, activity, 'moved');
   const remaining = source.activities.filter((a) => a !== activity);
   const list = source === target ? remaining : target.activities;
-  const fallback = source === target ? list.length : appendIndex(list, isLate(activity.type, activity.time));
-  const index = Math.min(op.toIndex ?? fallback, list.length);
+  const requested = source.requested.get(activity.id);
+  // An hour this change asked for counts like one that belongs to the stop.
+  const known = requested === undefined ? activity : { ...activity, timeChosen: true };
+  const fallback = () =>
+    source === target
+      ? list.length
+      : slotOnDay({ ...target.plan, activities: list }, known, state.options.preferences?.dayEnd);
+  const index = Math.min(op.toIndex ?? fallback(), list.length);
   if (source === target && index === from) return;
 
-  const requested = source.requested.get(activity.id);
   if (source !== target && requested !== undefined) {
     source.requested.delete(activity.id);
     target.requested.set(activity.id, requested);

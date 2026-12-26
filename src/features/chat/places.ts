@@ -1,15 +1,9 @@
 /** Putting a place from a chat card into the plan. Pure. */
 
 import { haversineMeters, centroid } from '../../../shared/engine/geo.ts';
-import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
-import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
-import {
-  ActivitySchema,
-  type ActivityType,
-  type DayPlan,
-  type Itinerary,
-  type PlaceSummary,
-} from '../../../shared/schemas.ts';
+import { mealTime } from '../../lib/trip/stopType.ts';
+import type { NewActivity } from '../../../shared/ops.ts';
+import type { ActivityType, DayPlan, Itinerary, PlaceSummary } from '../../../shared/schemas.ts';
 
 const TYPES: ReadonlyArray<{ type: ActivityType; match: RegExp; own: string; minutes: number }> = [
   {
@@ -63,6 +57,7 @@ export function activityFor(
   return {
     title: (keepName ? place.name : own.charAt(0).toUpperCase() + own.slice(1)).slice(0, 200),
     type: kind?.type ?? 'custom',
+    ...(kind ? mealTime(kind.type, options.searched) : {}),
     durationMinutes: kind?.minutes ?? 60,
     ...(place.provider !== 'google' && place.address ? { location: place.address.slice(0, 300) } : {}),
     place: { provider: place.provider, id: place.id },
@@ -86,14 +81,4 @@ const distanceTo = (day: DayPlan, place: PlaceSummary) => {
 export function dayFor(trip: Itinerary, place: PlaceSummary, inView?: number): number | undefined {
   if (trip.days.some((d) => d.dayNumber === inView)) return inView;
   return [...trip.days].sort((a, b) => distanceTo(a, place) - distanceTo(b, place))[0]?.dayNumber;
-}
-
-/** Adds the stop where it fits the day best. */
-export function addToDay(trip: Itinerary, dayNumber: number, activity: NewActivity): ItineraryOp {
-  const day = trip.days.find((d) => d.dayNumber === dayNumber);
-  const candidate = ActivitySchema.safeParse({ ...activity, id: 'new', time: '09:00' });
-  if (!day || !candidate.success) return { op: 'add_activity', dayNumber, activity };
-  // Without a time, so that every position of the day is tried.
-  const { index } = insertActivityAtBestSlot(day, { ...candidate.data, time: undefined });
-  return { op: 'add_activity', dayNumber, index, activity };
 }

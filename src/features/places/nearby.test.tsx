@@ -133,8 +133,8 @@ describe('nearby search', () => {
     searches([placeSummary({ name: 'Caffè Gilli', location: { lat: 43.7715, lng: 11.2554 } })]);
     open();
     await userEvent.click(chip('Coffee'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
-    expect(activities()).toContain('Caffè Gilli');
+    await userEvent.dblClick(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
+    expect(activities()?.filter((title) => title === 'Caffè Gilli')).toHaveLength(1);
     const added = useTripsStore
       .getState()
       .trips['trip-florence']?.days[0]?.activities.find((a) => a.title === 'Caffè Gilli');
@@ -143,6 +143,21 @@ describe('nearby search', () => {
     expect(screen.getByText('In your plan')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(activities()).not.toContain('Caffè Gilli');
+  });
+
+  it.each([
+    ['Lunch', '12:30'],
+    ['Dinner', '19:30'],
+  ])('plans a place found with %s for %s, not for the first gap', async (words, time) => {
+    const restaurant = { name: 'Da Enzo', primaryType: 'restaurant', types: ['restaurant'] };
+    searches([placeSummary({ ...restaurant, location: { lat: 43.7715, lng: 11.2554 } })]);
+    const trip = sampleItinerary();
+    trip.days[0]!.activities = trip.days[0]!.activities.filter((a) => a.type !== 'food');
+    open(trip);
+    await userEvent.click(chip(words));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Da Enzo' }));
+    const day = useTripsStore.getState().trips['trip-florence']?.days[0]?.activities;
+    expect(day?.find((a) => a.title === 'Da Enzo')).toMatchObject({ type: 'food', time });
   });
 
   it('adds to another day when asked', async () => {

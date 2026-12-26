@@ -888,6 +888,56 @@ describe('start date and protected time', () => {
   });
 });
 
+describe('a change that names only the day', () => {
+  const full = () => [
+    act('museum', '09:00', { durationMinutes: 105 }),
+    act('shops', '14:25', { durationMinutes: 105 }),
+    act('church', '16:40', { durationMinutes: 105 }),
+    act('dinner', '19:30', { type: 'food', durationMinutes: 75 }),
+  ];
+  const ids = (itinerary: Itinerary, dayIndex: number) =>
+    itinerary.days[dayIndex]!.activities.map((a) => a.id);
+
+  it('moves a stop to its hour or, when the hour is not part of it, to where the day has room', () => {
+    const moved = (id: string, time: string, patch: Parameters<typeof act>[2] = {}) => {
+      const { itinerary } = applyOps(trip([[act(id, time, patch)], full()]), [
+        { op: 'move_activity', activityId: id, toDayNumber: 2 },
+      ]);
+      return stops(itinerary, 1);
+    };
+    expect(moved('lunch', '12:45', { type: 'food' })).toContain('lunch@12:45');
+    expect(moved('tour', '11:00', { timeChosen: true })).toContain('tour@11:00');
+    expect(moved('sunset', '18:30', { tags: ['evening'], durationMinutes: 30 }).at(-2)).toMatch(/^sunset@/);
+    expect(moved('bar', '22:00', { type: 'nightlife' }).at(-1)).toBe('bar@22:00');
+    // the gallery was planned after dark, or at noon: that was about the other day
+    for (const time of ['12:00', '20:30']) expect(moved('gallery', time).at(-1), time).toBe('dinner@19:30');
+  });
+
+  it('keeps an hour that the same change asked for', () => {
+    const { itinerary } = applyOps(trip([[act('gallery', '15:00')], full()]), [
+      { op: 'update_activity', activityId: 'gallery', patch: { time: '11:15' } },
+      { op: 'move_activity', activityId: 'gallery', toDayNumber: 2 },
+    ]);
+    expect(stops(itinerary, 1)).toContain('gallery@11:15');
+  });
+
+  it('adds sights ahead of dinner, in the order given, and what belongs after it at the end', () => {
+    const add = (activityId: string, type: 'culture' | 'nightlife' | 'transport'): ItineraryOp => ({
+      op: 'add_activity',
+      dayNumber: 1,
+      activityId,
+      activity: { title: activityId, type, durationMinutes: 30 },
+    });
+    const { itinerary } = applyOps(trip([full()]), [
+      add('a', 'culture'),
+      add('b', 'culture'),
+      add('bar', 'nightlife'),
+      add('taxi', 'transport'),
+    ]);
+    expect(ids(itinerary, 0)).toEqual(['museum', 'shops', 'church', 'a', 'b', 'dinner', 'bar', 'taxi']);
+  });
+});
+
 describe('nights that run past midnight', () => {
   const evening = () => [act('museum', '10:00'), act('dinner', '20:00', { type: 'food' })];
   const withBar = () => trip([[...evening(), act('bar', '00:30', { type: 'nightlife' })]]);
@@ -929,16 +979,21 @@ describe('nights that run past midnight', () => {
     expect(stops(itinerary, 0)).toEqual(['bar@00:30']);
   });
 
-  it('appends an untimed daytime stop before the late-night one', () => {
-    const { itinerary } = applyOps(withBar(), [
-      {
-        op: 'add_activity',
-        dayNumber: 1,
-        activityId: 'x',
-        activity: { title: 'Gallery', type: 'culture', durationMinutes: 30 },
-      },
+  it('adds an untimed stop before the late-night one, and a gallery before dinner', () => {
+    const add = (activityId: string, type: 'culture' | 'food'): ItineraryOp => ({
+      op: 'add_activity',
+      dayNumber: 1,
+      activityId,
+      activity: { title: activityId, type, durationMinutes: 30 },
+    });
+    const { itinerary } = applyOps(withBar(), [add('gallery', 'culture'), add('gelato', 'food')]);
+    expect(stops(itinerary, 0)).toEqual([
+      'museum@10:00',
+      'gallery@11:15',
+      'dinner@20:00',
+      'gelato@21:15',
+      'bar@00:30',
     ]);
-    expect(stops(itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'x@21:15', 'bar@00:30']);
   });
 
   it('does not pull the day after an early-morning stop that an edit adds', () => {
