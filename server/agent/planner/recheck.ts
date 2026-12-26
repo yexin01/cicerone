@@ -116,6 +116,8 @@ export async function verifyTrip(
   limits: Limits = LIMITS,
 ): Promise<VerifyResponse> {
   const { itinerary } = req;
+  const asked = req.activityIds && new Set(req.activityIds);
+  const isAsked = (activity: Activity) => !asked || asked.has(activity.id);
   const within = runClock(limits.recheckMs);
   requireRealDates(itinerary.days.map((d) => d.date));
   const preferences = mergePreferences(undefined, itinerary.preferences);
@@ -130,7 +132,9 @@ export async function verifyTrip(
   const resolver = createResolver(deps, lookups);
   const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
 
-  const stops = itinerary.days.flatMap((day) => day.activities.map((activity) => ({ day, activity })));
+  const stops = itinerary.days.flatMap((day) =>
+    day.activities.filter(isAsked).map((activity) => ({ day, activity })),
+  );
   await resolver.prefetch(
     stops
       .slice(0, CAPS.verifyActivities)
@@ -182,7 +186,8 @@ export async function verifyTrip(
   const checks = judged.itinerary.days.flatMap((day) => {
     const starts = timelineStarts(day.activities);
     const weekday = formatDate(day.date, 'en-US', { weekday: 'short' });
-    return day.activities.map((activity, i): ActivityCheck => {
+    return day.activities.flatMap((activity, i): ActivityCheck[] => {
+      if (!isAsked(activity)) return [];
       const found = byId.get(activity.id);
       const gone = found?.details?.businessStatus === 'closed_permanently';
       const open = activity.place ? hours[activity.place.id] : undefined;
@@ -196,31 +201,34 @@ export async function verifyTrip(
         });
       }
       const url = found?.checked ? activityMapsUrl(activity, judged.itinerary) : null;
-      return {
-        activityId: activity.id,
-        verification: activity.verification ?? 'unverified',
-        warnings,
-        ...(found?.checked && activity.place ? { place: activity.place } : {}),
-        ...(found?.checked && activity.coordinates ? { coordinates: activity.coordinates } : {}),
-        ...(url ? { googleMapsUrl: url } : {}),
-        ...(gone
-          ? { openAtScheduledTime: false }
-          : open && start !== null && start !== undefined
-            ? {
-                openAtScheduledTime:
-                  checkOpen(open, day.date, start, activity.durationMinutes).status === 'open',
-                hoursForDay: `${weekday} ${describeHoursForDate(open, day.date, 'en-US')}`,
-              }
-            : {}),
-      };
+      return [
+        {
+          activityId: activity.id,
+          verification: activity.verification ?? 'unverified',
+          warnings,
+          ...(found?.checked && activity.place ? { place: activity.place } : {}),
+          ...(found?.checked && activity.coordinates ? { coordinates: activity.coordinates } : {}),
+          ...(url ? { googleMapsUrl: url } : {}),
+          ...(gone
+            ? { openAtScheduledTime: false }
+            : open && start !== null && start !== undefined
+              ? {
+                  openAtScheduledTime:
+                    checkOpen(open, day.date, start, activity.durationMinutes).status === 'open',
+                  hoursForDay: `${weekday} ${describeHoursForDate(open, day.date, 'en-US')}`,
+                }
+              : {}),
+        },
+      ];
     });
   });
 
   // only a run that looked up every place may date the trip's stored place data
   const placed = looked.filter((l) => l.activity.place);
   const stay = itinerary.logistics.accommodation;
-  const stayCoordinates = await readStay(deps, resolver, stay);
+  const stayCoordinates = asked ? undefined : await readStay(deps, resolver, stay);
   const complete =
+    !asked &&
     placed.length > 0 &&
     placed.every((l) => l.checked) &&
     (stay.place?.provider !== 'google' || stayCoordinates !== undefined);

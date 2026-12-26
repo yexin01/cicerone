@@ -717,9 +717,9 @@ describe('warnings and edits', () => {
     expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[stale, rain], [stale]]);
   });
 
-  it('drops them when the whole trip moves to other dates', () => {
+  it('drops all of them, with the weather, when the whole trip moves to other dates', () => {
     const { itinerary } = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }]);
-    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[rain], undefined]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([undefined, undefined]);
   });
 });
 

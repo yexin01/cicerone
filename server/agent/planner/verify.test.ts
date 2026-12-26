@@ -32,8 +32,14 @@ beforeAll(async () => {
   };
 });
 
-const verify = async (itinerary: Itinerary, places = fakePlaces(romePlaces(), { provider: 'google' })) =>
-  VerifyResponseSchema.parse(await verifyTrip(testDeps({ places, llm: null }), { itinerary }, live()));
+const verify = async (
+  itinerary: Itinerary,
+  places = fakePlaces(romePlaces(), { provider: 'google' }),
+  activityIds?: string[],
+) =>
+  VerifyResponseSchema.parse(
+    await verifyTrip(testDeps({ places, llm: null }), { itinerary, activityIds }, live()),
+  );
 
 const changed = (change: (a: Activity) => Activity): Itinerary => ({
   ...expired,
@@ -117,6 +123,18 @@ describe('verifyTrip', () => {
     const gone = await verify(hotel, withHotel(null));
     expect(gone.stayCoordinates).toBeUndefined();
     expect(gone.verifiedAt).toBeUndefined();
+  });
+
+  it('looks up only the stops it is asked about, and does not date the trip for them', async () => {
+    const places = fakePlaces(romePlaces(), { provider: 'google' });
+    const late = changed((a) => (a.title === 'Colosseum' ? { ...a, time: '22:00' } : a));
+    const [, colosseum] = late.days.flatMap((d) => d.activities);
+    const response = await verify(late, places, [colosseum!.id, 'gone']);
+    expect(places.log).toEqual(['id-colosseum']);
+    expect(response.checks.map((c) => c.activityId)).toEqual([colosseum!.id]);
+    expect(response.checks[0]?.warnings.map((w) => w.code)).toContain('closed');
+    expect(response.verifiedAt).toBeUndefined();
+    expect(response.checkedAt).toBeDefined();
   });
 
   it('changes nothing about a stop whose lookup failed, and does not date the trip', async () => {
