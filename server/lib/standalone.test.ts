@@ -79,7 +79,8 @@ describe('readToEnd', () => {
       });
       call.end(body);
       const answer = await answered;
-      return { status: answer.statusCode, text: await text(answer), reused: call.reusedSocket };
+      const connection = answer.socket.localPort;
+      return { status: answer.statusCode, text: await text(answer), connection };
     };
   }
 
@@ -87,8 +88,10 @@ describe('readToEnd', () => {
     'keeps the connection of a refused request of %i bytes for the next one',
     async (size) => {
       const send = await connect();
-      expect(await send('POST', 'x'.repeat(size))).toMatchObject({ status: 429, text: 'refused' });
-      expect(await send('GET')).toEqual({ status: 200, text: '0 1 2 3 4 5 6 7 ', reused: true });
+      const refused = await send('POST', 'x'.repeat(size));
+      expect(refused).toMatchObject({ status: 429, text: 'refused' });
+      const { connection } = refused;
+      expect(await send('GET')).toEqual({ status: 200, text: '0 1 2 3 4 5 6 7 ', connection });
     },
   );
 });
