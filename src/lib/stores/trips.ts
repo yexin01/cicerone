@@ -1151,7 +1151,11 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       setServerWarnings: (id, warnings) =>
         set((s) => ({ serverWarnings: { ...s.serverWarnings, [id]: warnings } })),
 
-      syncFromStorage,
+      syncFromStorage: () => {
+        syncFromStorage();
+        // What could not be saved before may fit by now.
+        if (get().persistError && !newer) write();
+      },
 
       rehydrate: () => {
         tombstones = {};

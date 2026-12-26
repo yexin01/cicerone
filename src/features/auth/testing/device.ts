@@ -18,6 +18,25 @@ export function createClock(start = '2026-03-01T09:00:00.000Z') {
 }
 export type Clock = ReturnType<typeof createClock>;
 
+/** Storage with one allowance for everything in it, like a browser's. It starts out unlimited. */
+export function createLimitedStorage() {
+  const items = new Map<string, string>();
+  const size = () => [...items].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+  let limit = Infinity;
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    removeItem: (key: string) => void items.delete(key),
+    setItem(key: string, value: string) {
+      if (size() - (items.get(key)?.length ?? -key.length) + value.length > limit) {
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      items.set(key, value);
+    },
+    /** From now on there is room for this many characters more. */
+    leave: (room: number) => void (limit = size() + room),
+  };
+}
+
 export function createDevice(
   cloud: FakeCloud,
   clock: Clock,
@@ -26,7 +45,7 @@ export function createDevice(
   const storage = options.storage ?? createMemoryStorage();
   const trips = createTripsStore({ storage, listen: false, now: clock });
   const profile = createProfileStore({ storage, listen: false, now: clock });
-  const state = createSyncStateStore(storage);
+  const state = createSyncStateStore(storage, [trips, profile]);
   const stopWatching = watchDeletions(trips, state, clock);
   let userId = options.userId ?? 'user-a';
   if (options.signedIn ?? true) state.setActive(userId);

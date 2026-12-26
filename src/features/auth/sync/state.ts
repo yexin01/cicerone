@@ -108,18 +108,79 @@ export interface SyncStateStore {
   account: (userId: string) => AccountSync;
 }
 
+/** A store of what the traveler has in this browser. */
+interface LocalStore {
+  getState: () => { persistError: PersistError | null };
+  subscribe: (listener: () => void) => unknown;
+}
+
+/** Why what these stores hold is not saved in this browser, if so. (Without any storage nothing is.) */
+export function unsavedIn(...stores: LocalStore[]): PersistError | null {
+  const errors = stores.map((store) => store.getState().persistError);
+  return errors.find((error) => error && error.kind !== 'unavailable') ?? null;
+}
+
+/** Takes over which deletions another tab noted, sent or took back between two stored states. */
+function followDeletions(state: SyncState, before: SyncState, after: SyncState): void {
+  for (const userId of new Set([...Object.keys(before.accounts), ...Object.keys(after.accounts)])) {
+    for (const kind of ['deletes', 'away'] as const) {
+      const was = before.accounts[userId]?.[kind] ?? {};
+      const is = after.accounts[userId]?.[kind] ?? {};
+      for (const id of Object.keys({ ...was, ...is })) {
+        if (is[id] === was[id]) continue;
+        const mine = accountIn(state, userId)[kind];
+        if (is[id] === undefined) delete mine[id];
+        else mine[id] = is[id];
+      }
+    }
+  }
+}
+
+/**
+ * The state describes what `stores` hold, and is saved only while that is saved too: next to the older
+ * copies that a reload brings back, it would make those look like new edits, and they would replace the
+ * newer ones in the cloud.
+ */
 export function createSyncStateStore(
   storage: StorageLike = browserStorage() ?? createMemoryStorage(),
+  stores: LocalStore[] = [],
 ): SyncStateStore {
-  const read = (): SyncState => {
-    const raw = readItem(storage, SYNC_STORAGE_KEY);
+  /** The latest state while it cannot be saved: this tab goes on with it. `stored` is from then. */
+  let waiting: { raw: string; stored: string | null | undefined } | null = null;
+  const parse = (raw: string | null | undefined): SyncState => {
     const parsed = raw ? StateSchema.safeParse(parseJson(raw)) : undefined;
     return parsed?.success ? parsed.data : emptyState();
   };
+  const read = (): SyncState => {
+    const stored = readItem(storage, SYNC_STORAGE_KEY);
+    if (!waiting) return parse(stored);
+    const state = parse(waiting.raw);
+    if (stored !== waiting.stored) {
+      // What another tab deleted, to make room for instance, must not come back from here.
+      followDeletions(state, parse(waiting.stored), parse(stored));
+      waiting = { raw: JSON.stringify(state), stored };
+    }
+    return state;
+  };
+  const save = (state: SyncState): PersistError | null => {
+    const stored = readItem(storage, SYNC_STORAGE_KEY);
+    const raw = JSON.stringify(state);
+    const error = unsavedIn(...stores) ?? writeItem(storage, SYNC_STORAGE_KEY, raw);
+    waiting = error ? { raw, stored } : null;
+    return error;
+  };
+  const retry = () => {
+    if (waiting && !unsavedIn(...stores)) save(read());
+  };
+  // As soon as they are saved: another tab must not see trips that do not match it.
+  for (const store of stores) store.subscribe(retry);
   const update = (change: (state: SyncState) => void) => {
     const state = read();
     change(state);
-    return writeItem(storage, SYNC_STORAGE_KEY, JSON.stringify(state));
+    const error = save(state);
+    // A deletion is noted before the trips are written without it, which is what makes room.
+    if (error) queueMicrotask(retry);
+    return error;
   };
   return {
     read,
