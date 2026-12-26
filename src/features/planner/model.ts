@@ -327,7 +327,7 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
   if (budget && parseAmount(budget) === null) {
     errors.budget = /\p{Sc}|\p{L}/u.test(budget)
       ? 'Enter just the number, and pick the currency next to it.'
-      : 'Enter an amount above zero, or leave it empty.';
+      : 'Enter an amount such as 1200, or leave it empty.';
   }
   const ages = draft.overrides.kidsAges;
   if (value.preferences.companions === 'family') {

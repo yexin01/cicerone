@@ -51,12 +51,27 @@ describe('parseAmount', () => {
     ['12,50', 12.5],
     ['1.234,56', 1234.56],
     ['1,234.56', 1234.56],
+    ['1’250.50', 1250.5],
+    ['1.234.567,8', 1234567.8],
+    // from a Japanese keyboard
+    ['１２００', 1200],
+    ['1000000000', 1_000_000_000],
   ])('reads %s', (text, amount) => {
     expect(parseAmount(text)).toBe(amount);
   });
 
-  it.each(['', '0', '-5', '€500', '500 euros', '1,20,0', '1e9', '9999999999'])('refuses "%s"', (text) => {
+  it.each([
+    ...['', '0', '-5', '€500', '500 euros', '1,20,0', '1e9', '9999999999', '1000000001'],
+    // neither five hundred nor half a euro for certain
+    ...['0.500', '0,500', '1234,567', '1.234.56', '1,234.567.890', '12.', '.5', '1..2', '٣٠٠'],
+  ])('refuses "%s"', (text) => {
     expect(parseAmount(text)).toBeNull();
+  });
+
+  it('says how to write what it cannot read', () => {
+    expect(problems(draftOf({ budget: '1,20,0' })).budget).toMatch(/such as 1200/);
+    expect(problems(draftOf({ budget: '-5' })).budget).toMatch(/such as 1200/);
+    expect(problems(draftOf({ budget: '€500' })).budget).toMatch(/pick the currency/);
   });
 });
 

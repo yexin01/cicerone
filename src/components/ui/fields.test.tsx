@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { CurrencySelect } from './CurrencySelect.tsx';
 import { DateInput } from './DateInput.tsx';
 import { Field } from './Field.tsx';
 import { Input } from './Input.tsx';
@@ -104,6 +105,31 @@ describe('Select', () => {
     expect(screen.getByRole('option', { name: 'Pick one' })).toBeDisabled();
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Currency' }), 'USD');
     expect(onValueChange).toHaveBeenCalledWith('USD');
+  });
+});
+
+describe('CurrencySelect', () => {
+  const codes = () => screen.getAllByRole<HTMLOptionElement>('option').map((option) => option.value);
+
+  it('offers every currency once, the usual ones first', async () => {
+    const onValueChange = vi.fn();
+    render(<CurrencySelect aria-label="Currency" value="EUR" onValueChange={onValueChange} />);
+    expect(codes().slice(0, 3)).toEqual(['EUR', 'USD', 'GBP']);
+    expect(codes()).toEqual(expect.arrayContaining(['INR', 'MXN', 'KRW', 'ZAR', 'TRY', 'ISK']));
+    expect(new Set(codes()).size).toBe(codes().length);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Currency' }), 'MXN');
+    expect(onValueChange).toHaveBeenCalledWith('MXN');
+  });
+
+  it('keeps a stored code it does not know, and takes a first choice of its own', () => {
+    render(
+      <CurrencySelect aria-label="Currency" value="QQQ" onValueChange={vi.fn()} names>
+        <option value="">Not set</option>
+      </CurrencySelect>,
+    );
+    expect(screen.getByRole('combobox')).toHaveValue('QQQ');
+    expect(codes()[0]).toBe('');
+    expect(screen.getByRole('option', { name: 'CHF · Swiss Franc' })).toBeInTheDocument();
   });
 });
 

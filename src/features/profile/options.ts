@@ -52,9 +52,13 @@ const LANGUAGES = [
   'zh',
 ];
 
+// made once: the page asks for every name again with each key that is typed
+let names: Intl.DisplayNames | undefined;
+
 export function languageName(tag: string): string {
   try {
-    return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? tag;
+    names ??= new Intl.DisplayNames(['en'], { type: 'language' });
+    return names.of(tag) ?? tag;
   } catch {
     return tag;
   }
@@ -65,27 +69,6 @@ export function languageOptions(stored: string | undefined) {
   return tags
     .map((value) => ({ value, label: languageName(value) }))
     .sort((a, b) => a.label.localeCompare(b.label));
-}
-
-const COMMON_CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'CNY', 'INR', 'BRL'];
-
-function currencyLabel(code: string): string {
-  try {
-    const name = new Intl.DisplayNames(['en'], { type: 'currency' }).of(code);
-    return name && name !== code ? `${code} · ${name}` : code;
-  } catch {
-    return code;
-  }
-}
-
-/** The usual ones first, then every code the browser knows. */
-export function currencyOptions(stored: string | undefined) {
-  const all =
-    typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : COMMON_CURRENCIES;
-  const rest = all.filter((code) => !COMMON_CURRENCIES.includes(code));
-  const extra = stored && !all.includes(stored) && !COMMON_CURRENCIES.includes(stored) ? [stored] : [];
-  const toOption = (value: string) => ({ value, label: currencyLabel(value) });
-  return { common: [...extra, ...COMMON_CURRENCIES].map(toOption), rest: rest.map(toOption) };
 }
 
 /** Half-hour steps between two times, plus the stored time when it is not one of them. */

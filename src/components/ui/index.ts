@@ -24,6 +24,7 @@ export { useFieldControl, controlClass, type FieldControl } from './fieldContext
 export { Input, type InputProps } from './Input.tsx';
 export { Textarea, type TextareaProps } from './Textarea.tsx';
 export { Select, type SelectProps, type SelectOption } from './Select.tsx';
+export { CurrencySelect, type CurrencySelectProps } from './CurrencySelect.tsx';
 export { Checkbox, type CheckboxProps } from './Checkbox.tsx';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { RadioGroup, type RadioGroupProps, type RadioOption } from './RadioGroup.tsx';

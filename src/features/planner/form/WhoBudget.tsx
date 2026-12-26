@@ -1,15 +1,12 @@
-import { Field, Input, Select, Stepper } from '../../../components/ui/index.ts';
+import { CurrencySelect, Field, Input, Select, Stepper } from '../../../components/ui/index.ts';
 import { chooseTravelers, type Overrides } from '../model.ts';
 import { COMPANION_OPTIONS, STYLE_OPTIONS } from '../options.ts';
 import type { FormApi } from './formApi.ts';
 import { ProfileMarker } from './ProfileMarker.tsx';
 
-const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
-
 export function WhoBudget({ form }: { form: FormApi }) {
   const { draft, value, errors, change, override } = form;
   const { preferences } = value;
-  const currencies = CURRENCIES.includes(value.currency) ? CURRENCIES : [value.currency, ...CURRENCIES];
   const ages = draft.overrides.kidsAges ?? preferences.kidsAges?.join(', ') ?? '';
 
   return (
@@ -65,11 +62,7 @@ export function WhoBudget({ form }: { form: FormApi }) {
           />
         </Field>
         <Field label="Currency" className="w-28 shrink-0">
-          <Select
-            value={value.currency}
-            onValueChange={(currency) => change({ currency })}
-            options={currencies.map((code) => ({ value: code, label: code }))}
-          />
+          <CurrencySelect value={value.currency} onValueChange={(currency) => change({ currency })} />
         </Field>
       </div>
       <div className="flex flex-col gap-1.5">
