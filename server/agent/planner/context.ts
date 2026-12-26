@@ -8,6 +8,7 @@ import {
   MINUTES_PER_DAY,
   normalizeTime,
   parseTime,
+  SMALL_HOURS_END,
   tryParseTime,
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings, type PaceSettings } from '../../../shared/personalization.ts';
@@ -23,7 +24,7 @@ import { AppError } from '../../lib/errors.ts';
 import { CAPS } from './limits.ts';
 import { cleanName, cleanProse, nameKey } from './text.ts';
 
-/** Minutes of the day. `start >= end` means there is no time to do anything. */
+/** Minutes of the day, past 1440 after midnight. `start >= end`: there is no time to do anything. */
 export interface DayWindow {
   start: number;
   end: number;
@@ -45,9 +46,11 @@ export function dayWindow(preferences: TravelPreferences): DayWindow {
   const pace = paceSettings(preferences.pace);
   let start = tryParseTime(preferences.dayStart) ?? parseTime(pace.dayStart);
   let end = dayEndMinutes(preferences.dayEnd ?? pace.dayEnd, start) ?? MINUTES_PER_DAY;
+  // the small hours are a late end; anything later "before the start" was not meant as one
+  if (end >= MINUTES_PER_DAY + SMALL_HOURS_END) end = MINUTES_PER_DAY;
   if (preferences.avoid?.includes('early_mornings')) start = Math.max(start, 10 * 60);
   if (preferences.avoid?.includes('late_nights')) end = Math.min(end, 21 * 60 + 30);
-  return { start, end: Math.min(end, MINUTES_PER_DAY) };
+  return { start, end };
 }
 
 /** The part of a day that is left once arrival and departure are taken out. */
@@ -135,6 +138,8 @@ export interface TripRequest {
   input: TripInput;
   profile?: TravelerProfile;
   destination: string;
+  /** Of a destination picked on the map: tells it from its namesakes. */
+  country?: string;
   travelers: number;
   preferences: TravelPreferences;
   pace: PaceSettings;

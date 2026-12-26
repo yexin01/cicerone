@@ -13,10 +13,17 @@ import {
   type TripLogistics,
 } from '../../../shared/schemas.ts';
 import type { AppDeps, PlaceDetailLevel } from '../../types.ts';
-import { attempt, busyClock } from './async.ts';
-import { CAPS, type Limits } from './limits.ts';
-import type { Area } from './research.ts';
-import { isVagueName, matchNames, type NameMatch } from './text.ts';
+import {
+  CITY_RADIUS_METERS,
+  townLocator,
+  type Area,
+  type Destination,
+  type FindArea,
+  type LocateTown,
+} from './areas.ts';
+import { attempt, busyClock, type LookupOptions } from './async.ts';
+import { CAPS } from './limits.ts';
+import { isVagueName, matchNames, words, type NameMatch } from './text.ts';
 
 export interface PlaceQuery {
   /** The stop's own name. */
@@ -78,12 +85,20 @@ export async function readStay(
   return LatLngSchema.safeParse(details?.location).data;
 }
 
-export function distanceFrom(area: Area, place: { location?: { lat: number; lng: number } }): number | null {
-  return area.center && place.location ? haversineMeters(area.center, place.location) : null;
+/** Every town has these, so one of the right name far away is most likely another one. */
+const LOCAL_TYPES: ReadonlySet<ActivityType> = new Set(['food', 'nightlife', 'shopping']);
+const isLocal = (type: ActivityType | undefined) => type !== undefined && LOCAL_TYPES.has(type);
+
+const metersFrom = ({ center }: Area, { location }: PlaceSummary) =>
+  center && location ? haversineMeters(center, location) : 0;
+
+function insideArea({ area, type }: PlaceQuery, place: PlaceSummary): boolean {
+  const reach = isLocal(type) ? (area.localMeters ?? area.radiusMeters) : area.radiusMeters;
+  return metersFrom(area, place) <= reach;
 }
 
-export const insideArea = (area: Area, place: PlaceSummary) =>
-  (distanceFrom(area, place) ?? 0) <= area.radiusMeters;
+/** Of two places with the name asked for, the one in town is meant and not the one on a day trip. */
+const FAR_PENALTY = 0.2;
 
 /** Compares the found name with the stop name and with the searched subject, keeping the better one. */
 function compare(query: PlaceQuery, found: string): NameMatch {
@@ -114,12 +129,12 @@ function wrongKind(query: PlaceQuery, place: PlaceSummary, whole: boolean): bool
   return onlyEating && query.type !== 'nightlife' && query.type !== 'custom';
 }
 
-type Pick = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' | 'located' } | 'elsewhere' | null;
+type Picked = { place: PlaceSummary; confidence: 'verified' | 'ambiguous' | 'located' } | 'elsewhere' | null;
 
-export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: 'full' | 'reference'): Pick {
+export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: 'full' | 'reference'): Picked {
   // one impossible position would make the finished plan invalid
   const located = results.filter((r) => LatLngSchema.safeParse(r.location).success);
-  const inside = located.filter((r) => insideArea(query.area, r));
+  const inside = located.filter((r) => insideArea(query, r));
   if (content === 'reference') {
     // the name only echoes our own label, so position, and the kind when given, is all there is to check
     const fitting = inside.find((place) => !wrongKind(query, place, false));
@@ -129,7 +144,14 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
   const scored = located.map((place) => {
     const names = compare(query, place.name);
     const unfit = wrongKind(query, place, names.whole);
-    return { place, near: insideArea(query.area, place), ...names, match: names.match && !unfit };
+    const far = metersFrom(query.area, place) > CITY_RADIUS_METERS;
+    return {
+      place,
+      near: insideArea(query, place),
+      ...names,
+      score: names.score - (far ? FAR_PENALTY : 0),
+      match: names.match && !unfit,
+    };
   });
   const best = scored.filter((s) => s.near && s.match).sort((a, b) => b.score - a.score)[0];
   if (best) return { place: best.place, confidence: 'verified' };
@@ -139,11 +161,8 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
   return blind ? { place: blind.place, confidence: 'ambiguous' } : null;
 }
 
-export function createResolver(
-  deps: AppDeps,
-  options: { limits: Limits; signal: AbortSignal; languageCode?: string },
-): Resolver {
-  const { limits, signal, languageCode } = options;
+export function createResolver(deps: AppDeps, options: LookupOptions): Resolver {
+  const { limits, signal, languageCode, left } = options;
   const searches = new Map<string, Promise<Resolution>>();
   let failures = 0;
 
@@ -164,11 +183,12 @@ export function createResolver(
     on: (typeof lanes)['search'],
     work: (signal: AbortSignal) => Promise<T>,
   ): Promise<{ value: T } | null> {
-    if (on.consecutive >= CAPS.breakerFailures || on.clock.expired()) {
+    const ms = () => Math.min(on.clock.left(on.ms), left());
+    if (on.consecutive >= CAPS.breakerFailures || ms() <= 0) {
       failures++;
       return null;
     }
-    const result = await on.clock.run(() => attempt(work, on.clock.left(on.ms), signal));
+    const result = await on.clock.run(() => attempt(work, ms(), signal));
     if (result.ok) {
       on.consecutive = 0;
       return { value: result.value };
@@ -198,8 +218,9 @@ export function createResolver(
 
   async function lookUp(query: PlaceQuery): Promise<Resolution> {
     const { content } = deps.places;
-    const city = query.query.split(',').at(-1)?.trim() ?? '';
-    if (content === 'reference' && isVagueName(query.name, city)) return { status: 'not_found' };
+    if (content === 'reference' && isVagueName(query.name, whereIn(query).join(' '))) {
+      return { status: 'not_found' };
+    }
     const answer = await call(lanes.search, (s) =>
       deps.places.searchText({
         query: searchPhrase(query, content),
@@ -243,15 +264,92 @@ export function createResolver(
   };
 }
 
+/* Where to look ---------------------------------------------------------------------------------- */
+
+export type FindStop = (
+  stop: Pick<PlaceQuery, 'name' | 'query' | 'type'>,
+  day: { city: string; date: string },
+) => Promise<Resolution>;
+
+export interface Whereabouts {
+  /** What the trip's destination is called. */
+  destination: string;
+  /** The destination, or what is around the stops of a day that is being changed. */
+  home: Area;
+  /** `home` is a country or as large, so the city of a day says better where its stops are. */
+  wide?: boolean;
+  /** What a search has to name when no point says where `home` is. */
+  homeName?: string;
+  locateTown: LocateTown;
+}
+
+/** Looking around a point this close to one already tried finds nothing new. */
+const SAME_LOOK_METERS = 40_000;
+
+const sameLook = (a: Area, b: Area) =>
+  a === b || Boolean(a.center && b.center && haversineMeters(a.center, b.center) <= SAME_LOOK_METERS);
+
+/**
+ * Looks a stop up in the destination, in the town its own search text names and in the city of its
+ * day, until it is found in one of them.
+ */
+export function createStopFinder(resolver: Resolver, where: Whereabouts): FindStop {
+  const { destination, home, wide = false, homeName, locateTown } = where;
+  return async ({ name, query, type }, { city, date }) => {
+    const town = query.split(',')[1]?.trim() ?? '';
+    const ignore = new Set(words([destination, city, town].join(' ')));
+    const tried: Area[] = [];
+    let answer = { status: 'not_found' } as Resolution;
+
+    /** Whether that settles it. */
+    async function look(area: Area | undefined, text = query): Promise<boolean> {
+      if (!area || tried.some((before) => sameLook(before, area))) return false;
+      tried.push(area);
+      const found = await resolver.resolve({ name, query: text, type, area, date, ignore });
+      const settled = found.status !== 'not_found' && found.status !== 'elsewhere';
+      // found somewhere else says more than not found
+      if (settled || answer.status === 'not_found') answer = found;
+      return settled;
+    }
+
+    if (!wide && (await look(home))) return answer;
+    for (const place of wide ? [city, town] : [town, city]) {
+      if (await look(await locateTown(place))) return answer;
+    }
+    // a restaurant of that name in another town of the country is another restaurant
+    if (wide && (tried.length === 0 || (answer.status === 'elsewhere' && !isLocal(type)))) {
+      await look(home, homeName ? `${name}, ${homeName}` : query);
+    }
+    return answer;
+  };
+}
+
+/** The same for a whole trip. */
+export function tripStopFinder(resolver: Resolver, find: FindArea, destination: Destination): FindStop {
+  const { name, area, places, wide, sure } = destination;
+  return createStopFinder(resolver, {
+    destination: name,
+    home: area,
+    wide,
+    homeName: sure && !area.center && places.length === 0 ? name : undefined,
+    locateTown: townLocator(find, destination),
+  });
+}
+
+/** The part of a search text that says where: "Paris, France" of "Louvre, Paris, France". */
+const whereIn = ({ query }: PlaceQuery) =>
+  query
+    .split(',')
+    .slice(1)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
 /**
  * The search for one stop. A provider that returns no names gets the stop's own name and city: with
  * nothing to compare the answer against, the query is all that decides which place comes back.
  */
 export function searchPhrase(query: PlaceQuery, content: 'full' | 'reference'): string {
-  if (content === 'full') return query.query;
-  const parts = query.query.split(',').map((part) => part.trim());
-  const city = parts.length > 1 ? parts.at(-1) : undefined;
-  return city ? `${query.name}, ${city}` : query.name;
+  return content === 'full' ? query.query : [query.name, ...whereIn(query)].join(', ');
 }
 
 /** What may be kept on an activity. Google names and addresses are view-time content. */

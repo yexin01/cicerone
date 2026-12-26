@@ -3,13 +3,7 @@
  * again, hours are fetched for the scheduled dates and the validator runs over the result.
  */
 import type { ActivityCheck, VerifyRequest, VerifyResponse } from '../../../shared/api.ts';
-import {
-  centroid,
-  checkOpen,
-  describeHoursForDate,
-  formatDate,
-  timelineStarts,
-} from '../../../shared/engine/index.ts';
+import { checkOpen, describeHoursForDate, formatDate, timelineStarts } from '../../../shared/engine/index.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
 import { mergePreferences } from '../../../shared/personalization.ts';
 import type { Activity, DayPlan, Itinerary, OpeningHours, PlaceDetails } from '../../../shared/schemas.ts';
@@ -17,12 +11,13 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
+import { CITY_RADIUS_METERS, createAreaFinder, storedAreas } from './areas.ts';
+import { runClock, tolerate } from './async.ts';
 import { dayWindow, languageCode, requireRealDates } from './context.ts';
 import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
-import { CITY_RADIUS_METERS } from './research.ts';
-import { createResolver, placeRef, readStay, type Resolver } from './resolve.ts';
+import { createResolver, createStopFinder, placeRef, readStay, type Resolver } from './resolve.ts';
 
 /** Entries of the traveler's own that name no place, unless a place was picked for them. */
 const NOT_A_PLACE = new Set<Activity['type']>(['logistics', 'blocked', 'transport', 'custom']);
@@ -38,6 +33,7 @@ interface Looked {
 async function lookAt(
   deps: AppDeps,
   resolver: Resolver,
+  areas: ReturnType<typeof storedAreas>,
   itinerary: Itinerary,
   day: DayPlan,
   activity: Activity,
@@ -66,19 +62,21 @@ async function lookAt(
     }
   }
 
-  const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
-  const city = day.city ?? itinerary.destination;
+  const { destination } = itinerary;
+  const city = clip(day.city ?? destination, 100);
   // a client's title has no length limit, and this one goes into a search and its cache key
   const title = clip(activity.title, 200);
-  const found = await resolver.resolve({
-    name: title,
-    query: `${title}, ${clip(city, 100)}`,
-    area: {
-      center: activity.coordinates ?? centroid(points) ?? itinerary.center,
-      radiusMeters: CITY_RADIUS_METERS,
-    },
-    date: day.date,
+  const findStop = createStopFinder(resolver, {
+    destination,
+    home: activity.coordinates
+      ? { center: activity.coordinates, radiusMeters: CITY_RADIUS_METERS }
+      : await areas.areaOf(day),
+    locateTown: areas.locateTown,
   });
+  const found = await findStop(
+    { name: title, query: `${title}, ${city}`, type: activity.type },
+    { city, date: day.date },
+  );
   switch (found.status) {
     case 'matched':
       return {
@@ -118,13 +116,19 @@ export async function verifyTrip(
   limits: Limits = LIMITS,
 ): Promise<VerifyResponse> {
   const { itinerary } = req;
+  const within = runClock(limits.recheckMs);
   requireRealDates(itinerary.days.map((d) => d.date));
   const preferences = mergePreferences(undefined, itinerary.preferences);
-  const resolver = createResolver(deps, {
-    limits: { ...limits, verifyStageMs: limits.verifyStageMs * 2 },
+  const lang = languageCode(preferences);
+  const lookups = {
+    // one lookup for every stop, and nothing else to spend the time on
+    limits: { ...limits, verifyStageMs: limits.recheckMs },
     signal,
-    languageCode: languageCode(preferences),
-  });
+    languageCode: lang,
+    left: () => within(Infinity, limits.finishMs),
+  };
+  const resolver = createResolver(deps, lookups);
+  const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
 
   const stops = itinerary.days.flatMap((day) => day.activities.map((activity) => ({ day, activity })));
   const looked = await mapLimit(
@@ -132,7 +136,7 @@ export async function verifyTrip(
     CAPS.lookupConcurrency,
     ({ day, activity }, i) =>
       i < CAPS.verifyActivities
-        ? lookAt(deps, resolver, itinerary, day, activity)
+        ? lookAt(deps, resolver, areas, itinerary, day, activity)
         : Promise.resolve<Looked>({ activity, details: null, checked: false }),
     signal,
   );
@@ -162,7 +166,12 @@ export async function verifyTrip(
     preferences,
     window: dayWindow(preferences),
     unconfirmed,
-    weather: await forecast(deps, itinerary, limits.researchMs, signal),
+    weather: await tolerate(
+      (s) => forecast(deps, refreshed, limits.researchMs, s),
+      undefined,
+      within(limits.finishMs),
+      signal,
+    ),
   });
 
   const checks = judged.itinerary.days.flatMap((day) => {
@@ -215,7 +224,11 @@ export async function verifyTrip(
     checks,
     tripWarnings: [
       ...judged.tripWarnings,
-      ...providerWarnings(0, 0, namesUnconfirmed(deps.places.content, itinerary)),
+      ...providerWarnings(
+        resolver.failures() + Math.max(0, stops.length - CAPS.verifyActivities),
+        0,
+        namesUnconfirmed(deps.places.content, itinerary),
+      ),
     ],
     checkedAt,
     ...(complete ? { verifiedAt: checkedAt } : {}),

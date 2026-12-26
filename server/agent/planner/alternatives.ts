@@ -3,7 +3,7 @@
  * that time and not already in the trip are offered.
  */
 import type { AlternativesRequest, AlternativesResponse } from '../../../shared/api.ts';
-import { centroid, checkOpen, timelineStarts } from '../../../shared/engine/index.ts';
+import { checkOpen, timelineStarts } from '../../../shared/engine/index.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
 import type { NewActivity, ProposedChange } from '../../../shared/ops.ts';
 import { mergePreferences } from '../../../shared/personalization.ts';
@@ -14,16 +14,17 @@ import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
+import { createAreaFinder, storedAreas, type Area } from './areas.ts';
 import { unsuitable } from './assemble.ts';
+import { runClock } from './async.ts';
 import { languageCode, requireRealDates } from './context.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { AlternativesSchema, STOP_TYPES, type StopType } from './llmSchemas.ts';
 import { askModel } from './model.ts';
 import { alternativesPrompt } from './prompts.ts';
-import { CITY_RADIUS_METERS } from './research.ts';
 import { createResolver } from './resolve.ts';
 import { proposedActivity, toProposal, withPlace, type Proposal } from './stops.ts';
-import { samePlaceName } from './text.ts';
+import { samePlaceName, words } from './text.ts';
 
 /** "Near the original": how far a swap may be from the stop it replaces. */
 const NEARBY_METERS = 15_000;
@@ -35,6 +36,7 @@ export async function suggestAlternatives(
   limits: Limits = LIMITS,
 ): Promise<AlternativesResponse> {
   const llm = requireLlm(deps);
+  const within = runClock(limits.alternativesMs);
   const { itinerary, activityId, hint } = req;
   requireRealDates(itinerary.days.map((d) => d.date));
   const day = itinerary.days.find((d) => d.activities.some((a) => a.id === activityId));
@@ -73,7 +75,7 @@ export async function suggestAlternatives(
       system,
       prompt,
     },
-    limits.editMs,
+    within(limits.editMs, limits.afterVerifyMs),
     signal,
   );
 
@@ -86,11 +88,14 @@ export async function suggestAlternatives(
     return [proposal];
   });
 
-  const center =
-    original.coordinates ??
-    centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []))) ??
-    itinerary.center;
-  const resolver = createResolver(deps, { limits, signal, languageCode: languageCode(preferences) });
+  const lang = languageCode(preferences);
+  const lookups = { limits, signal, languageCode: lang, left: () => within(Infinity) };
+  const resolver = createResolver(deps, lookups);
+  const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
+  const area: Area = original.coordinates
+    ? { center: original.coordinates, radiusMeters: NEARBY_METERS }
+    : await areas.areaOf(day);
+  const ignore = new Set(words(`${itinerary.destination} ${city}`));
   const found = await mapLimit(
     proposals,
     CAPS.lookupConcurrency,
@@ -100,8 +105,9 @@ export async function suggestAlternatives(
         name: proposal.name,
         query: proposal.query,
         type: proposal.type,
-        area: { center, radiusMeters: original.coordinates ? NEARBY_METERS : CITY_RADIUS_METERS },
+        area,
         date: day.date,
+        ignore,
       }),
     }),
     signal,

@@ -5,7 +5,8 @@
  */
 
 import { z } from 'zod';
-import { addDays, isValidDate } from '../../../shared/engine/time.ts';
+import { SMALL_HOURS_END } from '../../../shared/engine/schedule.ts';
+import { addDays, isValidDate, tryParseTime } from '../../../shared/engine/time.ts';
 import { paceSettings } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import {
@@ -271,7 +272,11 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
       errors.kidsAges = 'Travelers counts everyone, children included. Raise it or remove an age.';
     }
   }
-  if (value.dayEnd <= value.dayStart) errors.dayEnd = 'The day should end after it starts.';
+  // midnight and the small hours are a late end, not one before the start
+  const end = tryParseTime(value.dayEnd) ?? 0;
+  if (end >= SMALL_HOURS_END && value.dayEnd <= value.dayStart) {
+    errors.dayEnd = 'The day should end after it starts.';
+  }
   return errors;
 }
 

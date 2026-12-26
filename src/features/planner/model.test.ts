@@ -139,6 +139,10 @@ describe('the request', () => {
     expect(Object.keys(problems(draftOf(patch)))).toContain(field);
   });
 
+  it.each(['00:00', '01:30'])('allows days that end at %s', (dayEnd) => {
+    expect(problems(draftOf({ overrides: { dayStart: '10:00', dayEnd } }))).toEqual({});
+  });
+
   it('allows a trip that started yesterday', () => {
     expect(problems(draftOf({ startDate: '2026-04-30' }))).toEqual({});
   });

@@ -4,7 +4,7 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
-import { stageClock } from './async.ts';
+import { stageClock, type Within } from './async.ts';
 import { travelDayWindow, type TripRequest } from './context.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
@@ -37,6 +37,7 @@ export interface DraftContext {
   currency: string;
   dates: string[];
   limits: Limits;
+  within: Within;
   signal: AbortSignal;
 }
 
@@ -108,7 +109,7 @@ export const hasFreeTime = (ctx: DraftContext) =>
   ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
 
 export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
-  const { llm, request, currency, dates, limits, signal } = ctx;
+  const { llm, request, currency, dates, limits, within, signal } = ctx;
   const { system, prompt } = outlinePrompt({
     request,
     currency,
@@ -118,7 +119,7 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
   const answer = await askModel(
     llm,
     { tier: 'smart', purpose: 'planner.outline', schema: OutlineSchema, system, prompt },
-    limits.outlineMs + dates.length * limits.outlinePerDayMs,
+    within(limits.outlineMs, limits.afterDraftMs),
     signal,
   );
   const outline = normaliseOutline(answer, request, dates);
@@ -150,8 +151,8 @@ export async function draftDays(
   outline: TripOutline,
   onDay: (day: DraftDay, detailed: boolean) => Promise<void>,
 ): Promise<DraftDay[]> {
-  const { llm, request, currency, limits, signal } = ctx;
-  const clock = stageClock(limits.draftStageMs);
+  const { llm, request, currency, limits, within, signal } = ctx;
+  const clock = stageClock(within(limits.draftStageMs, limits.afterDraftMs));
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
   let unavailable = false;
 
@@ -181,7 +182,8 @@ export async function draftDays(
         elsewhere,
       });
       let answer: DayDraft | undefined;
-      if (!unavailable && !clock.expired()) {
+      const ms = clock.left(limits.dayMs);
+      if (!unavailable && ms >= limits.leastModelMs) {
         try {
           answer = await askModel(
             llm,
@@ -193,7 +195,7 @@ export async function draftDays(
               system,
               prompt,
             },
-            clock.left(limits.dayMs),
+            ms,
             signal,
           );
         } catch (err) {

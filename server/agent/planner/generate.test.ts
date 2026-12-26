@@ -225,6 +225,46 @@ describe('generateTrip: scheduling', () => {
     expect(spy.prompts.at(-1)).toContain('is closed all day on Monday');
   });
 
+  const edit = (action: string, extra: Record<string, unknown>) => ({
+    action,
+    activityId: null,
+    dayNumber: null,
+    startTime: null,
+    durationMinutes: null,
+    stop: null,
+    ...extra,
+  });
+  const repairedWith = (stops: Parameters<typeof drafts>[0], edits: unknown[]) =>
+    testDeps({
+      llm: scriptedModel({ ...drafts(stops), 'planner.repair': () => ({ edits, summary: 'Better.' }) }),
+      places: fakePlaces(romePlaces()),
+    });
+
+  it('does not give up stops that work to be rid of one that does not', async () => {
+    const good = ['Pantheon', 'Piazza Navona', 'Trevi Fountain'].map((name) => stop(name));
+    const deps = repairedWith(
+      [[...good, stop('Borghese Gallery')]],
+      ['act-2', 'act-3', 'act-4'].map((activityId) => edit('remove', { activityId })),
+    );
+    const { itinerary } = await plan({}, { deps });
+    expect(titlesOf(itinerary)[0]).toEqual(
+      expect.arrayContaining(['Pantheon', 'Piazza Navona', 'Trevi Fountain']),
+    );
+  });
+
+  it('says nothing about a repair that was not kept', async () => {
+    const long = { durationMinutes: 300 };
+    const deps = repairedWith(
+      [[stop('Pantheon', long), stop('Borghese Gallery', long)]],
+      ['Colosseum', 'Roman Forum'].map((name) =>
+        edit('add', { dayNumber: 1, startTime: '10:00', stop: stop(name, long) }),
+      ),
+    );
+    const { itinerary, changeSummary } = await plan({ mustVisit: 'Borghese Gallery' }, { deps });
+    expect(titlesOf(itinerary)[0]).toEqual(expect.arrayContaining(['Pantheon', 'Borghese Gallery']));
+    expect(changeSummary).not.toContain('Left out');
+  });
+
   it('keeps a closed stop visible with its warning when the repair does not help', async () => {
     const deps = rome([[stop('Pantheon'), stop('Borghese Gallery')]]);
     const { itinerary } = await plan({}, { deps });

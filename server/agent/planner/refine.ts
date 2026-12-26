@@ -4,7 +4,6 @@
  */
 import type { RefineRequest } from '../../../shared/api.ts';
 import {
-  centroid,
   nowTimeInTimeZone,
   parseTime,
   todayInTimeZone,
@@ -19,7 +18,8 @@ import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
-import { tolerate } from './async.ts';
+import { createAreaFinder, storedAreas } from './areas.ts';
+import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
@@ -37,8 +37,7 @@ import { EditsSchema, type Edit } from './llmSchemas.ts';
 import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
-import { CITY_RADIUS_METERS, type Area } from './research.ts';
-import { createResolver, readStay, type Resolver } from './resolve.ts';
+import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
 import { holdFor, slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
@@ -68,28 +67,6 @@ export function frozenStops(itinerary: Itinerary, now: Moment): Set<string> {
     });
   }
   return frozen;
-}
-
-/** Where new stops of a day have to be: around what is already there, else the destination. */
-async function areaFor(
-  deps: AppDeps,
-  itinerary: Itinerary,
-  day: DayPlan,
-  ms: number,
-  signal: AbortSignal,
-): Promise<Area> {
-  const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
-  let center = centroid(points) ?? itinerary.center;
-  if (!center) {
-    const [found] = await tolerate(
-      (s) => deps.geocoding.geocode({ query: day.city ?? itinerary.destination, limit: 1, signal: s }),
-      [],
-      ms,
-      signal,
-    );
-    center = found?.location;
-  }
-  return { center, radiusMeters: CITY_RADIUS_METERS };
 }
 
 interface Checked {
@@ -219,6 +196,7 @@ export async function refineTrip(
   limits: Limits = LIMITS,
 ): Promise<void> {
   const llm = requireLlm(deps);
+  const within = runClock(limits.runMs);
   const original = req.itinerary;
   requireRealDates([...original.days.map((d) => d.date), ...(req.now ? [req.now.date] : [])]);
   // re-timing a day takes time by the square of its stops, and each leg of it is billed
@@ -240,7 +218,13 @@ export async function refineTrip(
   const dayNumber = req.dayNumber ?? (now ? today?.dayNumber : undefined);
   const frozen = now ? frozenStops(original, now) : new Set<string>();
   const nowIso = deps.now().toISOString();
-  const resolver = createResolver(deps, { limits, signal, languageCode: lang });
+  const lookups = {
+    limits,
+    signal,
+    languageCode: lang,
+    left: () => within(Infinity, limits.afterVerifyMs),
+  };
+  const resolver = createResolver(deps, lookups);
 
   const isNamed = namedForChangeIn(req.instruction);
   const named = new Set(
@@ -264,7 +248,7 @@ export async function refineTrip(
       const answer = await askModel(
         llm,
         { tier: 'smart', thinking: 'low', purpose: 'planner.refine', schema: EditsSchema, system, prompt },
-        limits.editMs,
+        within(limits.editMs, limits.afterDraftMs),
         signal,
       );
       return answer.edits;
@@ -284,15 +268,18 @@ export async function refineTrip(
     }
   });
 
-  const areas = new Map<number, Promise<Area>>();
+  const areas = storedAreas(createAreaFinder(deps, lookups), original);
+  const finders = new Map<number, Promise<FindStop>>();
+  const finderFor = async (day: DayPlan) =>
+    createStopFinder(resolver, {
+      destination: original.destination,
+      home: await areas.areaOf(day),
+      locateTown: areas.locateTown,
+    });
   const verify: VerifyStop = async (proposal, day) => {
-    let area = areas.get(day.dayNumber);
-    if (!area) {
-      area = areaFor(deps, original, day, limits.lookupMs, signal);
-      areas.set(day.dayNumber, area);
-    }
-    const { name, query, type } = proposal;
-    return resolver.resolve({ name, query, type, area: await area, date: day.date });
+    const finder = finders.get(day.dayNumber) ?? finderFor(day);
+    finders.set(day.dayNumber, finder);
+    return (await finder)(proposal, { city: day.city ?? '', date: day.date });
   };
   const guards = { dayNumber, named, keep: new Set<string>(), frozen, now };
   const apply = (list: Edit[]) => applyEdits(original, list, { guards, verify, signal, nowIso });
@@ -300,6 +287,7 @@ export async function refineTrip(
   const applied: AppliedEdits = await stage('verify', 'Checking the new stops', async () => {
     const first = await apply(edits);
     if (first.changedDays.size > 0 || first.rejected.length === 0) return first;
+    if (within(limits.editMs, limits.afterDraftMs) < limits.leastModelMs) return first;
     await progress('Looking for another way to do that');
     let second = first;
     try {
@@ -335,8 +323,7 @@ export async function refineTrip(
       timeZone: knownTimeZone(original.timeZone),
       languageCode: lang,
     },
-    limits.routingMs,
-    signal,
+    { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
 
   const checked = await stage('research', 'Checking opening hours for the changed days', () =>
@@ -353,7 +340,7 @@ export async function refineTrip(
         const kept = new Set(fitted.days[0]?.activities.map((a) => a.title));
         const still = short.shortened.filter((title) => kept.has(title));
         if (still.length > 0) notes.push(`Shortened ${still.join(', ')} to fit the time left.`);
-        notes.push(...fitted.notes);
+        notes.push(...fitted.notes.values());
         return fitted.days[0] ?? day;
       }
       return seatNewStops(day, applied.added, rules, legs);
@@ -378,7 +365,12 @@ export async function refineTrip(
         preferences,
         window: dayWindow(preferences),
         unconfirmed,
-        weather: await forecast(deps, original, limits.researchMs, signal),
+        weather: await tolerate(
+          (s) => forecast(deps, { days: routed, center: original.center }, limits.researchMs, s, changed),
+          undefined,
+          within(limits.finishMs),
+          signal,
+        ),
         days: changed,
       },
     );
