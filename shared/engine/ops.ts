@@ -3,9 +3,9 @@
  *
  * How edited days are rescheduled (when `retime` is on): an edit never moves anything that comes
  * before it; a time the operation asked for is honoured as the earliest start; meals, nights out,
- * transfers and logistics are never pulled earlier than they were; everything else after the edit
- * starts as early as `retimeDay` allows. A day that begins in the small hours keeps its gaps, so
- * that the daytime is not pulled into the night.
+ * what is meant for the evening, transfers and logistics are never pulled earlier than they were;
+ * everything else after the edit starts as early as `retimeDay` allows. A day that begins in the
+ * small hours keeps its gaps, so that the daytime is not pulled into the night.
  */
 
 import { ItineraryOpSchema } from '../ops.ts';
@@ -19,6 +19,7 @@ import {
   SMALL_HOURS_END,
   clearStaleLegs,
   indexByTime,
+  isTimeBound,
   nextActivityIds,
   quoted,
   timelineStarts,
@@ -65,14 +66,6 @@ const HARMLESS_ON_LOCKED: ReadonlySet<string> = new Set([
   'why',
   'links',
   'tags',
-]);
-
-/** Types whose time of day is part of what they are. */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
 ]);
 
 /** Coordinates further apart than this are a different place. */
@@ -453,7 +446,7 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
  * new order, preferring on ties to keep time-bound activities.
  */
 function unmovedIds(before: Activity[], after: string[]): Set<string> {
-  const weight = new Map(before.map((a) => [a.id, TIME_BOUND.has(a.type) ? 1.001 : 1]));
+  const weight = new Map(before.map((a) => [a.id, isTimeBound(a) ? 1.001 : 1]));
   const position = new Map(before.map((a, i) => [a.id, i]));
   const best = after.map((id) => ({ total: weight.get(id) ?? 1, from: -1 }));
   let end = -1;
@@ -621,7 +614,7 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
     if (requested === undefined) {
       if (wasHere.has(activity.id)) starts.push(original.start);
       if (i < untouched) notBefore[activity.id] = original.activity.time;
-      else if (TIME_BOUND.has(activity.type)) {
+      else if (isTimeBound(activity)) {
         // A stop placed ahead of something that used to be earlier is meant to happen earlier too.
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {

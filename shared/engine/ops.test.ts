@@ -164,6 +164,25 @@ describe('remove_activity', () => {
   });
 });
 
+describe('a stop that is meant for the evening', () => {
+  /** When the terrace is visited once the museum before it has gone. */
+  const withoutMuseum = (time: string, tags: string[]) => {
+    const museum = act('museum', '14:30', { durationMinutes: 90 });
+    const source = trip([[act('duomo', '13:00'), museum, act('terrace', time, { type: 'nature', tags })]]);
+    const { itinerary } = apply([{ op: 'remove_activity', activityId: 'museum' }], {}, source);
+    return find(itinerary, 'terrace')?.time;
+  };
+
+  it('stays there when what came before it is gone, as dinner does', () => {
+    expect(withoutMuseum('18:45', ['outdoor', 'evening'])).toBe('18:45');
+    expect(withoutMuseum('18:45', ['outdoor'])).toBe('14:15');
+  });
+
+  it('is like any other once the traveler has moved it to the afternoon', () => {
+    expect(withoutMuseum('16:15', ['outdoor', 'evening'])).toBe('14:15');
+  });
+});
+
 describe('update_activity', () => {
   const update = (
     activityId: string,

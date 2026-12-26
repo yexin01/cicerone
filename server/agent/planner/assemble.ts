@@ -3,7 +3,13 @@
  * leaves out what is closed for good, elsewhere, repeated or not a place, and makes sure every
  * must-visit is in the plan.
  */
-import { centroid, haversineMeters } from '../../../shared/engine/index.ts';
+import {
+  centroid,
+  checkOpen,
+  haversineMeters,
+  isForTheEvening,
+  parseTime,
+} from '../../../shared/engine/index.ts';
 import type {
   Activity,
   DayPlan,
@@ -22,7 +28,7 @@ import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
 import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
-import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import { byDay, holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
 import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
 
@@ -222,6 +228,14 @@ export async function assembleDays(
   };
 
   const checked = destination.sure || destination.center ? lookups : withoutStrays(lookups);
+  const numbers = drafted.map((day) => day.dayNumber);
+  /** Whether it is open by then, and over before the day is. */
+  const worksInTheEvening = (stop: Activity, { date, dayNumber }: DraftDay, hours?: OpeningHours) => {
+    const start = parseTime(stop.time);
+    const { end } = travelDayWindow(request.window, request.input.logistics, dayNumber, numbers);
+    const { status } = checkOpen(hours, date, start, stop.durationMinutes);
+    return start + stop.durationMinutes <= end && status !== 'closed' && status !== 'partial';
+  };
   let counter = 0;
   const seenPlaces = new Set<string>();
   const seenNames = new Set<string>();
@@ -277,7 +291,10 @@ export async function assembleDays(
       proposed = meals === 0 ? 12 * 60 + 30 : 19 * 60 + 30;
       activity = { ...activity, time: meals === 0 ? '12:30' : '19:30' };
     }
-    const slot = slotOf(activity.type, proposed);
+    if (isForTheEvening(activity) && !worksInTheEvening(activity, day, matched?.details?.openingHours)) {
+      activity = byDay(activity);
+    }
+    const slot = slotOf(activity, proposed);
     out.slots.set(id, slot);
     const hold = holdFor(slot, proposed);
     if (hold !== undefined) out.holds.set(id, hold);
@@ -320,6 +337,8 @@ const listed = (names: readonly string[], most: number) =>
   `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
+
+const EVENING_SLOTS: ReadonlySet<Slot | undefined> = new Set(['evening', 'dinner', 'night']);
 
 type AddStop = (
   list: Activity[],
@@ -411,9 +430,7 @@ function addMissingWishes(
       );
       if (!stop) continue;
       // before the evening, so the repair pass starts from a sensible order
-      const evening = day.activities.findIndex(
-        (a) => out.slots.get(a.id) === 'dinner' || out.slots.get(a.id) === 'night',
-      );
+      const evening = day.activities.findIndex((a) => EVENING_SLOTS.has(out.slots.get(a.id)));
       if (evening >= 0) {
         list.pop();
         list.splice(evening, 0, stop);

@@ -28,6 +28,20 @@ describe('optimizeDayOrder', () => {
     expect(result.activityIds).toEqual(['far', 'near', 'lunch', 'x', 'y', 'booked']);
   });
 
+  it('leaves a stop that is meant for the evening there, once it is evening', () => {
+    const order = (time: string) =>
+      optimizeDayOrder(
+        day([
+          at('far', 0.05),
+          at('museum', 0.04),
+          at('sunset', 0.045, { time, tags: ['outdoor', 'evening'] }),
+        ]),
+        { start: { lat: 0.05, lng: 0 } },
+      ).activityIds;
+    expect(order('18:45')).toEqual(['far', 'museum', 'sunset']);
+    expect(order('11:00')).toEqual(['far', 'sunset', 'museum']);
+  });
+
   it('uses the travel matrix when given', () => {
     const plan = day([at('a', 0), at('b', 0.01), at('c', 0.02)]);
     // By road, b is a dead end: a -> c -> b is much quicker.

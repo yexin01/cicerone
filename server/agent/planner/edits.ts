@@ -128,7 +128,8 @@ function refusal(activity: Activity, action: Edit['action'], guards: EditGuards)
 }
 
 function newActivity(proposal: Proposal, time: string, city: string, itinerary: Itinerary): NewActivity {
-  const draft = proposedActivity(proposal, 'draft', city, parseTime(time), {
+  const start = parseTime(time);
+  const draft = proposedActivity({ ...proposal, start }, 'draft', city, start, {
     travelers: itinerary.travelers ?? 1,
     currency: itinerary.currency,
   });
