@@ -142,8 +142,15 @@ function closedFix(context: FixContext, start: number): Fix | null {
   return {
     kind: 'apply',
     text: `Move to ${clock(outcome.start)}, when it is open`,
-    // a locked stop can push it on: ask for the time the button names
-    ops: retime(activity, outcome.start),
+    ops: [
+      {
+        op: 'update_activity',
+        activityId: activity.id,
+        // A locked stop can push it on, so this asks for the time the button names, and as one the
+        // traveler chose: the next edit must not pull it back in front of a closed door.
+        patch: { time: clock(outcome.start), timeChosen: true },
+      },
+    ],
     label: `Move ${activity.title} to ${clock(outcome.start)}`,
   };
 }
