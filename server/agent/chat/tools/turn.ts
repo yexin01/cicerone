@@ -50,8 +50,8 @@ export interface ChatTool {
   parameters: z.ZodType;
   /** Calls allowed in one reply. */
   maxCalls: number;
-  /** See `LlmToolDef.closing`. */
-  closing: boolean;
+  /** See `LlmToolDef.afterAnswer`. */
+  afterAnswer?: LlmToolDef['afterAnswer'];
   /** Finds something out, and so belongs to what a reply stops doing when the traveler has waited enough. */
   lookup: boolean;
   timeoutMs: number;
@@ -66,7 +66,7 @@ export function defineTool<S extends z.ZodType>(def: {
   description: string;
   parameters: S;
   maxCalls: number;
-  closing?: boolean;
+  afterAnswer?: LlmToolDef['afterAnswer'];
   lookup: boolean;
   timeoutMs?: number;
   fallbackLabel: string;
@@ -79,7 +79,7 @@ export function defineTool<S extends z.ZodType>(def: {
     description: def.description,
     parameters: def.parameters,
     maxCalls: def.maxCalls,
-    closing: def.closing ?? false,
+    afterAnswer: def.afterAnswer,
     lookup: def.lookup,
     timeoutMs: def.timeoutMs ?? 15_000,
     label: (raw) => {
@@ -195,7 +195,7 @@ export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmTo
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
-    closing: tool.closing,
+    afterAnswer: tool.afterAnswer,
     execute: async (raw, ctx) => {
       throwIfAborted(turn.signal);
       // parsed again here: unknown fields must be gone whatever the provider passed on

@@ -156,6 +156,11 @@ export interface LlmBaseRequest {
   /** Reasoning effort hint; the provider maps it to the model's thinking controls. */
   thinking?: 'off' | 'low' | 'medium' | 'high';
   signal?: AbortSignal;
+  /**
+   * How long the caller waits for the answer in all, if it has a limit of its own. Second tries are
+   * planned to fit into it; stopping at the limit is still up to `signal`.
+   */
+  budgetMs?: number;
   /** Short label for logs and metrics, e.g. `planner.draft`. */
   purpose?: string;
 }
@@ -200,10 +205,11 @@ export interface LlmToolDef<A = unknown> {
   parameters: z.ZodType<A>;
   execute: (args: A, ctx: { signal?: AbortSignal }) => Promise<unknown>;
   /**
-   * Belongs after a finished answer, and its result tells the model nothing. A turn that says
-   * something and calls only such tools ends the loop, which saves a request that brings silence.
+   * For a tool that belongs after a finished answer: what follows a turn that says something and calls
+   * only such tools. `end`: nothing, as the results would tell the model nothing, which saves a request
+   * that brings silence. `optional`: the model gets the results, but need not add anything.
    */
-  closing?: boolean;
+  afterAnswer?: 'end' | 'optional';
 }
 
 export type LlmStreamEvent = { type: 'text-delta'; text: string } | { type: 'finish'; result: LlmTextResult };

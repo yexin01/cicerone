@@ -227,6 +227,7 @@ export async function compose(
         system,
         prompt,
         thinking: 'low',
+        budgetMs,
         signal: s,
       });
       const value = { draft: object, pages };

@@ -49,6 +49,15 @@ function textResult(turn: CompletedTurn, stats: CallStats): LlmTextResult {
   };
 }
 
+/** When a caller with a limit of its own stops waiting. */
+const dueAt = ({ budgetMs }: LlmBaseRequest) => (budgetMs === undefined ? undefined : Date.now() + budgetMs);
+
+/** Whether it was a time limit that ended a request, and not somebody who left. */
+function isTimeLimit(reason: unknown): boolean {
+  const { name, code } = (reason ?? {}) as { name?: string; code?: string };
+  return name === 'TimeoutError' || code === 'timeout';
+}
+
 const schemaAsText = (schema: JsonSchema) =>
   `Reply with a single JSON object that matches this JSON Schema, and nothing else:\n${JSON.stringify(schema)}`;
 
@@ -88,12 +97,12 @@ export function createGeminiProvider(
   const client = () => (created ??= createGenAiClient(apiKey));
   const selector = createModelSelector({ env, client, cache, logger, now });
   const runTurn = createTurnRunner({ client, selector, cache, logger, retryBaseMs: opts.retryBaseMs });
-  /** Schemas the API refused once; they go into the system instruction from then on. */
-  const refusedSchemas = new WeakSet<z.ZodType>();
+  /** Which models refused a schema once. It goes to them in the system instruction from then on. */
+  const refusers = new WeakMap<z.ZodType, Set<string>>();
 
   /** Collects what happened in one call and writes it out as one line. */
-  function track(op: string, req: { tier: LlmTier; purpose?: string }) {
-    const stats: CallStats = { steps: 0, retries: 0 };
+  function track(op: string, req: { tier: LlmTier; purpose?: string; signal?: AbortSignal }) {
+    const stats: CallStats = { asked: {}, steps: 0, retries: 0 };
     const started = Date.now();
     // stays like this when the caller stops reading a stream
     let outcome = 'cancelled';
@@ -111,6 +120,7 @@ export function createGeminiProvider(
         return error;
       },
       write() {
+        if (outcome === 'aborted' && isTimeLimit(req.signal?.reason)) outcome = 'timeout';
         const bad = !['ok', 'cancelled', 'aborted'].includes(outcome);
         logger[bad ? 'warn' : 'info']('llm call', {
           provider: 'gemini',
@@ -118,9 +128,11 @@ export function createGeminiProvider(
           purpose: req.purpose,
           tier: req.tier,
           model: stats.model,
+          asked: stats.asked,
           outcome,
           status,
           ms: Date.now() - started,
+          firstWordMs: stats.firstWordMs,
           steps: stats.steps,
           retries: stats.retries,
           ...stats.usage,
@@ -145,6 +157,7 @@ export function createGeminiProvider(
       signal: req.signal,
       streamed,
       patienceMs: patienceFor(req),
+      dueAt: dueAt(req),
       stats,
       traits: {
         grounding: requestedTools(req.grounding),
@@ -170,10 +183,14 @@ export function createGeminiProvider(
     const schema = toGeminiSchema(req.schema);
     const { tools, toolConfig } = groundingTools(req);
     const said: Said[] = toContents(req).map((content) => ({ content }));
-    let native = !refusedSchemas.has(req.schema);
-    let fellBack = false;
+    const refusedBy = refusers.get(req.schema) ?? new Set<string>();
+    /** Whether nobody gets the schema as such any more, as somebody refused it just now. */
+    let inWords = false;
+    let refuser: string | undefined;
     let model: string | undefined;
     let repairs = 0;
+    // one limit for the whole call, a repair included
+    const due = dueAt(req);
 
     for (;;) {
       let turn: CompletedTurn;
@@ -184,12 +201,13 @@ export function createGeminiProvider(
             signal: req.signal,
             streamed: false,
             patienceMs: patienceFor(req),
+            dueAt: due,
             model,
             stats,
             traits: {
               grounding: requestedTools(req.grounding),
               media: Boolean(req.media?.length),
-              schema: native,
+              schema: !inWords,
             },
             request: (candidate) => {
               assertMedia(req, candidate);
@@ -199,13 +217,14 @@ export function createGeminiProvider(
                   'This model cannot combine grounding with structured output.',
                 );
               }
-              const system = [req.system, native ? '' : schemaAsText(schema)].filter(Boolean).join('\n\n');
+              const isNative = !inWords && !refusedBy.has(candidate);
+              const system = [req.system, isNative ? '' : schemaAsText(schema)].filter(Boolean).join('\n\n');
               return {
                 contents: historyFor(candidate, said),
                 config: {
                   ...baseConfig({ ...req, system }, candidate, tools.length > 0),
                   responseMimeType: 'application/json',
-                  ...(native ? { responseJsonSchema: schema } : {}),
+                  ...(isNative ? { responseJsonSchema: schema } : {}),
                   ...(tools.length > 0 ? { tools } : {}),
                   ...(toolConfig ? { toolConfig } : {}),
                 },
@@ -214,16 +233,17 @@ export function createGeminiProvider(
           }),
         );
       } catch (err) {
-        if (!(err instanceof Failure && err.kind === 'schema_rejected' && native)) throw err;
+        if (!(err instanceof Failure && err.kind === 'schema_rejected' && !inWords)) throw err;
         logger.warn('gemini: response schema rejected, sending it as text', { purpose: req.purpose });
-        native = false;
-        fellBack = true;
+        inWords = true;
+        // the one that was heard last
+        refuser = stats.model;
         continue;
       }
 
       model = turn.model;
       // only now is it clear that the schema was what the API refused
-      if (fellBack) refusedSchemas.add(req.schema);
+      if (refuser) refusers.set(req.schema, refusedBy.add(refuser));
       const checked = await check(turn.text, req.schema);
       if (checked.ok) {
         const { text, ...rest } = textResult(turn, stats);

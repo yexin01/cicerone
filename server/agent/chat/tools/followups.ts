@@ -15,7 +15,7 @@ export function suggestFollowupsTool(turn: Turn): ChatTool {
     parameters: Parameters,
     maxCalls: 1,
     lookup: false,
-    closing: true,
+    afterAnswer: 'end',
     fallbackLabel: 'Suggesting what to ask next',
     run: async ({ prompts }, { emit }) => {
       // a suggestion is sent back as the traveler's own message, so it carries no link

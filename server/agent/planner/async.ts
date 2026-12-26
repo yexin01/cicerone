@@ -18,8 +18,10 @@ export async function withDeadline<T>(
   const stop = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(
       () => {
-        controller.abort();
-        reject(new AppError('timeout', 'This step took too long.'));
+        const late = new AppError('timeout', 'This step took too long.');
+        // the callee can tell a time limit from a traveler who left
+        controller.abort(late);
+        reject(late);
       },
       Math.max(0, ms),
     );

@@ -9,7 +9,7 @@ import {
 } from '@google/genai';
 import type { SourceRef } from '../../../shared/schemas.ts';
 import type { LlmTextResult, LlmUsage } from '../../types.ts';
-import { Failure } from './errors.ts';
+import { Failure, type FailureKind } from './errors.ts';
 
 export type Grounded = Pick<LlmTextResult, 'sources' | 'searchQueries' | 'searchEntryPointHtml'>;
 
@@ -154,7 +154,11 @@ export interface TurnCollector {
   finish(): Turn;
 }
 
-export function createTurnCollector(): TurnCollector {
+/** The turn of a model that had nothing to add to an answer already given. */
+export const silentTurn = (): Turn => ({ parts: [], text: '', calls: [], sources: [] });
+
+/** With `mayBeEmpty` a turn is complete without a word, unless it is the output limit that left none. */
+export function createTurnCollector({ mayBeEmpty = false }: { mayBeEmpty?: boolean } = {}): TurnCollector {
   const parts: Part[] = [];
   const calls: FunctionCall[] = [];
   const grounding = createGroundingCollector();
@@ -204,15 +208,17 @@ export function createTurnCollector(): TurnCollector {
     },
 
     finish() {
-      if (blocked || (finishReason && BLOCKED.has(finishReason))) throw new Failure('safety');
+      const failure = (kind: FailureKind, detail?: string) => new Failure(kind, { detail, usage });
+      if (blocked || (finishReason && BLOCKED.has(finishReason))) throw failure('safety');
       if (finishReason && BROKEN.has(finishReason)) {
-        throw new Failure('bad_reply', { detail: `finishReason ${finishReason}` });
+        throw failure('bad_reply', `finishReason ${finishReason}`);
       }
-      if (!finishReason) throw new Failure('truncated');
-      if (isCode && calls.length === 0) throw new Failure('bad_reply', { detail: 'call written as text' });
+      if (!finishReason) throw failure('truncated');
+      if (isCode && calls.length === 0) throw failure('bad_reply', 'call written as text');
       if (isCode) text = '';
       if (!text && calls.length === 0) {
-        throw new Failure(finishReason === FinishReason.MAX_TOKENS ? 'out_of_tokens' : 'empty');
+        if (finishReason === FinishReason.MAX_TOKENS) throw failure('out_of_tokens');
+        if (!mayBeEmpty) throw failure('empty');
       }
       return { parts, text, calls, finishReason, usage, ...grounding.result() };
     },

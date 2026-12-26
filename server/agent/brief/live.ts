@@ -88,6 +88,7 @@ export async function fetchLive(
             prompt: query,
             grounding: { googleSearch: true, languageCode: question.language },
             thinking: 'low',
+            budgetMs,
             signal: s,
           }),
         ),

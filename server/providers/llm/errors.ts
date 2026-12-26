@@ -6,7 +6,7 @@
 import { ApiError } from '@google/genai';
 import { clip } from '../../lib/prompt.ts';
 import { redactText } from '../../lib/logger.ts';
-import { LlmError, type LlmErrorCode, type LlmGrounding } from '../../types.ts';
+import { LlmError, type LlmErrorCode, type LlmGrounding, type LlmUsage } from '../../types.ts';
 
 export type FailureKind =
   | 'model_missing'
@@ -43,10 +43,11 @@ export type FailureKind =
 export type GroundingTool = 'googleSearch' | 'urlContext';
 
 /**
- * What the upstream message talks about, read from the full text before it is discarded. `unspecified`
- * is an error that names nothing: a bare 400, or a 429 without the quota it met.
+ * What the upstream error talks about, read from the full text before it is discarded. `perModel` is a
+ * quota that each model has of its own; `unspecified` is an error that names nothing: a bare 400, or a
+ * 429 without the quota it met.
  */
-export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media' | 'unspecified';
+export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media' | 'perModel' | 'unspecified';
 
 export interface FailureInit {
   status?: number;
@@ -56,6 +57,8 @@ export interface FailureInit {
   topics?: readonly Topic[];
   /** For `grounding`: the tools the API objected to. */
   tools?: GroundingTool[];
+  /** What a reply cost that was of no use. */
+  usage?: LlmUsage;
 }
 
 export class Failure extends Error {
@@ -65,6 +68,7 @@ export class Failure extends Error {
   readonly detail?: string;
   readonly topics: readonly Topic[];
   readonly tools?: GroundingTool[];
+  readonly usage?: LlmUsage;
 
   constructor(kind: FailureKind, init: FailureInit = {}) {
     super(`Gemini request failed: ${kind}${init.status ? ` (HTTP ${init.status})` : ''}`);
@@ -75,6 +79,7 @@ export class Failure extends Error {
     this.detail = init.detail;
     this.topics = init.topics ?? [];
     this.tools = init.tools;
+    this.usage = init.usage;
   }
 }
 
@@ -193,17 +198,19 @@ const ACCOUNT_WORDS =
 
 const TOPICS: Record<Topic, RegExp> = {
   urlContext: /url[ _]?context|url_retrieval/i,
-  googleSearch: /google[ _]?search|search grounding|grounding with search|search[ _-]as[ _-](a[ _-])?tool/i,
+  googleSearch:
+    /google[ _]?search|search[ _]?grounding|grounding[ _]?with[ _]?search|search[ _-]as[ _-](a[ _-])?tool/i,
   grounding: /grounding|\btools?\b[^.]*\b(not supported|unsupported|not enabled|not available)/i,
   json: /response[ _]?mime|application\/json|response[ _]?(json[ _]?)?schema/i,
   schema: /schema|too many states|too complex|nesting depth/i,
   media: /file[ _]?uri|file[ _]?data|video|youtube|mime[ _]?type/i,
+  perModel: /per_?model/i,
   // a bare 400 names nothing: a schema the server cannot compile is often reported like this
   unspecified: /^request contains an invalid argument\.?$/i,
 };
 
-const topicsOf = (message: string) =>
-  (Object.keys(TOPICS) as Topic[]).filter((topic) => TOPICS[topic].test(message));
+const topicsOf = (text: string) =>
+  (Object.keys(TOPICS) as Topic[]).filter((topic) => TOPICS[topic].test(text));
 
 function fromStatus(status: number, body: UpstreamBody): FailureKind {
   const { message, statusName, reasons, quotaValues, quotaIds } = body;
@@ -236,7 +243,7 @@ export function classify(err: unknown): Failure {
   if (err instanceof ApiError || (err instanceof Error && err.name === 'ApiError' && 'status' in err)) {
     const status = Number((err as { status: unknown }).status);
     const body = readBody(err.message);
-    const topics = topicsOf(body.message);
+    const topics = topicsOf([body.message, ...body.quotaIds].join(' '));
     if (status === 429 && body.quotaIds.length === 0 && body.retryDelayMs === undefined) {
       topics.push('unspecified');
     }
@@ -258,6 +265,8 @@ export interface RequestTraits {
   schema: boolean;
   /** The model has answered before, so a refusal is about what this request adds. */
   modelKnownGood: boolean;
+  /** And even with that, so it is open to this key. */
+  extrasKnownGood: boolean;
 }
 
 /** Re-reads a generic failure in the light of the features the request used. */
@@ -267,6 +276,7 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
   const unpaid =
     kind === 'rate_limited' &&
     topics.includes('unspecified') &&
+    !traits.extrasKnownGood &&
     traits.grounding.some((tool) => tool !== 'urlContext');
   const refused = unpaid || (isModelUnavailable(kind) && kind !== 'model_missing');
   const rejected = kind === 'bad_request';
@@ -280,7 +290,9 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
     const exhausted = kind === 'quota_exhausted';
     const blamesTools =
       (named.length > 0 || topics.includes('grounding')) && (rejected || refused || exhausted);
-    if (blamesTools || ((refused || exhausted) && traits.modelKnownGood)) {
+    // its own quota runs out for a model that works without them as well
+    const isAboutTools = refused || (exhausted && !topics.includes('perModel'));
+    if (blamesTools || (isAboutTools && traits.modelKnownGood)) {
       return as('grounding', named.length > 0 ? named : traits.grounding);
     }
     // or it was the model after all: another one will tell

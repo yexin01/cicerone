@@ -101,11 +101,13 @@ are rendered by Google's own UI kit.
 
 ### Gemini
 
-Use a key from a project with billing enabled, so that what travelers type is not used to train
-models. `GEMINI_MODEL_SMART` and `GEMINI_MODEL_FAST` pin the models; without them the app picks
-from the ones your key can use. When a model is busy the next one answers. When it says nothing for 6 to
-20 seconds, depending on the task, it is asked once more, and after as long again the next one as well.
-The first answer counts.
+Use a key from a project with billing enabled: what travelers type is then not used to train models,
+and the best models and live search are open to it. `GEMINI_MODEL_SMART` and `GEMINI_MODEL_FAST` pin the
+models; without them the app takes the best ones your key can use, and tries those it was refused again
+after an hour. When a model is busy the next one answers, and when all of them are, the app waits for one
+while there is time for it. When a model says nothing for 6 to 20 seconds, depending on the task and on
+how long the app waits for it in all, it is asked once more, and after as long again the next one as well.
+The first answer counts, and nothing is asked more than twelve times.
 
 ### Accounts and sync (optional)
 

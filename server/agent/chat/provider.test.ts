@@ -113,10 +113,10 @@ describe('an empty answer after a tool round', () => {
     ],
     ['a proposal', remove('walk'), 'proposal', 'I have drafted a change for you to review.'],
   ])('ends quietly when %s are already on screen', async (_name, turn, type, line) => {
-    const { done, events, requests } = await run(script(turn, silence(), silence()));
+    const { done, events, requests } = await run(script(turn, silence(), silence(), silence(), silence()));
     await expect(done).resolves.toBeUndefined();
-    // the provider tried the empty turn twice before giving up
-    expect(requests).toHaveLength(3);
+    // the provider asked twice for the empty turn, and both other models, before giving up
+    expect(requests).toHaveLength(5);
     expect(types(events)).toContain(type);
     expect(text(events)).toBe(line);
     expect(types(events)).toContain('suggestions');
@@ -139,8 +139,9 @@ describe('an empty answer after a tool round', () => {
   it('is no failure when the answer came with something to remember', async () => {
     const remember = callPart('remember', { items: [{ text: 'Eats no meat', kind: 'constraint' }] });
     const turn = reply([{ text: 'Noted, no meat.' }, remember]);
-    const { done, events } = await run(script(turn, silence(), silence()));
+    const { done, events, requests } = await run(script(turn, silence()));
     await expect(done).resolves.toBeUndefined();
+    expect(requests).toHaveLength(2);
     expect(types(events)).toContain('memory');
     expect(text(events)).toBe('Noted, no meat.');
   });
