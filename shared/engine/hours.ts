@@ -178,14 +178,3 @@ export function describeHoursForDate(hours: OpeningHours | undefined, date: stri
     .map((i) => `${clockLabel(i.startMin, locale)}-${clockLabel(i.endMin, locale)}`)
     .join(', ');
 }
-
-/**
- * The first minute at or after `afterMin` on that date when the place is open (`afterMin` itself if
- * it is already open), or `null` if it does not open again that day.
- */
-export function nextOpeningOnDate(hours: OpeningHours, date: string, afterMin: number): number | null {
-  for (const interval of openIntervalsForDate(hours, date)) {
-    if (interval.endMin > afterMin) return Math.max(interval.startMin, afterMin);
-  }
-  return null;
-}

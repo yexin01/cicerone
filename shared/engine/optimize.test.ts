@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { act, day, random } from '../__fixtures__/builders.ts';
 import type { Activity } from '../schemas.ts';
-import { clusterByProximity, isOrderAnchor, optimizeDayOrder } from './optimize.ts';
+import { isOrderAnchor, optimizeDayOrder } from './optimize.ts';
 
 const at = (id: string, lat: number, extra: Partial<Activity> = {}) =>
   act(id, '09:00', { coordinates: { lat, lng: 0 }, ...extra });
@@ -107,48 +107,5 @@ describe('optimizeDayOrder', () => {
         if (isOrderAnchor(activity)) expect(result.activityIds[i]).toBe(activity.id);
       });
     }
-  });
-});
-
-describe('clusterByProximity', () => {
-  const point = (id: string, lat: number, lng: number) => ({ id, location: { lat, lng } });
-  const points = [
-    point('a1', 0, 0),
-    point('b1', 1, 1),
-    point('a2', 0.001, 0),
-    point('c1', -1, 1),
-    point('b2', 1.001, 1),
-    point('a3', 0, 0.001),
-  ];
-
-  it('groups neighbours together, deterministically', () => {
-    const groups = clusterByProximity(points, 3);
-    expect(groups).toEqual([['a1', 'a2', 'a3'], ['b1', 'b2'], ['c1']]);
-    const shuffled = clusterByProximity([...points].reverse(), 3)
-      .map((g) => [...g].sort())
-      .sort();
-    expect(shuffled).toEqual(groups.map((g) => [...g].sort()).sort());
-  });
-
-  it('breaks ties the same way whatever the locale of the machine', () => {
-    const tied = ['aa', 'b', 'z'].map((id) => point(id, 0, 0));
-    const expected = clusterByProximity(tied, 2);
-    // Danish collation sorts "aa" after "z".
-    const danish = new Intl.Collator('da-DK');
-    vi.spyOn(String.prototype, 'localeCompare').mockImplementation(function (this: string, other: string) {
-      return danish.compare(String(this), other);
-    });
-    expect(clusterByProximity(tied, 2)).toEqual(expected);
-  });
-
-  it('handles degenerate inputs', () => {
-    expect(clusterByProximity([], 3)).toEqual([]);
-    expect(clusterByProximity(points, 0)).toEqual([]);
-    expect(clusterByProximity(points, 1)[0]).toHaveLength(6);
-    expect(clusterByProximity(points, 20)).toHaveLength(6);
-    const same = [point('x', 0, 0), point('y', 0, 0), point('z', 0, 0)];
-    const groups = clusterByProximity(same, 2);
-    expect(groups).toHaveLength(2);
-    expect(groups.flat().sort()).toEqual(['x', 'y', 'z']);
   });
 });

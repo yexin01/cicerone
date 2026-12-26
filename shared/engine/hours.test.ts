@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OpeningHours } from '../schemas.ts';
-import {
-  checkOpen,
-  describeHoursForDate,
-  isAlwaysOpen,
-  nextOpeningOnDate,
-  openIntervalsForDate,
-} from './hours.ts';
+import { checkOpen, describeHoursForDate, isAlwaysOpen, openIntervalsForDate } from './hours.ts';
 
 // 2026-05-03 is a Sunday, so 05-04 is Monday, 05-09 Saturday.
 const SUNDAY = '2026-05-03';
@@ -119,15 +113,5 @@ describe('describeHoursForDate', () => {
 
   it('formats clock times for a locale', () => {
     expect(describeHoursForDate(museum, TUESDAY, 'en-US')).toMatch(/^9:00\sAM-6:00\sPM$/);
-  });
-});
-
-describe('nextOpeningOnDate', () => {
-  it('returns the next moment the doors are open', () => {
-    expect(nextOpeningOnDate(lunchBreak, MONDAY, 0)).toBe(540);
-    expect(nextOpeningOnDate(lunchBreak, MONDAY, 600)).toBe(600);
-    expect(nextOpeningOnDate(lunchBreak, MONDAY, 780)).toBe(900);
-    expect(nextOpeningOnDate(lunchBreak, MONDAY, 1140)).toBeNull();
-    expect(nextOpeningOnDate(lunchBreak, TUESDAY, 0)).toBeNull();
   });
 });
