@@ -712,6 +712,19 @@ describe('the box', () => {
     expect(box()).toHaveValue('');
   });
 
+  it('does not send on the Enter that ends a word written with an input method', () => {
+    const sent = answer({ type: 'text', delta: 'Ok.' });
+    open();
+    fireEvent.change(box(), { target: { value: '近くの美術館' } });
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    // Safari reports that key after the composition is over; only the old code tells it apart
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 });
+    expect(box()).toHaveValue('近くの美術館');
+    expect(sent).toHaveLength(0);
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 13 });
+    expect(box()).toHaveValue('');
+  });
+
   it('breaks the line on Enter on a phone', async () => {
     setViewport(390, 844);
     open();
