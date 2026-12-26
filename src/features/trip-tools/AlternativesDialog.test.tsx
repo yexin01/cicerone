@@ -112,6 +112,23 @@ describe('AlternativesDialog', () => {
     expect(second).toHaveTextContent('Not verified');
   });
 
+  it('compares prices only where both are known', async () => {
+    answering();
+    useTripsStore
+      .getState()
+      .applyOps(
+        'trip-florence',
+        [{ op: 'update_activity', activityId: 'uffizi', patch: { estimatedCost: 0 } }],
+        {
+          source: 'user',
+        },
+      );
+    open();
+    const [first] = within(await list()).getAllByRole('listitem');
+    expect(first).toHaveTextContent('About €4');
+    expect(first).not.toHaveTextContent(/than now/);
+  });
+
   it('does not promise real places in the demo', async () => {
     server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(publicConfig('demo'))));
     answering();

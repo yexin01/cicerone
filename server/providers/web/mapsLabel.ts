@@ -55,9 +55,20 @@ export function splitLabel(label: string | undefined): { name?: string; address?
   };
 }
 
-/** Postcodes as they stand beside the town: "00153 Roma", "NSW 2000", "105-0011", "W1F 8WD", "M4E 3K7". */
+/**
+ * Postcodes as they stand beside the town: "00153 Roma", "NSW 2000", "31-147 Kraków", "114 44 Stockholm",
+ * "105-0011", "W1F 8WD", "M4E 3K7".
+ */
 const POSTCODE =
-  /^\d{4}|\d{5}|\d{3}-\d{4}|\b[A-Z]{2,3} \d{4}$|\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b|\b[A-Z]\d[A-Z] \d[A-Z]\d\b/;
+  /\d{5}|\d{3}-\d{4}|^\d{2}-\d{3}(?!\d)|^\d{3} \d{2}(?!\d)|^\d{4}|(?<=\b[A-Z]{2,3} )\d{4}$|\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b|\b[A-Z]\d[A-Z] \d[A-Z]\d\b/;
+
+/** Which part has it: in the first one it is as likely the number of a house. */
+const postcodePart = (parts: string[]) => parts.findLastIndex((part, i) => i > 0 && POSTCODE.test(part));
+
+export function postcodeIn(address: string): string | undefined {
+  const parts = address.split(COMMA).filter(Boolean);
+  return POSTCODE.exec(parts[postcodePart(parts)] ?? '')?.[0];
+}
 
 /** The town and country an address names, for looking it up when the link has no position. */
 export function townIn(address: string | undefined): string | undefined {
@@ -73,8 +84,7 @@ export function townIn(address: string | undefined): string | undefined {
       .replace(/(?<![\p{L}\p{M}])[A-Z]{2,3}(?![\p{L}\p{M}])/gu, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
-  // in the first part it is as likely the number of a house
-  const at = parts.findLastIndex((part, i) => i > 0 && POSTCODE.test(part));
+  const at = postcodePart(parts);
   if (at === -1) {
     // "Via Roma 5, Trastevere": a number that is no postcode belongs to a street
     const named = parts.slice(-2).filter((part) => !/\d/.test(part) || POSTCODE.test(part));

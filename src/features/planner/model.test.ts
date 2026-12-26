@@ -131,6 +131,12 @@ describe('who is going and how many', () => {
     // back to the profile, which says two
     draft = choose(draft, chooseCompanions(draft, usual, undefined));
     expect(said(draft)).toEqual([2, 'couple']);
+    // a child's age that was typed before the children stayed at home
+    draft = choose(draft, chooseCompanions(draft, usual, 'family'));
+    draft = choose(draft, { overrides: { ...draft.overrides, kidsAges: '4' } });
+    draft = choose(draft, chooseCompanions(draft, usual, 'couple'));
+    draft = choose(draft, chooseTravelers(draft, 5));
+    expect(said(draft)).toEqual([5, undefined]);
   });
 
   it('never drops children typed for this trip in silence', () => {

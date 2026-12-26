@@ -248,6 +248,34 @@ describe('insertActivityAtBestSlot', () => {
     expect(times(result.day)).toEqual(['09:00', '10:15', '14:00']);
   });
 
+  it('puts a sight behind dinner only when it cannot go before it', () => {
+    const plan = (dinner: Partial<Activity> = {}) =>
+      day([
+        at('museum', '10:00', 0),
+        at('lunch', '13:00', 0.01, { type: 'food' }),
+        at('dinner', '19:30', 0.05, { type: 'food', ...dinner }),
+      ]);
+    const near = (extra: Partial<Activity> = {}) =>
+      withoutTime(at('new', '00:00', 0.06, { type: 'culture', ...extra }));
+    // It is right next to the restaurant, so by distance alone it would be opened at 20:45.
+    expect(ids(insertActivityAtBestSlot(plan(), near()).day)).toEqual(['museum', 'lunch', 'new', 'dinner']);
+    // A night out belongs there.
+    expect(ids(insertActivityAtBestSlot(plan(), near({ type: 'nightlife' })).day)).toEqual([
+      'museum',
+      'lunch',
+      'dinner',
+      'new',
+    ]);
+    // A booked table does not move, and on this day nothing fits before it.
+    const full = day([
+      at('hike', '10:00', 0, { durationMinutes: 8 * 60 }),
+      at('dinner', '18:30', 0.05, { type: 'food', isLocked: true }),
+    ]);
+    const last = insertActivityAtBestSlot(full, near());
+    expect(ids(last.day)).toEqual(['hike', 'dinner', 'new']);
+    expect(last.warnings).toEqual({});
+  });
+
   it('fills an empty day', () => {
     const untimed = withoutTime(act('new', '00:00'));
     expect(times(insertActivityAtBestSlot(day([]), untimed).day)).toEqual(['09:00']);

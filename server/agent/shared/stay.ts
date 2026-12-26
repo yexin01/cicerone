@@ -14,8 +14,8 @@ import {
   SAME_NAME,
   SAME_PLACE,
 } from '../../providers/places/nameMatch.ts';
-import { townIn } from '../../providers/web/mapsLabel.ts';
-import type { AppDeps } from '../../types.ts';
+import { postcodeIn, townIn } from '../../providers/web/mapsLabel.ts';
+import type { AppDeps, GeocodeResult } from '../../types.ts';
 import { findArea, type Area } from './area.ts';
 
 export interface StayWords {
@@ -50,8 +50,8 @@ const couldBeAStay = ({ types = [] }: PlaceSummary) =>
   types.some((type) => LODGING.test(type)) || !types.some((type) => NOT_A_BED.test(type));
 
 /** What can be a street with its number: "Palazzo Rossi, Via Roma 12, Lucca", "Calle Mayor, 5". */
-function streetsIn(text: string): string[] {
-  const parts = text.split(', ');
+function streetsIn(text: string, postcode: string | undefined): string[] {
+  const parts = text.split(', ').filter((part) => !postcode || !part.includes(postcode));
   const streets = parts.flatMap((part, i) => {
     const next = parts[i + 1] ?? '';
     if (!/\p{L}{3}/u.test(part)) return [];
@@ -63,12 +63,16 @@ function streetsIn(text: string): string[] {
 
 function read({ name = '', address = '', city }: StayWords) {
   const tidy = (text: string) => text.trim().replace(/\s*[,;]\s*/g, ', ');
-  if (address.trim()) {
-    return { name: tidy(name), streets: streetsIn(tidy(address)), town: city ?? townIn(tidy(address)) };
-  }
-  const line = tidy(name);
+  const own = tidy(address);
+  const line = own || tidy(name);
   const [first = '', ...rest] = line.split(', ');
-  return { name: first, streets: streetsIn(line), town: city ?? townIn(rest.join(', ')) };
+  const postcode = postcodeIn(line);
+  return {
+    name: own ? tidy(name) : first,
+    streets: streetsIn(line, postcode),
+    postcode,
+    town: city ?? townIn(own || rest.join(', ')),
+  };
 }
 
 /** The map writes these out, or knows nothing of them. */
@@ -79,7 +83,9 @@ function isStreet(found: string, street: string): boolean {
   const numbers = (text: string): string[] => text.match(/\d+/g) ?? [];
   const words = normalizeName(street)
     .split(' ')
-    .filter((word) => word.length >= 3 && !/\d/.test(word) && !NOT_ON_THE_MAP.has(word));
+    .filter((word) => word.length >= 3 && !NOT_ON_THE_MAP.has(word))
+    // "5th Avenue" is not "Park Avenue"; any other number is that of the house
+    .filter((word) => !/\d/.test(word) || /^\d+(?:st|nd|rd|th)$/.test(word));
   // without the town, or "Via Milano 5, Roma" would be in "Via Roma"
   const door = found.split(', ').filter((part) => /\d/.test(part));
   const at = ` ${normalizeName(door.join(' '))}`;
@@ -93,9 +99,31 @@ function isStreet(found: string, street: string): boolean {
   );
 }
 
+/** The parts of a town share so much of their postcodes: "00187" and "00153", "SW1A" and "SW1W". */
+const POSTCODE_AREA = 3;
+
 /**
- * `undefined` when neither the name nor the address is found where it should be, or when the name
- * fits several places. Costs up to five lookups, one after another: the town, else the destination,
+ * The one door that is meant. A large town has several streets of one name, a region has one in every
+ * town: then only the postcode tells them apart.
+ */
+function theDoor(doors: GeocodeResult[], postcode: string | undefined): LatLng | undefined {
+  const key = (code = '') => code.replace(/[\s-]/g, '').toUpperCase();
+  const asked = key(postcode);
+  const possible = doors.filter(
+    ({ postcode: found }) =>
+      !asked || !found || key(found).slice(0, POSTCODE_AREA) === asked.slice(0, POSTCODE_AREA),
+  );
+  const exact = possible.filter(({ postcode: found }) => asked && key(found).startsWith(asked));
+  return [possible, exact].flatMap(([first, ...others]) =>
+    first && others.every(({ location }) => haversineMeters(first.location, location) <= SAME_DOOR)
+      ? [first.location]
+      : [],
+  )[0];
+}
+
+/**
+ * `undefined` when neither the name nor the address is found where it should be, or when either fits
+ * several places. Costs up to five lookups, one after another: the town, else the destination,
  * two readings of the address, and the name. Never throws: a lookup that fails finds nothing, and
  * when `signal` ends, the search ends with what it has.
  */
@@ -116,7 +144,9 @@ export async function findStay(
     }
   }
 
-  const { name, streets, town: said } = read(stay);
+  const { name: given, streets, postcode, town: said } = read(stay);
+  // "Airbnb" or "our apartment" is no name to look for
+  const name = GENERIC_STAY.test(given) ? '' : given;
   if (!name && streets.length === 0) return undefined;
 
   const look = (query: string) => attempt(() => findArea({ geocoding }, query, { near, signal }));
@@ -130,19 +160,20 @@ export async function findStay(
 
   let door: LatLng | undefined;
   for (const street of streets) {
-    const query = clip(`${street}, ${townName}`, 200);
+    const query = clip(`${[street, postcode].filter(Boolean).join(' ')}, ${townName}`, 200);
     const hits = await attempt(() => geocoding.geocode({ query, near: point, limit: 3, signal }));
     // the next town has a street of that name as well
-    const inTown = ({ location, displayName }: { location: LatLng; displayName: string }) =>
+    const inTown = ({ location, displayName }: GeocodeResult) =>
       ` ${normalizeName(displayName)} `.includes(` ${normalizeName(townName)} `) ||
       (point !== undefined && haversineMeters(point, location) <= IN_TOWN);
-    door = hits?.find(
+    const doors = (hits ?? []).filter(
       (hit) => has(hit.location) && inTown(hit) && isStreet(hit.displayName, street),
-    )?.location;
+    );
+    door = theDoor(doors, postcode);
     if (door) break;
   }
   const atDoor = door && { location: door };
-  if (!name || GENERIC_STAY.test(name) || (door && streets.includes(name))) return atDoor;
+  if (!name || (door && streets.includes(name))) return atDoor;
   const compared = places.content === 'full';
   const isHotel = isCalled(name, 'lodging');
   // for "my sister's flat" a map that may not tell names answers with any hotel in town

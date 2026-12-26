@@ -132,8 +132,9 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
   const root = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef(workspace);
 
-  // A stop that is gone takes its open form with it, so that undoing does not bring the form back.
+  // A stop that is gone takes its open form or dialog with it, so that undoing does not bring it back.
   if (editing && !locate(trip, editing.activityId)) setEditing(null);
+  if (panel && 'activityId' in panel && !locate(trip, panel.activityId)) setPanel(null);
 
   const pending = useMemo(() => proposals.filter((p) => p.status === 'pending'), [proposals]);
   const previewed = readOnly ? undefined : pending.find((p) => p.id === previewId);
@@ -303,7 +304,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         >
           <div className="min-w-0 flex-1">
             {shown.days.length > 1 ? (
-              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} />
+              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} today={now.date} />
             ) : null}
           </div>
           {ownHistory ? (

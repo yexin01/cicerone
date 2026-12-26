@@ -309,7 +309,7 @@ describe('when reading fails', () => {
     ['blocked_url', 400, 'That address cannot be opened'],
     ['bad_request', 400, 'That could not be read'],
     ['too_large', 413, 'That is too much in one go'],
-    ['rate_limited', 429, 'Too many imports for the moment'],
+    ['rate_limited', 429, 'The limit is reached for now'],
     ['llm_not_configured', 503, 'Reading this needs the AI model'],
     ['provider_unavailable', 503, 'The service is unavailable right now'],
     ['upstream_error', 502, 'That could not be fetched'],
@@ -326,6 +326,24 @@ describe('when reading fails', () => {
     show(<ImportInbox />);
     await readNotes();
     expect(await screen.findByRole('alert')).toHaveTextContent(title);
+  });
+
+  it('tells a full minute from an AI quota that is used up', async () => {
+    const limits = [
+      { error: { code: 'rate_limited', message: 'The AI quota of this site is used up for now.' } },
+      { error: { code: 'rate_limited', message: 'Too many requests.', retryAfterSeconds: 40 } },
+    ];
+    server.use(
+      http.post(url(API_PATHS.importText), () => HttpResponse.json(limits.shift(), { status: 429 })),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The AI quota of this site is used up for now.',
+    );
+    await user().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Too many imports for the moment')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 40 seconds.');
   });
 
   it('tries again on request, and keeps the failure to itself', async () => {
@@ -440,8 +458,13 @@ describe('files', () => {
     show(<ImportInbox />);
     await userEvent
       .setup({ applyAccept: false })
-      .upload(picker(), [new File(['x'], 'map.kmz'), new File(['x'], 'clip.mp4', { type: 'video/mp4' })]);
+      .upload(picker(), [
+        new File(['x'], 'map.kmz'),
+        new File(['x'], 'takeout.zip'),
+        new File(['x'], 'clip.mp4', { type: 'video/mp4' }),
+      ]);
     expect(screen.getByText(/Export as KML/)).toBeVisible();
+    expect(screen.getByText(/takeout\.zip: unzip it first/)).toBeVisible();
     expect(screen.getByText(/clip\.mp4: not a picture or a map file/)).toBeVisible();
     expect(useImportJobs.getState().jobs).toEqual([]);
   });
@@ -584,6 +607,46 @@ describe('BookingImportDialog', () => {
     expect(anyway).not.toBeChecked();
     await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
     expect(trip()?.logistics.departure.time).toBe('18:00');
+  });
+
+  it('says what to check, and leaves a journey of another day out unless asked', async () => {
+    addTrip();
+    const caution = 'This booking looks cancelled. Add it only if it is still on.';
+    const [leg] = flight.items;
+    booking({
+      ...flight,
+      cautions: [caution],
+      items: [{ ...leg, departDate: '2026-06-20', arriveDate: '2026-06-20' }],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(caution)).toBeVisible();
+    expect(screen.getByText(/It is not used as your arrival/)).toBeVisible();
+    expect(screen.getByText('There is nothing to add to this trip.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply to trip' })).toBeDisabled();
+
+    await user().click(screen.getByRole('checkbox', { name: 'Use it as your arrival anyway' }));
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.arrival).toMatchObject({ location: 'FLR', time: '10:40', reference: 'AZ 1' });
+  });
+
+  it('lists the other stays of a booking, and lets the traveler take one of them', async () => {
+    addTrip();
+    booking({
+      logistics: { accommodation: { name: 'Hotel Nuovo' } },
+      items: [
+        { kind: 'stay', name: 'Hotel Nuovo', checkIn: '2026-05-04', checkOut: '2026-05-05' },
+        { kind: 'stay', name: 'Villa Rosa', checkIn: '2026-06-01' },
+      ],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: /^Use this stay: Villa Rosa, check-in/ }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Villa Rosa');
+    expect(screen.getByRole('button', { name: /^Use this stay: Hotel Nuovo/ })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Use it for this trip anyway' })).toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.accommodation).toEqual({ name: 'Villa Rosa', address: '' });
   });
 
   it('leaves alone what the booking does not state', async () => {

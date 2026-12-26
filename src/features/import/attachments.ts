@@ -10,8 +10,12 @@ import { MAX_TEXT } from './detect.ts';
 /** The server takes this much after base64 decoding. */
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 const MAX_BASE64 = 4_200_000;
-/** Longer side of a picture that is re-encoded. */
+/** Longer side of a picture that is re-encoded, unless it is a long screenshot. */
 export const MAX_EDGE = 2000;
+/** That one keeps this width instead: its text cannot be read otherwise. */
+const READABLE_WIDTH = 1080;
+/** Phones cannot draw a much longer picture. */
+const MAX_LENGTH = 8000;
 /** Nothing larger is even opened: decoding it could freeze the page. */
 export const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
 const MAX_PIXELS = 100_000_000;
@@ -26,10 +30,10 @@ export class AttachmentError extends Error {
   override name = 'AttachmentError';
 }
 
-export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'unsupported';
+export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'zip' | 'unsupported';
 
 export const ACCEPTED_FILES =
-  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md';
+  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md,.zip';
 
 const extensionOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif', 'bmp', 'avif']);
@@ -38,6 +42,7 @@ const TEXT_EXTENSIONS = new Set(['kml', 'gpx', 'geojson', 'json', 'csv', 'tsv', 
 export function attachmentKind(file: { name: string; type: string }): AttachmentKind {
   const extension = extensionOf(file.name);
   if (extension === 'kmz' || file.type === 'application/vnd.google-earth.kmz') return 'kmz';
+  if (extension === 'zip' || /zip/.test(file.type)) return 'zip';
   if (extension === 'pdf' || file.type === 'application/pdf') return 'pdf';
   if (TEXT_EXTENSIONS.has(extension)) return 'places';
   if (IMAGE_EXTENSIONS.has(extension) || file.type.startsWith('image/')) return 'image';
@@ -59,6 +64,13 @@ function readAs(file: Blob, how: 'text' | 'dataUrl' | 'buffer'): Promise<string 
     else if (how === 'dataUrl') reader.readAsDataURL(file);
     else reader.readAsArrayBuffer(file);
   });
+}
+
+/** The text of a file. Spreadsheets on Windows still save a plain CSV in the encoding of old. */
+async function textOf(file: Blob): Promise<string> {
+  const text = await readAs(file, 'text');
+  const garbled = text.includes('\uFFFD') && !/[\u0080-\uFFFC]/.test(text);
+  return garbled ? new TextDecoder('windows-1252').decode(await readAs(file, 'buffer')) : text;
 }
 
 export interface TextFile {
@@ -177,7 +189,7 @@ export async function readTextFile(file: File, near?: LatLng): Promise<TextFile>
       'That file is too large to read here. Export a shorter list and add that instead.',
     );
   }
-  const text = (await readAs(file, 'text')).replace(/^\uFEFF/, '').trim();
+  const text = (await textOf(file)).replace(/^\uFEFF/, '').trim();
   if (!text) throw new AttachmentError('That file is empty.');
   if (text.slice(0, 4000).includes('\u0000')) {
     throw new AttachmentError('That file is not text, so there is nothing to read in it.');
@@ -286,8 +298,12 @@ async function base64Of(blob: Blob): Promise<string> {
   return url.slice(url.indexOf(',') + 1);
 }
 
+/** The longer side a picture of this shape may have. */
+const maxEdge = ({ width, height }: DecodedImage) =>
+  Math.min(MAX_LENGTH, Math.max(MAX_EDGE, Math.round((height / width) * READABLE_WIDTH)));
+
 async function reencode(image: DecodedImage): Promise<Blob | null> {
-  let edge = Math.min(MAX_EDGE, Math.max(image.width, image.height));
+  let edge = Math.min(maxEdge(image), Math.max(image.width, image.height));
   for (let attempt = 0; attempt < 6; attempt++) {
     const scale = edge / Math.max(image.width, image.height);
     const blob = await image.jpeg(
@@ -336,7 +352,7 @@ export async function prepareImage(file: File, codec: ImageCodec = browserCodec)
     );
   }
   try {
-    const small = Math.max(image.width, image.height) <= MAX_EDGE && file.size <= MAX_ATTACHMENT_BYTES;
+    const small = Math.max(image.width, image.height) <= maxEdge(image) && file.size <= MAX_ATTACHMENT_BYTES;
     if (small && sendable) return await finish(file, sendable);
     const blob = await reencode(image);
     if (blob) return await finish(blob, 'image/jpeg');

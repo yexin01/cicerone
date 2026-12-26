@@ -9,6 +9,7 @@ import {
   isWeatherStatement,
   plain,
 } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 const italy = { plugTypes: ['C', 'F', 'L'], drivingSide: 'right' as const, emergencyNumber: '112' };
 
@@ -27,9 +28,9 @@ describe('model text', () => {
 
   it('stays fast on text made to make a pattern backtrack', () => {
     // request fields such as activity hints pass through here before the model is asked
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of ['['.repeat(200_000), '[]('.repeat(66_000)]) plain(text, 120);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 
   it.each([

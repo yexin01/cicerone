@@ -26,9 +26,19 @@ import type { AppDeps, AuthEnv } from './types.ts';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 const LLM_PATHS = ['/trips/*', '/chat', '/import/*', '/destination/*', '/inspire', '/profile/*'];
-// One plan is a dozen model calls and a lookup for every stop, and takes minutes to make.
-const PLAN_PATHS = ['/trips/generate', '/trips/refine'];
-const PLAN_WINDOW_MS = 10 * 60_000;
+/**
+ * What a single request can make expensive is counted over ten minutes as well: the limit per minute has
+ * to let a page ask for several things at once. `share` is of the requests allowed in a minute.
+ */
+const COSTLY = [
+  // One plan is a dozen model calls and a lookup for every stop, and takes minutes to make.
+  { keyPrefix: 'plan', paths: ['/trips/generate', '/trips/refine'], share: 1 / 2 },
+  // Every step of a reply reads the trip, the conversation and all that was looked up again.
+  { keyPrefix: 'chat', paths: ['/chat'], share: 2 },
+  // The model watches videos and reads files and pages, and nobody knows beforehand how long they are.
+  { keyPrefix: 'import', paths: ['/import/*'], share: 1 },
+];
+const COSTLY_WINDOW_MS = 10 * 60_000;
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
 // Lookups billed by Google Maps Platform. Photos are left out: an <img> cannot send a token.
 const PAID_DATA_PATHS = [
@@ -98,14 +108,13 @@ export function createApp(deps: AppDeps) {
   const { rateLimitPerMinute } = deps.env;
   const llmLimit = rateLimit({ limit: rateLimitPerMinute, keyPrefix: 'llm' });
   const dataLimit = rateLimit({ limit: rateLimitPerMinute * 4, keyPrefix: 'data' });
-  const planLimit = rateLimit({
-    limit: Math.max(3, Math.ceil(rateLimitPerMinute / 2)),
-    windowMs: PLAN_WINDOW_MS,
-    keyPrefix: 'plan',
-  });
   for (const path of LLM_PATHS) app.use(path, llmLimit);
   for (const path of DATA_PATHS) app.use(path, dataLimit);
-  for (const path of PLAN_PATHS) app.use(path, planLimit);
+  for (const { keyPrefix, paths, share } of COSTLY) {
+    const limit = Math.max(3, Math.ceil(rateLimitPerMinute * share));
+    const allowance = rateLimit({ limit, windowMs: COSTLY_WINDOW_MS, keyPrefix });
+    for (const path of paths) app.use(path, allowance);
+  }
 
   // AUTH_REQUIRED protects everything that costs money: model calls always, provider lookups when
   // they are Google's. Open-data lookups stay public and rate limited.

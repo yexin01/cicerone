@@ -12,6 +12,7 @@ import {
 } from './text.ts';
 import { wishedPlaces } from './context.ts';
 import { CAPS } from './limits.ts';
+import { cpuTimer } from '../../testing.ts';
 
 describe('cleaning model text', () => {
   it('drops whole sentences that state what only code and providers may state', () => {
@@ -169,10 +170,10 @@ describe('cleaning text as long as a request can be', () => {
   // some of it (imported place names, notes, the picked destination) comes straight from the client
   it.each(['a.', '[', 'a-', 'Mo-'])('stays quick on a long run of %j', (motif) => {
     const long = motif.repeat(100_000);
-    const started = performance.now();
+    const spent = cpuTimer();
     cleanName(long);
     cleanProse(long, 200);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(spent()).toBeLessThan(500);
   });
 
   it('stays quick on thousands of imported places', () => {
@@ -180,21 +181,21 @@ describe('cleaning text as long as a request can be', () => {
       name: `${i} ${'a.'.repeat(400)}`,
       note: 'a.'.repeat(500),
     }));
-    const started = performance.now();
+    const spent = cpuTimer();
     expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(CAPS.importsRead);
-    expect(performance.now() - started).toBeLessThan(5000);
+    expect(spent()).toBeLessThan(5000);
   });
 
   // stop titles and imported place names are compared as they arrive
   it('compares names of any length at once', () => {
     const long = 'word '.repeat(20_000);
     const spaced = `a${' '.repeat(50_000)}b`;
-    const started = performance.now();
+    const spent = cpuTimer();
     namedForChange('a. '.repeat(600), long);
     includesPlaceName(spaced, 'Colosseum');
     includesPlaceName('Trevi Fountain', spaced);
     samePlaceName('Colosseum of Rome', 'ab'.repeat(1_000_000));
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(spent()).toBeLessThan(500);
   });
 
   it('still cleans what is long before it is cut', () => {

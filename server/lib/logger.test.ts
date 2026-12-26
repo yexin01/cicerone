@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLogger, redactText, type LogLevel } from './logger.ts';
+import { cpuTimer } from '../testing.ts';
 
 function capture(level: LogLevel = 'debug') {
   const lines: string[] = [];
@@ -48,9 +49,9 @@ describe('createLogger', () => {
   });
 
   it('stays fast on a long path made to look like credentials', () => {
-    const started = performance.now();
+    const spent = cpuTimer();
     redactText(`/api//${':'.repeat(100_000)}`);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
     expect(redactText('postgres://user:pa:ss@db.example/x')).toBe('postgres://[redacted]@db.example/x');
   });
 

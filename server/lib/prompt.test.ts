@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clip, fenceUntrusted, UNTRUSTED_RULE } from './prompt.ts';
+import { cpuTimer } from '../testing.ts';
 
 const inner = (block: string) => block.split('\n').slice(1, -1).join('\n');
 
@@ -49,14 +50,14 @@ describe('fenceUntrusted', () => {
       '<src-'.repeat(60_000),
       '< '.repeat(150_000),
     ];
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of hostile) {
       const { block, nonce } = fenceUntrusted(text, { maxChars: 1_000_000 });
       expect(inner(block)).not.toMatch(/<[\s/]*src-/i);
       expect(block.endsWith(`</src-${nonce}>`)).toBe(true);
     }
     // the earlier pattern needed minutes for the first of these; allow for a busy machine
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(spent()).toBeLessThan(5_000);
   });
 
   it('never uses a nonce that the text contains', () => {

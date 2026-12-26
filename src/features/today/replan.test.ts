@@ -97,7 +97,7 @@ describe('booked and locked stops', () => {
     ]);
     expect(plan.rows.find((r) => r.activityId === 'uffizi')).toMatchObject({
       fate: 'held',
-      held: 'booked',
+      held: 'to-book',
       after: '14:30',
     });
     expect(plan.blocker).toBeNull();

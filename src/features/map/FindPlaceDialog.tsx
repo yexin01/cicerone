@@ -1,13 +1,12 @@
 /** Matching a stop without a position to a real place. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, Dialog, ExternalLink, Spinner, buttonClass, cn } from '../../components/ui/index.ts';
-import { getPlaceDetails } from '../../lib/api/endpoints.ts';
+import { searchCentre } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
-import { PlaceAutocomplete, type PlaceSelection } from '../places/index.ts';
+import { PlaceAutocomplete, matchStop, type PlaceSelection } from '../places/index.ts';
 import type { UnplacedStop } from './mapModel.ts';
-import { locateStop } from './planEdits.ts';
 
 export function FindPlaceDialog({
   tripId,
@@ -22,47 +21,18 @@ export function FindPlaceDialog({
   onClose: () => void;
   onFound: (activityId: string) => void;
 }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const [text, setText] = useState(stop.title);
+  const [position, setPosition] = useState<'looking' | 'none' | null>(null);
+  const near = searchCentre(trip, stop.dayNumber);
 
-  const choose = async (selection: PlaceSelection) => {
+  const choose = (selection: PlaceSelection) => {
     setText(selection.name);
-    setProblem(null);
-    pending.current?.abort();
-    const { ref } = selection;
-    if (!ref) {
-      setBusy(false);
+    // Some providers only give the position with the details: the box asks for them and reports again.
+    if (!selection.ref || !selection.location) {
+      setPosition(selection.resolving ? 'looking' : selection.ref ? 'none' : null);
       return;
     }
-    const controller = new AbortController();
-    pending.current = controller;
-    let { location } = selection;
-    if (!location) {
-      // Some providers only give the position with the details.
-      setBusy(true);
-      try {
-        const { place } = await getPlaceDetails(
-          { id: ref.id, provider: ref.provider, name: stop.title },
-          { signal: controller.signal },
-        );
-        location = place.location;
-      } catch {
-        if (controller.signal.aborted) return;
-        setBusy(false);
-        setProblem('That place could not be looked up. Please try again.');
-        return;
-      }
-      if (controller.signal.aborted) return;
-      setBusy(false);
-    }
-    if (!location) {
-      setProblem('That result has no position. Please pick another.');
-      return;
-    }
-    if (locateStop(tripId, stop, ref, location)) onFound(stop.activityId);
+    if (matchStop(tripId, stop.activity, selection)) onFound(stop.activityId);
     onClose();
   };
 
@@ -96,22 +66,22 @@ export function FindPlaceDialog({
         <PlaceAutocomplete
           kind="place"
           label="Search for the place"
-          placeholder={stop.title}
           value={text}
-          {...(trip.center ? { near: trip.center } : {})}
-          onSelect={(selection) => void choose(selection)}
-          autoFocus
+          {...(near ? { near } : {})}
+          onSelect={choose}
+          matchOnly
+          searchImmediately
         />
         <p role="status" className="mt-2 flex items-center gap-2 text-caption text-muted-foreground">
-          {busy ? (
+          {position === 'looking' ? (
             <>
               <Spinner size="sm" /> Looking up its position…
             </>
           ) : null}
         </p>
-        {problem ? (
+        {position === 'none' ? (
           <p role="alert" className="text-caption text-danger">
-            {problem}
+            Its position could not be found. Try again, or pick another place.
           </p>
         ) : null}
       </div>

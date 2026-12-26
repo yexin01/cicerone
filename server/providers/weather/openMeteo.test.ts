@@ -292,6 +292,51 @@ describe('typical weather beyond the forecast', () => {
   });
 });
 
+describe('the weather of an area', () => {
+  // the middle of the island is a mountain; people stay on its coasts
+  const bali = { south: -8.85, west: 114.43, north: -8.06, east: 115.71 };
+  const area = { ...range('2027-03-10', '2027-03-20'), location: { lat: -8.23, lng: 115.19 }, area: bali };
+  const isHeights = (call: Call) => call.url.pathname === '/v1/elevation';
+  const numbers = (call: Call | undefined, name: string) =>
+    (call?.url.searchParams.get(name) ?? '').split(',').map(Number);
+
+  it('is that of its lower parts, where people stay', async () => {
+    const calls = stubFetch((call) =>
+      isHeights(call) ? { elevation: [0, 3, 540, 1180, 320, 12, 860, 1710, 95] } : service(call),
+    );
+    const provider = weather();
+    expect(await provider.getDaily(area)).not.toHaveLength(0);
+    await provider.getDaily(area);
+
+    const [heights, ...others] = calls;
+    expect(heights?.url.hostname).toBe('api.open-meteo.com');
+    expect(calls.filter(isHeights)).toHaveLength(1);
+    // three by three, inside its borders
+    const [lat, lng] = [numbers(heights, 'latitude'), numbers(heights, 'longitude')];
+    expect([lat.length, lng.length, new Set(lat).size, new Set(lng).size]).toEqual([9, 9, 3, 3]);
+    expect(lat.every((v) => v > bali.south && v < bali.north)).toBe(true);
+    expect(lng.every((v) => v > bali.west && v < bali.east)).toBe(true);
+    // a forecast and ten years of typical weather, all for the third lowest height
+    expect(others).toHaveLength(11);
+    expect(new Set(others.map((c) => c.url.searchParams.get('elevation')))).toEqual(new Set(['12']));
+    expect(new Set(others.map((c) => c.url.searchParams.get('latitude')))).toEqual(new Set(['-8.23']));
+  });
+
+  it('is that of its middle when its heights are not known', async () => {
+    const calls = stubFetch((call) => (isHeights(call) ? status(503) : service(call)));
+    expect(await weather().getDaily(area)).not.toHaveLength(0);
+    expect(calls.filter(isHeights)).toHaveLength(1);
+    expect(calls.some((c) => c.url.searchParams.has('elevation'))).toBe(false);
+  });
+
+  it('asks for heights on both sides of the date line', async () => {
+    const calls = stubFetch((call) => (isHeights(call) ? { elevation: [0, 0, 5] } : service(call)));
+    const fiji = { south: -20.7, west: 176.9, north: -12.4, east: -178.2 };
+    await weather().getDaily({ ...area, location: { lat: -17.8, lng: 178 }, area: fiji });
+    expect(new Set(numbers(calls.find(isHeights), 'longitude'))).toEqual(new Set([177.72, 179.35, -179.02]));
+  });
+});
+
 describe('past dates', () => {
   it('come from the archive as observed', async () => {
     const calls = stubFetch(service);

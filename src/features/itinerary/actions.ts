@@ -9,6 +9,8 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
+import { paidFor } from '../../lib/trip/labels.ts';
+import { slotOnDay } from '../../lib/trip/placing.ts';
 import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
@@ -26,6 +28,8 @@ export interface ActionHost {
 }
 
 export type ItineraryActions = ReturnType<typeof createActions>;
+
+const sentences = (...parts: Array<string | null>) => parts.filter(Boolean).join(' ') || undefined;
 
 const tripOf = (tripId: string): Itinerary | undefined => {
   const { trips } = useTripsStore.getState();
@@ -50,6 +54,12 @@ export function createActions(tripId: string, host: ActionHost) {
       return null;
     }
     return revisionOf(tripId) === before ? 'same' : 'changed';
+  };
+
+  /** What was paid for a stop goes with it, and the totals change: better said than found out. */
+  const unpaid = (stops: Activity[]) => {
+    const paid = paidFor(stops, tripOf(tripId)?.currency ?? '');
+    return paid && `${paid} is no longer counted.`;
   };
 
   const find = (activityId: string) => {
@@ -85,11 +95,16 @@ export function createActions(tripId: string, host: ActionHost) {
       host.focus(from === 'menu' ? [`menu:${activityId}`] : keys);
     },
 
-    /** True when the stop is somewhere else now. */
+    /** To a position, or to where it fits best on another day. True when it is somewhere else now. */
     moveTo(activityId: string, toDayNumber: number, toIndex?: number) {
+      const trip = tripOf(tripId);
       const found = find(activityId);
-      if (!found) return false;
+      if (!trip || !found) return false;
       const { day, activity } = found;
+      const target = trip.days.find((d) => d.dayNumber === toDayNumber);
+      if (toIndex === undefined && target && target !== day) {
+        toIndex = slotOnDay(target, activity, preferencesOf(trip));
+      }
       const label =
         day.dayNumber === toDayNumber
           ? `Reorder ${activity.title}`
@@ -178,11 +193,10 @@ export function createActions(tripId: string, host: ActionHost) {
       if (!apply([{ op: 'remove_activity', activityId }], `Remove ${activity.title}`)) return;
       host.focus([`title:${neighbour?.id ?? ''}`, `add:${day.dayNumber}`, `day:${day.dayNumber}`]);
       toastWithUndo(tripId, `Removed ${activity.title}`, {
-        description: activity.isLocked
-          ? 'It was locked.'
-          : activity.isMandatory
-            ? 'It was a must-do.'
-            : undefined,
+        description: sentences(
+          activity.isLocked ? 'It was locked.' : activity.isMandatory ? 'It was a must-do.' : null,
+          unpaid([activity]),
+        ),
       });
     },
 
@@ -190,6 +204,9 @@ export function createActions(tripId: string, host: ActionHost) {
       const day = tripOf(tripId)?.days.find((d) => d.dayNumber === dayNumber);
       if (!day) return;
       const { ops, kept } = clearDay(day);
+      const gone = day.activities.filter((a) =>
+        ops.some((op) => op.op === 'remove_activity' && op.activityId === a.id),
+      );
       if (ops.length === 0) {
         toast.info(`Nothing to clear: every stop on day ${dayNumber} is locked or a must-do.`);
         return;
@@ -197,8 +214,10 @@ export function createActions(tripId: string, host: ActionHost) {
       if (!apply(ops, `Clear day ${dayNumber}`)) return;
       host.focus([`add:${dayNumber}`, `day:${dayNumber}`]);
       toastWithUndo(tripId, `Cleared day ${dayNumber}`, {
-        description:
-          kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : undefined,
+        description: sentences(
+          kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : null,
+          unpaid(gone),
+        ),
       });
     },
 

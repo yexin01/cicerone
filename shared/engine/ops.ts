@@ -346,6 +346,12 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   // how sure a place is comes with the place, never on its own
   const { selectedTransportOptionId, time, actualCost, verification, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
+  if (changes.estimatedCost !== undefined && changes.priceDetail === undefined && updated.priceDetail) {
+    // "Free" or "12 each" was said about the old price.
+    const { bookingLink } = updated.priceDetail;
+    if (bookingLink) updated.priceDetail = { category: 'paid', bookingLink };
+    else delete updated.priceDetail;
+  }
   if (actualCost === null) delete updated.actualCost;
   else if (actualCost !== undefined) updated.actualCost = actualCost;
   if (selectedTransportOptionId !== undefined) {

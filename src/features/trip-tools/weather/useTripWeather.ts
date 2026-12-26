@@ -17,8 +17,8 @@ import type { DailyWeather, DayPlan, Itinerary, LatLng } from '../../../../share
 const MAX_RANGE_DAYS = 31;
 /** Two places this close share their weather. */
 const SAME_AREA_METERS = 15_000;
-/** About 11 km: coarse enough that nothing exact leaves the device for a weather question. */
-const round = (value: number) => Math.round(value * 10) / 10;
+/** About a kilometre: nothing exact leaves the device, and a town in a valley is not taken for the summit. */
+const round = (value: number) => Math.round(value * 100) / 100;
 
 export interface WeatherRequest {
   params: WeatherParams;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyOps, diffItineraries } from '../../../../shared/engine/ops.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
@@ -9,10 +9,11 @@ import { describeTarget, stopDrop } from './drag.ts';
 import { addStopOp, clearDay, copyOf, moveStep } from './edits.ts';
 import { fixFor, rankWarnings } from './fixes.ts';
 import { durationChoices, parseAmount } from './input.ts';
-import { guessType } from './newStop.ts';
 import { previewMarks, previewedDays } from './preview.ts';
 import { relativeTime } from './relativeTime.ts';
 import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
+
+afterEach(() => vi.useRealTimers());
 
 const trip = () => sampleItinerary();
 const day1 = (t: Itinerary = trip()) => t.days[0]!;
@@ -122,6 +123,22 @@ describe('edits', () => {
     expect(addStopOp(day, draft, { afterId: 'duomo' })).toMatchObject({ afterActivityId: 'duomo' });
     expect(addStopOp(day, draft, { index: 3 })).toMatchObject({ index: 3 });
     expect(addStopOp(day, { ...draft, time: '11:00' })).toMatchObject({ index: 1 });
+  });
+
+  it('puts a stop with a time where that time belongs, whichever "+" was pressed', () => {
+    const t = trip();
+    const concert = { title: 'Concert', type: 'nightlife' as const, durationMinutes: 90 };
+    const add = (time: string, afterId: string) =>
+      applyOps(t, [addStopOp(day1(t), { ...concert, time }, { afterId })], {
+        newId: () => 'concert',
+      }).itinerary.days[0]!.activities.map((a) => `${a.id}@${a.time}`);
+    // Duomo 09:00, lunch 12:30, Uffizi 14:30: an evening stop must not push lunch into the night.
+    expect(add('19:00', 'duomo')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@19:00']);
+    expect(add('00:30', 'uffizi')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@00:30']);
+    // In the gap it was meant for, the gap decides.
+    expect(addStopOp(day1(t), { ...concert, time: '11:00' }, { afterId: 'duomo' })).toMatchObject({
+      afterActivityId: 'duomo',
+    });
   });
 
   it('clears a day except what was pinned down', () => {
@@ -373,6 +390,15 @@ describe('saved ideas', () => {
     expect(bestDayFor(t, bakery!)).toEqual({ dayNumber: 2, reason: 'room' });
     expect(bestDayFor(sampleItinerary({ days: [] }), bakery!)).toBeNull();
   });
+
+  it('does not add to a day that is over', () => {
+    const [market] = savedIdeas(wishlist);
+    vi.setSystemTime(new Date('2026-05-05T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(2);
+    // With no day left, the trip is being written down after the fact.
+    vi.setSystemTime(new Date('2026-06-01T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(1);
+  });
 });
 
 describe('suggested changes', () => {
@@ -408,11 +434,4 @@ describe('suggested changes', () => {
     expect(ghosts[2]?.map((ghost) => ghost.activity.id)).toEqual(before.days[1]!.activities.map((a) => a.id));
     expect(changedDays).toEqual([2]);
   });
-});
-
-it('guesses the kind of a typed stop only when the words say so', () => {
-  expect(guessType('Dinner with Anna')).toBe('food');
-  expect(guessType('museum')).toBe('culture');
-  expect(guessType('Work call')).toBe('blocked');
-  expect(guessType('Something')).toBeNull();
 });

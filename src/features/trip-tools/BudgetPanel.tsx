@@ -34,7 +34,7 @@ export function BudgetPanel({ tripId }: { tripId: string }) {
 }
 
 function Totals({ trip, breakdown }: { trip: Itinerary; breakdown: Breakdown }) {
-  const { summary } = breakdown;
+  const { summary, unpriced } = breakdown;
   const money = (value: number) => formatMoney(value, summary.currency);
   const travelers = Math.max(1, trip.travelers ?? 1);
   const scale = Math.max(summary.total, trip.totalBudget);
@@ -53,6 +53,11 @@ function Totals({ trip, breakdown }: { trip: Itinerary; breakdown: Breakdown }) 
           {travelers > 1 ? `, ${money(summary.perPerson)} each` : ''}
           {trip.days.length > 1 ? ` · about ${money(Math.round(summary.perDayAverage))} a day` : ''}
         </p>
+        {unpriced > 0 ? (
+          <p className="text-muted-foreground">
+            {countLabel(unpriced, 'stop')} without a price {unpriced === 1 ? 'is' : 'are'} not included.
+          </p>
+        ) : null}
       </div>
       {summary.hasBudget ? (
         <>

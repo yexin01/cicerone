@@ -91,6 +91,13 @@ describe('consequences', () => {
     ]);
   });
 
+  it('says what was paid for the stops that go', () => {
+    expect(consequences(pinned({ actualCost: 24 }), before, after({ days: 1 }))).toEqual([
+      'Day 2 will be removed with 2 stops.',
+      '€24 you recorded as paid for them will no longer be counted.',
+    ]);
+  });
+
   it('says that new days are empty', () => {
     expect(consequences(trip, before, after({ days: 3 }))[0]).toMatch(
       /^Day 3 will be added at the end, empty\./,

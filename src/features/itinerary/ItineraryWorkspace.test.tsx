@@ -178,11 +178,13 @@ describe('stop cards', () => {
       variant({ duomo: { isLocked: true }, lunch: { type: 'blocked', title: 'Nap' } }),
     );
     for (const title of ['Duomo', 'Nap']) {
-      expect(inStop(title).getByRole('button', { name: `Move ${title} down` })).toBeDisabled();
       expect(
         inStop(title).queryByRole('button', { name: `Drag ${title} to reorder` }),
       ).not.toBeInTheDocument();
     }
+    expect(inStop('Duomo').getByRole('button', { name: 'Move Duomo down' })).toBeDisabled();
+    // Blocked time has an hour, not a turn, and there is nothing to unlock.
+    expect(inStop('Nap').queryByRole('button', { name: /^(Move|Lock|Unlock) Nap/ })).not.toBeInTheDocument();
     expect(inStop('Duomo').getByText('Locked')).toBeVisible();
     expect(inStop('Nap').queryByText('Not verified')).not.toBeInTheDocument();
 
@@ -258,6 +260,57 @@ describe('editing', () => {
     expect(useTripsStore.getState().lastUndoLabel(ID)).toBe('Move Uffizi to day 2');
   });
 
+  it('suggests where a stop fits on another day, not after its last meal', async () => {
+    const { user } = await open(
+      variant({
+        boboli: { time: '10:00', durationMinutes: 60 },
+        gelato: { title: 'Dinner', type: 'food', time: '20:00', durationMinutes: 90 },
+      }),
+    );
+    await fromMenu(user, 'Uffizi', /^Move to/);
+    const dialog = await screen.findByRole('dialog', { name: 'Move Uffizi' });
+    await user.selectOptions(within(dialog).getByLabelText('Day'), '2');
+    expect(within(dialog).getByLabelText('Position')).toHaveDisplayValue('After Boboli Gardens');
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(ids(2)).toEqual(['boboli', 'uffizi', 'gelato']);
+    expect(activity('gelato').time).toBe('20:00');
+  });
+
+  it('says what was paid for a stop that is removed', async () => {
+    const { user } = await open(variant({ uffizi: { actualCost: 50, isMandatory: true } }));
+    await user.click(screen.getByRole('button', { name: 'Remove Uffizi' }));
+    expect(
+      await screen.findByText('It was a must-do. €50 you recorded as paid is no longer counted.'),
+    ).toBeVisible();
+  });
+
+  it('closes a dialog about a stop that is gone, for good', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Uffizi', /^Move to/);
+    expect(await screen.findByRole('dialog', { name: 'Move Uffizi' })).toBeVisible();
+    // Say, in another tab.
+    const { applyOps, undo } = useTripsStore.getState();
+    act(() => void applyOps(ID, [{ op: 'remove_activity', activityId: 'uffizi' }], { source: 'user' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => void undo(ID));
+    expect(titles()).toContain('Uffizi');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('moves blocked time to another day at its own hour', async () => {
+    const { user } = await open(
+      variant({ uffizi: { type: 'blocked', title: 'Work call', time: '12:00', durationMinutes: 45 } }),
+    );
+    await fromMenu(user, 'Work call', /^Move to/);
+    const dialog = await screen.findByRole('dialog', { name: 'Move Work call' });
+    // Its time says where it goes.
+    expect(within(dialog).queryByLabelText('Position')).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText('Day'), '2');
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(ids(2)).toEqual(['boboli', 'uffizi', 'gelato']);
+    expect(activity('uffizi').time).toBe('12:00');
+  });
+
   it('saves what changed in the form as one step', async () => {
     const { user } = await open();
     await user.click(inStop('Uffizi').getByRole('button', { name: 'Edit Uffizi' }));
@@ -307,6 +360,28 @@ describe('editing', () => {
     await user.clear(form.getByLabelText('Paid (EUR)'));
     await user.click(form.getByRole('button', { name: 'Save' }));
     expect(activity('duomo')).not.toHaveProperty('actualCost');
+  });
+
+  it('takes a 0 for free and an empty field for "no idea"', async () => {
+    const { user } = await open(variant({ duomo: { estimatedCost: 0 } }));
+    const costOf = async (title: string, typed: string) => {
+      await user.click(inStop(title).getByRole('button', { name: `Edit ${title}` }));
+      const form = within(screen.getByRole('form', { name: `Edit ${title}` }));
+      const field = form.getByLabelText('Estimate (EUR)');
+      const shown = (field as HTMLInputElement).value;
+      await user.clear(field);
+      if (typed) await user.type(field, typed);
+      await user.click(form.getByRole('button', { name: 'Save' }));
+      return shown;
+    };
+    expect(await costOf('Duomo', '0')).toBe('');
+    expect(inStop('Duomo').getByRole('button', { name: /^Change cost/ })).toHaveTextContent('Free');
+    // A new price ends what was said about the old one.
+    expect(await costOf('Duomo', '12')).toBe('0');
+    expect(activity('duomo')).toMatchObject({ estimatedCost: 12 });
+    expect(activity('duomo')).not.toHaveProperty('priceDetail');
+    expect(await costOf('Duomo', '')).toBe('12');
+    expect(inStop('Duomo').queryByRole('button', { name: /^Change cost/ })).not.toBeInTheDocument();
   });
 
   it('says so when a stop cannot start at the time asked for', async () => {
@@ -489,6 +564,19 @@ describe('undo and redo keys', () => {
 });
 
 describe('warnings', () => {
+  beforeEach(() => void vi.setSystemTime(new Date('2026-05-01T12:00:00Z')));
+  afterEach(() => void vi.useRealTimers());
+
+  it('are not brought up for a day that is over', async () => {
+    vi.setSystemTime(new Date('2026-05-05T06:00:00Z'));
+    const warnings = [{ code: 'closed' as const, severity: 'error' as const, message: 'It is closed then.' }];
+    await open(variant({ duomo: { warnings }, boboli: { warnings } }));
+    expect(inStop('Duomo').queryByText('It is closed then.')).not.toBeInTheDocument();
+    expect(inStop('Boboli Gardens').getByText('It is closed then.')).toBeVisible();
+    expect(screen.getAllByText('1 to check')).toHaveLength(1);
+    expect(screen.getAllByText(', 1 to check')).toHaveLength(1);
+  });
+
   it('offer the way out next to the message', async () => {
     const { user } = await open(
       variant({
@@ -515,10 +603,10 @@ describe('warnings', () => {
     act(() =>
       useTripsStore
         .getState()
-        .setServerWarnings(ID, [{ code: 'over_budget', severity: 'warn', message: 'Over budget.' }]),
+        .setServerWarnings(ID, [{ code: 'weather', severity: 'warn', message: 'A storm is on its way.' }]),
     );
     await userEvent.click(screen.getByRole('button', { name: /notes? about this trip/ }));
-    expect(screen.getAllByText('Over budget.')).toHaveLength(1);
+    expect(screen.getAllByText('A storm is on its way.')).toHaveLength(1);
   });
 });
 

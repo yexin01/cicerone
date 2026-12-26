@@ -198,6 +198,28 @@ describe('during the trip', () => {
     expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
   });
 
+  it('calls nothing booked that the traveler still has to book', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T11:00:00Z'); // 13:00, Uffizi is next
+    const uffizi = within(plan().getByText('Uffizi').closest('li')!);
+    expect(uffizi.getByText('Booking needed')).toBeVisible();
+    expect(uffizi.queryByText('Booked')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Running late or changed plans' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
+    expect(sheet.getByText('Booking needed · stays')).toBeVisible();
+    await user.click(sheet.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(next().getByRole('checkbox', { name: 'I have booked it' }));
+    expect(uffizi.getByText('Booked')).toBeVisible();
+    // Once it is over there is nothing left to book.
+    await user.click(next().getByRole('checkbox', { name: 'I have booked it' }));
+    await user.click(uffizi.getByRole('button', { name: 'Done: Uffizi' }));
+    expect(uffizi.queryByText('Booking needed')).not.toBeInTheDocument();
+  });
+
   it('shows what no longer fits and keeps a booking in place', async () => {
     const user = userEvent.setup();
     create(
@@ -208,7 +230,7 @@ describe('during the trip', () => {
     const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
     await user.click(sheet.getByRole('button', { name: '60 min' }));
     expect(sheet.getByText(/would run into “Uffizi” at 14:30, which stays put/)).toBeVisible();
-    expect(sheet.getByRole('radio', { name: 'Do it after the booked stop' })).toBeChecked();
+    expect(sheet.getByRole('radio', { name: 'Do it afterwards' })).toBeChecked();
     await user.click(sheet.getByRole('radio', { name: 'Take it off the plan' }));
     await user.click(sheet.getByRole('button', { name: 'Apply new times' }));
     expect(day()).toEqual(['duomo 09:00', 'uffizi 14:30']);

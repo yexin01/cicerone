@@ -1,8 +1,9 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { setViewport } from '../../components/ui/testing/environment.ts';
 import type { Session } from '../../features/auth/index.ts';
 import { useCloudStore } from '../../features/auth/runtime.ts';
@@ -39,6 +40,7 @@ vi.mock('../../features/auth/index.ts', async (original) => ({
 }));
 
 const server = setupMswServer();
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   resetDataLayer();
   account.session = { status: 'signed-out', user: null };
@@ -88,6 +90,7 @@ describe('TripScreen', () => {
       withAccounts();
       open('nope');
       expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+      expect(screen.getByText(/^If it is your trip, sign in .* ask them for a share link\.$/)).toBeVisible();
     });
 
     it('waits for the account before it calls the trip missing, and opens it when it comes', () => {
@@ -186,18 +189,46 @@ describe('TripScreen', () => {
     expect(box).toHaveValue('About Duomo: ');
   });
 
+  /** The sample trip with every stop matched to a place. */
+  const matched = (overrides: Partial<Itinerary>, changes: Partial<Activity> = {}): Itinerary => {
+    const trip = sampleItinerary(overrides);
+    const days = trip.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((a): Activity => ({
+        ...a,
+        place: { provider: 'osm', id: `osm:node/${a.id}` },
+        verification: 'verified',
+        ...(a.id === 'duomo' ? changes : {}),
+      })),
+    }));
+    return { ...trip, days };
+  };
+
   it('does not raise an alarm over things that are only worth knowing', () => {
-    const itinerary = sampleItinerary({ id: 'booked' });
-    const first = itinerary.days[0]?.activities[0];
-    if (first) {
-      first.warnings = [
-        { code: 'booking_recommended', severity: 'info', message: 'Booking ahead is recommended.' },
-      ];
-    }
-    useTripsStore.getState().createTrip(itinerary);
+    // Days ahead, or the note would be about something that is over.
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    const note = {
+      code: 'booking_recommended' as const,
+      severity: 'info' as const,
+      message: 'Booking ahead is recommended.',
+    };
+    const checked = { id: 'booked', verifiedAt: '2026-05-01T11:59:00Z' };
+    useTripsStore.getState().createTrip(matched(checked, { warnings: [note] }));
     open('booked');
     expect(screen.getByRole('button', { name: /^Trip health: ?1 note$/ })).toBeVisible();
     expect(panelButton('Health')).toHaveAccessibleName('Health');
+  });
+
+  it('calls a plan free of problems only once somebody has looked', () => {
+    const found = (id: string, overrides: Partial<Itinerary>) => {
+      useTripsStore.getState().createTrip(matched({ id, ...overrides }));
+      return open(id);
+    };
+    const never = found('never-looked', {});
+    expect(screen.getByRole('button', { name: /^Trip health: ?No problems so far$/ })).toBeVisible();
+    never.unmount();
+    found('looked', { verifiedAt: new Date().toISOString() });
+    expect(screen.getByRole('button', { name: /^Trip health: ?No problems found$/ })).toBeVisible();
   });
 
   it('renames the trip as an undoable edit', async () => {

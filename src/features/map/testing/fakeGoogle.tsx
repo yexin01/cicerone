@@ -80,8 +80,6 @@ export function useMap() {
       fitBounds: () => void google.calls.push({ kind: 'fit' }),
       moveCamera: () => void google.calls.push({ kind: 'view' }),
       panTo: () => void google.calls.push({ kind: 'pan' }),
-      setZoom: () => {},
-      addListener: () => ({ remove: () => {} }),
     };
   });
   return map;

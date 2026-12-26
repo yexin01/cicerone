@@ -13,7 +13,7 @@ import { knownTimeZone } from '../../../shared/storage.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { AppDeps, WikiSummary } from '../../types.ts';
-import { DAY_TRIP_METERS, middleOf, townLocator, type Destination, type FindArea } from './areas.ts';
+import { centralStop, DAY_TRIP_METERS, townLocator, type Destination, type FindArea } from './areas.ts';
 import { tolerate } from './async.ts';
 import { CAPS } from './limits.ts';
 import { nameKey, withoutStops } from './text.ts';
@@ -105,17 +105,18 @@ interface Base {
 }
 
 const SAME_WEATHER_METERS = 60_000;
+const SAME_TOWN_METERS = 10_000;
 
 /**
  * Where the days are spent, most of them first. A day nothing says that of is spent where the last
  * one was.
  */
 function basesOf(days: readonly DayPlan[], center: LatLng | undefined): Base[] {
-  const middles = days.map(middleOf);
+  const stops = days.map(centralStop);
   const bases: Base[] = [];
-  let last = middles.find((middle) => middle) ?? center;
+  let last = stops.find((stop) => stop) ?? center;
   days.forEach((day, i) => {
-    last = middles[i] ?? last;
+    last = stops[i] ?? last;
     if (!last) return;
     const location = last;
     const base = bases.find((b) => haversineMeters(b.location, location) <= SAME_WEATHER_METERS);
@@ -141,8 +142,10 @@ export async function forecast(
       .filter((base) => base.dates.length > 0)
       .slice(0, CAPS.forecasts),
     CAPS.lookupConcurrency,
-    async ({ location, dates }) => {
+    async ({ location: stop, dates }) => {
       const [start = '', end = start] = [dates[0], dates.at(-1)];
+      // the weather of the town has been asked for before, and typical weather takes ten requests
+      const location = center && haversineMeters(center, stop) <= SAME_TOWN_METERS ? center : stop;
       const daily = await tolerate(
         (s) => deps.weather.getDaily({ location, start, end, signal: s }),
         [] as DailyWeather[],
@@ -158,8 +161,8 @@ export async function forecast(
 }
 
 /**
- * The centre, time zone and country a trip goes by. A trip through a country, or to a place the map
- * is not sure of, goes by where most of its days are spent.
+ * The centre, time zone and country a trip goes by. A trip through a country or a region, or to a
+ * place the map is not sure of, goes by where most of its days are spent.
  */
 export async function whereabouts(
   deps: AppDeps,
@@ -169,19 +172,23 @@ export async function whereabouts(
   signal: AbortSignal,
 ): Promise<Pick<Itinerary, 'center' | 'timeZone' | 'countryCode'>> {
   const { destination, findArea, timeZone } = trip;
-  const { center, wide, sure } = destination;
-  const [countryCode] = destination.countryCodes;
+  const { name, places, center, wide, sure, box, countryCodes } = destination;
+  const [countryCode] = countryCodes;
   const [base] = basesOf(days, undefined);
   const within = (point: LatLng | undefined) =>
     base && point && haversineMeters(point, base.location) <= DAY_TRIP_METERS ? point : undefined;
-  if (!base || (!wide && within(center))) return { center, timeZone, countryCode };
+  if (!base || (!wide && !box && within(center))) return { center, timeZone, countryCode };
 
-  const town = await townLocator(findArea, destination)(base.city ?? '');
+  // a day named after the whole region, or after all the towns, says nothing about where in it
+  const whole = places.length > 1 ? [name] : box ? [name, name.split(',')[0] ?? ''] : [];
+  const city = base.city ?? '';
+  const vague = whole.map(nameKey).includes(nameKey(city));
+  const town = vague ? undefined : await townLocator(findArea, destination)(city);
   // Google positions expire, and so does the middle of several of them
   const location = within(town?.center) ?? (deps.places.id === 'google' ? center : base.location);
   const [zone, place] = await Promise.all([
     tolerate((s) => deps.geocoding.timeZone(base.location, s), null, ms, signal),
-    sure
+    sure && countryCodes.length < 2
       ? null
       : tolerate((s) => deps.geocoding.reverse({ location: base.location, signal: s }), null, ms, signal),
   ]);

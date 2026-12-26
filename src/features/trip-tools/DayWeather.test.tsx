@@ -44,10 +44,19 @@ describe('weatherRequests', () => {
   it('asks once for days in the same area and again for another town', () => {
     const trip = sampleItinerary();
     expect(weatherRequests(trip)).toEqual([
-      { params: { lat: 43.8, lng: 11.3, start: '2026-05-04', end: '2026-05-05' }, dayNumbers: [1, 2] },
+      { params: { lat: 43.77, lng: 11.26, start: '2026-05-04', end: '2026-05-05' }, dayNumbers: [1, 2] },
     ]);
     trip.days[1]!.activities.forEach((a) => (a.coordinates = { lat: 45.44, lng: 12.33 }));
     expect(weatherRequests(trip)).toHaveLength(2);
+  });
+
+  it('stays in the valley a town lies in', () => {
+    const trip = sampleItinerary();
+    const innsbruck = { lat: 47.2685, lng: 11.3933 };
+    trip.days.forEach((day) => day.activities.forEach((a) => (a.coordinates = innsbruck)));
+    const [request] = weatherRequests(trip);
+    // 47.3, 11.4 is on the mountain above it, about 1,000 m higher
+    expect(request?.params).toMatchObject({ lat: 47.27, lng: 11.39 });
   });
 });
 

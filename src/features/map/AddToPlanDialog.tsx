@@ -3,12 +3,12 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Dialog, Field, Input, Select } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { guessStopType } from '../../lib/trip/stopType.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
+import { addToDay } from '../places/index.ts';
 import type { PreviewPin, SavedPin } from './mapModel.ts';
-import { guessType } from './placeText.ts';
-import { addToDay } from './planEdits.ts';
 
 export function AddToPlanDialog({
   tripId,
@@ -41,13 +41,14 @@ export function AddToPlanDialog({
       title,
       type:
         saved?.category ??
-        guessType([place?.primaryTypeLabel, place?.primaryType, ...(place?.types ?? []), title]),
+        guessStopType(place?.primaryTypeLabel, place?.primaryType, ...(place?.types ?? []), title) ??
+        'custom',
       durationMinutes: 60,
       coordinates: pin.at,
       ...(place ? { place: { provider: place.provider, id: place.id } } : {}),
       ...(place?.address && place.provider !== 'google' ? { location: place.address.slice(0, 300) } : {}),
     };
-    if (addToDay(tripId, Number(day), activity)) onClose();
+    if (addToDay(trip, tripId, Number(day), activity)) onClose();
   };
 
   return (

@@ -11,11 +11,13 @@ import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
 import {
   EARLIEST_EVENING,
+  EVENING,
   EVENING_TAG,
   SMALL_HOURS_END,
   clearStaleLegs,
   indexByTime,
   isForTheEvening,
+  isNightOwl,
   isTimeBound,
   nextActivityIds,
   quoted,
@@ -283,8 +285,8 @@ function detourMeters(activities: ReadonlyArray<Activity>, index: number, point:
 
 /**
  * Adds an activity to a day and reschedules it. An activity with a `time` goes where that time
- * belongs; one without goes where it causes the fewest conflicts, then the least detour, then the
- * latest finish. Existing stops are only ever pushed later, never pulled earlier.
+ * belongs; one without goes where it causes the fewest conflicts, then ahead of dinner, then with the
+ * least detour, then the earliest finish. Existing stops are only ever pushed later, never pulled earlier.
  */
 export function insertActivityAtBestSlot(
   day: DayPlan,
@@ -318,8 +320,13 @@ export function insertActivityAtBestSlot(
   if (wanted !== null) return insertAt(indexByTime(day.activities, item.time, item.type));
 
   // Never after a past-midnight stop: that would turn it into an early-morning one and move it.
-  const late = timelineStarts(day.activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
+  const starts = timelineStarts(day.activities);
+  const late = starts.findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   const lastIndex = late === -1 ? day.activities.length : late;
+  // By the time dinner is over, a museum is closed and a park is dark.
+  const dinner = isNightOwl(item.type)
+    ? -1
+    : day.activities.findIndex((a, i) => isNightOwl(a.type) && (starts[i] ?? 0) >= EVENING);
 
   let best: { result: RetimeResult & { index: number }; score: number[] } | null = null;
   for (let index = 0; index <= lastIndex; index++) {
@@ -330,6 +337,7 @@ export function insertActivityAtBestSlot(
     // Distances are compared in 100 m steps so that rounding noise cannot outweigh the finish time.
     const score = [
       conflicts,
+      dinner !== -1 && index > dinner ? 1 : 0,
       Math.round(detourMeters(day.activities, index, item.coordinates) / 100),
       finish,
       -index,
