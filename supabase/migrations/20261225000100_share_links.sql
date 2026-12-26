@@ -23,3 +23,6 @@ $$;
 
 revoke all on function public.get_shared_travel(uuid) from public;
 grant execute on function public.get_shared_travel(uuid) to anon, authenticated, service_role;
+
+-- The API goes on with what it knew of the database until it is told. Most projects do that by themselves.
+notify pgrst, 'reload schema';
