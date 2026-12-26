@@ -87,7 +87,7 @@ export function BasicsSection() {
           <SegmentedControl
             label="Distances"
             options={[
-              { value: 'metric', label: 'Kilometres' },
+              { value: 'metric', label: 'Kilometers' },
               { value: 'imperial', label: 'Miles' },
             ]}
             value={profile.units}

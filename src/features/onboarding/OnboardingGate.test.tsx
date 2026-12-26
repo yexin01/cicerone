@@ -189,8 +189,17 @@ describe('a first visit', () => {
 });
 
 describe('someone who has been here before', () => {
-  it('is not asked, and is told once that the profile can be reviewed', async () => {
+  it('is not told to check a profile that holds nothing', async () => {
     useTripsStore.getState().createTrip(sampleItinerary());
+    open();
+    expect(await screen.findByText(/tell Cicerone how you like to travel/)).toBeInTheDocument();
+    expect(screen.queryByText(/Check what Cicerone knows/)).not.toBeInTheDocument();
+    await press('Set up profile');
+    expect(window.location.pathname).toBe('/profile');
+  });
+
+  it('is not asked, and is told once that the profile can be reviewed', async () => {
+    state().updateProfile({ homeCity: 'Turin' });
     const view = open();
     expect(await screen.findByText(/Check what Cicerone knows about you/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

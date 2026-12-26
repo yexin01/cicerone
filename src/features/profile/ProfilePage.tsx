@@ -9,7 +9,13 @@ import { useLocationProperty } from 'wouter/use-browser-location';
 import { Page, PageHeader } from '../../app/layout/Page.tsx';
 import { Callout } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
-import { LazySetupDialog, MemorySuggestions, patchState, useOnboardingState } from '../onboarding/index.ts';
+import {
+  hasProfileContent,
+  LazySetupDialog,
+  MemorySuggestions,
+  patchState,
+  useOnboardingState,
+} from '../onboarding/index.ts';
 import { useUnsaved } from './autosave.ts';
 import { BasicsSection } from './BasicsSection.tsx';
 import { CompanionsSection } from './CompanionsSection.tsx';
@@ -56,6 +62,7 @@ export function ProfilePage() {
   useLinkedSection();
   const [quiz, setQuiz] = useState(false);
   const reviewNote = useOnboardingState((s) => s.reviewNote);
+  const known = useProfileStore((s) => hasProfileContent(s.profile));
 
   const jump = (id: string) => (event: MouseEvent) => {
     event.preventDefault();
@@ -73,9 +80,14 @@ export function ProfilePage() {
       </div>
 
       {reviewNote === 'due' || reviewNote === 'shown' ? (
-        <Callout title="Look over your profile" onDismiss={() => patchState({ reviewNote: 'done' })}>
-          You used Cicerone before this page existed. Check that what it knows is right, and add only what you
-          like.
+        <Callout
+          title={known ? 'Look over your profile' : 'New: your travel profile'}
+          onDismiss={() => patchState({ reviewNote: 'done' })}
+        >
+          You used Cicerone before this page existed.{' '}
+          {known
+            ? 'Check that what it knows is right, and add only what you like.'
+            : 'Add only what you like: the next plan takes it into account.'}
         </Callout>
       ) : null}
 

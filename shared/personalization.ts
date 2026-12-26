@@ -126,7 +126,7 @@ export function renderProfileForPrompt(
   );
   const kids = prefs.kidsAges?.length ? ` with children aged ${prefs.kidsAges.join(', ')}` : '';
   add(
-    'Travelling as',
+    'Traveling as',
     prefs.companions ? `${prefs.companions}${kids}` : kids.replace(/^ with /, '') || undefined,
   );
   add('Interests', promptList(profile?.interests.map(interestLabel)));

@@ -6,3 +6,4 @@ export { MemorySuggestions } from './MemorySuggestions.tsx';
 export { OnboardingGate } from './OnboardingGate.tsx';
 export { forgetMemory, restoreProfileData } from './restore.ts';
 export { ONBOARDING_STORAGE_KEY, patchState, readState, useOnboardingState } from './state.ts';
+export { hasProfileContent } from './traveler.ts';
