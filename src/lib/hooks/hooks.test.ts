@@ -1,11 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../stores/ui.ts';
+import { sampleItinerary } from '../../test/msw/fixtures.ts';
 import { resetDataLayer } from '../../test/msw/state.ts';
 import { useAbortController } from './useAbortController.ts';
 import { useDebouncedValue } from './useDebouncedValue.ts';
 import { useGeolocation } from './useGeolocation.ts';
+import { useMoment } from './useMoment.ts';
 import { useNow } from './useNow.ts';
 import { useOnlineStatus } from './useOnlineStatus.ts';
 
@@ -134,5 +136,31 @@ describe('useGeolocation', () => {
     expect(geolocation.clearWatch).toHaveBeenCalledWith(7);
     find();
     expect(location()).toBeNull();
+  });
+});
+
+describe('useMoment', () => {
+  afterEach(() => void vi.useRealTimers());
+  const at = (utc: string) => {
+    vi.useFakeTimers({ now: new Date(utc) });
+    return renderHook(() => useMoment(sampleItinerary())).result;
+  };
+
+  it('runs in steps of five minutes on a day of the trip, by the clock over there', () => {
+    const result = at('2026-05-04T12:04:30Z');
+    expect(result.current).toEqual({ date: '2026-05-04', time: '14:00' });
+    act(() => void vi.advanceTimersByTime(60_000));
+    const next = result.current;
+    expect(next).toEqual({ date: '2026-05-04', time: '14:05' });
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(result.current).toBe(next);
+  });
+
+  it('stands still before the trip, where only the date counts', () => {
+    const result = at('2026-05-01T12:00:00Z');
+    const first = result.current;
+    act(() => void vi.advanceTimersByTime(60 * 60_000));
+    expect(result.current).toBe(first);
+    expect(first).toEqual({ date: '2026-05-01', time: '00:00' });
   });
 });

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from '../../components/ui/index.ts';
 import { API_PATHS, RefineRequestSchema } from '../../../shared/api.ts';
+import { mergeWarnings, validateItinerary } from '../../../shared/engine/validate.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { getConfigSnapshot } from '../../lib/config.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
@@ -622,6 +623,54 @@ describe('warnings', () => {
     await user.click(inStop('Duomo').getByRole('button', { name: 'Move to 10:00, when it is open' }));
     expect(activity('duomo').time).toBe('10:00');
     expect(depth()).toBe(1);
+  });
+
+  const checked = (itinerary: Itinerary) => mergeWarnings(itinerary, validateItinerary(itinerary));
+
+  /** A morning with no room left for the Duomo, which overlaps the tour before it. */
+  const crowded = () => {
+    const base = variant({ duomo: { time: '11:00', durationMinutes: 60 } });
+    const pinned = { type: 'culture', isLocked: true } as const;
+    base.days[0]!.activities = [
+      sampleActivity({ id: 'tour', time: '09:00', title: 'Tour', durationMinutes: 180, ...pinned }),
+      base.days[0]!.activities[0]!,
+      sampleActivity({ id: 'course', time: '12:00', title: 'Course', durationMinutes: 715, ...pinned }),
+    ];
+    return checked(base);
+  };
+
+  it('stop offering another day once that day is full', async () => {
+    await open(crowded());
+    await act(() => syncLegs(ID));
+    const offer = () => inStop('Duomo').queryByRole('button', { name: 'Move to day 2' });
+    expect(offer()).toBeVisible();
+    const [monday] = trip().days;
+    act(() => {
+      const allDay = { type: 'blocked' as const, title: 'Wedding', time: '09:00', durationMinutes: 890 };
+      useTripsStore.getState().applyOps(
+        ID,
+        [
+          { op: 'remove_activity', activityId: 'boboli' },
+          { op: 'remove_activity', activityId: 'gelato' },
+          { op: 'add_activity', dayNumber: 2, activity: allDay },
+        ],
+        { source: 'user', label: 'Wedding' },
+      );
+    });
+    expect(trip().days[0]).toBe(monday);
+    await waitFor(() => expect(offer()).not.toBeInTheDocument());
+  });
+
+  it('stop offering an hour that has passed while the plan was open', async () => {
+    vi.setSystemTime(new Date('2026-05-04T06:00:00Z'));
+    await open(checked(variant({ uffizi: { time: '13:00' } })));
+    const offer = () => inStop('Uffizi').queryByRole('button', { name: /^Move to 13:\d\d, after/ });
+    expect(offer()).toBeVisible();
+    // Picked up again in the afternoon.
+    vi.setSystemTime(new Date('2026-05-04T14:00:00Z'));
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(offer()).not.toBeInTheDocument());
+    expect(inStop('Uffizi').getByRole('button', { name: 'Move to day 2' })).toBeVisible();
   });
 
   it('show trip-wide notes once', async () => {

@@ -4,11 +4,9 @@ import type {
   Activity,
   ActivityWarning,
   ActivityWarningCode,
-  Itinerary,
   OpeningHours,
-  TravelPreferences,
 } from '../../../../shared/schemas.ts';
-import { fixesFor, type Fix } from '../../../lib/trip/fixes.ts';
+import { fixesFor, type Fix, type FixContext } from '../../../lib/trip/fixes.ts';
 import { isProtected } from './edits.ts';
 
 const RANK = { info: 0, warn: 1, error: 2 } as const;
@@ -37,13 +35,9 @@ export type CardFix = Extract<Fix, { kind: 'apply' | 'alternatives' }>;
 export function cardFix(
   activity: Activity,
   warning: ActivityWarning,
-  context: {
-    trip: Itinerary;
-    preferences: TravelPreferences;
+  context: Omit<FixContext, 'hours' | 'most'> & {
     /** Live opening hours of the stop's place, where known. */
     hours?: OpeningHours | undefined;
-    canPlan: boolean;
-    today?: string;
   },
 ): CardFix | undefined {
   const { place } = activity;

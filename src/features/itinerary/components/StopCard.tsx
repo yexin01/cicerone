@@ -13,14 +13,23 @@ import {
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
-import { memo, useContext, useEffect, type FocusEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  type FocusEvent,
+  type MouseEvent,
+} from 'react';
 import { Badge, Button, ExternalLink, IconButton, cn, dayColor } from '../../../components/ui/index.ts';
 import { usePlaceDetails } from '../../../lib/api/queries.ts';
 import { useCapabilities } from '../../../lib/config.ts';
+import { useMoment } from '../../../lib/hooks/useMoment.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
+import { useTripsStore } from '../../../lib/stores/trips.ts';
 import { useUiStore } from '../../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
-import { destinationNow } from '../../../lib/trip/selectors.ts';
 import { formatDuration, formatMoney } from '../../../../shared/format.ts';
 import { activitySearchUrl, isSafeHttpUrl, restaurantSearchUrl } from '../../../../shared/links.ts';
 import type { Activity, ActivityWarning, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
@@ -336,25 +345,40 @@ const StopWarning = memo(function StopWarning({
   warning: ActivityWarning;
   fixable: boolean;
 }) {
-  const { actions, open, getTrip } = useTimeline();
+  const { tripId, actions, open } = useTimeline();
   const { status, canPlan } = useCapabilities();
   const { id, title } = activity;
+  const trip = useTripsStore((s) => s.trips[tripId]!);
+  const preferences = useProfileStore((s) => s.profile.preferences);
+  const moment = useMoment(trip);
   const wantsHours = fixable && warning.code === 'closed' && activity.place !== undefined;
   const hours = usePlaceDetails(wantsHours ? activity.place : null, { forDate: day.date, name: title }).data
     ?.openingHours;
 
-  let fix: CardFix | undefined;
-  if (fixable) {
-    const trip = getTrip();
-    fix = cardFix(activity, warning, {
-      trip,
-      preferences: effectivePreferences(trip, useProfileStore.getState().profile.preferences),
-      hours,
-      // While the configuration is loading nothing is known to be missing.
-      canPlan: canPlan || status === 'loading',
-      today: destinationNow(trip).date,
-    });
-  }
+  // While the configuration is loading nothing is known to be missing.
+  const suggest = canPlan || status === 'loading';
+  // The way out may lead to another day, so a change anywhere in the plan counts. All the cards on
+  // screen then work theirs out again, which must not hold up the change itself.
+  const asked = useDeferredValue(
+    useMemo(
+      () => ({
+        activity,
+        warning,
+        context: {
+          trip,
+          preferences: effectivePreferences(trip, preferences),
+          hours,
+          canPlan: suggest,
+          moment,
+        },
+      }),
+      [activity, warning, trip, preferences, hours, suggest, moment],
+    ),
+  );
+  const fix = useMemo(
+    () => (fixable ? cardFix(asked.activity, asked.warning, asked.context) : undefined),
+    [fixable, asked],
+  );
   const applyFix = (chosen: CardFix) => {
     if (chosen.kind === 'apply') actions.fix(id, chosen);
     else open({ kind: 'alternatives', activityId: id, hint: chosen.hint });

@@ -1,16 +1,22 @@
 /**
  * Whether a one-tap change to a plan may be offered. A dry run of it has to show that the warning
  * goes away, that no other problem appears, that locked stops and booked travel stay where they
- * are, that nothing is sent out before the day starts, that the times the change names come out as
- * said, and that the rest of the day is not thrown far back. Journeys the dry run does not know yet
- * (a swap creates new neighbours) are filled with straight-line estimates first, so that a warning
- * cannot vanish just because travel is unknown.
+ * are, that nothing is sent out before the day starts or to an hour that is over, that the times the
+ * change names come out as said, and that the rest of the day is not thrown far back. Journeys the
+ * dry run does not know yet (a swap creates new neighbours) are filled with straight-line estimates
+ * first, so that a warning cannot vanish just because travel is unknown.
  */
 
 import { estimateLegOptions } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
 import { dayEndMinutes, isFixedActivity, timelineStarts } from '../../../shared/engine/schedule.ts';
-import { normalizeTime, tryParseTime } from '../../../shared/engine/time.ts';
+import {
+  MINUTES_PER_DAY,
+  diffDays,
+  isValidDate,
+  normalizeTime,
+  tryParseTime,
+} from '../../../shared/engine/time.ts';
 import { legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import {
   ARRIVAL_BUFFER_MINUTES,
@@ -28,12 +34,15 @@ import type {
   TravelPreferences,
 } from '../../../shared/schemas.ts';
 import { keepTimes } from './keepTimes.ts';
+import type { LocalMoment } from './selectors.ts';
 
 export interface ChangeContext {
   trip: Itinerary;
   preferences: TravelPreferences;
   /** Opening hours by place id, where they have been looked up. */
   hours?: Readonly<Record<string, OpeningHours>> | undefined;
+  /** The clock at the destination: what is over by then stays as it was. */
+  moment?: LocalMoment | undefined;
 }
 
 /** Warnings that are about two stops getting in each other's way. */
@@ -142,6 +151,12 @@ export function dayFloor(trip: Itinerary, day: DayPlan, preferences: TravelPrefe
   return Math.max(set, windowFor(trip, day, preferences).from ?? 0);
 }
 
+/** Whether this minute of the day's timeline is over at the destination. */
+function isOver(day: DayPlan, minute: number, moment: LocalMoment | undefined): boolean {
+  if (!moment || !isValidDate(day.date) || !isValidDate(moment.date)) return false;
+  return minute < diffDays(day.date, moment.date) * MINUTES_PER_DAY + (tryParseTime(moment.time) ?? 0);
+}
+
 export interface Trial {
   /** The stop as it would be. */
   at: Located;
@@ -159,7 +174,7 @@ export function tryChange(
   code: ActivityWarningCode,
   asked: ItineraryOp[],
 ): (Trial & { ops: ItineraryOp[] }) | null {
-  const { trip, preferences, hours } = context;
+  const { trip, preferences, hours, moment } = context;
   const ops = keepTimes(trip, asked, preferences);
   const result = applyOps(trip, ops, { preferences });
   if (result.errors.length > 0 || result.applied === 0) return null;
@@ -198,6 +213,8 @@ export function tryChange(
       const changed = moved || now.activity.durationMinutes !== activity.durationMinutes;
       if (!changed) continue;
       if (staysPut(activity)) return null;
+      // A visit under way can still end sooner; nothing is put at an hour that is over.
+      if (isOver(now.day, moved ? now.start : now.end, moment)) return null;
       if (now.start < was.start && now.start < dayFloor(trip, now.day, preferences)) return null;
       const time = promised.get(activity.id);
       if (time !== undefined && now.activity.time !== time) return null;
@@ -209,5 +226,5 @@ export function tryChange(
     }
   }
   const at = locate(next, id);
-  return at ? { at, alsoMoves, ops } : null;
+  return at && !isOver(at.day, at.end, moment) ? { at, alsoMoves, ops } : null;
 }

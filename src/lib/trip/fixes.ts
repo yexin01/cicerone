@@ -22,11 +22,17 @@ import type {
   ActivityWarning,
   ActivityWarningCode,
   DayPlan,
-  Itinerary,
   OpeningHours,
-  TravelPreferences,
 } from '../../../shared/schemas.ts';
-import { locate, staysPut, tryChange, windowFor, type Located, type Trial } from './safeChange.ts';
+import {
+  locate,
+  staysPut,
+  tryChange,
+  windowFor,
+  type ChangeContext,
+  type Located,
+  type Trial,
+} from './safeChange.ts';
 
 export type Fix =
   /** A change code can make. `alsoMoves` names the other stops whose time it changes. */
@@ -43,15 +49,9 @@ export interface Finding {
   activityId?: string;
 }
 
-export interface FixContext {
-  trip: Itinerary;
-  preferences: TravelPreferences;
-  /** Opening hours by place id, where they have been looked up. */
-  hours?: Readonly<Record<string, OpeningHours>> | undefined;
+export interface FixContext extends ChangeContext {
   /** Whether suggestions and re-planning are available. */
   canPlan: boolean;
-  /** The date at the destination: nothing is sent to a day that is over. */
-  today?: string;
   /** How many changes are asked for, best first. */
   most?: number;
 }
@@ -157,7 +157,7 @@ function swap(day: DayPlan, index: number, offset: -1 | 1): Candidate | null {
 function otherDays(context: FixContext, at: Located, note = '', hours?: OpeningHours): Candidate[] {
   const { activity, day } = at;
   if (staysPut(activity)) return [];
-  const { today = '' } = context;
+  const today = context.moment?.date ?? '';
   /** Trying a day out is slow, and pointless when the place does not open for long enough. */
   const opens = (date: string) =>
     !hours ||

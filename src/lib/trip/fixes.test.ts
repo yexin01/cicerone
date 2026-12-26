@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { applyOps } from '../../../shared/engine/ops.ts';
+import { diffDays, formatTime, parseTime } from '../../../shared/engine/time.ts';
 import { validateItinerary } from '../../../shared/engine/validate.ts';
-import type { ActivityWarning, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
-import { sampleItinerary } from '../../test/msw/fixtures.ts';
+import type { Activity, ActivityWarning, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
+import { random } from '../../../shared/__fixtures__/builders.ts';
+import { sampleActivity, sampleItinerary } from '../../test/msw/fixtures.ts';
 import { fixesFor, type Fix, type FixContext } from './fixes.ts';
+import { locate, withEstimatedLegs } from './safeChange.ts';
 
 type Patch = Record<string, unknown>;
 
@@ -201,8 +204,10 @@ describe('closed at the planned time', () => {
     const notTuesdays = { periods: tenToSix.periods.filter((p) => p.open.day !== 2) };
     const elsewhere = { [place.id]: notTuesdays };
     const warning = warningsOf(before, 'boboli', elsewhere).find((w) => w.code === 'closed')!;
-    const offered = (today: string) =>
-      changes(fixes(before, 'boboli', warning, { hours: elsewhere, today })).map((f) => f.text);
+    const offered = (date: string) =>
+      changes(fixes(before, 'boboli', warning, { hours: elsewhere, moment: { date, time: '08:00' } })).map(
+        (f) => f.text,
+      );
     expect(offered('2026-05-01')).toEqual(['Move to day 1, when it is open']);
     expect(offered('2026-05-05')).toEqual([]);
   });
@@ -225,6 +230,45 @@ describe('closed at the planned time', () => {
   });
 });
 
+describe('on the day itself', () => {
+  const texts = (
+    itinerary: Itinerary,
+    id: string,
+    code: string,
+    time: string,
+    extra: Partial<FixContext> = {},
+  ) => {
+    const warning = warningsOf(itinerary, id, extra.hours).find((w) => w.code === code)!;
+    const moment = { date: '2026-05-04', time };
+    return changes(fixes(itinerary, id, warning, { ...extra, moment })).map((f) => f.text);
+  };
+
+  it('sends a visit to a later hour or a later day, not to an hour that is over', () => {
+    // The Duomo is planned for 09:00 and opens at 10:00.
+    const before = trip({ duomo: { place } });
+    const offered = (time: string) =>
+      texts(before, 'duomo', 'closed', time, { hours: { [place.id]: tenToSix }, most: 1 });
+    expect(offered('09:10')).toEqual(['Move to 10:00, when it is open']);
+    expect(offered('16:30')).toEqual(['Move to day 2, when it is open']);
+  });
+
+  it('does not end or start a stop in the past', () => {
+    // Lunch from 12:30 to 13:30 and the Uffizi from 13:00.
+    const before = trip({ uffizi: { time: '13:00' } });
+    expect(texts(before, 'uffizi', 'overlap', '09:00', { most: 9 })).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(End|Start) Trattoria Mario at/)]),
+    );
+    const offered = texts(before, 'uffizi', 'overlap', '13:05', { most: 9 });
+    expect(offered[0]).toMatch(/^Move to 13:\d\d, after Trattoria Mario$/);
+    expect(offered.join()).not.toMatch(/(End|Start|Swap with) Trattoria Mario/);
+  });
+
+  it('leaves a stop alone once it is over', () => {
+    const before = trip({ uffizi: { time: '13:00' } });
+    expect(texts(before, 'uffizi', 'overlap', '19:00', { most: 9 })).toEqual(['Move to day 2']);
+  });
+});
+
 describe('outside the day', () => {
   it('moves a visit that starts before the day does', () => {
     const preferences = { dayStart: '09:00' };
@@ -238,6 +282,100 @@ describe('outside the day', () => {
       const left = validateItinerary(after(before, fix), { preferences }).byActivity.boboli ?? [];
       expect(left.map((w) => w.code)).not.toContain('outside_day_window');
     }
+  });
+});
+
+describe('on random days', () => {
+  const next = random(7);
+  const upTo = (n: number) => Math.floor(next() * n);
+  const pick = <T>(...list: T[]) => list[upTo(list.length)]!;
+  const pinned = (a: Activity) => a.isLocked || ['blocked', 'logistics', 'transport'].includes(a.type);
+  const dates = ['2026-05-04', '2026-05-05', '2026-05-06'];
+
+  const randomTrip = () => {
+    let count = 0;
+    return sampleItinerary({
+      days: dates.map((date, i) => {
+        let clock = pick(480, 540, 600);
+        const activities = Array.from({ length: upTo(7) }, () => {
+          const durationMinutes = pick(30, 45, 60, 90, 120, 180);
+          const time = formatTime(Math.min(clock, 1439));
+          clock += durationMinutes + pick(-60, -30, 0, 0, 10, 20, 45, 90);
+          return sampleActivity({
+            id: `s${++count}`,
+            title: `Stop ${count}.`,
+            time,
+            durationMinutes,
+            type: pick('culture', 'nature', 'food', 'shopping', 'nightlife', 'blocked', 'logistics'),
+            isLocked: upTo(8) === 0,
+            timeChosen: upTo(8) === 0,
+            place: { provider: 'osm', id: `p${count}` },
+            coordinates: { lat: 43.75 + upTo(40) / 1000, lng: 11.23 + upTo(40) / 1000 },
+          });
+        });
+        return { date, dayNumber: i + 1, title: '', activities };
+      }),
+    });
+  };
+
+  it('does what it says, without a new problem, a word too few or a step into the past', () => {
+    let tried = 0;
+    for (let run = 0; run < 200; run++) {
+      const before = randomTrip();
+      const hours = Object.fromEntries(
+        before.days.flatMap((d) => d.activities).flatMap((a) => (upTo(2) ? [[a.place!.id, tenToSix]] : [])),
+      );
+      const moment = { date: pick(...dates), time: pick('08:00', '11:30', '16:00') };
+      const problems = (t: Itinerary) =>
+        Object.entries(
+          validateItinerary(withEstimatedLegs(t, {}), { hoursByPlaceId: hours }).byActivity,
+        ).flatMap(([id, list]) =>
+          list.filter((w) => w.severity !== 'info').map((w) => `${id} ${w.code} ${w.severity}`),
+        );
+      const known = problems(before);
+      const { byActivity } = validateItinerary(before, { hoursByPlaceId: hours, now: moment });
+      for (const [id, list] of Object.entries(byActivity)) {
+        for (const warning of list.filter((w) => w.severity !== 'info')) {
+          for (const fix of changes(fixes(before, id, warning, { hours, moment }))) {
+            tried++;
+            const { itinerary: result, errors } = applyOps(before, fix.ops);
+            const said = `${JSON.stringify(before.days)} at ${moment.date} ${moment.time}: ${fix.text}`;
+            expect(errors, said).toEqual([]);
+            const left = problems(result);
+            expect(
+              left.filter((key) => !known.includes(key)),
+              said,
+            ).toEqual([]);
+            expect(left, said).not.toContain(`${id} ${warning.code} ${warning.severity}`);
+
+            for (const day of before.days) {
+              for (const was of day.activities) {
+                const is = locate(result, was.id)!;
+                const moved = is.activity.time !== was.time || is.day.dayNumber !== day.dayNumber;
+                const longer = is.activity.durationMinutes - was.durationMinutes;
+                if (!moved && longer === 0) continue;
+                expect(pinned(was), said).toBe(false);
+                const passed = diffDays(is.day.date, moment.date) * 1440 + parseTime(moment.time);
+                expect(moved ? is.start : is.end, said).toBeGreaterThanOrEqual(passed);
+                // whatever else moves is named, with its new time
+                if (moved && was.id !== id) {
+                  const named = fix.text.includes(was.title) && fix.text.includes(is.activity.time);
+                  expect(named || fix.alsoMoves.includes(`${was.title} to ${is.activity.time}`), said).toBe(
+                    true,
+                  );
+                }
+              }
+            }
+            const own = locate(result, id)!;
+            const [, time] = /^(?:Move to|Start at) (\d\d:\d\d)/.exec(fix.text) ?? [];
+            if (time) expect(own.activity.time, said).toBe(time);
+            const [, day] = /^Move to day (\d)/.exec(fix.text) ?? [];
+            if (day) expect(own.day.dayNumber, said).toBe(Number(day));
+          }
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(100);
   });
 });
 
