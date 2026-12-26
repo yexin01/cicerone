@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LatLng, TransportOption, TravelMode } from '../../../shared/schemas.ts';
-import { AppError } from '../../lib/errors.ts';
+import { abortedError, AppError } from '../../lib/errors.ts';
 import type { ChainQuery, LegQuery, MatrixQuery, RoutingProvider } from '../../types.ts';
+import { fakeClock, settle } from '../places/testkit.ts';
 import { createFallbackRouting } from './chain.ts';
 import { RouterBusyError, type ChainedProvider } from './common.ts';
 import { createEstimateRouting, estimateOptions } from './estimate.ts';
@@ -177,12 +178,13 @@ describe('createFallbackRouting', () => {
       ]);
     });
 
-    it('believes the next router that does', async () => {
-      const [osrm, valhalla] = [router('osrm', ['walk']), router('valhalla', ['drive'])];
-      await expect(optionsOf([osrm, valhalla], ['walk', 'drive'])).resolves.toEqual([
+    it('does not ask the next one, which reads the same map', async () => {
+      const valhalla = router('valhalla', ['drive']);
+      const asked = vi.spyOn(valhalla, 'routeLegs');
+      await expect(optionsOf([router('osrm', ['walk']), valhalla], ['walk', 'drive'])).resolves.toEqual([
         'walk:osrm',
-        'drive:valhalla',
       ]);
+      expect(asked).not.toHaveBeenCalled();
     });
 
     it('estimates all the same rather than leave a pair without an answer', async () => {
@@ -223,6 +225,59 @@ describe('createFallbackRouting', () => {
     // cancelling says nothing about the provider
     await routing.computeLeg(leg());
     expect(first.computeChain).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the time for the routers', () => {
+  beforeEach(fakeClock);
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Answers for `mode`, and has nothing to say about the others until it is stopped. */
+  function slowBut(mode: TravelMode) {
+    const { provider } = fake('osrm');
+    const stopped = (signal: AbortSignal | undefined) =>
+      new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(abortedError()));
+      });
+    const router: ChainedProvider = {
+      ...provider,
+      modes: ['walk', 'bicycle', 'drive'],
+      computeChain: (q) => (q.modes[0] === mode ? provider.computeChain!(q) : stopped(q.signal)),
+      computeMatrix: (q) => stopped(q.signal),
+    };
+    return router;
+  }
+
+  it('is over before the planner gives up on the day, with what was found', async () => {
+    const valhalla = fake('valhalla');
+    const routing = createFallbackRouting([slowBut('walk'), valhalla.provider, createEstimateRouting()]);
+    const started = Date.now();
+    const legs = await settle(routing.computeChain!({ points: day, modes: ['walk', 'drive'] }));
+    expect(summary(legs)?.[0]).toEqual(['walk:osrm', 'drive:estimate', 'taxi:estimate']);
+    expect(Date.now() - started).toBeLessThan(11_000);
+    // no time is left for another one
+    expect(valhalla.computeChain).not.toHaveBeenCalled();
+  });
+
+  it('holds for a matrix as well', async () => {
+    const routing = createFallbackRouting([slowBut('walk'), createEstimateRouting()]);
+    const started = Date.now();
+    const points = [{ location: home }, { location: north(2) }];
+    const matrix = await settle(routing.computeMatrix({ points, mode: 'walk' }));
+    expect(matrix.provider).toBe('estimate');
+    expect(Date.now() - started).toBeLessThan(11_000);
+  });
+
+  it('is not what a cancelled request gets', async () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 1_000);
+    const routing = createFallbackRouting([slowBut('walk'), createEstimateRouting()]);
+    await expect(
+      settle(routing.computeLeg({ ...leg(['drive']), signal: stop.signal })),
+    ).rejects.toMatchObject({ code: 'aborted' });
   });
 });
 

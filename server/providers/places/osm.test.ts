@@ -1070,10 +1070,37 @@ describe('lookupOsmHours', () => {
     const { ctx, sent } = testContext({}, () => nearby);
     const found = await settle(lookupOsmHours(ctx, { name: 'Visit the Pantheon', location: at }));
     expect(new URLSearchParams(sent[0]?.body).get('data')).toBe(
-      '[out:json][timeout:10];nwr["opening_hours"]["name"](around:80,41.89860,12.47680);out center tags 60;',
+      '[out:json][timeout:10];(' +
+        'nwr["opening_hours"]["name"](around:80,41.89860,12.47680);' +
+        'way["opening_hours"]["name"](around:250,41.89860,12.47680);' +
+        'rel["opening_hours"]["name"](around:250,41.89860,12.47680);' +
+        ');out center tags 300;',
     );
     expect(found?.osmId).toBe('osm:node/2');
     expect(found?.openingHours.weekdayDescriptions?.[0]).toBe('Monday: 09:00 – 19:00');
+  });
+
+  it('finds a palace around the pin, but not the next branch of a shop', async () => {
+    const away = { type: 'way', center: { lat: 41.9004, lon: 12.4768 } };
+    const { ctx } = testContext({}, () =>
+      fx.overpassElements(
+        {
+          ...away,
+          id: 1,
+          tags: { name: 'Grand Palace', tourism: 'museum', opening_hours: 'Mo-Su 10:00-18:00' },
+        },
+        { ...away, id: 2, tags: { name: 'Grand Palace Gallery', tourism: 'gallery', opening_hours: '24/7' } },
+        {
+          ...away,
+          id: 3,
+          tags: { name: 'Super Mart', shop: 'supermarket', opening_hours: 'Mo-Sa 08:00-20:00' },
+        },
+      ),
+    );
+    const idOf = async (name: string) => (await settle(lookupOsmHours(ctx, { name, location: at })))?.osmId;
+    await expect(idOf('Grand Palace')).resolves.toBe('osm:way/1');
+    await expect(idOf('Super Mart')).resolves.toBeUndefined();
+    await expect(idOf('Palace Gallery')).resolves.toBeUndefined();
   });
 
   it('prefers no answer to a wrong one', async () => {
