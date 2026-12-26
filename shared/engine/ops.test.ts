@@ -639,6 +639,16 @@ describe('diffItineraries', () => {
     );
   });
 
+  it('names a new length and new dates', () => {
+    const before = base();
+    const { itinerary: longer } = applyOps(before, [
+      { op: 'update_trip', patch: { durationDays: before.days.length + 1, startDate: '2027-01-04' } },
+    ]);
+    expect(diffItineraries(before, longer).summary).toBe(`Now ${before.days.length + 1} days; new dates.`);
+    const { itinerary: shorter } = applyOps(before, [{ op: 'update_trip', patch: { durationDays: 1 } }]);
+    expect(diffItineraries(before, shorter).summary).toMatch(/^Now 1 day; removed /);
+  });
+
   it('matches regenerated activities by title and notices replacements', () => {
     const before = base();
     const after = structuredClone(before);

@@ -45,7 +45,7 @@ import { pendingKit, staticKit } from './dnd/static.tsx';
 import { useDragLayer } from './dnd/useDragLayer.ts';
 import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
 import { legsSignature } from './model/lookups.ts';
-import { previewMarks } from './model/preview.ts';
+import { previewedDays, previewMarks } from './model/preview.ts';
 import { relativeTime } from './model/relativeTime.ts';
 import { savedIdeas } from './model/wishlist.ts';
 
@@ -138,7 +138,13 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
     if (!previewed) return null;
     const result = useTripsStore.getState().previewProposal(tripId, previewed.id);
     if (!result) return null;
-    return { ...result, id: previewed.id, marks: previewMarks(trip, result.itinerary, result.diff) };
+    const { itinerary, errors, diff } = result;
+    return {
+      itinerary: { ...itinerary, days: previewedDays(trip, itinerary) },
+      errors,
+      id: previewed.id,
+      marks: previewMarks(trip, itinerary, diff),
+    };
   }, [tripId, previewed, trip]);
 
   const shown = preview?.itinerary ?? trip;

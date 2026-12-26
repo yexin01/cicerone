@@ -1,6 +1,7 @@
 /** Plain-language labels for a trip, shared by the app shell and the features that list trips. */
 
 import { formatDate } from '../../../shared/engine/time.ts';
+export { countLabel } from '../../../shared/format.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import type { TripWarnings } from '../stores/trips.ts';
 import { tripDateRange } from './selectors.ts';
@@ -28,9 +29,4 @@ export function warningCounts({ trip, byActivity }: TripWarnings): { attention: 
   const all = [...trip, ...Object.values(byActivity).flat()];
   const notes = all.filter((warning) => warning.severity === 'info').length;
   return { attention: all.length - notes, notes };
-}
-
-/** "1 traveler", "3 travelers". */
-export function countLabel(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
 }

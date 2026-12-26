@@ -11,7 +11,7 @@
 import { ItineraryOpSchema } from '../ops.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../ops.ts';
 import type { Activity, ActivityType, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
-import { formatDuration, formatMoney } from '../format.ts';
+import { countLabel, formatDuration, formatMoney } from '../format.ts';
 import { newId } from '../id.ts';
 import { mergePreferences } from '../personalization.ts';
 import { haversineMeters } from './geo.ts';
@@ -757,13 +757,11 @@ function describeTrip(patch: Extract<ItineraryOp, { op: 'update_trip' }>['patch'
   if (patch.summary !== undefined) changes.push('summary');
   if (patch.startDate !== undefined)
     changes.push(`start date ${formatDate(patch.startDate, PREVIEW_LOCALE)}`);
-  if (patch.durationDays !== undefined)
-    changes.push(`length ${patch.durationDays} day${patch.durationDays === 1 ? '' : 's'}`);
+  if (patch.durationDays !== undefined) changes.push(`length ${countLabel(patch.durationDays, 'day')}`);
   if (patch.totalBudget !== undefined)
     changes.push(`budget ${formatMoney(patch.totalBudget, patch.currency ?? currency, PREVIEW_LOCALE)}`);
   if (patch.currency !== undefined) changes.push(`currency ${patch.currency}`);
-  if (patch.travelers !== undefined)
-    changes.push(`${patch.travelers} traveler${patch.travelers === 1 ? '' : 's'}`);
+  if (patch.travelers !== undefined) changes.push(countLabel(patch.travelers, 'traveler'));
   if (patch.interests !== undefined) changes.push('interests');
   if (patch.preferences !== undefined) changes.push('preferences');
   if (patch.logistics !== undefined) changes.push('arrival, departure or stay');
@@ -926,15 +924,16 @@ export function diffItineraries(before: Itinerary, after: Itinerary): ItineraryD
   const newDates = after.days.some((day) =>
     before.days.some((old) => old.dayNumber === day.dayNumber && old.date !== day.date),
   );
-  diff.summary = summarize(diff, current, newDates);
+  const parts: string[] = [];
+  if (after.days.length !== before.days.length) parts.push(`now ${countLabel(after.days.length, 'day')}`);
+  if (newDates) parts.push('new dates');
+  diff.summary = summarize(diff, current, parts);
   return diff;
 }
 
-function summarize(diff: ItineraryDiff, after: Placed[], newDates: boolean): string {
+function summarize(diff: ItineraryDiff, after: Placed[], parts: string[]): string {
   const names = (ids: string[]) =>
     ids.length <= 3 ? ids.map((id) => quoted(diff.titles[id] ?? '')).join(', ') : `${ids.length} stops`;
-  const parts: string[] = [];
-  if (newDates) parts.push('new dates');
   if (diff.added.length > 0) parts.push(`added ${names(diff.added)}`);
   if (diff.removed.length > 0) parts.push(`removed ${names(diff.removed)}`);
   if (diff.replaced.length > 0) parts.push(`changed ${names(diff.replaced)}`);

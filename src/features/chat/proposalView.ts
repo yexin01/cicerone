@@ -153,7 +153,8 @@ function previewDays(before: Itinerary, preview: ProposalPreview): PreviewDay[] 
   for (const id of diff.replaced) marks.set(id, 'replaced');
   for (const id of diff.added) marks.set(id, 'new');
 
-  return after.days.flatMap((day) => {
+  const gone = before.days.filter((d) => !after.days.some((day) => day.dayNumber === d.dayNumber));
+  return [...after.days, ...gone.map((day) => ({ ...day, activities: [] }))].flatMap((day) => {
     const previous = before.days.find((d) => d.dayNumber === day.dayNumber)?.activities ?? [];
     const rows = day.activities.map((activity): PreviewRow => {
       const mark = marks.get(activity.id);
