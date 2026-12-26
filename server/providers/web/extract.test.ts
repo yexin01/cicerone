@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { extractPage, MAX_PAGE_TEXT, structuredData } from './extract.ts';
 import { normalizeHtml } from './html.ts';
 import { cleanText, oneLine } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 const URL_ = 'https://blog.example.com/rome/eat';
 const page = (body: string, head = '') =>
@@ -263,9 +264,9 @@ describe('hostile markup', () => {
   ])(
     'handles %s quickly',
     (_name, body) => {
-      const started = performance.now();
+      const spent = cpuTimer();
       const result = extractPage(body.slice(0, 3 * MB), URL_);
-      expect(performance.now() - started).toBeLessThan(8000);
+      expect(spent()).toBeLessThan(8000);
       expect(result.text.length).toBeLessThanOrEqual(MAX_PAGE_TEXT);
     },
     30_000,

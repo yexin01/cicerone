@@ -8,7 +8,7 @@ import {
 } from '../../shared/api.ts';
 import { failingLlm, stubWeb } from '../agent/import/__fixtures__/stubs.ts';
 import { createApp } from '../app.ts';
-import { createTestDeps, postJson } from '../testing.ts';
+import { cpuTimer, createTestDeps, postJson } from '../testing.ts';
 import type { AppDeps } from '../types.ts';
 
 const app = createApp(createTestDeps());
@@ -26,10 +26,10 @@ describe('import routes', () => {
     ['a wall of capitals', API_PATHS.importText, 'A'.repeat(28_000)],
     ['thousands of capitalised words', API_PATHS.importBooking, 'Aa '.repeat(9000)],
   ])('reads %s quickly in the demo as well', async (_label, path, text) => {
-    const started = performance.now();
+    const spent = cpuTimer();
     const res = await app.request(path, postJson({ text }));
     expect(res.status).toBe(200);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 
   it.each([

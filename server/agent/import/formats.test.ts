@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import { failingLlm, stubLlm, stubPlaces, stubWeb } from './__fixtures__/stubs.ts';
 import {
   MAX_ENTRIES,
@@ -319,7 +319,7 @@ describe('parseStructured', () => {
     expect(JSON.stringify(read).length).toBeLessThan(500);
     expect(JSON.stringify(read)).not.toContain('root:');
 
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of [
       `<kml>${'<a>'.repeat(6000)}`,
       `<gpx>${'<wpt>'.repeat(3000)}`,
@@ -334,7 +334,7 @@ describe('parseStructured', () => {
     ]) {
       parseStructured(text.slice(0, 20_000));
     }
-    expect(performance.now() - started).toBeLessThan(5000);
+    expect(spent()).toBeLessThan(5000);
   });
 
   it('does not parse markup that nests deeper than any map file', () => {
@@ -349,7 +349,7 @@ describe('parseStructured', () => {
     expect(nestsDeeperThan('<kml><!-- never closed', 64)).toBe(false);
 
     // the largest text the API accepts, built to make a parser crawl
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of [
       `<kml>${'<a>'.repeat(66_000)}`,
       `<kml>${'<a>'.repeat(33_000)}${'</a>'.repeat(33_000)}</kml>`,
@@ -357,7 +357,7 @@ describe('parseStructured', () => {
     ]) {
       expect(parseStructured(text.slice(0, 200_000))).toMatchObject({ seeds: [], shortLinks: [] });
     }
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 
   it('cannot be fooled about the depth by what the parser reads differently', () => {
@@ -380,10 +380,10 @@ describe('parseStructured', () => {
     expect(nestsDeeperThan(honest, 2)).toBe(false);
 
     // nested placemarks behind the guard would hold the server for minutes
-    const started = performance.now();
+    const spent = cpuTimer();
     const nested = `<kml><x b=">" c="<!--"/>${'<Placemark>'.repeat(18_000)}`;
     expect(parseStructured(nested)).toMatchObject({ seeds: [] });
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 });
 

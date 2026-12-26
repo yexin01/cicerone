@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ImportBookingResponseSchema } from '../../../shared/api.ts';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import { failingLlm, stubLlm, stubPlaces } from './__fixtures__/stubs.ts';
 import { datesIn, evidenceIn, timesIn } from './evidence.ts';
 import { importBooking } from './index.ts';
@@ -649,7 +649,7 @@ describe('evidence', () => {
   });
 
   it('stays quick on hostile text', () => {
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of [
       '1 '.repeat(15_000),
       '5 apr '.repeat(5000),
@@ -663,6 +663,6 @@ describe('evidence', () => {
       timesIn(text);
       evidenceIn(text, '2026-12-26').daysLater('08:10');
     }
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 });

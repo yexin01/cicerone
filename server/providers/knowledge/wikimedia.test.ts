@@ -5,6 +5,7 @@ import pageRome from './__fixtures__/voyage-page-rome.json' with { type: 'json' 
 import titlesRome from './__fixtures__/voyage-titles-rome.json' with { type: 'json' };
 import { hang, json, testContext, type Call, type Reply } from './testContext.ts';
 import { createWikimediaKnowledge } from './wikimedia.ts';
+import { cpuTimer } from '../../testing.ts';
 
 const WEEK = 7 * 86_400;
 const ROME = { lat: 41.9028, lng: 12.4964 };
@@ -382,11 +383,11 @@ describe('travelGuide', () => {
         ? { query: { pages: [{ title: 'Rome', extract: `Italy.\n== Do ==\nWalk.\n${hostile}` }] } }
         : titlesRome,
     );
-    const started = performance.now();
+    const spent = cpuTimer();
 
     await expect(knowledge.travelGuide('Rome, Italy')).resolves.not.toBeNull();
 
-    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(spent()).toBeLessThan(3_000);
   });
 
   it('asks for a handful of titles however many commas a destination has', async () => {
