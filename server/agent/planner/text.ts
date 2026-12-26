@@ -274,7 +274,12 @@ export const namedForChange = (instruction: string, title: string): boolean =>
   namedForChangeIn(instruction)(title);
 
 const PLACEHOLDER =
-  /^(?:an?|some|any|another|your)\s|\b(?:tbd|tba|placeholder|unknown|example|n\/a)\b|\b(?:nearby|of your choice|free time)\b|\b(?:at|in) an? (?:local|traditional|nice|good|cosy|cozy|small)\b/i;
+  /^(?:unknown|example|placeholder|n\/a)\b|\b(?:tbd|tba)\b|\b(?:nearby|of your choice|free time)\b|\b(?:at|in) an? (?:local|traditional|nice|good|cosy|cozy|small)\b/i;
+/**
+ * "A quiet café" and "A Local Trattoria" are wishes; "A Brasileira" is a café in Lisbon. So what
+ * follows the article decides: a word in lower case, or one that fits any place.
+ */
+const ARTICLE = /^(?:an?|some|any|another|your)\s+(\S+)/i;
 /** "Dinner in Trastevere" names a neighbourhood, not somewhere to eat. */
 const MEAL_SOMEWHERE =
   /^(?:breakfast|brunch|lunch|dinner|supper|drinks|coffee|aperitivo|snack)\b.*\b(?:in|near|around)\b/i;
@@ -285,10 +290,18 @@ const CATEGORY = new Set(
     ' ',
   ),
 );
+const ANY_PLACE = new Set([
+  ...CATEGORY,
+  ...'quiet small cosy cozy typical casual quick light simple relaxed relaxing leisurely rooftop neighborhood neighbourhood morning afternoon evening night trattoria bistro park museum market shop'.split(
+    ' ',
+  ),
+]);
 
 /** "Lunch at a local trattoria" or "Free time" is a wish, not a place. */
 export function isPlaceholderName(name: string, city: string): boolean {
   if (PLACEHOLDER.test(name) || MEAL_SOMEWHERE.test(name)) return true;
+  const [, described = ''] = ARTICLE.exec(name) ?? [];
+  if (/^\p{Ll}/u.test(described) || ANY_PLACE.has(fold(described))) return true;
   const own = words(name).filter((w) => !CATEGORY.has(w) && !words(city).includes(w));
   return own.length === 0;
 }
