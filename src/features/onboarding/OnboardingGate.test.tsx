@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
-import { Toaster, toast } from '../../components/ui/index.ts';
+import { ConfirmHost, Toaster, toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { publicConfig, sampleItinerary, setupMswServer, url } from '../../test/msw/server.ts';
@@ -28,6 +28,7 @@ function open(path = '/') {
     <QueryClientProvider client={createTestQueryClient()}>
       <OnboardingGate />
       <Toaster />
+      <ConfirmHost />
     </QueryClientProvider>,
   );
 }
@@ -78,6 +79,38 @@ describe('a first visit', () => {
     await press(/Street food and markets/);
     await press('Skip setup');
     expect(state().profile).toMatchObject({ interests: [], affinities: {}, onboardingCompleted: true });
+  });
+
+  it('does not throw answers away for a slip on Escape or the cross', async () => {
+    open();
+    await press('Start');
+    // nothing answered yet, so there is nothing to ask about
+    await press('No preference');
+    await press(/Galleries and design/);
+    await userEvent.keyboard('{Escape}');
+    expect(await screen.findByRole('dialog', { name: 'Stop without saving?' })).toBeInTheDocument();
+    await press('Keep going');
+    expect(screen.getByRole('dialog', { name: 'Your travel taste' })).toBeInTheDocument();
+    expect(screen.getByText('Question 3 of 11')).toBeInTheDocument();
+    await press('Back');
+    expect(screen.getByRole('button', { name: /Galleries and design/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await press('Close');
+    await press('Discard answers');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(state().profile).toMatchObject({ interests: [], affinities: {}, onboardingCompleted: true });
+  });
+
+  it('closes at once as long as nothing was answered', async () => {
+    open();
+    await press('Start');
+    await press('No preference');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(state().profile.onboardingCompleted).toBe(true);
   });
 
   it.each(['/shared/abc', '/s#payload', '/import', '/trip/x', '/plan', '/trips', '/profile'])(
