@@ -24,7 +24,7 @@ import { allStops, findStop } from '../../lib/trip/selectors.ts';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { PlaceCard } from './PlaceCard.tsx';
 import { activityFromPlace } from './activityFromPlace.ts';
-import { CATEGORIES, anchorsOf, rankNearby, resultName, type Category } from './nearby.ts';
+import { CATEGORIES, anchorsOf, rankNearby, resultName, type Anchor, type Category } from './nearby.ts';
 import { addToDay } from './planActions.ts';
 
 const LIMIT = 8;
@@ -54,7 +54,12 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const [reach, setReach] = useState(1);
   /** The day to add to and the place to search around hold until another stop is selected. */
   const [chosenDay, setChosenDay] = useState<{ day: number; selection: string | null } | null>(null);
-  const [chosenAnchor, setChosenAnchor] = useState<{ key: string; selection: string | null } | null>(null);
+  /** As it was when it was chosen or last searched: a find added to the plan moves the middle of a day. */
+  const [chosenAnchor, setChosenAnchor] = useState<{
+    anchor: Anchor;
+    day: number | undefined;
+    selection: string | null;
+  } | null>(null);
   const [onMap, setOnMap] = useState(false);
 
   const selected = trip && selectedId ? findStop(trip, selectedId) : undefined;
@@ -62,8 +67,13 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const planDay = selected?.dayNumber ?? selectedDay ?? trip?.days[0]?.dayNumber;
   const day = chosenDay && chosenDay.selection === selectedId ? chosenDay.day : planDay;
   const anchors = trip ? anchorsOf(trip, { selectedId, dayNumber: planDay, here }) : [];
-  const anchor =
-    anchors.find((a) => chosenAnchor?.selection === selectedId && a.key === chosenAnchor.key) ?? anchors[0];
+  const offered = (key: string) => anchors.find((a) => a.key === key);
+  const held =
+    chosenAnchor?.selection === selectedId &&
+    (chosenAnchor.day === planDay || offered(chosenAnchor.anchor.key))
+      ? chosenAnchor.anchor
+      : undefined;
+  const anchor = held ?? anchors[0];
   const radius = anchor ? Math.min(MAX_RADIUS, anchor.radius * reach) : 0;
 
   // Only a submitted search or a chosen category changes this: typing asks the server nothing.
@@ -96,8 +106,13 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
 
   if (!trip) return null;
 
-  const find = (next: Wanted) => {
+  const searchAround = (key: string) => {
     setReach(1);
+    const chosen = offered(key) ?? held;
+    if (chosen) setChosenAnchor({ anchor: chosen, day: planDay, selection: selectedId });
+  };
+  const find = (next: Wanted) => {
+    if (anchor) searchAround(anchor.key);
     setWanted(next);
   };
   const submit = (event: FormEvent) => {
@@ -143,11 +158,11 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
         <Field label="Search around">
           <Select
             value={anchor.key}
-            onValueChange={(key) => {
-              setReach(1);
-              setChosenAnchor({ key, selection: selectedId });
-            }}
-            options={anchors.map((a) => ({ value: a.key, label: a.label }))}
+            onValueChange={searchAround}
+            options={(offered(anchor.key) ? anchors : [anchor, ...anchors]).map((a) => ({
+              value: a.key,
+              label: a.label,
+            }))}
           />
         </Field>
         <div className="flex items-end gap-2">
