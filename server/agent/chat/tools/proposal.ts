@@ -648,7 +648,7 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
   return defineTool({
     name: 'propose_changes',
     description:
-      'Propose edits to the open trip for the traveler to accept or dismiss. The only way to change it. Put all related edits in one call, using the ids shown in the trip. Days cannot be added or removed.',
+      'Propose edits to the open trip for the traveler to accept or dismiss. The only way to change it. Put all related edits in one call, using the ids shown in the trip. Days are added and removed only at the end of the trip, with durationDays.',
     parameters: ProposalParameters,
     maxCalls: 4,
     timeoutMs: 45_000,
