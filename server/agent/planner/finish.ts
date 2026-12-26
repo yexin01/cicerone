@@ -169,22 +169,23 @@ export async function whereabouts(
   signal: AbortSignal,
 ): Promise<Pick<Itinerary, 'center' | 'timeZone' | 'countryCode'>> {
   const { destination, findArea, timeZone } = trip;
-  const { center, wide, sure, box } = destination;
-  const [countryCode] = destination.countryCodes;
+  const { name, places, center, wide, sure, box, countryCodes } = destination;
+  const [countryCode] = countryCodes;
   const [base] = basesOf(days, undefined);
   const within = (point: LatLng | undefined) =>
     base && point && haversineMeters(point, base.location) <= DAY_TRIP_METERS ? point : undefined;
   if (!base || (!wide && !box && within(center))) return { center, timeZone, countryCode };
 
-  // a day named after the whole region says nothing about where in it
-  const region = box ? [destination.name, destination.name.split(',')[0] ?? ''].map(nameKey) : [];
+  // a day named after the whole region, or after all the towns, says nothing about where in it
+  const whole = places.length > 1 ? [name] : box ? [name, name.split(',')[0] ?? ''] : [];
   const city = base.city ?? '';
-  const town = region.includes(nameKey(city)) ? undefined : await townLocator(findArea, destination)(city);
+  const vague = whole.map(nameKey).includes(nameKey(city));
+  const town = vague ? undefined : await townLocator(findArea, destination)(city);
   // Google positions expire, and so does the middle of several of them
   const location = within(town?.center) ?? (deps.places.id === 'google' ? center : base.location);
   const [zone, place] = await Promise.all([
     tolerate((s) => deps.geocoding.timeZone(base.location, s), null, ms, signal),
-    sure
+    sure && countryCodes.length < 2
       ? null
       : tolerate((s) => deps.geocoding.reverse({ location: base.location, signal: s }), null, ms, signal),
   ]);

@@ -171,16 +171,18 @@ function places(): PlacesProvider {
   };
 }
 
+/** A stop is looked for in the city of its day, unless it names another: "Louvre Museum, Paris". */
 type Day = [city: string | null, ...stops: string[]];
 
 function model(days: Day[]) {
   const stops = days.map(([city, ...names]) =>
-    names.map((name) =>
-      stop(name, {
+    names.map((text) => {
+      const [name = '', where = city] = text.split(', ');
+      return stop(name, {
         type: SIGHTS.find((s) => s.name === name)?.food ? 'food' : 'culture',
-        placeQuery: city ? `${name}, ${city}` : null,
-      }),
-    ),
+        placeQuery: where ? `${name}, ${where}` : null,
+      });
+    }),
   );
   return spyModel(
     scriptedModel({
@@ -282,6 +284,22 @@ describe('a trip through several places', () => {
     const first = townNamed(days[0]?.[0]);
     expect(km(itinerary.center, first.at)).toBeLessThan(1);
     expect(itinerary.timeZone).toBe(first.zone);
+  });
+
+  it.each<[string, Day[]]>([
+    [
+      'most days are spent in the second',
+      [
+        ['London', 'British Museum'],
+        ['Paris', 'Eiffel Tower'],
+        ['Paris', 'Louvre Museum'],
+      ],
+    ],
+    ['its days are called after both', [['London and Paris', 'Eiffel Tower, Paris', 'Louvre Museum, Paris']]],
+  ])('goes by one of them, not by the sea between them, when %s', async (_, days) => {
+    const { itinerary } = await planDays('London and Paris', days);
+    expect(km(itinerary.center, townNamed('Paris').at)).toBeLessThan(10);
+    expect(itinerary).toMatchObject({ timeZone: 'Europe/Paris', countryCode: 'FR' });
   });
 
   it('checks a must-see in each of them, and takes the name of a town for the town', async () => {
