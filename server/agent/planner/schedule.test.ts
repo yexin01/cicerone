@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { ActivitySchema, type Activity, type OpeningHours } from '../../../shared/schemas.ts';
+import { dayWindow, travelDayWindow, windowPreferences } from './context.ts';
+import { dayIssues, scheduleDay, type ScheduleOptions } from './schedule.ts';
+import { hours, MONDAY } from './testkit.ts';
+
+const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =>
+  ActivitySchema.parse({
+    id,
+    time,
+    title: id,
+    description: '',
+    location: 'Rome',
+    type: 'culture',
+    durationMinutes: 90,
+    ...extra,
+  });
+
+function schedule(
+  activities: Activity[],
+  opening: Record<string, OpeningHours>,
+  extra: Partial<ScheduleOptions> = {},
+) {
+  const options = { window: dayWindow({}), hours: (a: Activity) => opening[a.id], buffer: 0, ...extra };
+  const day = scheduleDay({ date: MONDAY, dayNumber: 1, activities }, options);
+  return { times: day.activities.map((a) => a.time), issues: dayIssues(day, options).map((i) => i.kind) };
+}
+
+describe('dayWindow', () => {
+  it('reads an end in the small hours as the next morning', () => {
+    const window = dayWindow({ dayStart: '10:00', dayEnd: '01:30' });
+    expect(window).toEqual({ start: 600, end: 1530 });
+    expect(windowPreferences(window)).toEqual({ dayStart: '10:00', dayEnd: '01:30' });
+    expect(dayWindow({ dayStart: '10:00', dayEnd: '00:00' }).end).toBe(1440);
+  });
+
+  it('does not take an end before the start for one on the next day', () => {
+    expect(dayWindow({ dayStart: '10:00', dayEnd: '08:00' }).end).toBe(1440);
+  });
+
+  it('leaves no time on a day of a late arrival or a night departure', () => {
+    const transfer = (time: string) => ({ type: 'flight' as const, location: '', time });
+    const logistics = {
+      arrival: transfer('22:00'),
+      departure: transfer('02:00'),
+      accommodation: { name: '', address: '' },
+    };
+    const base = dayWindow({});
+    const first = travelDayWindow(base, logistics, { isFirst: true, isLast: false });
+    const last = travelDayWindow(base, logistics, { isFirst: false, isLast: true });
+    expect(first.start).toBeGreaterThanOrEqual(first.end);
+    expect(last.start).toBeGreaterThanOrEqual(last.end);
+  });
+});
+
+describe('scheduleDay', () => {
+  it('waits for a bar that opens after the usual end of the day', () => {
+    const bar = at('bar', '21:00', { type: 'nightlife' });
+    const holds = new Map([['bar', 21 * 60]]);
+    const result = schedule([bar], { bar: hours('22:00', '23:59') }, { holds });
+    expect(result).toEqual({ times: ['22:00'], issues: [] });
+  });
+});

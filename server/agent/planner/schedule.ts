@@ -105,7 +105,10 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
           ? Math.max(start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
           : start;
         const hours = o.hours(activity);
-        if (hours) wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, o.window.end);
+        if (hours) {
+          const end = latestEnd(activity, o.window);
+          wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, end);
+        }
         if (wanted > start) {
           notBefore[activity.id] = formatTime(wanted % MINUTES_PER_DAY);
           changed = true;
@@ -155,7 +158,7 @@ export const closedAllDay = (hours: OpeningHours, date: string) =>
 /** A night out may run past the usual end of the day, but never past a departure. */
 function latestEnd(activity: Activity, window: DayWindow): number {
   if (window.cutoff !== undefined && window.cutoff <= window.end) return window.cutoff;
-  return activity.type === 'nightlife' ? (window.cutoff ?? 26 * 60) : window.end;
+  return activity.type === 'nightlife' ? (window.cutoff ?? Math.max(26 * 60, window.end)) : window.end;
 }
 
 export function dayIssues(
