@@ -2,13 +2,13 @@
 import { z } from 'zod';
 import { addDays, formatDate, isValidDate } from '../../../../shared/engine/time.ts';
 import { haversineMeters } from '../../../../shared/engine/geo.ts';
-import { DateSchema, type LatLng } from '../../../../shared/schemas.ts';
+import { DateSchema } from '../../../../shared/schemas.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { attempt } from '../../planner/async.ts';
 import { isImperial, today } from '../prompt.ts';
 import { oneLine } from '../text.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
-import { placeInView, placeOfDay } from './where.ts';
+import { placeInView, placeOfDay, type Spot } from './where.ts';
 
 const Parameters = z.object({
   date: DateSchema.optional().describe('YYYY-MM-DD; omit for the trip dates'),
@@ -37,8 +37,7 @@ function range(turn: Turn, date: string | undefined): { start: string; end: stri
 }
 
 /** Days in a row that are spent in one area. */
-interface Stretch {
-  location: LatLng;
+interface Stretch extends Spot {
   start: string;
   end: string;
   city?: string;
@@ -51,17 +50,17 @@ async function stretches(turn: Turn, date: string | undefined, signal: AbortSign
     .filter((d) => isValidDate(d.date) && d.date >= start && d.date <= end)
     .toSorted((a, b) => a.date.localeCompare(b.date));
   if (days.length === 0) {
-    const location = await placeInView(turn, signal);
-    return location ? [{ location, start, end }] : [];
+    const spot = await placeInView(turn, signal);
+    return spot ? [{ ...spot, start, end }] : [];
   }
-  const locations = await mapLimit(days, 5, (day) => placeOfDay(turn, day, signal), signal);
+  const spots = await mapLimit(days, 5, (day) => placeOfDay(turn, day, signal), signal);
   const found: Stretch[] = [];
   days.forEach(({ date: on, city }, i) => {
-    const location = locations[i];
-    if (!location) return;
+    const spot = spots[i];
+    if (!spot) return;
     const last = found.at(-1);
-    if (last && haversineMeters(last.location, location) <= SAME_AREA_METERS) last.end = on;
-    else found.push({ location, start: on, end: on, city });
+    if (last && haversineMeters(last.location, spot.location) <= SAME_AREA_METERS) last.end = on;
+    else found.push({ ...spot, start: on, end: on, city });
   });
   return found;
 }
@@ -104,9 +103,9 @@ export function weatherTool(turn: Turn): ChatTool {
       const answers = await mapLimit(
         places,
         4,
-        ({ location, start, end }) =>
+        ({ location, area, start, end }) =>
           attempt(
-            (s) => turn.deps.weather.getDaily({ location, start, end, signal: s }),
+            (s) => turn.deps.weather.getDaily({ location, area, start, end, signal: s }),
             FORECAST_MS,
             signal,
           ),

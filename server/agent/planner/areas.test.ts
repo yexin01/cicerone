@@ -91,6 +91,7 @@ const SIGHTS: { name: string; at: LatLng; city: string; country: string; food?: 
   { name: 'Loro Parque', at: { lat: 28.408, lng: -16.564 }, city: 'Puerto de la Cruz', country: 'ES' },
   { name: 'Lago Martiánez', at: { lat: 28.418, lng: -16.542 }, city: 'Puerto de la Cruz', country: 'ES' },
   { name: 'Siam Park', at: { lat: 28.072, lng: -16.726 }, city: 'Adeje', country: 'ES' },
+  { name: 'Mirador del Teide', at: { lat: 28.32, lng: -16.58 }, city: 'La Orotava', country: 'ES' },
 ];
 
 const partsOf = (query: string) => query.split(',').map((part) => fold(part.trim()));
@@ -201,7 +202,10 @@ function model(days: Day[]) {
 }
 
 async function planDays(destination: string, days: Day[], extra: Record<string, unknown> = {}) {
-  const { knowledge, ...input } = extra as { knowledge?: Partial<KnowledgeProvider> };
+  const { knowledge, map, ...input } = extra as {
+    knowledge?: Partial<KnowledgeProvider>;
+    map?: Partial<PlacesProvider>;
+  };
   const spy = model(days);
   const weather: LatLng[] = [];
   const areas: unknown[] = [];
@@ -209,7 +213,7 @@ async function planDays(destination: string, days: Day[], extra: Record<string, 
   const deps = testDeps({
     llm: spy.llm,
     geocoding,
-    places: places(),
+    places: { ...places(), ...map },
     knowledge: { ...base.knowledge, summary: () => Promise.resolve(null), ...knowledge },
     weather: {
       ...base.weather,
@@ -359,6 +363,21 @@ describe('an island', () => {
     const { itinerary, areas } = await planDays(destination, [['Tenerife', 'Siam Park']], extra);
     expect(km(itinerary.center, at('Siam Park'))).toBeLessThan(5);
     expect(areas[0]).toEqual(toResult(tenerife).boundingBox);
+  });
+
+  it.each<[string, Day[], Partial<PlacesProvider>]>([
+    // its positions may not be kept, so the trip has no better one than that of the island
+    ['the map is one whose positions expire', [['Tenerife', 'Mirador del Teide']], { id: 'google' }],
+    [
+      'no stop could be looked up',
+      [['Tenerife', 'Siam Park']],
+      { searchText: () => Promise.reject(new Error('down')) },
+    ],
+  ])('has no weather from its middle when %s', async (_, days, map) => {
+    const { itinerary, weather, areas } = await planDays('Tenerife', days, { map });
+    expect(itinerary.center).toEqual(tenerife.at);
+    const middle = areas.filter((_area, i) => km(weather[i], tenerife.at) < 1);
+    expect(middle).toEqual([toResult(tenerife).boundingBox]);
   });
 
   it('has the weather of a stop, not of the heights between two', async () => {

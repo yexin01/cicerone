@@ -78,6 +78,20 @@ describe('weather', () => {
     expect(h.geocode.mock.calls[0]?.[0]).toMatchObject({ query: 'Venice', near: MIDDLE_OF_ITALY });
   });
 
+  it.each([
+    ['the trip', {}],
+    ['another date', { date: '2026-06-20' }],
+  ])('asks about an island where people stay, not on the mountain in its middle, for %s', async (_, args) => {
+    const h = setup(trip([[act('free', '10:00')]], { destination: 'Tenerife' }));
+    const boundingBox = { south: 28, north: 28.6, west: -16.95, east: -16.1 };
+    const location = { lat: 28.29, lng: -16.62 };
+    h.geocode.mockResolvedValue([
+      { name: 'Tenerife', displayName: 'Tenerife, Spain', kind: 'region', location, boundingBox },
+    ]);
+    await h.call('weather', args);
+    expect(h.getDaily.mock.calls[0]?.[0]).toMatchObject({ location, area: boundingBox });
+  });
+
   it('keeps the weather it got when that of one city fails, and says so', async () => {
     const h = setup(italy());
     h.getDaily.mockRejectedValueOnce(new Error('down'));

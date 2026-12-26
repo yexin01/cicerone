@@ -381,8 +381,11 @@ async function planTrip(
   const finished = await stage('finalize', 'Putting your trip together', async () => {
     const ms = within(limits.finishMs);
     const extra = <T>(work: (s: AbortSignal) => Promise<T>) => tolerate(work, undefined, ms, signal);
+    // the middle of an island may be a mountain, whose weather is that of no day
+    const isMiddle = plan.destination.box !== undefined && where.center === plan.destination.center;
+    const spent = { days: itinerary.days, center: isMiddle ? undefined : where.center };
     const [weather, coverImageUrl] = await Promise.all([
-      extra((s) => forecast(deps, itinerary, limits.researchMs, s)),
+      extra((s) => forecast(deps, spent, limits.researchMs, s)),
       extra((s) => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, s)),
     ]);
     return finalize(deps, {

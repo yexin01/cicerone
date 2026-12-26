@@ -39,7 +39,7 @@ export async function anchorFor(
   signal: AbortSignal,
 ): Promise<{ point?: LatLng; note?: string }> {
   if (typeof near === 'object') return { point: near };
-  if (!near) return { point: await placeInView(turn, signal) };
+  if (!near) return { point: (await placeInView(turn, signal))?.location };
 
   const { itinerary, context } = turn.req;
   const asked = {
@@ -49,7 +49,7 @@ export async function anchorFor(
     trip_center: tripCenter(itinerary),
   }[near];
   if (asked) return { point: asked };
-  const point = await placeInView(turn, signal);
+  const point = (await placeInView(turn, signal))?.location;
   if (near === 'trip_center') return { point };
   const missing = near.replaceAll('_', ' ');
   return { point, note: `The ${missing} position is not known; searched around the trip instead.` };
