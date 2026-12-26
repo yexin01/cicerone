@@ -152,6 +152,22 @@ describe('destinations', () => {
       await expect(offered('machu', [], [site])).resolves.toMatchObject({ lines: [] });
     });
 
+    it('leaves out what is only guessed', async () => {
+      const lakes = ['Lake Como', 'Parklands (COM)', 'Lakes Entrance', 'Lake Leonard', 'Upper Lake Comfort'];
+      const map = lakes.map((name, i) => onMap(name, ['water', 'lake'], [i * 10, 10]));
+      const { found } = await offered('lake com', [], map);
+      expect(found.map((s) => s.primaryText)).toEqual([
+        'Lake Como',
+        'Parklands (COM)',
+        'Lakes Entrance',
+        'Upper Lake Comfort',
+      ]);
+      const towns = [row('Moscow', 10_381_222, [55.75, 37.6]), row('Mosely', 9_000, [1, 1])];
+      await expect(offered('Moskva', towns, [])).resolves.toMatchObject({
+        lines: ['Moscow — Province, Somewhere'],
+      });
+    });
+
     it('leaves out airports, dams and graveyards', async () => {
       const rows = ['AIRP', 'DAM', 'CMTY'].map((code, i) =>
         row(`Garda ${code}`, 0, [i, i], { feature_code: code }),
