@@ -21,7 +21,7 @@ export type Clock = ReturnType<typeof createClock>;
 export function createDevice(
   cloud: FakeCloud,
   clock: Clock,
-  options: { userId?: string; storage?: StorageLike } = {},
+  options: { userId?: string; signedIn?: boolean; storage?: StorageLike } = {},
 ) {
   const storage = options.storage ?? createMemoryStorage();
   const trips = createTripsStore({ storage, listen: false, now: clock });
@@ -29,8 +29,9 @@ export function createDevice(
   const state = createSyncStateStore(storage);
   const stopWatching = watchDeletions(trips, state, clock);
   let userId = options.userId ?? 'user-a';
+  if (options.signedIn ?? true) state.setActive(userId);
 
-  const pass = (undoWindowMs = 0) =>
+  const pass = (undoWindowMs = 0, retryRefused = false) =>
     syncOnce({
       userId,
       remote: cloud.forUser(userId),
@@ -39,6 +40,7 @@ export function createDevice(
       state,
       now: clock,
       undoWindowMs,
+      retryRefused,
     });
 
   return {
@@ -49,28 +51,26 @@ export function createDevice(
     stopWatching,
     pass,
     /** Passes until nothing more is asked for, like the controller does. */
-    async sync(): Promise<SyncReport> {
-      const total = await pass();
+    async sync({ retryRefused = false } = {}): Promise<SyncReport> {
+      const total = await pass(0, retryRefused);
       for (let i = 0; i < 3 && total.again; i++) {
         const next = await pass();
-        total.again = next.again;
-        total.failure = next.failure;
+        const { again, failure, rejected, refusal } = next;
+        Object.assign(total, { again, failure, rejected, refusal });
         total.uploaded += next.uploaded;
         total.added.push(...next.added);
+        total.returned.push(...next.returned);
         total.updated.push(...next.updated);
         total.removed.push(...next.removed);
         total.conflicts.push(...next.conflicts);
       }
       return total;
     },
-    signIn(next: string) {
+    signIn(next = userId) {
       userId = next;
+      state.setActive(userId);
     },
-    signOut() {
-      state.update((s) => {
-        s.active = null;
-      });
-    },
+    signOut: () => state.setActive(null),
     pending: () => pendingChanges({ trips, profile, state, userId }),
     titles: () => listTrips(trips.getState()).map((e) => e.trip.title),
     saved: () => listTrips(trips.getState()),

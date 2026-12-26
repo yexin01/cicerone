@@ -4,7 +4,7 @@ Everything here is optional. Without it Cicerone keeps trips in the browser and 
 
 ## 1. Create the tables
 
-The three files in `migrations/` are safe to run on an empty project, on a project that already has
+The four files in `migrations/` are safe to run on an empty project, on a project that already has
 the first version's `travels` table with trips in it, and more than once. Back up first all the same
 (Dashboard, Database, Backups).
 
@@ -27,8 +27,10 @@ What the migrations do:
   again afterwards if you had extra ones, knowing that policies add up.
 - `get_shared_travel(token)` is the only thing a signed-out visitor can call. It returns the copy that
   was prepared for sharing, for that exact token.
-- `profiles` holds one row per user: the traveler profile. If your project already has another table
-  with this name, the migration stops and says so.
+- `traveler_profiles` holds one row per user: the traveler profile.
+- One trip may take 5 MB, a profile 1 MB and a whole account 50 MB, so that nobody can fill the
+  database. Trips made in the app stay far below that: 30 days with 600 stops take 1 to 2 MB. The
+  numbers are at the top of the functions in the last file; the app says so when one is reached.
 
 ## 2. Configure sign-in
 
@@ -40,7 +42,9 @@ In the dashboard, under Authentication:
 2. **Email.** Enabled by default and needs nothing else for the link. The app also offers typing a
    code, which works when the email is opened on another device: add the code to the _Magic Link_ and
    _Confirm signup_ email templates, for example `<p>Or enter this code: {{ .Token }}</p>`.
-   Supabase's built-in mail server sends only a few messages an hour; set up SMTP for real use.
+   Supabase's built-in mail server sends only a few messages an hour, and only to members of your
+   Supabase team; set up SMTP for real use. Accounts made with the app's first version have a
+   password, which the sign-in dialog still accepts, so they get in without an email.
 3. **Providers.** Turn on Google (and, if wanted, Apple or GitHub) under _Sign In / Providers_,
    with the client id and secret from that provider. The app shows a button only for providers that
    are turned on.
@@ -80,3 +84,7 @@ The dashboard's Advisors (Security) should report nothing about these two tables
 
 "Delete cloud data" in the app removes the user's trips and profile rows. It does not remove the
 sign-in itself: delete that under Authentication, Users (which also removes any rows left).
+
+Signing out leaves the trips, conversations and drafts in the browser. "Sign out and clear this
+browser" in the account menu removes them there, for a computer that others use, and nothing from the
+account.

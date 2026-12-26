@@ -329,11 +329,7 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       recordSignal: (signal) =>
         void commit(({ profile, pendingSignals, learningEnabled }, now) => {
           if (!learningEnabled) return null;
-          const parsed = PreferenceSignalSchema.safeParse({
-            ...signal,
-            at: signal.at ?? now,
-            ...(signal.text === undefined ? {} : { text: signal.text.slice(0, 500) }),
-          });
+          const parsed = PreferenceSignalSchema.safeParse({ ...signal, at: signal.at ?? now });
           if (!parsed.success) return null;
           const affinities = updateAffinities(profile.affinities, parsed.data);
           return {

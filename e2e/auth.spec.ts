@@ -108,7 +108,7 @@ async function fakeProject(page: Page) {
         return answer(route, {});
       case '/rest/v1/travels':
         return table(route, travels, url);
-      case '/rest/v1/profiles':
+      case '/rest/v1/traveler_profiles':
         return table(route, profiles, url);
       default:
         return answer(route, { message: `not faked: ${url.pathname}` }, 404);
@@ -185,11 +185,32 @@ test('sign in with an emailed code, sync and sign out', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Account' }).getByText('A')).toBeVisible();
 
   menu = await accountMenu(page);
-  await menu.getByRole('button', { name: 'Sign out' }).click();
+  await menu.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByText('Your trips stay in this browser.')).toBeVisible();
   expect(project.signOuts).toEqual(['local']);
   await page.goto('/trips');
   await expect(page.getByRole('link', { name: /Rome/ }).first()).toBeVisible();
+});
+
+test('signing out can leave nothing of the traveler in the browser', async ({ page }) => {
+  const project = await fakeProject(page);
+  await withAccounts(page);
+  await planTrip(page);
+  await page.goto('/');
+  await page.getByRole('textbox', { name: /In your own words/ }).fill('Ten days in Lisbon with my sister');
+  await signIn(page);
+  await expect.poll(() => project.travels.length).toBe(1);
+
+  const menu = await accountMenu(page);
+  await menu.getByRole('button', { name: 'Sign out and clear this browser…' }).click();
+  await page.getByRole('button', { name: 'Sign out and clear', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: /In your own words/ })).toHaveValue('');
+  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(kept).not.toMatch(/Rome|Lisbon|ann@example/);
+
+  await signIn(page);
+  await expect(page.getByText('Added a trip from your account')).toBeVisible();
+  await expect(page.getByText(/is back/)).toHaveCount(0);
 });
 
 test('the emailed link signs in on whatever page it opens, leaving no code behind', async ({ page }) => {

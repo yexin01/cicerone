@@ -1,9 +1,10 @@
 import type { Page } from '@playwright/test';
-import { openView, planTrip, stopList, stopTitles, stopWith } from './support/app.ts';
+import { addDays } from '../shared/engine/index.ts';
+import { comingDay, inWords, openView, planTrip, stopList, stopTitles, stopWith } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
-/** A date past any forecast, so that the demo's weather and times are the same on every run. */
-const FAR = { startDate: '2027-05-10' };
+/** A Monday past any forecast, so that the demo's weather and times are the same on every run. */
+const FAR = { startDate: comingDay(1, 120) };
 
 const toastUndo = (page: Page) =>
   page.getByRole('region', { name: 'Notifications' }).getByRole('button', { name: 'Undo' }).last();
@@ -14,6 +15,39 @@ test('a new budget shows in the header', async ({ page }) => {
   await page.getByRole('textbox', { name: /^Trip budget/ }).fill('98765');
   await page.getByRole('button', { name: 'Save budget' }).click();
   await expect(page.getByRole('button', { name: /^Budget:/ })).toContainText('98,765');
+});
+
+test('dates, length, travel and stay of a planned trip can be changed', async ({ page }) => {
+  await planTrip(page, FAR);
+  const details = page.getByRole('button', { name: /^Trip details:/ });
+  const stops = await stopTitles(page);
+  const later = addDays(FAR.startDate, 7);
+  const short = (date: string) => inWords(date, { month: 'short', day: 'numeric' });
+  await details.click();
+  const form = page.getByRole('dialog', { name: 'Trip details' });
+  await form.getByRole('button', { name: 'Increase days' }).click();
+  await form.getByLabel('Start date').fill(later);
+  await form.getByLabel(/^Arrival time/).fill('23:10');
+  await form.getByRole('combobox', { name: /^Hotel/ }).fill('Pantheon');
+  await page
+    .getByRole('option', { name: /^Pantheon/ })
+    .first()
+    .click();
+  await expect(form.getByText('Day 4 will be added at the end, empty.')).toBeVisible();
+  await form.getByRole('button', { name: 'Save details' }).click();
+
+  await expect(details).toContainText(short(later));
+  await expect(details).toContainText(short(addDays(later, 3)));
+  await expect(stopList(page, 1)).toBeVisible();
+  expect(await stopTitles(page)).toEqual(stops);
+  const added = inWords(addDays(later, 3), { weekday: 'long', month: 'long', day: 'numeric' });
+  await expect(page.getByRole('heading', { name: added })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Your stay: Pantheon/ })).toBeVisible();
+  await expect(page.getByText(/you arrive by flight at 23:10/).first()).toBeVisible();
+
+  await toastUndo(page).click();
+  await expect(details).toContainText(short(FAR.startDate));
+  await expect(details).toContainText(short(addDays(FAR.startDate, 2)));
 });
 
 test('what was paid takes the place of the estimate', async ({ page }) => {

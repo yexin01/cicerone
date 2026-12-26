@@ -1,10 +1,12 @@
 import { deflateSync } from 'node:zlib';
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { openView, planTrip, settled, stopList } from './support/app.ts';
+import { addDays } from '../shared/engine/index.ts';
+import { comingDay, flightTo, inWords, openView, planTrip, settled, stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 const GUIDE = 'https://example.com/rome-guide';
+const LANDING = comingDay(2, 100);
 
 const box = (page: Page) => page.getByRole('textbox', { name: 'Paste a link or some notes' });
 const found = (page: Page) => page.getByRole('region', { name: /^What was found/ });
@@ -74,12 +76,10 @@ test('what is shared waits on the device until it is moved into a trip', async (
 });
 
 test('a booking is checked and then fills in the trip', async ({ page }) => {
-  await planTrip(page, { startDate: '2027-04-06' });
+  await planTrip(page, { startDate: LANDING });
   await openView(page, 'Inbox');
   await page.getByRole('button', { name: 'Add a booking' }).click();
-  await page
-    .getByRole('textbox', { name: 'Confirmation text' })
-    .fill('Flight AZ 611 JFK - FCO departs 5 April 2027 18:00, arrives 6 April 2027 08:05.');
+  await page.getByRole('textbox', { name: 'Confirmation text' }).fill(flightTo(LANDING));
   await page.getByRole('button', { name: 'Read booking' }).click();
   const dialog = page.getByRole('dialog', { name: 'Check what was found' });
   await expect(dialog.getByRole('textbox', { name: 'Flight or train number' }).first()).toHaveValue('AZ 611');
@@ -91,15 +91,13 @@ test('a booking is checked and then fills in the trip', async ({ page }) => {
 test('a booking read before there is a trip fills in trip setup', async ({ page }) => {
   await page.goto('/import');
   await page.getByRole('button', { name: 'Add a booking' }).click();
-  await page
-    .getByRole('textbox', { name: 'Confirmation text' })
-    .fill('Flight AZ 611 JFK - FCO departs 5 April 2027 18:00, arrives 6 April 2027 08:05.');
+  await page.getByRole('textbox', { name: 'Confirmation text' }).fill(flightTo(LANDING));
   await page.getByRole('button', { name: 'Read booking' }).click();
   await page.getByRole('link', { name: 'Plan a trip with this' }).click();
 
   await expect(page).toHaveURL(/\/plan$/);
   await expect(page.getByLabel('Arrival time')).toHaveValue('08:05');
-  await expect(page.getByLabel('Start date')).toHaveValue('2027-04-06');
+  await expect(page.getByLabel('Start date')).toHaveValue(LANDING);
 });
 
 /** Serious and critical WCAG violations on the page, one line each. */
@@ -138,7 +136,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Add a booking' }).click();
       await page
         .getByRole('textbox', { name: 'Confirmation text' })
-        .fill('Hotel Aurora, Via Sistina 4, Rome. Check-in 6 April 2027, check-out 9 April 2027');
+        .fill(
+          `Hotel Aurora, Via Sistina 4, Rome. Check-in ${inWords(LANDING)}, check-out ${inWords(addDays(LANDING, 3))}`,
+        );
       await page.getByRole('button', { name: 'Read booking' }).click();
       await expect(page.getByRole('dialog', { name: 'Check what was found' })).toBeVisible();
       all.push(...(await violations(page, 'booking')));

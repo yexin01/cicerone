@@ -170,8 +170,9 @@ describe('quarantined extraction', () => {
     const { llm } = stubLlm(() => extraction(list.map((name) => ({ name, note: 'n'.repeat(5000) }))));
     const { deps } = setup({ llm });
     const result = await importFromText(deps, { text: list.join(', ').slice(0, 19_000) }, signal);
-    expect(result.item.places).toHaveLength(20);
+    expect(result.item.places).toHaveLength(40);
     expect(result.item.places?.[0]?.note?.length).toBeLessThanOrEqual(300);
+    expect(result.notices).toContain('This names many places: only the first 40 were taken.');
   });
 
   it('matches names written in scripts without spaces', async () => {
@@ -250,6 +251,38 @@ describe('links', () => {
     );
     expect(list.item.places).toEqual([]);
     expect(list.notices.join(' ')).toMatch(/Takeout/);
+  });
+
+  it('finds the place of a link the maps app shares by its name alone', async () => {
+    const places = stubPlaces(() => [{ name: 'Pantheon', location: { lat: 41.8986, lng: 12.4769 } }]);
+    const { deps, web } = setup({ llm: null, places: places.places });
+    const url =
+      'https://maps.google.com?q=Pantheon,+Piazza+della+Rotonda,+00186+Roma+RM,+Italy' +
+      '&ftid=0x132f604f678640a9:0xcad165fa2036ce2c&entry=gps';
+    const result = await importFromUrl(deps, { url }, signal);
+    expect(places.queries).toEqual(['Pantheon']);
+    expect(result.item.places).toMatchObject([{ name: 'Pantheon', place: { id: 'p0' } }]);
+    expect(web.requested).toEqual([]);
+  });
+
+  it('does not search for a spot that has no name', async () => {
+    // Google in reference mode has no names to compare: any shop near the pin would be accepted
+    const places = stubPlaces(() => [{ location: { lat: 41.9, lng: 12.5 } }], {
+      id: 'google',
+      content: 'reference',
+    });
+    const { deps } = setup({ llm: null, places: places.places });
+    const result = await importFromUrl(deps, { url: 'https://www.google.com/maps?q=41.9,12.5' }, signal);
+    expect(places.queries).toEqual([]);
+    expect(result.item.places).toEqual([{ name: 'Pinned spot', location: { lat: 41.9, lng: 12.5 } }]);
+  });
+
+  it('asks for the name when a link holds only an id this server cannot look up', async () => {
+    const url = 'https://www.google.com/maps/place/?q=place_id:ChIJrTLr-GyuEmsRBfy61i59si0';
+    const { deps } = setup({ llm: null });
+    const result = await importFromUrl(deps, { url }, signal);
+    expect(result.item.places).toEqual([]);
+    expect(result.notices[0]).toMatch(/does not say which place/);
   });
 
   it('reads listing data without a model and says what was not read', async () => {

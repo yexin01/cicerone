@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test';
+import { comingDay } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 /** The smallest phone the app is laid out for. */
 test.use({ viewport: { width: 320, height: 640 } });
 
-const DATE = '2027-05-04';
+const DATE = comingDay(2, 120);
 const LONG = 'Supercalifragilisticexpialidocious'.repeat(3);
 
 const stop = (id: string, time: string, title: string) => ({

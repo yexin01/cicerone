@@ -8,9 +8,17 @@ import {
   MapPinned,
   Printer,
 } from 'lucide-react';
-import { lazy, Suspense, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useLocation } from 'wouter';
-import { Button, Menu, MenuItem, MenuSeparator, toast } from '../../components/ui/index.ts';
+import {
+  Button,
+  DialogUnavailable,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  onDemand,
+  toast,
+} from '../../components/ui/index.ts';
 import { useTrip, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits } from '../../lib/stores/ui.ts';
 import { copyText } from './model/clipboard.ts';
@@ -19,10 +27,12 @@ import { backupFile, calendarFile, geoAvailability, markdownFile, planText } fro
 import { privateInText } from './model/privacy.ts';
 import { requestPrint } from './model/printRequest.ts';
 
-const MapsDialog = lazy(() => import('./export/MapsDialog.tsx').then((m) => ({ default: m.MapsDialog })));
-const MapFilesDialog = lazy(() =>
-  import('./export/MapFilesDialog.tsx').then((m) => ({ default: m.MapFilesDialog })),
-);
+const MapsDialog = onDemand(() => import('./export/MapsDialog.tsx').then((m) => m.MapsDialog), {
+  Unavailable: DialogUnavailable,
+});
+const MapFilesDialog = onDemand(() => import('./export/MapFilesDialog.tsx').then((m) => m.MapFilesDialog), {
+  Unavailable: DialogUnavailable,
+});
 
 const listed = new Intl.ListFormat('en', { type: 'conjunction' });
 
@@ -156,10 +166,8 @@ export function ExportMenu({ tripId }: { tripId: string }) {
               : 'Text, files and printouts keep your notes and bookings. To send the plan without them, use Share.'}
         </Note>
       </Menu>
-      <Suspense fallback={null}>
-        {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-        {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-      </Suspense>
+      {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
     </>
   );
 }

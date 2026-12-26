@@ -119,6 +119,21 @@ describe('creating, listing and removing trips', () => {
     expect(open(storage).getState().trips[a]).toBeDefined();
   });
 
+  it('keeps both versions when a deleted trip has come back changed before Undo', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    const synced = tripIn(store, id);
+    editTitle(store, id, 'duomo', 'Cathedral');
+    const { restore } = store.getState().deleteTrip(id);
+    expect(store.getState().importTrips([synced]).imported).toEqual([id]);
+
+    restore();
+    expect(store.getState().order).toHaveLength(2);
+    const copy = store.getState().order.find((other) => other !== id)!;
+    expect(stopIn(store, copy, 'duomo').title).toBe('Cathedral');
+    expect(stopIn(store, id, 'duomo').title).not.toBe('Cathedral');
+  });
+
   it('duplicates a trip without its cloud link', () => {
     const store = open();
     const id = store.getState().createTrip(sampleItinerary());
@@ -301,6 +316,45 @@ describe('persistence', () => {
     expect(store.getState().persistError?.kind).toBe('newer_version');
     store.getState().createTrip(sampleItinerary({ id: 'other' }));
     expect(storage.getItem(TRIPS_STORAGE_KEY)).toBe(newer);
+  });
+
+  it('does not write over a trip a newer version converted, in a tab that was open before', () => {
+    const storage = createMemoryStorage();
+    const old = open(storage);
+    old.getState().createTrip(sampleItinerary());
+    old.getState().createTrip(sampleItinerary({ id: 'other' }));
+    // Another tab has the next version of the app, which keeps its trips in another form.
+    const envelope = stored(storage);
+    const trip = envelope.trips['trip-florence']!;
+    trip.itinerary = { ...trip.itinerary, schemaVersion: 3, stages: ['new'] } as unknown as Itinerary;
+    trip.rev += 60_000;
+    storage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(envelope));
+
+    old.getState().setTripMeta('other', { archived: true });
+    expect(storage.getItem(TRIPS_STORAGE_KEY)).toBe(JSON.stringify(envelope));
+    expect(old.getState().persistError?.kind).toBe('newer_version');
+  });
+
+  it('keeps what it does not know in trips it does not change, also on a later day', () => {
+    const storage = createMemoryStorage();
+    const old = open(storage);
+    old.getState().createTrip(sampleItinerary());
+    old.getState().createTrip(sampleItinerary({ id: 'other' }));
+    // Another tab runs a newer build, which has one more optional field.
+    const envelope = stored(storage);
+    const trip = envelope.trips['trip-florence']!;
+    trip.itinerary = { ...trip.itinerary, mood: 'calm' } as Itinerary;
+    trip.rev += 1;
+    storage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(envelope));
+
+    const reloaded = open(storage);
+    for (const store of [old, reloaded]) {
+      store.getState().setTripMeta('other', { archived: true });
+      expect(stored(storage).trips['trip-florence']!.itinerary).toHaveProperty('mood', 'calm');
+      clock += 36 * 60 * 60 * 1000;
+      store.getState().setTripMeta('other', { archived: false });
+      expect(stored(storage).trips['trip-florence']!.itinerary).toHaveProperty('mood', 'calm');
+    }
   });
 });
 

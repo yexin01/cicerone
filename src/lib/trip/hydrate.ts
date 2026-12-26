@@ -4,7 +4,7 @@
  * undo step, and the trip stays usable while it runs or when it fails.
  */
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { create } from 'zustand';
 import type { ActivityCheck } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
@@ -196,10 +196,22 @@ export interface TripHydration extends HydrationState {
   recheck: () => Promise<void>;
 }
 
-/** Mount once in the trip workspace: completes the trip once per opening. */
+/** On other dates other opening hours apply, so what the last check said is worth nothing. */
+function recheckForNewDates(tripId: string): void {
+  const itinerary = tripOf(tripId);
+  // A trip that is over is not verified, whenever that was last done.
+  const undated = itinerary && { ...itinerary, verifiedAt: undefined };
+  if (!undated || !needsRehydration(undated, new Date().toISOString()).verification) return;
+  cancelHydration(tripId);
+  void hydrateTrip(tripId, { force: true });
+}
+
+/** Mount once in the trip workspace: completes the trip once per opening, and again on new dates. */
 export function useTripHydration(tripId: string | null | undefined): TripHydration {
   const exists = useTripsStore((s) => Boolean(tripId && Object.hasOwn(s.trips, tripId)));
+  const firstDate = useTripsStore((s) => (tripId ? s.trips[tripId]?.days[0]?.date : undefined));
   const state = useHydrationStore((s) => (tripId ? s.byTrip[tripId] : undefined)) ?? IDLE;
+  const dated = useRef({ tripId, firstDate });
 
   useEffect(() => {
     if (!tripId || !exists) return undefined;
@@ -207,6 +219,13 @@ export function useTripHydration(tripId: string | null | undefined): TripHydrati
     void hydrateTrip(tripId);
     return release;
   }, [tripId, exists]);
+
+  useEffect(() => {
+    const before = dated.current;
+    dated.current = { tripId, firstDate };
+    if (!tripId || before.tripId !== tripId || !before.firstDate || !firstDate) return;
+    if (before.firstDate !== firstDate) recheckForNewDates(tripId);
+  }, [tripId, firstDate]);
 
   const recheck = useCallback(
     () => (tripId ? hydrateTrip(tripId, { force: true }) : Promise.resolve()),

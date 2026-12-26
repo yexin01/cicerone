@@ -34,6 +34,8 @@ const RouteResponse = z.object({
       }),
     )
     .optional(),
+  /** One for each of our points, with how far it is from the road. */
+  waypoints: z.array(z.object({ distance: z.number().optional() })).optional(),
 });
 const Cells = z.array(z.array(z.number().nullable()));
 const TableResponse = z.object({
@@ -99,10 +101,12 @@ export function createOsrmRouting(ctx: ProviderContext): ChainedProvider {
       if (!body) return null;
       const legs = body.routes?.[0]?.legs;
       if (legs?.length !== points.length - 1) throw unreadable();
-      return legs.map((leg) => ({
+      const gap = (i: number) => body.waypoints?.[i]?.distance ?? 0;
+      return legs.map((leg, i) => ({
         seconds: leg.duration,
         meters: leg.distance,
         polyline: legLine(leg.steps),
+        gaps: [gap(i), gap(i + 1)],
       }));
     },
     async table(points, mode, signal) {

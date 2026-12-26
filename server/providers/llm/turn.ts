@@ -1,6 +1,6 @@
 /**
  * One model turn: pick the model, call it under a deadline, retry what is transient, fall back when the
- * model is not available to this key. Every provider method is built from these turns.
+ * model is busy or not available to this key. Every provider method is built from these turns.
  *
  * Two rules hold everywhere: nothing is retried once text has reached the caller, and nothing outlives
  * the caller's abort signal.
@@ -12,10 +12,12 @@ import {
   attribute,
   classify,
   Failure,
+  isModelBusy,
   isModelUnavailable,
   type FailureKind,
   type GroundingTool,
   type RequestTraits,
+  worthReporting,
 } from './errors.ts';
 import type { ModelSelector } from './models.ts';
 import { addUsage, createTurnCollector, type Turn } from './response.ts';
@@ -23,10 +25,17 @@ import { addUsage, createTurnCollector, type Turn } from './response.ts';
 /** Per turn, covering retries and model fallback. */
 export const TIMEOUT_MS: Record<LlmTier, number> = { smart: 120_000, fast: 60_000 };
 const MAX_RETRIES = 2;
-/** A 429 that asks to wait longer than this is left to the caller. */
+/** A model that asks to wait longer than this is passed over, or left to the caller. */
 const MAX_RETRY_DELAY_MS = 10_000;
+/** A conversation is tied to its model: it sits out a limit per minute, or all its steps were in vain. */
+const MAX_TIED_RETRY_DELAY_MS = 65_000;
 const DEFAULT_RETRY_BASE_MS = 1000;
 const GROUNDING_OFF_TTL_S = 600;
+/** How long a busy model is passed over when it does not say so itself. */
+const REST_MS = 60_000;
+const MIN_REST_MS = 10_000;
+/** A used-up daily quota, which names a delay of seconds as well, is looked at once an hour. */
+const MAX_REST_MS = 3600_000;
 
 const TRANSIENT = new Set<FailureKind>([
   'rate_limited',
@@ -155,12 +164,15 @@ export function createTurnRunner(deps: {
     }
   }
 
-  function retryDelay(failure: Failure, retries: number): number | undefined {
+  function retryDelay(failure: Failure, retries: number, longest: number): number | undefined {
     if (!TRANSIENT.has(failure.kind) && !ONCE.has(failure.kind)) return undefined;
-    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > MAX_RETRY_DELAY_MS) return undefined;
+    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > longest) return undefined;
     const backoff = retryBaseMs * 2 ** retries * (0.5 + Math.random() / 2);
     return Math.max(backoff, failure.retryDelayMs ?? 0);
   }
+
+  const restMs = ({ kind, retryDelayMs = REST_MS }: Failure): number =>
+    kind === 'quota_exhausted' ? MAX_REST_MS : Math.min(Math.max(retryDelayMs, MIN_REST_MS), MAX_REST_MS);
 
   async function rememberRefusal(failure: Failure, tier: LlmTier): Promise<void> {
     for (const tool of failure.tools ?? []) {
@@ -180,10 +192,27 @@ export function createTurnRunner(deps: {
     const progress = { emitted: false };
     // a refusal of a request with extras may be about the extras, so the model is not blamed for it
     const scope = [...traits.grounding, ...(traits.media ? ['media'] : [])].join('+') || undefined;
-    const skipped: string[] = [];
+    /** What to hold against the models passed over once another one has taken the same request. */
+    const suspicions: Array<() => void> = [];
     let refusal: Failure | undefined;
     let retries = 0;
     let retriedOddReply = false;
+
+    /** Notes for later requests why a model is passed over. */
+    const passOver = (model: string, failure: Failure) => {
+      refusal = worthReporting(refusal, failure);
+      const { kind, status } = failure;
+      if (isModelUnavailable(kind)) {
+        if (kind === 'model_missing' || !scope) selector.markUnavailable(model);
+        else suspicions.push(() => selector.markUnavailable(model, scope));
+        return;
+      }
+      const rest = () => selector.rest(model, restMs(failure), scope);
+      // an internal error or a timeout on their side can also come from what this request asks
+      if (kind === 'server' || kind === 'gateway_timeout') suspicions.push(rest);
+      else rest();
+      logger.warn('gemini: passing over a busy model', { tier, model, reason: kind, status });
+    };
 
     try {
       const candidates = spec.model ? [spec.model][Symbol.iterator]() : selector.candidates(tier, scope);
@@ -194,12 +223,12 @@ export function createTurnRunner(deps: {
 
         // the log names the last model tried, also when the call fails
         stats.model = model;
+        let retriedHere = false;
         for (;;) {
           try {
             const turn = yield* attempt(spec, model, deadline.signal, progress);
-            // another model took the same request, so the skipped ones refuse exactly this kind
-            for (const other of skipped) selector.markUnavailable(other, scope);
-            if (skipped.length === 0) selector.confirm(tier, model, scope);
+            for (const settle of suspicions) settle();
+            selector.confirm(tier, model, scope);
             stats.steps++;
             stats.usage = addUsage(stats.usage, turn.usage);
             return { ...turn, model };
@@ -211,20 +240,24 @@ export function createTurnRunner(deps: {
             });
             stats.detail = failure.detail;
             if (!progress.emitted) {
-              if (isModelUnavailable(failure.kind) && !spec.model) {
-                refusal = failure;
-                if (failure.kind === 'model_missing' || !scope) selector.markUnavailable(model);
-                else skipped.push(model);
-                break;
-              }
-              const delay = retryDelay(failure, retries);
-              const spent = ONCE.has(failure.kind) && retriedOddReply;
+              const elsewhere = isModelUnavailable(failure.kind) || isModelBusy(failure.kind);
+              const tied = spec.model !== undefined;
+              const delay = retryDelay(failure, retries, tied ? MAX_TIED_RETRY_DELAY_MS : MAX_RETRY_DELAY_MS);
+              // with another model to turn to, one second chance is enough
+              const spent = elsewhere && !tied ? retriedHere : ONCE.has(failure.kind) && retriedOddReply;
               if (delay !== undefined && !spent && delay < deadline.remaining()) {
                 retriedOddReply ||= ONCE.has(failure.kind);
+                retriedHere = true;
                 retries++;
                 stats.retries++;
                 await sleep(delay, deadline.signal);
                 continue;
+              }
+              if (elsewhere) {
+                passOver(model, failure);
+                if (!tied) break;
+                // the day is over for this model only: asked again, another one starts the conversation
+                if (failure.kind === 'quota_exhausted') throw new Failure('rate_limited', failure);
               }
             }
             if (failure.kind === 'grounding') await rememberRefusal(failure, tier);
@@ -234,8 +267,9 @@ export function createTurnRunner(deps: {
       }
 
       const failure = refusal ?? new Failure('model_missing');
+      const refused = isModelUnavailable(failure.kind) && failure.kind !== 'model_missing';
       // every model refused a grounded request: the tool is what they refuse
-      if (traits.grounding.length > 0 && failure.kind !== 'model_missing') {
+      if (traits.grounding.length > 0 && (refused || failure.kind === 'quota_exhausted')) {
         const grounding = new Failure('grounding', { status: failure.status, tools: traits.grounding });
         await rememberRefusal(grounding, tier);
         throw grounding;

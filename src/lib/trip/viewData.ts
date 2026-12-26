@@ -124,7 +124,19 @@ function retimeAfterLegs(day: DayPlan, first: number, options: LegApplyOptions):
     else if (asked !== undefined && notAfter(asked, starts[i])) notBefore[activity.id] = asked;
   });
   // Unknown journeys keep the gap they have unless the day is being rescheduled anyway.
-  return retimeDay(day, { notBefore, fixedIds, ...(edited ? {} : { defaultTravelMinutes: 0 }) }).day;
+  const next = retimeDay(day, { notBefore, fixedIds, ...(edited ? {} : { defaultTravelMinutes: 0 }) }).day;
+  return {
+    ...next,
+    activities: next.activities.map((a, i) => (a.time === day.activities[i]?.time ? a : withoutClosed(a))),
+  };
+}
+
+/** "Closed" was said of the old time. The engine recomputes every other warning, but knows no hours. */
+function withoutClosed(activity: Activity): Activity {
+  if (!activity.warnings?.some((w) => w.code === 'closed')) return activity;
+  const next = { ...activity, warnings: activity.warnings.filter((w) => w.code !== 'closed') };
+  if (next.warnings.length === 0) delete (next as Activity).warnings;
+  return next;
 }
 
 export function applyLegFacts(

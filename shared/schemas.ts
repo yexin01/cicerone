@@ -20,6 +20,10 @@
 
 import { z } from 'zod';
 
+/**
+ * Raise it when trips hold something that must not get lost: tabs and devices still running an older
+ * build then leave such trips alone, whereas a new optional field is dropped when they edit the trip.
+ */
 export const SCHEMA_VERSION = 2 as const;
 
 /* ------------------------------------------------------------------ */
@@ -396,6 +400,11 @@ export const ExtractedPlaceSchema = z.object({
    * Lets an unmatched pin still appear on the map and join the plan with coordinates.
    */
   location: LatLngSchema.optional(),
+  /**
+   * Which part of the world an unmatched place is in, when its source says no more (most maps links).
+   * Good for searching around there, too vague for a pin.
+   */
+  around: LatLngSchema.optional(),
 });
 export type ExtractedPlace = z.infer<typeof ExtractedPlaceSchema>;
 
@@ -480,6 +489,8 @@ export type Itinerary = z.infer<typeof ItinerarySchema>;
 /* Trip input (what the planner form produces)                         */
 /* ------------------------------------------------------------------ */
 
+export const MAX_TRIP_DAYS = 30;
+
 export const TripInputSchema = z.object({
   /** Free text; may name several cities ("Rome, Florence and Venice"). */
   destination: z.string().min(1).max(200),
@@ -493,7 +504,7 @@ export const TripInputSchema = z.object({
     })
     .optional(),
   startDate: DateSchema,
-  durationDays: z.number().int().min(1).max(30),
+  durationDays: z.number().int().min(1).max(MAX_TRIP_DAYS),
   /** On-trip budget for the whole party. Omit to let the planner propose one. */
   budgetAmount: z.number().nonnegative().optional(),
   /** ISO 4217 code for `budgetAmount`. */

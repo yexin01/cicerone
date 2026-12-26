@@ -5,6 +5,7 @@
 
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { editWithUndo } from '../../../components/trip/undo.ts';
 import {
   Badge,
   Button,
@@ -35,7 +36,6 @@ import type { NewActivity, ProposedChange } from '../../../../shared/ops.ts';
 import type { PlaceSummary } from '../../../../shared/schemas.ts';
 import { PlaceCard } from '../../places/index.ts';
 import { keepTimes } from '../../../lib/trip/keepTimes.ts';
-import { editWithUndo } from '../shared/undo.ts';
 
 const STEERS = [
   { label: 'Cheaper', hint: 'cheaper' },

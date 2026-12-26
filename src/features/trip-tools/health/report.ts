@@ -4,8 +4,8 @@
  */
 
 import type { TripWarnings } from '../../../lib/stores/trips.ts';
-import { countLabel } from '../../../lib/trip/labels.ts';
-import { allStops, type Stop } from '../../../lib/trip/selectors.ts';
+import { countLabel, distinctWarnings } from '../../../lib/trip/labels.ts';
+import { allStops, placeStops, type Places, type Stop } from '../../../lib/trip/selectors.ts';
 import { hopsOf } from '../../../lib/trip/itinerary.ts';
 import { computeBudget } from '../../../../shared/engine/budget.ts';
 import { getSelectedOption, walkLimitMinutes } from '../../../../shared/engine/transport.ts';
@@ -13,7 +13,6 @@ import { formatDate, tryParseTime } from '../../../../shared/engine/time.ts';
 import { formatMoney } from '../../../../shared/format.ts';
 import { paceSettings } from '../../../../shared/personalization.ts';
 import type {
-  Activity,
   ActivityWarning,
   ActivityWarningCode,
   Itinerary,
@@ -52,15 +51,12 @@ export function findingsOf(trip: Itinerary, warnings: TripWarnings): Item[] {
     };
   });
   const stops = allStops(trip).flatMap((stop) =>
-    (warnings.byActivity[stop.activity.id] ?? [])
-      // A clash with a locked stop is reported twice in the same words; it is one finding.
-      .filter((warning, i, all) => all.findIndex((w) => w.message === warning.message) === i)
-      .map((warning): Item => ({
-        key: `${stop.activity.id}|${warning.code}|${warning.message}`,
-        warning,
-        stop,
-        dayNumber: stop.dayNumber,
-      })),
+    distinctWarnings(warnings.byActivity[stop.activity.id] ?? []).map((warning): Item => ({
+      key: `${stop.activity.id}|${warning.code}|${warning.message}`,
+      warning,
+      stop,
+      dayNumber: stop.dayNumber,
+    })),
   );
   return [...whole, ...stops];
 }
@@ -84,48 +80,7 @@ export function groupByDay(trip: Itinerary, items: readonly Item[]): DayGroup[] 
 
 export const needsAttention = (item: Item): boolean => item.warning.severity !== 'info';
 
-/* Places and opening hours -------------------------------------------- */
-
-const NOT_A_PLACE: ReadonlySet<Activity['type']> = new Set<Activity['type']>([
-  'logistics',
-  'blocked',
-  'transport',
-  'custom',
-]);
-
-/** Stops that stand for somewhere to go (the set the server looks up). */
-export const placeStops = (trip: Itinerary): Stop[] =>
-  allStops(trip).filter((s) => s.activity.place !== undefined || !NOT_A_PLACE.has(s.activity.type));
-
-export interface Places {
-  total: number;
-  verified: number;
-  /** Located, but the name could not be compared. */
-  ambiguous: number;
-  /** Where the matched places come from. */
-  sources: string[];
-  /** All of them are the demo's made-up places, which nobody should take for real ones. */
-  sample: boolean;
-}
-
-const PROVIDER_NAMES = {
-  google: 'Google Maps',
-  osm: 'OpenStreetMap',
-  wikipedia: 'Wikipedia',
-  mock: 'demo data',
-} as const;
-
-export function placesOf(trip: Itinerary): Places {
-  const stops = placeStops(trip);
-  const providers = new Set(stops.flatMap((s) => (s.activity.place ? [s.activity.place.provider] : [])));
-  return {
-    total: stops.length,
-    verified: stops.filter((s) => s.activity.verification === 'verified').length,
-    ambiguous: stops.filter((s) => s.activity.verification === 'ambiguous').length,
-    sources: [...providers].map((provider) => PROVIDER_NAMES[provider]),
-    sample: providers.size === 1 && providers.has('mock'),
-  };
-}
+/* Opening hours --------------------------------------------------------- */
 
 export interface HoursState {
   /**
@@ -347,7 +302,9 @@ export function checksOf(input: CheckInput): CheckLine[] {
   const pace = preferences.pace ? paceSettings(preferences.pace) : null;
 
   const placesDetail = [
-    `${places.verified} of ${places.total} matched.`,
+    places.total === 0
+      ? 'None of your stops is a place to look up.'
+      : `${places.verified} of ${places.total} matched.`,
     places.ambiguous > 0 ? `${places.ambiguous} located, name not compared.` : '',
     unmatched - places.ambiguous > 0 ? `${unmatched - places.ambiguous} not matched.` : '',
   ].filter(Boolean);

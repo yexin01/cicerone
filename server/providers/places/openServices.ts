@@ -1,9 +1,10 @@
 /**
  * Access to the free open-data services, shared by the places and geocoding providers.
  *
- * Their usage policies allow about one request per second for the whole application, so every
- * service has one queue, answers are cached for a day and failures for ten minutes, and a service
- * that tells us to slow down is left alone for a while.
+ * The usage policies of the public servers allow about one request per second for the whole
+ * application, so every service has one queue, answers are cached for a day, and a service that is
+ * down or tells us to slow down is left alone for a while. Most callers have a second service to ask,
+ * so one that hangs has to be given up while there is still time for that.
  */
 import { z } from 'zod';
 import { createQueue } from '../../lib/concurrency.ts';
@@ -11,71 +12,110 @@ import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
 import type { ProviderContext } from '../context.ts';
 import { ownCountryCode } from '../facts/territories.ts';
-import { abortable, isAbortError, upstreamStatus } from './common.ts';
+import { paceFor, type Pace } from '../pace.ts';
+import { isOutage, NotAskedError, upstreamStatus } from '../upstream.ts';
+import { abortable } from './common.ts';
 
 const DAY_SECONDS = 86_400;
-const FAILURE_SECONDS = 600;
+const REFUSAL_SECONDS = 600;
 const COOLDOWN_MS = 60_000;
-/** Beyond this many waiting requests an answer would come too late to matter. */
-const MAX_WAITING = 40;
-
-class CoolingDown extends AppError {}
+/** The rest after an outage; twice as long each time the service is still down after it. */
+const REST_MS = 5_000;
+const LONGEST_REST_MS = 60_000;
 
 export interface OpenService {
   /** The cached answer for `key`, or the result of `task`, run in this service's queue. */
   cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
+  /** Files what came along with another answer, so that it need not be asked for again. */
+  remember(key: string, value: unknown): Promise<void>;
+  /** Those of the keys that have no answer on file. */
+  unknown(keys: readonly string[]): Promise<string[]>;
+  /** Runs a request in this service's queue without filing its answer. */
+  request<T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
 }
 
-function createService(
-  ctx: ProviderContext,
-  name: string,
-  opts: { concurrency?: number; minIntervalMs: number },
-): OpenService {
-  const queue = createQueue({ concurrency: opts.concurrency ?? 1, minIntervalMs: opts.minIntervalMs });
-  let blockedUntil = 0;
-  let waiting = 0;
-  const busy = () =>
-    new CoolingDown('rate_limited', 'A free map data service is busy. Please try again shortly.', {
+function createService(ctx: ProviderContext, name: string, pace: Pace): OpenService {
+  const queue = createQueue(pace);
+  /** Requests whose turn has not come. */
+  const waiting = new Set<AbortController>();
+  let restUntil = 0;
+  /** Outages in a row. After one, a single request at a time finds out whether it is over. */
+  let outages = 0;
+  let trying = false;
+
+  const notAsked = () =>
+    new NotAskedError('rate_limited', 'A free map data service is busy. Please try again shortly.', {
       details: { service: name },
     });
 
+  function learnFrom(err: unknown) {
+    const status = upstreamStatus(err);
+    const told = status === 429 || status === 403 || status === 406;
+    if (!told && !isOutage(err)) {
+      // it answered: only this one request was wrong
+      outages = 0;
+      return;
+    }
+    // what was already under way when the rest began says nothing new
+    if (!told && Date.now() < restUntil) return;
+    const ms = told ? COOLDOWN_MS : Math.min(LONGEST_REST_MS, REST_MS * 2 ** outages);
+    outages++;
+    restUntil = Date.now() + ms;
+    // whoever still waits is better served by the next service than at the end of the rest
+    for (const turn of waiting) turn.abort();
+    ctx.logger.warn('open data service left alone', { service: name, status, ms });
+  }
+
   async function enqueue<T>(task: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    if (waiting >= MAX_WAITING || Date.now() < blockedUntil) throw busy();
-    waiting++;
+    if (waiting.size >= pace.maxWaiting || Date.now() < restUntil || trying) throw notAsked();
+    const trial = outages > 0;
+    trying = trial;
+    const turn = new AbortController();
+    waiting.add(turn);
     try {
-      return await queue.run(async () => {
-        if (Date.now() < blockedUntil) throw busy();
-        try {
-          return await task();
-        } catch (err) {
-          const status = upstreamStatus(err);
-          if (status === 429 || status === 403 || status === 406) {
-            blockedUntil = Date.now() + COOLDOWN_MS;
-            ctx.logger.warn('open data service asked us to slow down', { service: name, status });
+      return await queue.run(
+        async () => {
+          waiting.delete(turn);
+          try {
+            const answer = await task();
+            outages = 0;
+            return answer;
+          } catch (err) {
+            if (!signal?.aborted) learnFrom(err);
+            throw err;
           }
-          throw err;
-        }
-      }, signal);
+        },
+        signal ? AbortSignal.any([signal, turn.signal]) : turn.signal,
+      );
+    } catch (err) {
+      throw turn.signal.aborted && !signal?.aborted ? notAsked() : err;
     } finally {
-      waiting--;
+      waiting.delete(turn);
+      if (trial) trying = false;
     }
   }
 
   return {
+    remember: (key, value) => ctx.cache.set(`open:${name}:${key}`, value, DAY_SECONDS),
+    async unknown(keys) {
+      const filed = await Promise.all(keys.map((key) => ctx.cache.get(`open:${name}:${key}`)));
+      return keys.filter((_, i) => filed[i] === undefined);
+    },
+    request: (signal, task) => abortable(enqueue(task, signal), signal),
     async cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
       throwIfAborted(signal);
       const cacheKey = `open:${name}:${key}`;
       // under its own key: the cache never stores what throws, and this one lives shorter
-      const failedKey = `open-failed:${name}:${key}`;
-      const failed = await ctx.cache.get<AppError>(failedKey);
-      if (failed) throw failed;
+      const refusedKey = `open-refused:${name}:${key}`;
+      const refused = await ctx.cache.get<AppError>(refusedKey);
+      if (refused) throw refused;
       const work = ctx.cache.wrap<T>(cacheKey, DAY_SECONDS, async () => {
         try {
           return await enqueue(task, signal);
         } catch (err) {
-          // an abort or our own cooldown says nothing about the request
-          if (!isAbortError(err) && !signal?.aborted && !(err instanceof CoolingDown)) {
-            await ctx.cache.set(failedKey, toAppError(err), FAILURE_SECONDS);
+          // a refused request would be refused again; an outage says nothing about the request
+          if (upstreamStatus(err) !== undefined && !isOutage(err)) {
+            await ctx.cache.set(refusedKey, toAppError(err), REFUSAL_SECONDS);
           }
           throw err;
         }
@@ -162,7 +202,8 @@ function box(south: number, west: number, north: number, east: number): Bounding
     : undefined;
 }
 
-const NAME_TAGS = /^(name(:[a-z]{2,3}(-[a-z]+)?)?|alt_name|official_name|int_name|short_name|brand)$/i;
+const NAME_TAGS =
+  /^(name|alt_name|official_name|int_name|short_name|loc_name|nat_name|brand)(:[a-z]{2,3}(-[a-z]+)?)?$/i;
 
 export function knownNames(tags: Record<string, string>): string[] {
   const values = Object.entries(tags)
@@ -252,7 +293,10 @@ const NominatimItem = z.object({
   boundingbox: z.array(z.coerce.number()).length(4).optional().catch(undefined),
 });
 
-function fromNominatim(item: z.infer<typeof NominatimItem>, language: string | undefined): OsmFeature {
+/** Everything an `OsmFeature` is made of, so that a search answer is as good as a lookup. */
+const NOMINATIM_FIELDS = { format: 'jsonv2', addressdetails: '1', extratags: '1', namedetails: '1' };
+
+function fromNominatim(item: z.infer<typeof NominatimItem>, language: string): OsmFeature {
   const tagKey = item.category ?? item.class;
   const names = item.namedetails ?? {};
   const address = item.address ?? {};
@@ -342,16 +386,26 @@ const CityAnswer = z.object({ results: z.array(z.unknown()).optional() });
 /* Clients                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Every request names its own patience: see `TIMEOUTS`. */
+type JsonRequest = HttpInit & { timeoutMs: number };
+
 export interface OpenData {
   photonSearch(params: URLSearchParams, signal?: AbortSignal): Promise<OsmFeature[]>;
   photonReverse(params: URLSearchParams, signal?: AbortSignal): Promise<OsmFeature[]>;
-  nominatimSearch(params: URLSearchParams, language?: string, signal?: AbortSignal): Promise<OsmFeature[]>;
-  nominatimLookup(params: URLSearchParams, language?: string, signal?: AbortSignal): Promise<OsmFeature[]>;
+  nominatimSearch(
+    query: Record<string, string>,
+    language: string,
+    signal?: AbortSignal,
+  ): Promise<OsmFeature[]>;
+  /** One object by its `ref`, or `null` when Nominatim does not list it. */
+  nominatimLookup(ref: string, language: string, signal?: AbortSignal): Promise<OsmFeature | null>;
+  /** Files the answers to many such lookups with one request for each fifty of them. */
+  nominatimPrefetch(refs: readonly string[], language: string, signal?: AbortSignal): Promise<void>;
   overpass(query: string, signal?: AbortSignal): Promise<OsmFeature[]>;
   cities(params: URLSearchParams, signal?: AbortSignal): Promise<City[]>;
   city(id: string, language: string | undefined, signal?: AbortSignal): Promise<City | null>;
   wikimedia: OpenService;
-  getJson(url: string, init?: HttpInit): Promise<unknown>;
+  getJson(url: string, init: JsonRequest): Promise<unknown>;
 }
 
 const base = (value: string | undefined, fallback: string, endpoint?: RegExp) => {
@@ -359,41 +413,63 @@ const base = (value: string | undefined, fallback: string, endpoint?: RegExp) =>
   return endpoint ? url.replace(endpoint, '') : url;
 };
 
+/**
+ * Each answers within a second as a rule. Photon and the city table are asked first and have others
+ * behind them, so they get the least; an Overpass query may itself take ten seconds.
+ */
+const TIMEOUTS = { photon: 4_000, openMeteo: 4_000, nominatim: 6_000, overpass: 15_000 };
+
+/** Objects that Nominatim looks up in one request. */
+const LOOKUPS_AT_ONCE = 50;
+/** "way/123" as Nominatim writes it: "W123". */
+const osmId = (ref: string) => `${ref.charAt(0).toUpperCase()}${ref.slice(ref.indexOf('/') + 1)}`;
+
+/** What the public servers of OpenStreetMap ask for. */
+const POLITE: Pace = { concurrency: 1, minIntervalMs: 1000, maxWaiting: 40 };
+
 function createOpenData(ctx: ProviderContext): OpenData {
   const { env } = ctx;
-  const photon = createService(ctx, 'photon', { minIntervalMs: 1000 });
-  const nominatim = createService(ctx, 'nominatim', { minIntervalMs: 1000 });
-  const overpass = createService(ctx, 'overpass', { minIntervalMs: 1000 });
-  // Open-Meteo and Wikimedia publish far higher limits
-  const openMeteo = createService(ctx, 'open-meteo', { concurrency: 3, minIntervalMs: 150 });
-  const wikimedia = createService(ctx, 'wikimedia', { concurrency: 2, minIntervalMs: 250 });
-
   const photonUrl = base(env.photonUrl, 'https://photon.komoot.io', /\/api$/);
   const nominatimUrl = base(env.nominatimUrl, 'https://nominatim.openstreetmap.org', /\/search$/);
   const overpassUrl = base(env.overpassUrl, 'https://overpass-api.de/api/interpreter');
   const meteoHost = env.openMeteoApiKey ? 'customer-geocoding-api' : 'geocoding-api';
   const meteoUrl = `https://${meteoHost}.open-meteo.com/v1`;
 
+  // still one a second, but a slow answer does not hold up the others
+  const photon = createService(ctx, 'photon', paceFor(photonUrl, { ...POLITE, concurrency: 3 }));
+  const nominatim = createService(ctx, 'nominatim', paceFor(nominatimUrl, POLITE));
+  const overpass = createService(ctx, 'overpass', paceFor(overpassUrl, POLITE));
+  // Open-Meteo and Wikimedia publish far higher limits
+  const openMeteo = createService(ctx, 'open-meteo', { concurrency: 3, minIntervalMs: 150, maxWaiting: 40 });
+  const wikimedia = createService(ctx, 'wikimedia', { concurrency: 2, minIntervalMs: 250, maxWaiting: 40 });
+
   // retries would break the spacing the queues keep
-  const getJson = (url: string, init: HttpInit = {}) =>
-    ctx.http.fetchJson<unknown>(url, { retries: 0, timeoutMs: 8000, ...init });
+  const getJson = (url: string, init: JsonRequest) =>
+    ctx.http.fetchJson<unknown>(url, { retries: 0, ...init });
 
   const photonCall = (path: string, params: URLSearchParams, signal?: AbortSignal) => {
     const url = `${photonUrl}/${path}?${params.toString()}`;
     return photon.cached(url, signal, async () => {
-      const data = await getJson(url, { signal, label: `photon.${path}` });
+      const data = await getJson(url, { signal, label: `photon.${path}`, timeoutMs: TIMEOUTS.photon });
       const { features } = parseAnswer(PhotonAnswer, data, 'photon');
       return parseEach(PhotonFeature, features).map(fromPhoton);
     });
   };
 
-  const nominatimCall = (path: string, params: URLSearchParams, language?: string, signal?: AbortSignal) => {
-    const url = `${nominatimUrl}/${path}?${params.toString()}`;
-    return nominatim.cached(`${language ?? ''} ${url}`, signal, async () => {
-      const data = await getJson(url, { signal, label: `nominatim.${path}` });
-      const items = parseAnswer(z.array(z.unknown()), data, 'nominatim');
-      return parseEach(NominatimItem, items).map((item) => fromNominatim(item, language));
+  const nominatimCall = async (
+    path: 'search' | 'lookup',
+    query: Record<string, string>,
+    language: string,
+    signal: AbortSignal | undefined,
+  ) => {
+    const params = new URLSearchParams({ ...query, ...NOMINATIM_FIELDS, 'accept-language': language });
+    const data = await getJson(`${nominatimUrl}/${path}?${params.toString()}`, {
+      signal,
+      label: `nominatim.${path}`,
+      timeoutMs: TIMEOUTS.nominatim,
     });
+    const items = parseAnswer(z.array(z.unknown()), data, 'nominatim');
+    return parseEach(NominatimItem, items).map((item) => fromNominatim(item, language));
   };
 
   const cityCall = (path: 'search' | 'get', params: URLSearchParams, signal?: AbortSignal) => {
@@ -404,7 +480,9 @@ function createOpenData(ctx: ProviderContext): OpenData {
       const data = await getJson(`${meteoUrl}/${path}?${query.toString()}`, {
         signal,
         label: `open-meteo.${path}`,
-        okStatuses: path === 'get' ? [404] : [],
+        timeoutMs: TIMEOUTS.openMeteo,
+        // an id it does not know is a "bad request" to this service
+        okStatuses: path === 'get' ? [400, 404] : [],
       });
       if (path === 'get') return parseEach(City, [data]);
       return parseEach(City, parseAnswer(CityAnswer, data, 'open-meteo').results ?? []);
@@ -414,8 +492,32 @@ function createOpenData(ctx: ProviderContext): OpenData {
   return {
     photonSearch: (params, signal) => photonCall('api', params, signal),
     photonReverse: (params, signal) => photonCall('reverse', params, signal),
-    nominatimSearch: (params, language, signal) => nominatimCall('search', params, language, signal),
-    nominatimLookup: (params, language, signal) => nominatimCall('lookup', params, language, signal),
+    nominatimSearch: (query, language, signal) =>
+      nominatim.cached(`search ${language} ${JSON.stringify(query)}`, signal, async () => {
+        const found = await nominatimCall('search', query, language, signal);
+        // the details of a place are asked for right after it was found
+        await Promise.all(found.map((f) => nominatim.remember(`${language} ${f.ref}`, f)));
+        return found;
+      }),
+    nominatimLookup: (ref, language, signal) =>
+      nominatim.cached(`${language} ${ref}`, signal, async () => {
+        const [found] = await nominatimCall('lookup', { osm_ids: osmId(ref) }, language, signal);
+        return found ?? null;
+      }),
+    async nominatimPrefetch(refs, language, signal) {
+      const keyOf = (ref: string) => `${language} ${ref}`;
+      const wanted = new Map([...new Set(refs)].map((ref) => [keyOf(ref), ref]));
+      const missing = (await nominatim.unknown([...wanted.keys()])).map((key) => wanted.get(key) ?? '');
+      // a single one gains nothing
+      for (let i = 0; i < missing.length - 1; i += LOOKUPS_AT_ONCE) {
+        const some = missing.slice(i, i + LOOKUPS_AT_ONCE);
+        const found = await nominatim.request(signal, () =>
+          nominatimCall('lookup', { osm_ids: some.map(osmId).join(',') }, language, signal),
+        );
+        const byRef = new Map(found.map((feature) => [feature.ref, feature]));
+        await Promise.all(some.map((ref) => nominatim.remember(keyOf(ref), byRef.get(ref) ?? null)));
+      }
+    },
     overpass: (query, signal) =>
       overpass.cached(query, signal, async () => {
         const data = await getJson(overpassUrl, {
@@ -423,7 +525,7 @@ function createOpenData(ctx: ProviderContext): OpenData {
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ data: query }).toString(),
           signal,
-          timeoutMs: 15_000,
+          timeoutMs: TIMEOUTS.overpass,
           label: 'overpass.query',
         });
         const { elements, remark } = parseAnswer(OverpassAnswer, data, 'overpass');

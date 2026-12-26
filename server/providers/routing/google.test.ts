@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TransportOptionSchema } from '../../../shared/schemas.ts';
 import type { ChainQuery, RoutePoint } from '../../types.ts';
+import { fakeClock, never, settle } from '../places/testkit.ts';
 import { status, stubFetch, testContext, type Call } from './__fixtures__/context.ts';
 import dayFixture from './__fixtures__/google-day.json' with { type: 'json' };
 import matrixFixture from './__fixtures__/google-matrix.json' with { type: 'json' };
@@ -216,6 +217,11 @@ describe('a day of walking, cycling and driving', () => {
 });
 
 describe('public transport', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   const timed = { modes: ['walk' as const, 'transit' as const], departureTime: '2027-03-02T08:00:00.000Z' };
 
   it('asks only about long walks, without any step content in EEA mode', async () => {
@@ -296,8 +302,42 @@ describe('public transport', () => {
 
   it('leaves a leg without transit where Google has none', async () => {
     stubFetch((call) => (isTransit(call) ? {} : dayFixture));
-    const legs = await createGoogleRouting(testContext()).computeChain?.(query(timed));
-    expect(legs?.[0]?.map((o) => o.id)).toEqual(['walk']);
+    const legs = await createGoogleRouting(testContext()).routeLegs?.(query(timed));
+    expect(legs?.[0]?.options.map((o) => o.id)).toEqual(['walk']);
+    expect(legs?.[0]?.unreachable).toEqual(['transit']);
+  });
+
+  it('still tells the walks when public transport takes too long', async () => {
+    fakeClock();
+    const calls = stubFetch((call) => (isTransit(call) ? never() : dayFixture));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 5_000);
+    const long = Array.from({ length: 3 }, (_, i) => ({ location: { lat: 41.8 + i / 10, lng: 12.4 } }));
+    const routing = createGoogleRouting(testContext());
+    const legs = await settle(routing.routeLegs!(query({ ...timed, points: long, signal: stop.signal })));
+    expect(calls.filter(isTransit).length).toBeGreaterThan(0);
+    expect(legs.map(({ options }) => options.map((o) => o.id))).toEqual([['walk'], ['walk']]);
+    // nobody has said that there is no connection
+    expect(legs.flatMap(({ unreachable }) => unreachable)).toEqual([]);
+  });
+
+  it('takes "no route" for a fact only where Google knows the streets', async () => {
+    const modeOf = (call: Call) => (call.body as { travelMode: string }).travelMode;
+    const modes = ['walk' as const, 'drive' as const];
+    // a town without cars
+    stubFetch((call) => (modeOf(call) === 'DRIVE' ? {} : dayFixture));
+    const town = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(town?.[0]).toMatchObject({ options: [{ id: 'walk' }], unreachable: ['drive'] });
+    // South Korea, where it has neither
+    stubFetch(() => ({}));
+    const seoul = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(seoul?.[0]).toEqual({ options: [], unreachable: [] });
+    // a request that Google does not accept says nothing about the way
+    stubFetch((call) =>
+      modeOf(call) === 'DRIVE' ? status(400, { error: { code: 400, message: 'Bad' } }) : dayFixture,
+    );
+    const refused = await createGoogleRouting(testContext()).routeLegs?.(query({ modes }));
+    expect(refused?.[0]).toMatchObject({ options: [{ id: 'walk' }], unreachable: [] });
   });
 });
 
