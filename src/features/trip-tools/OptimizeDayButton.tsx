@@ -39,7 +39,8 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
         }
       >
         Nothing to reorder: it takes two stops next to each other that are free to move. Locked stops, meals,
-        bookings, travel, stops without a place and what has already begun keep their position.
+        bookings, travel, evening plans, stops you gave a time, stops without a place and what has already
+        begun keep their position.
       </Popover>
     );
   }
