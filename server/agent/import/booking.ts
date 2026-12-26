@@ -110,10 +110,11 @@ function reader(evidence: Evidence) {
       const { departDate, departTime, arriveTime } = leg;
       const said = raw?.trim() || undefined;
       if (departDate && arriveTime) {
-        // another leg may land at the same time of day, on the day it leaves
+        // without the mark this time may be when it leaves, or when another leg lands the same day
         const marks = evidence.daysLater(arriveTime);
         const [days, ...others] = [...marks].filter((later) => later > 0);
-        const isSure = others.length === 0 && (!marks.has(0) || landsEarlier(leg));
+        const isSure =
+          others.length === 0 && (!marks.has(0) || arriveTime === departTime || landsEarlier(leg));
         if (days && (isSure || said === addDays(departDate, days))) {
           return { arriveDate: addDays(departDate, days) };
         }
