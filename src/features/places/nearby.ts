@@ -2,10 +2,10 @@
 
 import { locatedStops, findStop } from '../../lib/trip/selectors.ts';
 import { centroid, haversineMeters } from '../../../shared/engine/geo.ts';
+import { kindOfPlace } from '../../../shared/engine/placeKind.ts';
 import { scoreForProfile } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import type { Itinerary, LatLng, PlaceSummary } from '../../../shared/schemas.ts';
-import { activityFromPlace } from './activityFromPlace.ts';
 
 export interface Category {
   id: string;
@@ -13,29 +13,26 @@ export interface Category {
   /** The search words and the provider-neutral place type. */
   words: string;
   type: string;
-  /** How long such a visit usually takes. */
-  minutes: number;
 }
 
-const category = (id: string, label: string, words: string, type: string, minutes: number): Category => ({
+const category = (id: string, label: string, words: string, type: string): Category => ({
   id,
   label,
   words,
   type,
-  minutes,
 });
 
 export const CATEGORIES: readonly Category[] = [
-  category('coffee', 'Coffee', 'coffee', 'cafe', 30),
-  category('lunch', 'Lunch', 'lunch', 'restaurant', 60),
-  category('dinner', 'Dinner', 'dinner', 'restaurant', 90),
-  category('viewpoint', 'Viewpoint', 'viewpoint', 'viewpoint', 30),
-  category('museum', 'Museum', 'museum', 'museum', 90),
-  category('park', 'Park', 'park', 'park', 45),
-  category('pharmacy', 'Pharmacy', 'pharmacy', 'pharmacy', 15),
-  category('atm', 'ATM', 'ATM', 'atm', 10),
-  category('toilets', 'Toilets', 'toilets', 'toilets', 10),
-  category('supermarket', 'Supermarket', 'supermarket', 'supermarket', 30),
+  category('coffee', 'Coffee', 'coffee', 'cafe'),
+  category('lunch', 'Lunch', 'lunch', 'restaurant'),
+  category('dinner', 'Dinner', 'dinner', 'restaurant'),
+  category('viewpoint', 'Viewpoint', 'viewpoint', 'viewpoint'),
+  category('museum', 'Museum', 'museum', 'museum'),
+  category('park', 'Park', 'park', 'park'),
+  category('pharmacy', 'Pharmacy', 'pharmacy', 'pharmacy'),
+  category('atm', 'ATM', 'ATM', 'atm'),
+  category('toilets', 'Toilets', 'toilets', 'toilets'),
+  category('supermarket', 'Supermarket', 'supermarket', 'supermarket'),
 ];
 
 export interface Anchor {
@@ -49,9 +46,6 @@ export interface Anchor {
 /** What a result is called where its own name may not be shown: our words and its place in line. */
 export const resultName = (words: string, index: number): string =>
   `${words.charAt(0).toUpperCase()}${words.slice(1)}, result ${index + 1}`;
-
-/** The traveler's words again, from a name made by `resultName`. */
-export const wordsOfResult = (name: string): string => name.replace(/, result \d+$/, '');
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -123,6 +117,12 @@ export interface Ranked {
 /** Distances within one step count as equal, so that the traveler's taste can decide between them. */
 const STEP_METERS = 200;
 
+/** A remark on every result would tell none apart, so a match has to beat the least suited one. */
+export function standingOut(scores: readonly number[]): (score: number) => boolean {
+  const least = Math.min(...scores);
+  return (score) => score >= 0.2 && score > least;
+}
+
 /** Closest first; between places about as far, the better match for the traveler comes first. */
 export function rankNearby(
   places: readonly PlaceSummary[],
@@ -132,18 +132,19 @@ export function rankNearby(
 ): Ranked[] {
   const step = (meters: number | undefined) =>
     meters === undefined ? Number.MAX_SAFE_INTEGER : Math.floor(meters / STEP_METERS);
-  return places
-    .map((place) => {
-      const distanceMeters = place.location ? haversineMeters(from, place.location) : undefined;
-      const { type } = activityFromPlace(place, words);
-      const score = scoreForProfile({ type, tags: place.types ?? [] }, profile);
-      return { place, distanceMeters, score };
-    })
+  const scored = places.map((place) => {
+    const distanceMeters = place.location ? haversineMeters(from, place.location) : undefined;
+    const type = kindOfPlace(place, words) ?? 'custom';
+    const score = scoreForProfile({ type, tags: place.types ?? [] }, profile);
+    return { place, distanceMeters, score };
+  });
+  const standsOut = standingOut(scored.map(({ score }) => score));
+  return scored
     .sort(
       (a, b) =>
         step(a.distanceMeters) - step(b.distanceMeters) ||
         b.score - a.score ||
         (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0),
     )
-    .map(({ place, distanceMeters, score }) => ({ place, distanceMeters, suits: score >= 0.2 }));
+    .map(({ place, distanceMeters, score }) => ({ place, distanceMeters, suits: standsOut(score) }));
 }

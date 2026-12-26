@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
-import type { AuthEnv } from '../auth.ts';
-import { rateLimit } from './rateLimit.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AuthEnv } from '../types.ts';
+import { rateLimit, workLimit } from './rateLimit.ts';
 
-function setup(perMinute: number, maxKeys?: number) {
+function setup(limit: number, maxKeys?: number, windowMs?: number) {
   let time = 1_000_000;
   const app = new Hono<AuthEnv>()
     .use(async (c, next) => {
@@ -11,7 +11,7 @@ function setup(perMinute: number, maxKeys?: number) {
       if (user) c.set('userId', user);
       await next();
     })
-    .use(rateLimit({ perMinute, keyPrefix: 't', now: () => time, maxKeys }))
+    .use(rateLimit({ limit, windowMs, keyPrefix: 't', now: () => time, maxKeys }))
     .get('/', (c) => c.text('ok'));
   const call = async (headers: Record<string, string> = {}) => (await app.request('/', { headers })).status;
   return { app, call, advance: (ms: number) => void (time += ms) };
@@ -37,6 +37,21 @@ describe('rateLimit', () => {
     advance(29_999);
     expect(await call()).toBe(429);
     advance(1);
+    expect(await call()).toBe(200);
+    expect(await call()).toBe(429);
+  });
+
+  it('can look back further than a minute, and says how long to wait in minutes', async () => {
+    const { app, call, advance } = setup(2, undefined, 600_000);
+    await call();
+    advance(120_000);
+    await call();
+    const res = await app.request('/');
+    expect(res.headers.get('retry-after')).toBe('480');
+    expect(await res.json()).toMatchObject({
+      error: { message: 'Too many requests. Try again in 8 minutes.' },
+    });
+    advance(480_000);
     expect(await call()).toBe(200);
     expect(await call()).toBe(429);
   });
@@ -74,5 +89,44 @@ describe('rateLimit', () => {
     await call({ 'x-real-ip': 'c' });
     expect(await call({ 'x-real-ip': 'c' })).toBe(429);
     expect(await call({ 'x-real-ip': 'a' })).toBe(200);
+  });
+});
+
+describe('workLimit', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Asks for this much, so many seconds after the start: when to ask again, or `null` for yes. */
+  function visitor(perMinute: number) {
+    const clock = vi.spyOn(Date, 'now');
+    const work = workLimit(perMinute);
+    const app = new Hono<AuthEnv>().get(
+      '/:units',
+      (c) => work(c, Number(c.req.param('units'))) ?? c.text('ok'),
+    );
+    return async (units: number, seconds: number) => {
+      clock.mockReturnValue(1_000_000 + seconds * 1000);
+      const wait = (await app.request(`/${units}`)).headers.get('retry-after');
+      return wait === null ? null : Number(wait);
+    };
+  }
+
+  it('lets one ask for a lot at once, but not minute after minute', async () => {
+    const ask = visitor(100);
+    expect(await ask(100, 0)).toBeNull();
+    expect(await ask(1, 30)).toBe(30);
+    expect(await ask(100, 60)).toBeNull();
+    expect(await ask(100, 120)).toBeNull();
+    // free again when the first hundred are ten minutes old
+    expect(await ask(100, 180)).toBe(420);
+    expect(await ask(100, 600)).toBeNull();
+  });
+
+  it('counts nothing for what it refuses', async () => {
+    const ask = visitor(100);
+    for (const minute of [0, 1, 2]) expect(await ask(90, minute * 60)).toBeNull();
+    expect(await ask(40, 180)).toBe(420);
+    // the minute still has room for what the ten minutes allow
+    expect(await ask(30, 181)).toBeNull();
+    expect(await ask(70, 182)).toBe(418);
   });
 });

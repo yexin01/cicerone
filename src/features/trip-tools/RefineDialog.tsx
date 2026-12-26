@@ -1,12 +1,17 @@
-/** Re-plan one day or the whole trip from an instruction. */
+/** Re-plan one day or the whole trip from an instruction, or plan what has nothing on it yet. */
 
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { Dialog, LoadingBlock } from '../../components/ui/index.ts';
+import { useEffect, useState } from 'react';
+import { dismissUndoToast } from '../../components/trip/undo.ts';
+import { Dialog, LoadingBlock, onDemand } from '../../components/ui/index.ts';
 import { useRefinement } from '../../lib/stores/generation.ts';
-import { watch } from './refine/run.ts';
+import { useTrip } from '../../lib/stores/trips.ts';
+import { isUnplanned, useOutcomeStore, watch } from './refine/run.ts';
 import { Unavailable } from './shared/Unavailable.tsx';
 
-const Refine = lazy(() => import('./refine/Refine.tsx').catch(() => ({ default: Unavailable })));
+const Refine = onDemand(() => import('./refine/Refine.tsx').then((m) => m.default), {
+  Loading: () => <LoadingBlock label="Opening" />,
+  Unavailable,
+});
 
 export interface RefineDialogProps {
   tripId: string;
@@ -27,32 +32,41 @@ function OpenRefineDialog({
   onOpenChange,
   initialInstruction,
 }: Omit<RefineDialogProps, 'open'>) {
+  const trip = useTrip(tripId);
   const run = useRefinement(tripId);
+  const outcome = useOutcomeStore((s) => s[tripId]);
   const [picked, setPicked] = useState(() => (run?.status === 'failed' ? run.request.dayNumber : dayNumber));
   // A run that is going on, or has just ended, says what it was about.
   const scope = run?.status === 'running' || run?.status === 'succeeded' ? run.request.dayNumber : picked;
+  // An empty day that has just been planned is not empty any more: the plan it replaced says so.
+  const replaced =
+    run?.status === 'succeeded' && outcome?.startedAt === run.startedAt ? outcome.before : null;
+  const plan = replaced ?? trip;
+  const unplanned = plan !== undefined && isUnplanned(plan, scope);
+  const what = scope === undefined ? 'the trip' : `day ${scope}`;
 
   // Here rather than in the lazy inside: the dialog can be closed before that has arrived.
   useEffect(() => watch(tripId), [tripId]);
+  // On a phone the last change's confirmation would lie over the form, and it ends with the re-plan.
+  useEffect(() => dismissUndoToast(tripId), [tripId]);
   const close = () => onOpenChange(false);
 
   return (
     <Dialog
       open
       onOpenChange={close}
-      title={scope === undefined ? 'Re-plan the trip' : `Re-plan day ${scope}`}
-      description="Locked stops stay as they are. The result is one step you can undo."
+      title={`${unplanned ? 'Plan' : 'Re-plan'} ${what}`}
+      description={`${unplanned ? '' : 'Locked stops stay as they are. '}The result is one step you can undo.`}
     >
-      <Suspense fallback={<LoadingBlock label="Opening" />}>
-        <Refine
-          tripId={tripId}
-          dayNumber={dayNumber}
-          scope={scope}
-          onScopeChange={setPicked}
-          initialInstruction={initialInstruction}
-          onClose={close}
-        />
-      </Suspense>
+      <Refine
+        tripId={tripId}
+        dayNumber={dayNumber}
+        scope={scope}
+        unplanned={unplanned}
+        onScopeChange={setPicked}
+        initialInstruction={initialInstruction}
+        onClose={close}
+      />
     </Dialog>
   );
 }

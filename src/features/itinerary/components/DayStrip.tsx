@@ -6,13 +6,15 @@ import { formatDate } from '../../../../shared/engine/time.ts';
 import type { DayPlan } from '../../../../shared/schemas.ts';
 import { DayWeather } from '../../trip-tools/index.ts';
 import { useTimeline } from '../context.ts';
-import { needsAttention } from '../model/fixes.ts';
+import { toCheck } from '../model/dayStats.ts';
 
 export interface DayStripProps {
   days: DayPlan[];
   /** `null` = all days. */
   selected: number | null;
   onSelect: (dayNumber: number | null) => void;
+  /** The date at the destination: on a day that is over there is nothing left to check. */
+  today: string;
 }
 
 const pill = (selected: boolean) =>
@@ -24,7 +26,7 @@ const pill = (selected: boolean) =>
 /** The button covers its whole pill, while the weather stays outside its name. */
 const stretched = 'text-sm font-bold after:absolute after:inset-0 after:rounded-lg';
 
-export function DayStrip({ days, selected, onSelect }: DayStripProps) {
+export function DayStrip({ days, selected, onSelect, today }: DayStripProps) {
   const { tripId, kit } = useTimeline();
   const list = useRef<HTMLDivElement>(null);
   const multiCity = new Set(days.map((d) => d.city).filter(Boolean)).size > 1;
@@ -70,7 +72,7 @@ export function DayStrip({ days, selected, onSelect }: DayStripProps) {
       </div>
       {days.map((day) => {
         const n = day.dayNumber;
-        const attention = day.activities.filter(needsAttention).length;
+        const attention = day.date < today ? 0 : toCheck(day);
         const described = `strip-day-${n}`;
         return (
           <kit.DayTarget key={n} dayNumber={n} className="shrink-0 snap-start">

@@ -1,7 +1,7 @@
 /** What a suggested change would do to the timeline, stop by stop. */
 
 import type { ItineraryDiff } from '../../../../shared/engine/ops.ts';
-import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
 import { clockRange, daySpans } from './clock.ts';
 import { locate } from './drag.ts';
 
@@ -25,6 +25,14 @@ function timeOf(trip: Itinerary, id: string): string | null {
   const { from, to } = clockRange(span);
   return `${from}–${to}`;
 }
+
+/** The days as they would be, and those that would go: emptied, their stops are the ghosts there. */
+export const previewedDays = (current: Itinerary, next: Itinerary): DayPlan[] => [
+  ...next.days,
+  ...current.days
+    .filter((day) => day.activities.length > 0 && !next.days.some((d) => d.dayNumber === day.dayNumber))
+    .map((day) => ({ ...day, activities: [] })),
+];
 
 export function previewMarks(current: Itinerary, next: Itinerary, diff: ItineraryDiff): PreviewMarks {
   const marks: PreviewMarks['marks'] = {};

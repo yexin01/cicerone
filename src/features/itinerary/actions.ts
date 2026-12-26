@@ -3,17 +3,19 @@
  * step each, never respecting locks: the traveler is the one deciding), and say what happened.
  */
 
+import { dismissUndoToast, toastWithUndo } from '../../components/trip/undo.ts';
 import { toast } from '../../components/ui/index.ts';
-import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
-import { effectivePreferences } from '../../lib/trip/itinerary.ts';
-import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
+import { paidFor } from '../../lib/trip/labels.ts';
+import { editTrip, type EditOptions } from '../../lib/trip/signals.ts';
+import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { locate, stopDrop, type DragSource, type DropTarget } from './model/drag.ts';
 import { addStopOp, clearDay, copyOf, moveStep, type Placement } from './model/edits.ts';
 import { startOf } from './model/lookups.ts';
+import type { CardFix } from './model/warnings.ts';
 import { bestDayFor, ideaActivity, savedIdeas, type SavedIdea } from './model/wishlist.ts';
 
 /** What the workspace does for the actions: focus, announcements and which dialog is open. */
@@ -25,49 +27,38 @@ export interface ActionHost {
 
 export type ItineraryActions = ReturnType<typeof createActions>;
 
+const sentences = (...parts: Array<string | null>) => parts.filter(Boolean).join(' ') || undefined;
+
 const tripOf = (tripId: string): Itinerary | undefined => {
   const { trips } = useTripsStore.getState();
   return Object.hasOwn(trips, tripId) ? trips[tripId] : undefined;
 };
 
-const preferencesOf = (trip: Itinerary) =>
-  effectivePreferences(trip, useProfileStore.getState().profile.preferences);
-
-/**
- * "Removed X" with an Undo that only ever takes back that change: once something newer has been
- * done, it says so instead.
- */
-export function toastWithUndo(tripId: string, title: string, description?: string): void {
-  const state = useTripsStore.getState();
-  const label = state.lastUndoLabel(tripId);
-  const depth = state.history[tripId]?.past.length;
-  toast.success(title, {
-    id: 'itinerary-change',
-    ...(description ? { description } : {}),
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        const now = useTripsStore.getState();
-        if (now.lastUndoLabel(tripId) === label && now.history[tripId]?.past.length === depth)
-          now.undo(tripId);
-        // Not the same id: the toast closes itself after its action has run.
-        else toast.info('The plan has changed since. Use Undo to step back.', { id: 'itinerary-stale' });
-      },
-    },
-  });
-}
-
 export function createActions(tripId: string, host: ActionHost) {
-  /** Applies operations as one step. `false`, with a message, when nothing could be done. */
-  const apply = (ops: ItineraryOp[], label: string): boolean => {
-    const before = tripOf(tripId);
-    if (!before || ops.length === 0) return false;
-    const result = editTrip(tripId, ops, { label });
+  /**
+   * Applies operations as one step. `null`, with a message, when they could not be applied; `same`
+   * when the plan already was like that, so that no Undo is offered that would take back the
+   * change before.
+   */
+  const apply = (
+    ops: ItineraryOp[],
+    label: string,
+    options: Pick<EditOptions, 'taste'> = {},
+  ): 'changed' | 'same' | null => {
+    const before = revisionOf(tripId);
+    if (before === undefined || ops.length === 0) return null;
+    const result = editTrip(tripId, ops, { label, ...options });
     if (!result?.applied) {
       toast.error(result?.errors[0]?.message ?? 'That change could not be made.');
-      return false;
+      return null;
     }
-    return true;
+    return revisionOf(tripId) === before ? 'same' : 'changed';
+  };
+
+  /** What was paid for a stop goes with it, and the totals change: better said than found out. */
+  const unpaid = (stops: Activity[]) => {
+    const paid = paidFor(stops, tripOf(tripId)?.currency ?? '');
+    return paid && `${paid} is no longer counted.`;
   };
 
   const find = (activityId: string) => {
@@ -103,9 +94,11 @@ export function createActions(tripId: string, host: ActionHost) {
       host.focus(from === 'menu' ? [`menu:${activityId}`] : keys);
     },
 
+    /** To a position, or to where it fits best on another day. True when it is somewhere else now. */
     moveTo(activityId: string, toDayNumber: number, toIndex?: number) {
+      const trip = tripOf(tripId);
       const found = find(activityId);
-      if (!found) return false;
+      if (!trip || !found) return false;
       const { day, activity } = found;
       const label =
         day.dayNumber === toDayNumber
@@ -117,10 +110,13 @@ export function createActions(tripId: string, host: ActionHost) {
         toDayNumber,
         ...(toIndex === undefined ? {} : { toIndex }),
       };
-      if (!apply([op], label)) return false;
-      host.announce(`${label}.${nowAt(activityId)}`);
+      const done = apply([op], label);
+      if (!done) return false;
+      host.announce(
+        done === 'same' ? `${activity.title} is already there.` : `${label}.${nowAt(activityId)}`,
+      );
       host.focus([`title:${activityId}`, `day:${toDayNumber}`, `day:${day.dayNumber}`]);
-      return true;
+      return done === 'changed';
     },
 
     drop(source: DragSource, target: DropTarget) {
@@ -135,7 +131,7 @@ export function createActions(tripId: string, host: ActionHost) {
       if (op?.op !== 'move_activity') return;
       const title = locate(trip, source.activityId)?.activity.title ?? 'stop';
       if (actions.moveTo(op.activityId, op.toDayNumber, op.toIndex)) {
-        toastWithUndo(tripId, `Moved ${title}`, `Day ${op.toDayNumber}`);
+        toastWithUndo(tripId, `Moved ${title}`, { description: `Day ${op.toDayNumber}` });
       }
     },
 
@@ -191,28 +187,33 @@ export function createActions(tripId: string, host: ActionHost) {
       const neighbour = day.activities[index + 1] ?? day.activities[index - 1];
       if (!apply([{ op: 'remove_activity', activityId }], `Remove ${activity.title}`)) return;
       host.focus([`title:${neighbour?.id ?? ''}`, `add:${day.dayNumber}`, `day:${day.dayNumber}`]);
-      toastWithUndo(
-        tripId,
-        `Removed ${activity.title}`,
-        activity.isLocked ? 'It was locked.' : activity.isMandatory ? 'It was a must-do.' : undefined,
-      );
+      toastWithUndo(tripId, `Removed ${activity.title}`, {
+        description: sentences(
+          activity.isLocked ? 'It was locked.' : activity.isMandatory ? 'It was a must-do.' : null,
+          unpaid([activity]),
+        ),
+      });
     },
 
     clear(dayNumber: number) {
       const day = tripOf(tripId)?.days.find((d) => d.dayNumber === dayNumber);
       if (!day) return;
       const { ops, kept } = clearDay(day);
+      const gone = day.activities.filter((a) =>
+        ops.some((op) => op.op === 'remove_activity' && op.activityId === a.id),
+      );
       if (ops.length === 0) {
         toast.info(`Nothing to clear: every stop on day ${dayNumber} is locked or a must-do.`);
         return;
       }
-      if (!apply(ops, `Clear day ${dayNumber}`)) return;
+      if (!apply(ops, `Clear day ${dayNumber}`, { taste: false })) return;
       host.focus([`add:${dayNumber}`, `day:${dayNumber}`]);
-      toastWithUndo(
-        tripId,
-        `Cleared day ${dayNumber}`,
-        kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : undefined,
-      );
+      toastWithUndo(tripId, `Cleared day ${dayNumber}`, {
+        description: sentences(
+          kept > 0 ? `${kept} locked or must-do ${kept === 1 ? 'stop' : 'stops'} stayed.` : null,
+          unpaid(gone),
+        ),
+      });
     },
 
     /**
@@ -234,11 +235,16 @@ export function createActions(tripId: string, host: ActionHost) {
     },
 
     /** A fix offered next to a warning. */
-    fix(activityId: string, ops: ItineraryOp[], label: string) {
-      if (!apply(ops, label)) return;
+    fix(activityId: string, { ops, label, alsoMoves }: Extract<CardFix, { kind: 'apply' }>) {
+      const day = find(activityId)?.day.dayNumber;
+      const done = apply(ops, label, { taste: false });
+      if (!done) return;
       host.announce(`${label}.`);
-      host.focus([`title:${activityId}`]);
-      toastWithUndo(tripId, label);
+      // Taken out, or on a day that is not on screen, the stop is gone: stay on its day.
+      host.focus([`title:${activityId}`, `add:${day}`, `day:${day}`]);
+      if (done !== 'changed') return;
+      const description = alsoMoves.length > 0 ? `Also moved ${alsoMoves.join(', ')}.` : undefined;
+      toastWithUndo(tripId, label, { description });
     },
 
     travelBy(fromId: string, optionId: string) {
@@ -252,9 +258,9 @@ export function createActions(tripId: string, host: ActionHost) {
     },
 
     editDay(dayNumber: number, patch: { title: string; summary: string }) {
-      const ok = apply([{ op: 'update_day', dayNumber, patch }], `Edit day ${dayNumber}`);
-      if (ok) host.announce(`Saved day ${dayNumber}.`);
-      return ok;
+      if (apply([{ op: 'update_day', dayNumber, patch }], `Edit day ${dayNumber}`)) {
+        host.announce(`Saved day ${dayNumber}.`);
+      }
     },
 
     /** Returns the new stop's id. */
@@ -263,7 +269,7 @@ export function createActions(tripId: string, host: ActionHost) {
       const day = trip?.days.find((d) => d.dayNumber === placement.dayNumber);
       if (!trip || !day) return null;
       const known = new Set(trip.days.flatMap((d) => d.activities.map((a) => a.id)));
-      const op = addStopOp(day, draft, placement, preferencesOf(trip));
+      const op = addStopOp(trip, day, draft, placement);
       if (!apply([op], `Add ${draft.title} to day ${day.dayNumber}`)) return null;
       const added = tripOf(tripId)
         ?.days.flatMap((d) => d.activities)
@@ -282,23 +288,21 @@ export function createActions(tripId: string, host: ActionHost) {
       const best = dayNumber === undefined ? bestDayFor(trip, idea) : null;
       const target = dayNumber ?? best?.dayNumber;
       if (target === undefined) return;
-      const added = actions.add(ideaActivity(idea), {
-        dayNumber: target,
-        ...(index === undefined ? {} : { index }),
-      });
+      const stop = ideaActivity(idea);
+      // dropped between two stops, it goes there and not to the usual hour of such a meal
+      if (index !== undefined) delete stop.time;
+      const added = actions.add(stop, { dayNumber: target, ...(index === undefined ? {} : { index }) });
       if (!added) return;
-      recordWishlistSave(idea, trip.destination);
-      toastWithUndo(
-        tripId,
-        `Added ${idea.name} to day ${target}`,
-        best?.reason === 'near'
-          ? 'Its stops are the closest.'
-          : best?.reason === 'city'
-            ? `It is the day in ${idea.city}.`
-            : best
-              ? 'Where it is relative to your stops is unknown, so it went to the emptiest day.'
-              : undefined,
-      );
+      toastWithUndo(tripId, `Added ${idea.name} to day ${target}`, {
+        description:
+          best?.reason === 'near'
+            ? 'Its stops are the closest.'
+            : best?.reason === 'city'
+              ? `It is the day in ${idea.city}.`
+              : best
+                ? 'Where it is relative to your stops is unknown, so it went to the emptiest day.'
+                : undefined,
+      });
     },
 
     details(activityId: string) {
@@ -329,7 +333,7 @@ export function createActions(tripId: string, host: ActionHost) {
       const label = useTripsStore.getState()[direction](tripId);
       if (!label) return;
       // An "Undo" offered for the step just taken back has nothing left to offer.
-      toast.dismiss('itinerary-change');
+      dismissUndoToast(tripId);
       const message = `${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`;
       // The trip header uses the same id, so one confirmation shows wherever the step came from.
       toast.info(message, { id: 'history' });

@@ -7,8 +7,10 @@ import { live, scriptedModel, spyModel, testDeps } from './testkit.ts';
 
 const nothing: Parsed = {
   destination: null,
+  whenWords: null,
   startDate: null,
   endDate: null,
+  monthOnly: false,
   durationDays: null,
   travelers: null,
   budgetAmount: null,
@@ -34,25 +36,49 @@ describe('parseTripText', () => {
   it('keeps a date the text implies, resolved against today', async () => {
     const result = await parsed('Lisbon next Friday for a weekend', {
       destination: 'Lisbon',
+      whenWords: 'next Friday',
       startDate: '2027-03-05',
       durationDays: 3,
     });
     expect(result.draft).toEqual({ destination: 'Lisbon', startDate: '2027-03-05', durationDays: 3 });
+    expect(result.monthOnly).toBeUndefined();
     expect(result.missing).toEqual(['travelers']);
-    expect(result.questions).toEqual(['How many people are travelling?']);
+    expect(result.questions).toEqual(['How many people are traveling?']);
     expect(result.prompt).toContain('"today":"2027-03-01"');
   });
 
   it('refuses a date the text says nothing about, a past one and a nonsense one', async () => {
-    const answer = { destination: 'Lisbon', durationDays: 3 };
-    for (const [text, startDate] of [
-      ['3 days in Lisbon', '2027-03-10'],
-      ['Lisbon in March', '2026-03-10'],
-      ['Lisbon in March', '2027-02-30'],
-      ['Lisbon in March', 'soon'],
+    const answer = { destination: 'Lisbon', durationDays: 3, monthOnly: true };
+    for (const [text, whenWords, startDate] of [
+      ['3 days in Lisbon', null, '2027-03-10'],
+      ['3 days in Lisbon', '', '2027-03-10'],
+      ['3 days in Lisbon', 'in March', '2027-03-10'],
+      ['Lisbon in March', 'in March', '2026-03-10'],
+      ['Lisbon in March', 'in March', '2027-02-30'],
+      ['Lisbon in March', 'in March', 'soon'],
     ] as const) {
-      expect((await parsed(text, { ...answer, startDate })).draft.startDate).toBeUndefined();
+      const result = await parsed(text, { ...answer, whenWords, startDate });
+      expect(result.draft.startDate).toBeUndefined();
+      expect(result.monthOnly).toBeUndefined();
+      expect(result.missing).toContain('startDate');
     }
+  });
+
+  it.each([
+    ['5 days in Lisbon in May', 'in May', '2027-05-10', true],
+    ['5 dagen Lissabon in mei', 'in mei', '2027-05-10', true],
+    ['5 dagar i Lissabon i maj', 'i maj', '2027-05-10', true],
+    ['5 дней в Лиссабоне в мае', 'в мае', '2027-05-10', true],
+    ['5月にリスボンへ5日間', '5月', '2027-05-10', true],
+    ['Cinco días en Lisboa este verano', 'este verano', '2027-07-01', true],
+    ['5 Tage Lissabon nächste Woche', 'nächste Woche', '2027-03-08', false],
+    ['Lisbonne du 3 au 8 mai', 'du 3 au 8 mai', '2027-05-03', false],
+    // the model tidies what it copies
+    ['Lisbon, May 3-8', 'May 3 – 8', '2027-05-03', false],
+  ])('knows a month from a day in any language: %s', async (text, whenWords, startDate, monthOnly) => {
+    const result = await parsed(text, { destination: 'Lisbon', whenWords, startDate, monthOnly });
+    expect(result.draft.startDate).toBe(startDate);
+    expect(result.monthOnly ?? false).toBe(monthOnly);
   });
 
   it('asks at most two questions, about the most important gaps', async () => {
@@ -87,6 +113,24 @@ describe('parseTripText', () => {
     expect(result.draft).toMatchObject({ budgetAmount: 1500, currency: 'EUR' });
   });
 
+  it.each([
+    ['3 days in Rome for 2 people in 2027', 1500, undefined],
+    ['3 days at the Grand Canyon from 12 May', 1000, undefined],
+    ['Rome, 1.500 euros', 1500, 1500],
+    ['Rome, 1,500.00 euros', 1500, 1500],
+    ['Rome, 1 500 euros', 1500, 1500],
+    ['Rome with $2.5k', 2500, 2500],
+    ['Rome, 2 thousand euros', 2000, 2000],
+    ['Rome for 2, €900 each', 1800, 1800],
+    ['3 days in Rome, 150 a day', 450, 450],
+    ['Rome, between 1000 and 1500 euros', 1250, 1250],
+    ['3 days in Rome for two thousand euros', 2000, 2000],
+  ])('checks the budget against the text: %s', async (text, budgetAmount, expected) => {
+    const travelers = text.includes('2') ? 2 : 1;
+    const result = await parsed(text, { budgetAmount, travelers, durationDays: 3, currency: 'EUR' });
+    expect(result.draft.budgetAmount).toBe(expected);
+  });
+
   it('understands a typical sentence in demo mode', async () => {
     const response = await parseTripText(
       testDeps(),
@@ -100,7 +144,17 @@ describe('parseTripText', () => {
       travelers: 2,
       interests: ['food'],
     });
+    expect(response.monthOnly).toBe(true);
     expect(response.missing).toEqual([]);
+  });
+
+  it.each([
+    ['Rome tomorrow for 3 days', '2027-03-02'],
+    ['Rome from 2027-04-03', '2027-04-03'],
+    ['Rome in late May', '2027-05-10'],
+  ])('keeps the day of “%s” in demo mode', async (text, startDate) => {
+    const { draft, monthOnly } = await parseTripText(testDeps(), { text, today: '2027-03-01' }, live());
+    expect([draft.startDate, monthOnly]).toEqual([startDate, undefined]);
   });
 
   it.each([

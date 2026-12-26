@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ImportBookingResponseSchema } from '../../../shared/api.ts';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import { failingLlm, stubLlm, stubPlaces } from './__fixtures__/stubs.ts';
-import { datesIn, timesIn } from './evidence.ts';
+import { datesIn, evidenceIn, timesIn } from './evidence.ts';
 import { importBooking } from './index.ts';
 
 const signal = new AbortController().signal;
@@ -44,9 +44,9 @@ const STAY = {
   checkOutDate: '2027-04-12',
 };
 
-async function book(booking: object, text = TEXT, extra: object = {}) {
+async function book(booking: object, text = TEXT, extra: object = {}, today = '2026-12-26') {
   const model = stubLlm(() => booking);
-  const deps = createTestDeps({ llm: model.llm });
+  const deps = createTestDeps({ llm: model.llm, now: () => new Date(`${today}T09:00:00Z`) });
   const result = await importBooking(deps, { text, ...extra }, signal);
   return { result: ImportBookingResponseSchema.parse(result), model };
 }
@@ -162,6 +162,194 @@ describe('importBooking', () => {
     expect(result.logistics.arrival).toMatchObject({ location: 'FCO', reference: 'BA 548' });
     expect(result.logistics.departure).toMatchObject({ location: 'FCO', reference: 'AZ 608' });
     expect(result.destination).toBe('Rome');
+  });
+
+  describe('the day a leg arrives', () => {
+    const NIGHT = 'AZ611 JFK - FCO 5 April 2027 17:30';
+    it.each([
+      // the document marks it, whatever the model makes of that
+      [`${NIGHT}, arrives 08:10+1`, '2027-04-05', '2027-04-06', false],
+      [`${NIGHT}, arrives 8:10 AM (+1 day)`, undefined, '2027-04-06', false],
+      ['AZ 0611 05APR27 JFK FCO 17:30 08:10+1', '2027-04-06', '2027-04-06', false],
+      // or prints it
+      [`${NIGHT}, arrives 6 April 08:10`, '2027-04-06', '2027-04-06', false],
+      // it leaves the next day to the reader: right as a rule, but not over the date line
+      [`${NIGHT}, arrives 08:10`, '2027-04-06', '2027-04-06', true],
+      [`${NIGHT}, arrives 08:10`, '2027-04-05', undefined, true],
+      [`${NIGHT}, arrives 08:10`, undefined, undefined, true],
+      // a phone number is no mark
+      [`${NIGHT}, arrives 08:10 +1 800 221 1212`, '2027-04-05', undefined, true],
+    ])('%s, read as %s: %s', async (text, said, arriveDate, open) => {
+      const { result } = await book({ segments: [{ ...OUT, toName: undefined, arriveDate: said }] }, text);
+      const [leg] = result.items ?? [];
+      expect(leg?.kind === 'transport' && leg.arriveDate).toBe(arriveDate);
+      // a night flight never starts the trip on the day it leaves
+      expect(result.startDate).toBe(arriveDate);
+      expect(result.cautions?.some((line) => line.includes('which day you arrive'))).toBe(open);
+    });
+
+    it('is the marked day when it lands at the time of day it left', async () => {
+      const text = 'AZ611 JFK - FCO 5 April 2027 08:10, arrives 08:10 (+1)';
+      const flight = { ...OUT, toName: undefined, departTime: '08:10', arriveDate: '2027-04-05' };
+      const { result } = await book({ segments: [flight] }, text);
+      expect(result).toMatchObject({ startDate: '2027-04-06', cautions: [] });
+    });
+
+    it('is the day it leaves when it lands later that day', async () => {
+      const text = 'AZ608 FCO - JFK 12 April 2027 10:15, arrives 14:05';
+      const { result } = await book({ segments: [{ ...BACK, arriveDate: undefined }] }, text);
+      expect(result).toMatchObject({ startDate: '2027-04-12', cautions: [] });
+      // a short hop to the west lands before it left
+      const hop = {
+        ...BACK,
+        number: 'BA 1',
+        departTime: '09:30',
+        arriveDate: undefined,
+        arriveTime: '09:05',
+      };
+      const west = await book({ segments: [hop] }, 'BA1 FCO - JFK 12 April 2027 09:30 09:05');
+      expect(west.result).toMatchObject({ startDate: '2027-04-12', cautions: [] });
+    });
+
+    it('takes the stay as the start of the trip when the flight leaves it open', async () => {
+      const text = `${NIGHT}, arrives 08:10. Hotel Aurora, check-in 6 April 2027`;
+      const stays = [{ ...STAY, address: undefined, checkOutDate: undefined }];
+      const { result } = await book({ segments: [{ ...OUT, arriveDate: undefined }], stays }, text);
+      expect(result.startDate).toBe('2027-04-06');
+    });
+  });
+
+  it('lists a ride once for the whole party, and under one of its two numbers', async () => {
+    const seats = [OUT, BACK, { ...OUT, toName: undefined, arriveTime: undefined }, BACK];
+    const codeshare = { ...OUT, number: 'DL 6789' };
+    const { result } = await book(
+      { segments: [...seats, codeshare], stays: [STAY, { ...STAY, name: 'HOTEL AURORA' }] },
+      `${TEXT}\nDL6789`,
+    );
+    expect(result.items?.map((item) => item.kind)).toEqual(['transport', 'transport', 'stay']);
+    expect(result.items?.[0]).toMatchObject({ role: 'arrival', number: 'AZ 611', arriveTime: '08:10' });
+    expect(result.items?.[1]).toMatchObject({ role: 'departure', number: 'AZ 608' });
+    // one flight with a stop has one number for both parts
+    const stop = [
+      {
+        ...OUT,
+        toCode: 'LHR',
+        toCity: 'London',
+        toName: undefined,
+        arriveDate: undefined,
+        arriveTime: undefined,
+      },
+      { ...OUT, fromCode: 'LHR', fromCity: 'London', departDate: '2027-04-06', departTime: undefined },
+    ];
+    const parts = await book({ segments: stop }, `${TEXT} LHR`);
+    expect(parts.result.items).toHaveLength(2);
+  });
+
+  it('says so when the booking was cancelled', async () => {
+    const { result, model } = await book({ segments: [OUT], cancelled: true });
+    expect(result.cautions).toEqual(['This booking looks cancelled. Add it only if it is still on.']);
+    // app versions that do not know `cautions` show the last lines
+    expect(result.found.at(-1)).toBe(result.cautions?.[0]);
+    expect(model.calls[0]?.system).toContain('not when it explains how to cancel');
+    expect((await book({ segments: [OUT] })).result.cautions).toEqual([]);
+  });
+
+  it('warns about figures that can be read two ways, unless the document settles it', async () => {
+    const flight = (text: string, departDate: string) =>
+      book(
+        {
+          segments: [{ ...OUT, toName: undefined, departDate, arriveDate: undefined, arriveTime: undefined }],
+        },
+        text,
+      );
+    const open = await flight('AZ611 JFK - FCO 05/04/2027 17:30', '2027-04-05');
+    expect(open.result.cautions).toEqual([
+      'Dates such as 05/04/2027 can be read two ways. Check the day and the month.',
+    ]);
+    for (const text of ['05/04/2027 - 13/04/2027', '5.4.2027']) {
+      const right = await flight(`AZ611 JFK - FCO ${text} 17:30`, '2027-04-05');
+      expect(right.result).toMatchObject({ startDate: '2027-04-05', cautions: [] });
+      const wrong = await flight(`AZ611 JFK - FCO ${text} 17:30`, '2027-05-04');
+      expect(wrong.result.startDate).toBeUndefined();
+    }
+  });
+
+  it('takes days printed without a year only when they are near today', async () => {
+    const text = 'AZ611 JFK - FCO Mon, Apr 5 17:30, arrives Tue, Apr 6 08:10. Hotel Aurora 6 Apr - 12 Apr';
+    const flight = { ...OUT, toName: undefined };
+    const { result, model } = await book(
+      { segments: [flight], stays: [{ ...STAY, address: undefined }] },
+      text,
+    );
+    expect(result.items).toMatchObject([
+      { departDate: '2027-04-05', arriveDate: '2027-04-06' },
+      { checkIn: '2027-04-06', checkOut: '2027-04-12' },
+    ]);
+    expect(result.cautions).toEqual([]);
+    expect(model.calls[0]?.system).toContain('Today is 2026-12-26');
+    const old = await book(
+      { segments: [{ ...flight, departDate: '2025-04-05', arriveDate: '2025-04-06' }] },
+      text,
+    );
+    expect(old.result.startDate).toBeUndefined();
+    expect(old.result.cautions).toEqual([expect.stringContaining('could not be confirmed')]);
+  });
+
+  describe('with several stays', () => {
+    const stay = (city: string, checkInDate: string, checkOutDate: string) => ({
+      name: `${city} House`,
+      city,
+      checkInDate,
+      checkOutDate,
+    });
+    const night = (date: string) => `${Number(date.slice(8))} April 2027`;
+    const paper = (segments: object[], stays: ReturnType<typeof stay>[]) =>
+      book(
+        { segments, stays },
+        [TEXT, 'DOH', ...stays.map((s) => `${s.name} ${night(s.checkInDate)} ${night(s.checkOutDate)}`)].join(
+          '\n',
+        ),
+      );
+
+    it('passes over the night before the flight and the one between two flights', async () => {
+      const before = await paper(
+        [OUT, BACK],
+        [stay('New York', '2027-04-04', '2027-04-05'), stay('Rome', '2027-04-06', '2027-04-12')],
+      );
+      expect(before.result).toMatchObject({
+        destination: 'Rome',
+        startDate: '2027-04-06',
+        logistics: { accommodation: { name: 'Rome House' }, arrival: { location: 'FCO' } },
+      });
+      const doha = {
+        toCode: 'DOH',
+        toCity: 'Doha',
+        toName: undefined,
+        arriveDate: '2027-04-05',
+        arriveTime: undefined,
+      };
+      const between = await paper(
+        [
+          { ...OUT, ...doha },
+          {
+            ...OUT,
+            number: undefined,
+            fromCode: 'DOH',
+            fromCity: 'Doha',
+            departDate: '2027-04-06',
+            departTime: undefined,
+          },
+        ],
+        [stay('Doha', '2027-04-05', '2027-04-06')],
+      );
+      expect(between.result.destination).toBe('Rome');
+      expect(between.result.logistics.accommodation).toBeUndefined();
+    });
+
+    it('goes where the traveler stays, not where the airport is', async () => {
+      const { result } = await paper([OUT, BACK], [stay('Tivoli', '2027-04-06', '2027-04-12')]);
+      expect(result).toMatchObject({ destination: 'Tivoli', logistics: { arrival: { location: 'FCO' } } });
+    });
   });
 
   it('maps a hotel alone, taking trip dates from the stay', async () => {
@@ -293,6 +481,24 @@ describe('importBooking', () => {
     expect(result.logistics.accommodation?.coordinates !== undefined).toBe(located);
   });
 
+  it('finds a flat by its address, as the map does not know its name', async () => {
+    const flat = { name: 'Sunny flat', address: 'Via Sistina 4', city: 'Rome' };
+    const { llm } = stubLlm(() => ({ stays: [flat] }));
+    const base = createTestDeps({ llm, places: stubPlaces(() => []).places });
+    const geocode: typeof base.geocoding.geocode = ({ query }) => {
+      const displayName = query === 'Rome' ? 'Rome, Lazio, Italy' : 'Via Sistina 4, Rome, Lazio, Italy';
+      const [name = ''] = displayName.split(',');
+      return Promise.resolve([{ name, displayName, location: { lat: 41.905, lng: 12.49 }, kind: 'city' }]);
+    };
+    const deps = { ...base, geocoding: { ...base.geocoding, geocode } };
+    const { logistics } = await importBooking(deps, { text: `${TEXT} Sunny flat` }, signal);
+    expect(logistics.accommodation).toEqual({
+      name: 'Sunny flat',
+      address: 'Via Sistina 4',
+      coordinates: { lat: 41.905, lng: 12.49 },
+    });
+  });
+
   it('keeps the document when the lookup fails', async () => {
     const places = stubPlaces(() => []);
     places.places.searchText = () => Promise.reject(new Error('down'));
@@ -352,6 +558,73 @@ describe('importBooking', () => {
 });
 
 describe('evidence', () => {
+  const isWritten = (text: string, date: string, today = '2026-12-26') => evidenceIn(text, today).date(date);
+
+  it.each([
+    '5th of April, 2027',
+    '5º de abril de 2027',
+    '05-Apr-2027',
+    '5 kwietnia 2027',
+    '5. huhtikuuta 2027',
+    '5 NİSAN 2027',
+    '5 апреля 2027 г.',
+    '5 Απριλίου 2027',
+    '2027年4月5日',
+    '2027년 4월 5일',
+    'Mon 5 Apr 17:30',
+    'lun 5 apr 17.30',
+    'Mo., 05.04., 17:30 Uhr',
+    '05/04 - 13/04/2027',
+  ])('knows 5 April 2027 from %j', (text) => {
+    expect(isWritten(text, '2027-04-05')).toBe(true);
+    expect(isWritten(text, '2027-05-04')).toBe(false);
+  });
+
+  it.each([
+    '5 Apr - 12 Apr 2027',
+    '5 Apr 12 Apr',
+    '05APR 12APR',
+    '5-12 April 2027',
+    'April 5 – 12, 2027',
+    '05.–12.04.2027',
+    'dal 5 al 12 aprile 2027',
+    'Mo., 5. bis Mo., 12. April 2027',
+    '05/04 - 12/04/2027',
+  ])('knows both ends of %j', (text) => {
+    expect([isWritten(text, '2027-04-05'), isWritten(text, '2027-04-12')]).toEqual([true, true]);
+  });
+
+  it.each([
+    ['2027-03-05', '5 mars 2027, 05MRZ27, 5 mrt 2027, 5 de março de 2027'],
+    ['2027-08-05', '5 AOÛT 2027'],
+    ['2027-05-05', '5 MAYIS 2027'],
+    ['2027-10-05', '5 października 2027'],
+  ])('knows %s from %j', (date, text) => {
+    for (const written of text.split(', ')) expect(isWritten(written, date)).toBe(true);
+  });
+
+  it.each([
+    ['2026-02-20', '25 Dec to 3 Jan', '2026-12-25', true],
+    ['2026-02-20', '25 Dec to 3 Jan', '2027-01-03', true],
+    ['2026-12-26', '28.12. - 2.1.2027', '2026-12-28', true],
+    // imported when the trip has begun
+    ['2027-04-06', '5 April', '2027-04-05', true],
+    ['2027-04-06', '5 April', '2028-04-05', false],
+    ['2026-12-26', '5 April', '2025-04-05', false],
+    // unless the document names that year
+    ['2026-12-26', '5 April. Booked in 2025', '2025-04-05', true],
+  ])('on %s finds in %j the day %s: %s', (today, text, date, found) => {
+    expect(isWritten(text, date, today)).toBe(found);
+  });
+
+  it('knows the times and numbers tickets print', () => {
+    const times = timesIn('20 Uhr, 19 h 45, 5:30 p. m., 12:10 am Flughafen');
+    for (const time of ['20:00', '19:45', '17:30', '12:10']) expect(times.has(time)).toBe(true);
+    // the evening is not the morning
+    expect(timesIn('leaves 9:40 PM').has('09:40')).toBe(false);
+    expect(evidenceIn('AZ0611 05APR', '2026-12-26').number('AZ 611')).toBe(true);
+  });
+
   it.each([
     'on 2027-04-05',
     '05/04/2027',
@@ -382,17 +655,29 @@ describe('evidence', () => {
     expect(timesIn('flight AZ 1730 in 2027').size).toBe(0);
   });
 
+  it('reads the short clock of American tickets and the clock words of East Asia', () => {
+    const american = timesIn('Depart BWI 8:10p Arrive MCO 10:35p, back 6:05a');
+    expect([...american]).toEqual(expect.arrayContaining(['20:10', '22:35', '06:05']));
+    expect(american.has('08:10')).toBe(false);
+    const words = timesIn('東京 10時30分発 → 京都 午後3時, 오전 9시 30분, 下午 2:05, 所要2時間');
+    expect([...words].sort()).toEqual(['09:30', '10:30', '14:05', '15:00']);
+  });
+
   it('stays quick on hostile text', () => {
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of [
       '1 '.repeat(15_000),
       '5 apr '.repeat(5000),
       '1'.repeat(30_000),
       'a '.repeat(15_000),
+      '05/04 - '.repeat(3700),
+      'mon 05/04/2027 '.repeat(2000),
+      '08:10 +1 '.repeat(3000),
     ]) {
       datesIn(text);
       timesIn(text);
+      evidenceIn(text, '2026-12-26').daysLater('08:10');
     }
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 });

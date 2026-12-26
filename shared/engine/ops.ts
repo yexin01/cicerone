@@ -3,38 +3,42 @@
  *
  * How edited days are rescheduled (when `retime` is on): an edit never moves anything that comes
  * before it; a time the operation asked for is honoured as the earliest start; meals, nights out,
- * transfers and logistics are never pulled earlier than they were; everything else after the edit
- * starts as early as `retimeDay` allows. A day that begins in the small hours keeps its gaps, so
- * that the daytime is not pulled into the night.
+ * what is meant for the evening, what the traveler gave a time, transfers and logistics are never
+ * pulled earlier than they were; everything else after the edit starts as early as `retimeDay` allows.
+ * A day that begins in the small hours keeps its gaps, so that the daytime is not pulled into the night.
  */
 
 import { ItineraryOpSchema } from '../ops.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../ops.ts';
 import type { Activity, ActivityType, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
-import { formatDuration, formatMoney } from '../format.ts';
+import { countLabel, formatDuration, formatMoney } from '../format.ts';
 import { newId } from '../id.ts';
 import { mergePreferences } from '../personalization.ts';
 import { haversineMeters } from './geo.ts';
 import {
   SMALL_HOURS_END,
   clearStaleLegs,
+  dinnerIndex,
   indexByTime,
+  isFreeByDay,
+  isTimeBound,
   nextActivityIds,
   quoted,
   timelineStarts,
 } from './internal.ts';
-import { retimeDay } from './schedule.ts';
+import { isFixedActivity, retimeDay, slotOnDay } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
   addDays,
   formatDate,
   formatTime,
   isValidDate,
+  normalizeTime,
   roundUpMinutes,
   tryParseTime,
 } from './time.ts';
-import { legMinutes } from './transport.ts';
-import { ENGINE_WARNING_CODES } from './validate.ts';
+import { UNKNOWN_LEG_MINUTES, legMinutes } from './transport.ts';
+import { ARRIVAL_BUFFER_MINUTES, ENGINE_WARNING_CODES } from './validate.ts';
 
 export interface ApplyOpsOptions {
   /** For AI proposals: refuse to move, remove, replace or re-time locked and blocked activities. */
@@ -64,14 +68,6 @@ const HARMLESS_ON_LOCKED: ReadonlySet<string> = new Set([
   'why',
   'links',
   'tags',
-]);
-
-/** Types whose time of day is part of what they are. */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
 ]);
 
 /** Coordinates further apart than this are a different place. */
@@ -108,6 +104,17 @@ interface State {
   tripChanged: boolean;
   options: ApplyOpsOptions;
 }
+
+const dayState = (day: DayPlan): DayState => ({
+  source: day,
+  plan: day,
+  activities: day.activities,
+  touched: false,
+  reschedule: false,
+  requested: new Map(),
+  displaced: new Set(),
+  altered: new Set(),
+});
 
 const isProtected = (activity: Activity) => activity.isLocked || activity.type === 'blocked';
 
@@ -153,7 +160,10 @@ const timeOf = (activity: Activity) => tryParseTime(activity.time) ?? 0;
 const preferredDayStart = (state: State) =>
   mergePreferences(state.trip.preferences, state.options.preferences).dayStart;
 
-/** Feasibility warnings describe one slot at one place; once either changes they are stale. */
+/**
+ * Feasibility warnings describe one slot at one place; once either changes they are stale. What is
+ * said about the weather holds for all of a day at that place, and a doubt about the place whenever.
+ */
 function dropStaleWarnings(
   activity: Activity,
   date: string,
@@ -161,13 +171,15 @@ function dropStaleWarnings(
 ): Activity {
   if (!before || !activity.warnings) return activity;
   const old = before.activity;
-  const same =
-    date === before.date &&
-    activity.time === old.time &&
-    activity.durationMinutes === old.durationMinutes &&
-    activity.place?.id === old.place?.id;
-  if (same) return activity;
-  const kept = activity.warnings.filter((w) => !ENGINE_WARNING_CODES.has(w.code));
+  const samePlace = activity.place?.id === old.place?.id;
+  const sameDay = samePlace && date === before.date;
+  if (sameDay && activity.time === old.time && activity.durationMinutes === old.durationMinutes) {
+    return activity;
+  }
+  const kept = activity.warnings.filter(({ code }) => {
+    if (code === 'unverified_place') return samePlace;
+    return !ENGINE_WARNING_CODES.has(code) && (sameDay || code !== 'weather');
+  });
   if (kept.length === activity.warnings.length) return activity;
   const next = { ...activity };
   if (kept.length > 0) next.warnings = kept;
@@ -176,17 +188,23 @@ function dropStaleWarnings(
 }
 
 /**
- * Where a stop goes when the operation names no position: at the end, but ahead of any
- * past-midnight stops unless it is itself a late one.
+ * Where a new stop goes when the operation names neither a position nor a time: a night out at the end,
+ * everything else ahead of any past-midnight stops, and a sight ahead of dinner, unless the table is
+ * booked and there is no time left before it.
  */
-function appendIndex(activities: Activity[], late: boolean): number {
-  if (late) return activities.length;
+function appendIndex(state: State, day: DayState, added: NewActivity): number {
+  const { activities } = day;
+  if (added.type === 'nightlife') return activities.length;
+  const dinner = isTimeBound(added) ? -1 : dinnerIndex(activities);
+  const table = activities[dinner];
+  if (table) {
+    const start = tryParseTime(provisionalTime(state, day, dinner, added.type)) ?? 0;
+    const there = start + added.durationMinutes + UNKNOWN_LEG_MINUTES;
+    if (!isFixedActivity(table) || there <= timeOf(table)) return dinner;
+  }
   const tail = timelineStarts(activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   return tail === -1 ? activities.length : tail;
 }
-
-const isLate = (type: ActivityType, time: string | undefined) =>
-  time === undefined ? type === 'nightlife' : (tryParseTime(time) ?? 0) < SMALL_HOURS_END;
 
 function buildActivity(data: NewActivity, id: string, time: string): Activity {
   return {
@@ -198,16 +216,31 @@ function buildActivity(data: NewActivity, id: string, time: string): Activity {
     estimatedCost: data.estimatedCost ?? 0,
     isLocked: data.isLocked ?? false,
     feedback: 'neutral',
-    verification: data.place ? 'verified' : 'unverified',
+    verification: data.place ? (data.verification ?? 'verified') : 'unverified',
   };
 }
 
+/** When a day without stops begins: at the usual hour, or later if the traveler is only then there. */
+function emptyDayStart(state: State, day: DayState): string | undefined {
+  const usual = preferredDayStart(state);
+  const { arrival } = state.trip.logistics;
+  const landing = tryParseTime(normalizeTime(arrival.time));
+  const isFirst = state.days.every((d) => d.plan.dayNumber >= day.plan.dayNumber);
+  if (landing === null || !isFirst) return usual;
+  const ready = landing + ARRIVAL_BUFFER_MINUTES[arrival.type];
+  const later = ready > (tryParseTime(usual) ?? 9 * 60) && ready < MINUTES_PER_DAY;
+  return later ? formatTime(ready) : usual;
+}
+
 /** A plausible provisional time for an activity the scheduler has yet to place. */
-function provisionalTime(state: State, activities: Activity[], index: number): string {
+function provisionalTime(state: State, day: DayState, index: number, type: ActivityType): string {
+  const { activities } = day;
   const previous = activities[index - 1];
   if (previous)
     return formatTime(roundUpMinutes(timeOf(previous) + previous.durationMinutes + legMinutes(previous), 5));
-  return activities[0]?.time ?? preferredDayStart(state) ?? '09:00';
+  const [first] = activities;
+  if (first && (type === 'nightlife' || !isFreeByDay(activities))) return first.time;
+  return emptyDayStart(state, day) ?? '09:00';
 }
 
 function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity' }>): void {
@@ -218,7 +251,7 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     throw new OpError(`An activity with id ${proposed} already exists.`);
   }
   const list = day.activities;
-  let index = appendIndex(list, isLate(op.activity.type, op.activity.time));
+  let index = appendIndex(state, day, op.activity);
   if (op.afterActivityId !== undefined) {
     const after = list.findIndex((a) => a.id === op.afterActivityId);
     if (after === -1) throw new OpError(`The activity to insert after is not on day ${op.dayNumber}.`);
@@ -235,7 +268,8 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     id = generate();
   if (idExists(state, id)) throw new OpError('Could not create a unique id for the new activity.');
 
-  const activity = buildActivity(op.activity, id, op.activity.time ?? provisionalTime(state, list, index));
+  const time = op.activity.time ?? provisionalTime(state, day, index, op.activity.type);
+  const activity = buildActivity(op.activity, id, time);
   day.activities = [...list.slice(0, index), activity, ...list.slice(index)];
   day.displaced.add(id);
   state.added.add(id);
@@ -308,21 +342,27 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   if (keys.length === 0) return holdRestatedTime();
 
   if (state.options.respectLocks && isProtected(activity)) {
-    const forbidden = keys.filter((key) => !HARMLESS_ON_LOCKED.has(key));
-    if (forbidden.length > 0) {
-      throw new OpError(
-        `${quoted(activity.title)} is locked; only notes and feedback can change (not ${forbidden.join(', ')}).`,
-      );
+    if (keys.some((key) => !HARMLESS_ON_LOCKED.has(key))) {
+      throw new OpError(`${quoted(activity.title)} is locked, so only its notes and feedback can change.`);
     }
   }
 
   if (state.options.respectLocks && activity.isMandatory && changes.isMandatory === false) {
     // Otherwise a proposal could drop the flag and then the stop.
-    throw new OpError(`${quoted(activity.title)} is marked as a must-do; only the traveler can change that.`);
+    throw new OpError(
+      `${quoted(activity.title)} is marked as a must-do, and a suggestion cannot change that.`,
+    );
   }
 
-  const { selectedTransportOptionId, time, actualCost, ...fields } = changes;
+  // how sure a place is comes with the place, never on its own
+  const { selectedTransportOptionId, time, actualCost, verification, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
+  if (changes.estimatedCost !== undefined && changes.priceDetail === undefined && updated.priceDetail) {
+    // "Free" or "12 each" was said about the old price.
+    const { bookingLink } = updated.priceDetail;
+    if (bookingLink) updated.priceDetail = { category: 'paid', bookingLink };
+    else delete updated.priceDetail;
+  }
   if (actualCost === null) delete updated.actualCost;
   else if (actualCost !== undefined) updated.actualCost = actualCost;
   if (selectedTransportOptionId !== undefined) {
@@ -341,6 +381,8 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   }
 
   const newPlace = changes.place !== undefined && changes.place.id !== activity.place?.id;
+  // The place that was only guessed, picked for sure.
+  if (op.patch.place && !newPlace && verification === 'verified') updated.verification = 'verified';
   // Filling in the missing coordinates of a known place is not a move.
   const newPosition =
     changes.coordinates !== undefined &&
@@ -353,7 +395,7 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
     if (changes.googleMapsUrl === undefined) delete updated.googleMapsUrl;
     if (changes.imageUrl === undefined) delete updated.imageUrl;
     delete updated.warnings;
-    if (newPlace) updated.verification = 'verified';
+    if (newPlace) updated.verification = verification ?? 'verified';
     else {
       delete updated.place;
       updated.verification = 'unverified';
@@ -387,6 +429,7 @@ function replaceActivity(state: State, op: Extract<ItineraryOp, { op: 'replace_a
   requireOptional(state, activity, 'replaced');
   const replacement = buildActivity(op.activity, activity.id, op.activity.time ?? activity.time);
   replacement.isLocked = op.activity.isLocked ?? activity.isLocked;
+  if (activity.timeChosen && replacement.time === activity.time) replacement.timeChosen = true;
   day.activities = day.activities.map((a) => (a === activity ? replacement : a));
   state.relocated.add(activity.id);
   day.altered.add(activity.id);
@@ -403,11 +446,16 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
   requireUnlocked(state, activity, 'moved');
   const remaining = source.activities.filter((a) => a !== activity);
   const list = source === target ? remaining : target.activities;
-  const fallback = source === target ? list.length : appendIndex(list, isLate(activity.type, activity.time));
-  const index = Math.min(op.toIndex ?? fallback, list.length);
+  const requested = source.requested.get(activity.id);
+  // An hour this change asked for counts like one that belongs to the stop.
+  const known = requested === undefined ? activity : { ...activity, timeChosen: true };
+  const fallback = () =>
+    source === target
+      ? list.length
+      : slotOnDay({ ...target.plan, activities: list }, known, state.options.preferences?.dayEnd);
+  const index = Math.min(op.toIndex ?? fallback(), list.length);
   if (source === target && index === from) return;
 
-  const requested = source.requested.get(activity.id);
   if (source !== target && requested !== undefined) {
     source.requested.delete(activity.id);
     target.requested.set(activity.id, requested);
@@ -425,7 +473,7 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
  * new order, preferring on ties to keep time-bound activities.
  */
 function unmovedIds(before: Activity[], after: string[]): Set<string> {
-  const weight = new Map(before.map((a) => [a.id, TIME_BOUND.has(a.type) ? 1.001 : 1]));
+  const weight = new Map(before.map((a) => [a.id, isTimeBound(a) ? 1.001 : 1]));
   const position = new Map(before.map((a, i) => [a.id, i]));
   const best = after.map((id) => ({ total: weight.get(id) ?? 1, from: -1 }));
   let end = -1;
@@ -467,40 +515,78 @@ function reorderDay(state: State, op: Extract<ItineraryOp, { op: 'reorder_day' }
   touch(day);
 }
 
-function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }>): void {
-  const { startDate, preferences, ...fields } = op.patch;
-  const patch: Partial<Itinerary> = Object.fromEntries(
-    Object.entries(fields).filter(([, v]) => v !== undefined),
-  );
+/** Cuts days off the end of the trip, or adds empty ones there. */
+function setLength(state: State, length: number): void {
+  if (length === state.days.length) return;
+  state.days = state.days.slice(0, length);
+  while (state.days.length < length) {
+    const { date, dayNumber } = state.days.at(-1)!.plan;
+    const day = dayState({ date: addDays(date, 1), dayNumber: dayNumber + 1, activities: [] });
+    touch(day, false);
+    state.days.push(day);
+  }
+  state.tripChanged = true;
+}
 
+function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }>): void {
+  const { startDate, durationDays, preferences, ...fields } = op.patch;
+  const wanted: Partial<Itinerary> = { ...fields };
+  const refused = (days: DayState[], keep: (activity: Activity) => boolean) =>
+    state.options.respectLocks === true && days.some((d) => d.activities.some(keep));
+  const length = durationDays ?? state.days.length;
+  const isShifted = ({ plan }: DayState) =>
+    startDate !== undefined && plan.date !== addDays(startDate, plan.dayNumber - 1);
+
+  // Everything that can be refused comes first: an operation applies as a whole or not at all.
+  if (startDate !== undefined && !isValidDate(startDate)) {
+    throw new OpError(`"${startDate}" is not a valid start date.`);
+  }
+  if (state.days.length === 0 && length > 0) throw new OpError('This trip has no days yet.');
+  if (refused(state.days.slice(length), (a) => isProtected(a) || a.isMandatory === true)) {
+    throw new OpError('A shorter trip would lose locked or must-do activities on its last days.');
+  }
+  if (refused(state.days.slice(0, length).filter(isShifted), isProtected)) {
+    throw new OpError('Changing the start date would move locked activities to other dates.');
+  }
+
+  if (durationDays !== undefined) {
+    setLength(state, durationDays);
+    wanted.durationDays = durationDays;
+  }
   if (startDate !== undefined) {
-    if (!isValidDate(startDate)) throw new OpError(`"${startDate}" is not a valid start date.`);
-    const shifted = state.days.filter((d) => d.plan.date !== addDays(startDate, d.plan.dayNumber - 1));
-    const locked = shifted.some((d) => d.activities.some(isProtected));
-    if (state.options.respectLocks && locked) {
-      throw new OpError('Changing the start date would move locked activities to other dates.');
-    }
-    for (const day of shifted) {
+    for (const day of state.days.filter(isShifted)) {
       day.plan = { ...day.plan, date: addDays(startDate, day.plan.dayNumber - 1) };
       touch(day, false);
     }
-    patch.startDate = startDate;
+    wanted.startDate = startDate;
   }
-  if (preferences !== undefined) patch.preferences = mergePreferences(state.trip.preferences, preferences);
+  const current = state.trip.preferences;
+  if (preferences !== undefined) wanted.preferences = mergePreferences(current, preferences);
 
+  const before = { ...state.trip, preferences: current ?? {} };
+  const patch = Object.fromEntries(
+    Object.entries(wanted).filter(
+      ([key, v]) => v !== undefined && !sameValue(v, before[key as keyof Itinerary]),
+    ),
+  );
+  if (Object.keys(patch).length === 0) return;
   state.trip = { ...state.trip, ...patch };
   state.tripChanged = true;
 }
 
+/** An emptied title is no title. */
 function updateDay(state: State, op: Extract<ItineraryOp, { op: 'update_day' }>): void {
   const day = findDay(state, op.dayNumber);
-  const patch = Object.fromEntries(
-    Object.entries(op.patch).filter(
-      ([key, v]) => v !== undefined && v !== day.plan[key as 'title' | 'summary'],
-    ),
+  const plan = { ...day.plan };
+  const changed = (['title', 'summary'] as const).filter(
+    (key) => op.patch[key] !== undefined && op.patch[key] !== (plan[key] ?? ''),
   );
-  if (Object.keys(patch).length === 0) return;
-  day.plan = { ...day.plan, ...patch };
+  if (changed.length === 0) return;
+  for (const key of changed) {
+    if (op.patch[key]) plan[key] = op.patch[key];
+    else delete plan[key];
+  }
+  day.plan = plan;
   touch(day, false);
 }
 
@@ -539,6 +625,8 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
 
   const notBefore: Record<string, string> = {};
   const fixedIds: string[] = [];
+  /** Stops whose own hour gave way to a new order. */
+  const givenUp = new Set<string>();
   /** Timeline positions from which the day's start is taken. */
   const starts: number[] = [];
   const originalOf = (id: string) => (state.added.has(id) ? undefined : originals.get(id));
@@ -555,12 +643,14 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
     if (requested === undefined) {
       if (wasHere.has(activity.id)) starts.push(original.start);
       if (i < untouched) notBefore[activity.id] = original.activity.time;
-      else if (TIME_BOUND.has(activity.type)) {
+      else if (isTimeBound(activity)) {
         // A stop placed ahead of something that used to be earlier is meant to happen earlier too.
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {
           notBefore[activity.id] = original.activity.time;
-        }
+          // a day begins with what is put at its top
+          if (i === 0) starts.push(original.start);
+        } else if (activity.timeChosen) givenUp.add(activity.id);
       }
     } else if (requested !== original.activity.time) return;
     // What comes before the edit stays exactly where it was, tight connections and all.
@@ -572,18 +662,32 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
   // Late-night stops say when the evening ends, not when the day begins.
   const sameDay = starts.filter((start) => start < MINUTES_PER_DAY);
   const earliest = sameDay.length > 0 ? Math.min(...sameDay) : Math.min(...starts) - MINUTES_PER_DAY;
-  const dayStart = Number.isFinite(earliest)
-    ? formatTime(earliest)
-    : (preferredDayStart(state) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00');
+  // Something new ahead of an evening out has the free day to itself.
+  const [first] = list;
+  const residents = list.filter((a) => wasHere.has(a.id));
+  const free = first && first !== residents[0] && first.type !== 'nightlife' && isFreeByDay(residents);
+  let dayStart: string;
+  if (free) dayStart = notBefore[first.id] ?? emptyDayStart(state, day) ?? '09:00';
+  else if (Number.isFinite(earliest)) dayStart = formatTime(earliest);
+  else dayStart = emptyDayStart(state, day) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00';
 
-  // Closing gaps on a day that begins in the small hours would pull the daytime into the night.
-  if ((tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {
-    for (const activity of list) {
+  // Closing gaps would pull the daytime into the night on a day that begins in the small hours, and the
+  // evening into the day that was free.
+  if (free || (tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {
+    for (const activity of free ? residents : list) {
       const original = originalOf(activity.id);
       if (original) notBefore[activity.id] ??= original.activity.time;
     }
   }
-  return retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  const next = retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  if (givenUp.size === 0) return next;
+  return { ...next, activities: next.activities.map((a) => (givenUp.has(a.id) ? withoutChosenTime(a) : a)) };
+}
+
+function withoutChosenTime(activity: Activity): Activity {
+  const next = { ...activity };
+  delete next.timeChosen;
+  return next;
 }
 
 export function applyOps(
@@ -593,16 +697,7 @@ export function applyOps(
 ): ApplyOpsResult {
   const state: State = {
     trip: itinerary,
-    days: itinerary.days.map((day) => ({
-      source: day,
-      plan: day,
-      activities: day.activities,
-      touched: false,
-      reschedule: false,
-      requested: new Map(),
-      displaced: new Set(),
-      altered: new Set(),
-    })),
+    days: itinerary.days.map(dayState),
     relocated: new Set(),
     added: new Set(),
     tripChanged: false,
@@ -722,11 +817,11 @@ function describeTrip(patch: Extract<ItineraryOp, { op: 'update_trip' }>['patch'
   if (patch.summary !== undefined) changes.push('summary');
   if (patch.startDate !== undefined)
     changes.push(`start date ${formatDate(patch.startDate, PREVIEW_LOCALE)}`);
+  if (patch.durationDays !== undefined) changes.push(`length ${countLabel(patch.durationDays, 'day')}`);
   if (patch.totalBudget !== undefined)
     changes.push(`budget ${formatMoney(patch.totalBudget, patch.currency ?? currency, PREVIEW_LOCALE)}`);
   if (patch.currency !== undefined) changes.push(`currency ${patch.currency}`);
-  if (patch.travelers !== undefined)
-    changes.push(`${patch.travelers} traveler${patch.travelers === 1 ? '' : 's'}`);
+  if (patch.travelers !== undefined) changes.push(countLabel(patch.travelers, 'traveler'));
   if (patch.interests !== undefined) changes.push('interests');
   if (patch.preferences !== undefined) changes.push('preferences');
   if (patch.logistics !== undefined) changes.push('arrival, departure or stay');
@@ -889,15 +984,16 @@ export function diffItineraries(before: Itinerary, after: Itinerary): ItineraryD
   const newDates = after.days.some((day) =>
     before.days.some((old) => old.dayNumber === day.dayNumber && old.date !== day.date),
   );
-  diff.summary = summarize(diff, current, newDates);
+  const parts: string[] = [];
+  if (after.days.length !== before.days.length) parts.push(`now ${countLabel(after.days.length, 'day')}`);
+  if (newDates) parts.push('new dates');
+  diff.summary = summarize(diff, current, parts);
   return diff;
 }
 
-function summarize(diff: ItineraryDiff, after: Placed[], newDates: boolean): string {
+function summarize(diff: ItineraryDiff, after: Placed[], parts: string[]): string {
   const names = (ids: string[]) =>
     ids.length <= 3 ? ids.map((id) => quoted(diff.titles[id] ?? '')).join(', ') : `${ids.length} stops`;
-  const parts: string[] = [];
-  if (newDates) parts.push('new dates');
   if (diff.added.length > 0) parts.push(`added ${names(diff.added)}`);
   if (diff.removed.length > 0) parts.push(`removed ${names(diff.removed)}`);
   if (diff.replaced.length > 0) parts.push(`changed ${names(diff.replaced)}`);

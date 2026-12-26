@@ -18,9 +18,25 @@ import type { AppDeps } from '../../types.ts';
 import { firstPlace, isCitable, outputLanguage } from './common.ts';
 import { compose, guideText, type ComposeInput, type Composed, type SearchPlan } from './compose.ts';
 import { attempt } from './deadline.ts';
-import { BUDGET_MS, eventsWithin, gatherFacts, locate, tripWindow, type TripWindow } from './facts.ts';
+import {
+  BUDGET_MS,
+  eventsWithin,
+  factsAcrossBorders,
+  gatherFacts,
+  locate,
+  tripWindow,
+  type TripWindow,
+} from './facts.ts';
 import { fetchLive, GROUNDING_OK_KEY } from './live.ts';
-import { cleanEntryNote, cleanList, cleanPacking, cleanProse, plain, type KnownFacts } from './text.ts';
+import {
+  cleanEntryNote,
+  cleanList,
+  cleanPacking,
+  cleanProse,
+  factsInCommon,
+  plain,
+  type KnownFacts,
+} from './text.ts';
 import { articleTitles } from './titles.ts';
 import { packingWeather } from './weather.ts';
 
@@ -117,6 +133,16 @@ function reportedEvents({ draft, pages }: Composed): TripEvent[] {
   });
 }
 
+/** A language tag in its usual form; `undefined` for a name ("Italian") or anything else. */
+function languageTag(value: string | undefined): string | undefined {
+  if (!value || !/^[a-z]{2,3}(?:-|$)/i.test(value)) return undefined;
+  try {
+    return Intl.getCanonicalLocales(value)[0];
+  } catch {
+    return undefined;
+  }
+}
+
 /** The model's prose, with anything it must not say removed. Fields are picked one by one. */
 function judgement(composed: Composed, facts: KnownFacts, language: string) {
   const { draft } = composed;
@@ -126,6 +152,9 @@ function judgement(composed: Composed, facts: KnownFacts, language: string) {
     if (!phrase || !translation) return [];
     return [{ phrase, translation, pronunciation: plain(entry.pronunciation, 120) }];
   });
+  const spoken = languageTag(draft.phrasesLanguage);
+  // nobody needs phrases in their own language
+  const foreign = spoken?.split('-')[0] !== language.toLowerCase().split('-')[0];
   const bestAreas = (draft.bestAreas ?? []).flatMap((area) => {
     const name = plain(area.name, 80);
     const why = cleanProse(area.why, facts, 240);
@@ -136,7 +165,7 @@ function judgement(composed: Composed, facts: KnownFacts, language: string) {
     transportTips: cleanList(draft.transportTips, facts, 5, 240),
     safetyTips: cleanList(draft.safetyTips, facts, 6, 240),
     etiquette: cleanList(draft.etiquette, facts, 5, 240),
-    phrases: phrases.length > 0 ? phrases.slice(0, 10) : undefined,
+    ...(foreign && phrases.length > 0 ? { phrases: phrases.slice(0, 10), phrasesLanguage: spoken } : {}),
     packing: cleanPacking(draft.packing, facts),
     bestAreas: bestAreas.length > 0 ? bestAreas.slice(0, 5) : undefined,
     entryNote: cleanEntryNote(draft.entryNote, facts, language),
@@ -174,7 +203,7 @@ export async function buildBrief(
         )
       : undefined;
 
-  const { location } = place;
+  const { location, area } = place;
   const [facts, guide, weather] = await Promise.all([
     gatherFacts(deps, destination, place, window, req.homeCurrency ?? req.profile?.homeCurrency, signal),
     titlesPromise.then((titles) => findGuide(deps, titles, signal)),
@@ -182,7 +211,7 @@ export async function buildBrief(
       ? attempt(logger, 'weather', BUDGET_MS.weather, signal, (s) => {
           const last = addDays(window.start, WEATHER_DAYS - 1);
           const end = diffDays(window.end, last) > 0 ? window.end : last;
-          return deps.weather.getDaily({ location, start: window.start, end, signal: s });
+          return deps.weather.getDaily({ location, area, start: window.start, end, signal: s });
         })
       : undefined,
   ]);
@@ -238,7 +267,14 @@ export async function buildBrief(
     throwIfAborted(signal);
   }
 
-  const written = composed ? cleanProse(composed.draft.summary, facts, 700) : undefined;
+  const otherCountries = await factsAcrossBorders(
+    deps,
+    composed?.draft.otherCountries,
+    facts.countryCode,
+    signal,
+  );
+  const known = factsInCommon(facts, otherCountries);
+  const written = composed ? cleanProse(composed.draft.summary, known, 700) : undefined;
   const fallback = written
     ? undefined
     : await encyclopedia(deps, destination, await titlesPromise, language, signal);
@@ -259,10 +295,11 @@ export async function buildBrief(
 
   const brief: DestinationBrief = DestinationBriefSchema.parse({
     ...(composed
-      ? judgement(composed, facts, language)
-      : { entryNote: cleanEntryNote(undefined, facts, language) }),
+      ? judgement(composed, known, language)
+      : { entryNote: cleanEntryNote(undefined, known, language) }),
     ...facts,
-    events: events && events.length > 0 ? events : undefined,
+    ...(otherCountries.length > 0 ? { otherCountries } : {}),
+    events,
     destination,
     summary: written ?? fallback?.summary ?? '',
     sources,

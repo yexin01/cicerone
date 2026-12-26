@@ -1,6 +1,6 @@
 /** Today's stops in order: what is done, what is on and what is left, with quick ways to say so. */
 
-import { Check, Circle, CircleDot, Lock, Wallet, X } from 'lucide-react';
+import { Check, Circle, CircleDot, Lock, Ticket, Wallet, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Badge, Button, cn, Field, Input } from '../../components/ui/index.ts';
 import { parseLocalizedNumber } from '../../../shared/currency.ts';
@@ -16,6 +16,17 @@ const FIXED_TEXT = {
   transport: 'Travel',
   logistics: 'Arrival and stay',
 } as const;
+
+/** Why the stop keeps its time, or what is still to do for it. */
+function FixedBadge({ stop: { fixed, status } }: { stop: DayStop }) {
+  if (!fixed) return null;
+  if (fixed !== 'to-book') return <Badge icon={<Lock aria-hidden="true" />}>{FIXED_TEXT[fixed]}</Badge>;
+  return status === 'done' || status === 'earlier' ? null : (
+    <Badge tone="warning" icon={<Ticket aria-hidden="true" />}>
+      Booking needed
+    </Badge>
+  );
+}
 
 const STATUS_TEXT: Record<StopStatus, string> = {
   done: 'Done',
@@ -139,7 +150,7 @@ function Row({
             {spent === undefined ? null : (
               <span className="tabular">Spent {formatMoney(spent, currency)}</span>
             )}
-            {stop.fixed ? <Badge icon={<Lock aria-hidden="true" />}>{FIXED_TEXT[stop.fixed]}</Badge> : null}
+            <FixedBadge stop={stop} />
             {status === 'earlier' ? <Badge tone="warning">Not ticked off</Badge> : null}
           </p>
         </div>
@@ -160,7 +171,10 @@ function Row({
               variant="ghost"
               leadingIcon={<X aria-hidden="true" />}
               aria-label={`Skip ${activity.title}`}
-              onClick={() => onSkip(stop)}
+              onClick={(event) => {
+                // The next stop moves up into this spot, so a double click would skip two.
+                if (event.detail <= 1) onSkip(stop);
+              }}
             >
               Skip
             </Button>

@@ -1,12 +1,12 @@
 /** The findings, day by day, each with the stop it is about and the ways out of it. */
 
 import { CircleAlert, Info, TriangleAlert } from 'lucide-react';
-import { useId } from 'react';
+import { useDeferredValue, useId, useMemo } from 'react';
 import { Button, cn, dayColor } from '../../../components/ui/index.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import type { ActivityWarning } from '../../../../shared/schemas.ts';
 import type { Stop } from '../../../lib/trip/selectors.ts';
-import type { Fix } from './fixes.ts';
+import { fixesFor, type Fix, type FixContext } from '../../../lib/trip/fixes.ts';
 import type { DayGroup, Item } from './report.ts';
 
 const SEVERITY = {
@@ -16,7 +16,10 @@ const SEVERITY = {
 } as const;
 
 export interface FindingActions {
-  fixesFor: (item: Item) => Fix[];
+  /** The plan the ways out are for; null when it cannot be changed here. */
+  context: FixContext | null;
+  /** Whether this way out can be offered on this screen. */
+  offers: (fix: Fix) => boolean;
   apply: (fix: Fix, item: Item) => void;
   show: (stop: Stop) => void;
 }
@@ -34,9 +37,25 @@ function Message({ warning }: { warning: ActivityWarning }) {
   );
 }
 
+/**
+ * The ways out take a moment to prove, on a long trip with many findings a noticeable one. So the
+ * list comes up without them, and each finding works out its own behind whatever is pressed next.
+ */
 function Fixes({ item, actions }: { item: Item; actions: FindingActions }) {
-  const fixes = actions.fixesFor(item);
+  const { context } = actions;
+  const latest = useMemo(() => (context ? { item, context } : null), [item, context]);
+  const asked = useDeferredValue(latest, null);
+  const proven = useMemo(() => {
+    if (!asked) return [];
+    const { warning, stop } = asked.item;
+    return fixesFor({ warning, ...(stop ? { activityId: stop.activity.id } : {}) }, asked.context);
+  }, [asked]);
+  const fixes = proven.filter(actions.offers);
   if (fixes.length === 0) return null;
+  const apply = (fix: Fix) => {
+    // Pressed twice, or just after another change: this one was proven for the plan before it.
+    if (asked === latest) actions.apply(fix, item);
+  };
   // Said per button: one way out may move another stop where the next does not.
   const moves = fixes.flatMap((f) =>
     f.kind === 'apply' && f.alsoMoves.length > 0 ? [{ text: f.text, moved: f.alsoMoves.join(', ') }] : [],
@@ -51,7 +70,7 @@ function Fixes({ item, actions }: { item: Item; actions: FindingActions }) {
             variant={i === 0 ? 'secondary' : 'outline'}
             className="h-auto min-h-9 max-w-full py-1.5 text-left whitespace-normal pointer-coarse:min-h-11"
             aria-label={item.stop ? `${fix.text} (${item.stop.activity.title})` : undefined}
-            onClick={() => actions.apply(fix, item)}
+            onClick={() => apply(fix)}
           >
             {fix.text}
           </Button>

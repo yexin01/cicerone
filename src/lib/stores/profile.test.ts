@@ -96,20 +96,30 @@ describe('signals', () => {
     expect(open(storage).getState().pendingSignals).toHaveLength(1);
   });
 
+  it('can take a signal back, and only that one', () => {
+    const store = open();
+    store.getState().recordSignal(like);
+    const { affinities } = store.getState().profile;
+    const slip = store.getState().recordSignal({ ...like, kind: 'removed' });
+    store.getState().forgetSignal(slip!);
+    expect(store.getState().profile.affinities).toEqual(affinities);
+    expect(store.getState().pendingSignals.map((s) => s.kind)).toEqual(['like']);
+  });
+
   it('bounds the queue and can give signals back', () => {
     const store = open();
     for (let i = 0; i < MAX_PENDING_SIGNALS + 20; i += 1) {
-      store.getState().recordSignal({ kind: 'chat', text: `m${i}` });
+      store.getState().recordSignal({ kind: 'like', at: `m${i}` });
     }
     const taken: PreferenceSignal[] = store.getState().takeSignals();
     expect(taken).toHaveLength(MAX_PENDING_SIGNALS);
-    expect(taken.at(-1)?.text).toBe(`m${MAX_PENDING_SIGNALS + 19}`);
+    expect(taken.at(-1)?.at).toBe(`m${MAX_PENDING_SIGNALS + 19}`);
     expect(store.getState().takeSignals()).toEqual([]);
 
-    store.getState().recordSignal({ kind: 'chat', text: 'newer' });
+    store.getState().recordSignal({ kind: 'like', at: 'newer' });
     store.getState().restoreSignals(taken);
     expect(store.getState().pendingSignals).toHaveLength(MAX_PENDING_SIGNALS);
-    expect(store.getState().pendingSignals.at(-1)?.text).toBe('newer');
+    expect(store.getState().pendingSignals.at(-1)?.at).toBe('newer');
   });
 
   it('records and keeps nothing while learning is off', () => {

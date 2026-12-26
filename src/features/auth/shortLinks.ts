@@ -4,7 +4,7 @@
  */
 
 import { useTripsStore } from '../../lib/stores/trips.ts';
-import type { ShareBackend } from '../share/index.ts';
+import type { ShareBackend } from '../share/shareBackend.ts';
 import { startAuth, useAuthStore } from './authStore.ts';
 import type { SupabaseConfig } from './client.ts';
 import { getSyncController, syncState } from './runtime.ts';

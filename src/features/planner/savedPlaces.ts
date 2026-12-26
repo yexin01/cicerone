@@ -7,7 +7,8 @@
 import { useMemo } from 'react';
 import { useTripList } from '../../lib/stores/trips.ts';
 import { tripName } from '../../lib/trip/labels.ts';
-import type { WishlistItem } from '../../../shared/schemas.ts';
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import type { LatLng, WishlistItem } from '../../../shared/schemas.ts';
 import { useSavedForLater } from '../import/index.ts';
 
 /** The planner works with this many saved places in one plan. */
@@ -48,11 +49,25 @@ export function collectSavedPlaces(
   return [...found.values()];
 }
 
-/** The ones in the destination first. */
-export function sortForDestination(places: SavedPlace[], destination: string): SavedPlace[] {
-  const wanted = destination.toLowerCase();
-  const here = (place: SavedPlace) => !!place.city && wanted.includes(place.city.toLowerCase());
-  return [...places].sort((a, b) => Number(here(b)) - Number(here(a)));
+/** How far away a place is taken to be that does not say where it is. */
+const UNPLACED_METERS = 300_000;
+
+/** The ones in the destination first, then those closest to it: map files name no town. */
+export function sortForDestination(
+  places: SavedPlace[],
+  { name, location }: { name: string; location?: LatLng | undefined },
+): SavedPlace[] {
+  const wanted = name.toLowerCase();
+  const away = ({ city, item, index }: SavedPlace) => {
+    if (city && wanted.includes(city.toLowerCase())) return 0;
+    const saved = index === null ? undefined : item.places?.[index];
+    const at = saved?.place?.location ?? saved?.location ?? saved?.around;
+    return location && at ? haversineMeters(location, at) : UNPLACED_METERS;
+  };
+  return places
+    .map((place) => ({ place, meters: away(place) }))
+    .sort((a, b) => a.meters - b.meters)
+    .map(({ place }) => place);
 }
 
 /** The chosen places as wishlist items, each holding only what was chosen from it. */

@@ -69,7 +69,7 @@ export function bookingFill(draft: PlannerDraft, found: ImportBookingResponse): 
     patch.destination = { name: found.destination.trim().slice(0, 200) };
     filled.push('Destination');
   }
-  if (draft.travelers === undefined && found.travelers) {
+  if (draft.travelers === undefined && !draft.overrides.companions && found.travelers) {
     patch.travelers = Math.min(50, Math.max(1, Math.round(found.travelers)));
     filled.push('Travelers');
   }

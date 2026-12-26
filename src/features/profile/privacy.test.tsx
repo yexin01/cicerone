@@ -5,15 +5,20 @@ import { http, HttpResponse } from 'msw/http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import { Toaster } from '../../components/ui/index.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { publicConfig, setupMswServer, url } from '../../test/msw/server.ts';
 import { createTestQueryClient, resetDataLayer } from '../../test/msw/state.ts';
 import { BRIEF_STORAGE_KEY, resetBriefStore, useBriefStore } from '../brief/store.ts';
 import { resetChatStore, useChatStore } from '../chat/chatStore.ts';
-import { CHAT_STORAGE_KEY } from '../chat/index.ts';
+import { CHAT_STORAGE_KEY } from '../chat/storage.ts';
 import { reloadOnboardingState, readState } from '../onboarding/state.ts';
 import { INBOX_STORAGE_KEY, useInboxStore } from '../import/inbox.ts';
+import { keepText, readText } from '../landing/describedText.ts';
+import { useInspireStore } from '../landing/inspireStore.ts';
 import { RECENTS_STORAGE_KEY } from '../places/recents.ts';
+import { loadDraft, saveDraft } from '../planner/draft.ts';
+import { emptyDraft, isBlank } from '../planner/model.ts';
 import { TODAY_STORAGE_KEY, resetTodayStore, useTodayStore } from '../today/store.ts';
 import { useUnsaved } from './autosave.ts';
 import { UNDO_MS, dropUndoDelete } from './deleteEverything.ts';
@@ -106,8 +111,9 @@ function fill() {
   if (queues) state().removeMemory(queues.id);
   localStorage.setItem(CHAT_STORAGE_KEY, CHAT);
   localStorage.setItem(RECENTS_STORAGE_KEY, RECENTS);
-  localStorage.setItem('cicerone.planner.v1', '{"destination":"Lisbon"}');
-  localStorage.setItem('cicerone.landing.v1', '{"destination":"Porto"}');
+  saveDraft({ ...emptyDraft(), destination: { name: 'Lisbon' }, notes: 'Our honeymoon' });
+  keepText('Porto with my mother');
+  useInspireStore.getState().ask({ vibes: ['Nature'], month: '', days: 4, budget: '', currency: null });
   localStorage.setItem('cicerone.profile.v2.corrupt', '{"old":true}');
   useInboxStore.getState().keep({
     id: 'w1',
@@ -261,6 +267,53 @@ describe('delete everything', () => {
     expect(readState()).toMatchObject({ audience: 'returning', reviewNote: 'done' });
     // a second press would swap the way back for an empty one
     expect(button(DELETE)).toBeDisabled();
+    // what is left says nothing about the traveler: a key that is new here has to be thought about
+    expect(new Set(Object.keys(localStorage))).toEqual(
+      new Set([
+        BRIEF_STORAGE_KEY,
+        CHAT_STORAGE_KEY,
+        TODAY_STORAGE_KEY,
+        'cicerone.onboarding.v1',
+        'cicerone.profile.v2',
+      ]),
+    );
+  });
+
+  it('forgets what only this page remembers, also where nothing can be stored', async () => {
+    fill();
+    const failed = { input: { destination: 'Lisbon', notes: 'Our honeymoon' }, profile: state().profile };
+    useGenerationStore.setState({ generation: { status: 'failed', request: failed } as never });
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    saveDraft({ ...emptyDraft(), destination: { name: 'Lisbon' }, notes: 'Our honeymoon' });
+    open();
+    await userEvent.click(button(DELETE));
+    await screen.findByRole('button', { name: 'Undo delete' });
+    refuse.mockRestore();
+
+    expect(isBlank(loadDraft())).toBe(true);
+    // both hold the profile, and would send it again
+    expect(useInspireStore.getState().asked).toBeNull();
+    expect(useGenerationStore.getState().generation).toBeNull();
+
+    await userEvent.click(button('Undo delete'));
+    expect(loadDraft()).toMatchObject({ destination: { name: 'Lisbon' }, notes: 'Our honeymoon' });
+    expect(useInspireStore.getState().asked?.request.profile).toMatchObject({ homeCity: 'Bologna' });
+    expect(useGenerationStore.getState().generation?.request).toBe(failed);
+  });
+
+  it('is taken back without touching what was started since', async () => {
+    fill();
+    open();
+    await userEvent.click(button(DELETE));
+    await screen.findByRole('button', { name: 'Undo delete' });
+    saveDraft({ ...emptyDraft(), destination: { name: 'Oslo' } });
+    keepText('Oslo in winter');
+    await userEvent.click(button('Undo delete'));
+    expect(loadDraft().destination.name).toBe('Oslo');
+    expect(readText()).toBe('Oslo in winter');
+    expect(state().profile.homeCity).toBe('Bologna');
   });
 
   it('can be taken back completely', async () => {

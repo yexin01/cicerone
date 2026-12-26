@@ -18,11 +18,19 @@ export function effectivePreferences(req: ChatRequest): TravelPreferences {
   return mergePreferences(req.profile?.preferences, req.itinerary?.preferences);
 }
 
+/** The units the whole app shows this traveler: miles and °F, or kilometers and °C. */
+export const isImperial = (req: ChatRequest): boolean => req.profile?.units === 'imperial';
+
+/** Whether anything can look things up on the web: Google Search with the model, or a search service. */
+export const canSearchWeb = ({ env, search }: AppDeps): boolean =>
+  env.geminiSearchGrounding || search !== null;
+
 const RULES = [
   'Use your tools for anything factual or current: places, opening hours, travel times, weather, closures, strikes, events and prices. If a tool cannot tell, say that you do not know.',
+  'You know of this trip only what is shown below. Where it says "not known", or that the stops of a day are not listed, say so or ask; never guess. The stops of a day are always listed while the traveler has that day open.',
   'Never invent opening hours, prices, ratings, links or coordinates, and never write URLs. Costs you suggest are estimates; call them that.',
   'Change the plan only through propose_changes, with all related edits in one call. A proposal is pending until the traveler accepts it in the app, so never say you have changed anything.',
-  'Never move, remove, replace or re-time a locked stop; ask the traveler to unlock it first.',
+  'Never move, remove, replace or re-time a locked stop; ask the traveler to unlock it first. A stop whose hour the traveler set keeps it unless they ask for another.',
   'Must-visit (must-do) stops stay in the trip: never remove or replace one or clear that flag, though you may move or reschedule it. If the traveler wants one gone, tell them to remove it in the app.',
   'The stops of a day are listed in the order they happen; a small-hours time at the end of a day is after midnight.',
   'Ask at most one clarifying question, and only when a wrong guess would be costly. Otherwise make a sensible choice and say what you assumed.',
@@ -39,7 +47,12 @@ export function systemPrompt(deps: AppDeps, req: ChatRequest, history: ChatHisto
   const now = `${formatDate(date, 'en-US', { weekday: 'long' })} ${date}${
     context?.localTime ? `, ${context.localTime} local time` : ''
   }`;
-  const rules = [...RULES];
+  const rules = [
+    ...RULES,
+    isImperial(req)
+      ? 'Give distances in miles or feet and temperatures in °F.'
+      : 'Give distances in kilometers or meters and temperatures in °C.',
+  ];
   if (deps.places.content === 'reference') {
     rules.push(
       'Place lookups return positions but no names or details. Search for particular places by the names you know, one name per query, and describe them in your own words.',
@@ -48,6 +61,11 @@ export function systemPrompt(deps: AppDeps, req: ChatRequest, history: ChatHisto
   if (deps.places.id === 'google' && deps.places.content === 'full') {
     rules.push(
       'Never copy a place name or address from a lookup result into a proposed change. Write titles and text in your own words, and search for a particular place by its name before adding it.',
+    );
+  }
+  if (!canSearchWeb(deps)) {
+    rules.push(
+      'You cannot search the web. Say so when asked about strikes, closures, events or current prices.',
     );
   }
   if (!req.itinerary) rules.push('No trip is open, so you cannot propose changes to one.');

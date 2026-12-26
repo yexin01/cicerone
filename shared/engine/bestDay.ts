@@ -13,14 +13,18 @@ export const sameName = (a: string, b: string) =>
 
 /**
  * The day that suits a place: in its city if the trip names one, then nearest to what is already
- * planned (the lighter day winning between equals), else the day with the most room.
+ * planned (the lighter day winning between equals), else the day with the most room. With `today`,
+ * a day that is over is no choice while there are others.
  */
 export function bestDayForPlace(
   trip: Itinerary,
   { city, coordinates }: { city?: string | undefined; coordinates?: LatLng | undefined },
+  today?: string,
 ): BestDay | null {
-  const inCity = city ? trip.days.filter((d) => d.city !== undefined && sameName(d.city, city)) : [];
-  const candidates = inCity.length > 0 ? inCity : trip.days;
+  const ahead = trip.days.filter((d) => today === undefined || d.date >= today);
+  const days = ahead.length > 0 ? ahead : trip.days;
+  const inCity = city ? days.filter((d) => d.city !== undefined && sameName(d.city, city)) : [];
+  const candidates = inCity.length > 0 ? inCity : days;
 
   if (coordinates) {
     const near = candidates

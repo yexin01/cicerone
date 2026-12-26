@@ -2,15 +2,14 @@
  * Code checks on what a model (or a file) says: plain bounded text, no links it made up, and only
  * places the material itself mentions.
  */
-import { clip } from '../../lib/prompt.ts';
+import { BARE_SITE, clip } from '../../lib/prompt.ts';
 import { oneLine } from '../../providers/web/text.ts';
 
 // the address may hold one level of parentheses, as in "javascript:alert(1)"
 const MARKDOWN_LINK = /\[([^[\]]{0,200})\]\((?:[^()]|\([^()]{0,200}\)){0,500}\)/g;
 const URL_LIKE = /\b(?:https?|ftp|data|javascript|mailto|tel):(?:\/\/)?[^\s<>"']+|\bwww\.[^\s<>"']+/gi;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const BARE_DOMAIN =
-  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|info|biz|io|co|app|ly|me|xyz|top|link|shop|site|online|ru|cn|tk)\b(?:\/[^\s<>"']*)?/gi;
+const SITES = new RegExp(BARE_SITE, 'gu');
 
 /** A single line of plain text without markup or addresses, at most `max` characters. */
 export function plain(text: string | undefined, max: number): string | undefined {
@@ -20,7 +19,7 @@ export function plain(text: string | undefined, max: number): string | undefined
     .replace(MARKDOWN_LINK, '$1')
     .replace(URL_LIKE, '')
     .replace(EMAIL, '')
-    .replace(BARE_DOMAIN, '')
+    .replace(SITES, '')
     .replace(/[*`]+|__/g, '')
     .replace(/\(\s*\)|\[\s*\]/g, '')
     .replace(/\s{2,}/g, ' ')
@@ -57,8 +56,8 @@ export function keyWords(name: string): string[] {
   return own.length > 0 ? own : words;
 }
 
-// scripts written without spaces between words
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+// scripts written without spaces between words, or, as in Korean, with endings joined to a name
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u;
 
 export interface Haystack {
   words: string;

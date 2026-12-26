@@ -14,6 +14,8 @@ import { clearRecents, readRecents, rememberRecent, type Recent } from './recent
 
 export interface PlaceSelection {
   name: string;
+  /** From open data only: Google's may not be kept. */
+  address?: string;
   placeId?: string;
   location?: LatLng;
   countryCode?: string;
@@ -152,6 +154,7 @@ export function PlaceAutocomplete({
     });
     report({
       name: place.name,
+      ...(match?.address && match.provider !== 'google' ? { address: match.address } : {}),
       ...(ref ? { ref, placeId: ref.id } : {}),
       ...(location ? { location } : {}),
     });
@@ -224,6 +227,7 @@ export function PlaceAutocomplete({
         report(
           {
             name: primaryText,
+            ...(secondaryText && source !== 'google' ? { address: secondaryText } : {}),
             placeId,
             ref,
             ...(location ? { location } : {}),
@@ -238,7 +242,7 @@ export function PlaceAutocomplete({
         pickLinked(option.place);
         break;
       case 'recent': {
-        const { name, ref, location, countryCode, search } = option.recent;
+        const { name, detail, ref, location, countryCode, search } = option.recent;
         if (search) {
           // back in the box as typed text, with its suggestions showing
           setTyped(true);
@@ -249,6 +253,7 @@ export function PlaceAutocomplete({
         rememberRecent(kind, option.recent);
         report({
           name,
+          ...(detail ? { address: detail } : {}),
           ...(ref ? { ref, placeId: ref.id } : {}),
           ...(location ? { location } : {}),
           ...(countryCode ? { countryCode } : {}),

@@ -130,11 +130,12 @@ describe('nearby search', () => {
   });
 
   it('adds a result to the day where it fits, for as long as such a visit takes', async () => {
-    searches([placeSummary({ name: 'Caffè Gilli', location: { lat: 43.7715, lng: 11.2554 } })]);
+    const cafe = { name: 'Caffè Gilli', primaryType: 'cafe', primaryTypeLabel: 'Café' };
+    searches([placeSummary({ ...cafe, location: { lat: 43.7715, lng: 11.2554 } })]);
     open();
     await userEvent.click(chip('Coffee'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
-    expect(activities()).toContain('Caffè Gilli');
+    await userEvent.dblClick(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
+    expect(activities()?.filter((title) => title === 'Caffè Gilli')).toHaveLength(1);
     const added = useTripsStore
       .getState()
       .trips['trip-florence']?.days[0]?.activities.find((a) => a.title === 'Caffè Gilli');
@@ -143,6 +144,21 @@ describe('nearby search', () => {
     expect(screen.getByText('In your plan')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(activities()).not.toContain('Caffè Gilli');
+  });
+
+  it.each([
+    ['Lunch', '12:30'],
+    ['Dinner', '19:30'],
+  ])('plans a place found with %s for %s, not for the first gap', async (words, time) => {
+    const restaurant = { name: 'Da Enzo', primaryType: 'restaurant', types: ['restaurant'] };
+    searches([placeSummary({ ...restaurant, location: { lat: 43.7715, lng: 11.2554 } })]);
+    const trip = sampleItinerary();
+    trip.days[0]!.activities = trip.days[0]!.activities.filter((a) => a.type !== 'food');
+    open(trip);
+    await userEvent.click(chip(words));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Da Enzo' }));
+    const day = useTripsStore.getState().trips['trip-florence']?.days[0]?.activities;
+    expect(day?.find((a) => a.title === 'Da Enzo')).toMatchObject({ type: 'food', time });
   });
 
   it('adds to another day when asked', async () => {
@@ -169,14 +185,46 @@ describe('nearby search', () => {
     expect(screen.getByRole('button', { name: /^Add to day 2:/ })).toBeVisible();
   });
 
-  it('opens the details of a result', async () => {
-    searches();
+  it('keeps its results while they are added, though the middle of the day moves', async () => {
+    const asked = searches();
     open();
+    useUiStore.getState().select(null);
     await userEvent.click(chip('Coffee'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Details for Mercato Centrale' }));
-    expect(useUiStore.getState().detailsTarget).toEqual({
+    const button = await screen.findByRole('button', { name: /^Add to day 1:/ });
+    await userEvent.click(button);
+    expect(activities()).toContain('Mercato Centrale');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toHaveLength(1);
+    expect(button).toHaveFocus();
+
+    // The next search starts from where the day is now.
+    await userEvent.click(chip('Park'));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]!.lat).not.toBe(asked[0]!.lat);
+  });
+
+  it('stays between two stops after something was added between them', async () => {
+    const asked = searches([placeSummary({ primaryType: 'cafe', primaryTypeLabel: 'Café' })]);
+    open();
+    const around = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Search around' });
+    await userEvent.selectOptions(around(), 'Between Trattoria Mario and Uffizi');
+    await userEvent.click(chip('Coffee'));
+    await userEvent.click(await screen.findByRole('button', { name: /^Add to day 1:/ }));
+    expect(activities()?.indexOf('Mercato Centrale')).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toHaveLength(1);
+    expect(around().selectedOptions[0]).toHaveTextContent('Between Trattoria Mario and Uffizi');
+  });
+
+  it('opens the details of a result, which add what its card adds', async () => {
+    searches([placeSummary({ name: 'Da Enzo', primaryType: 'restaurant', primaryTypeLabel: 'Restaurant' })]);
+    open();
+    await userEvent.click(chip('Dinner'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Details for Da Enzo' }));
+    expect(useUiStore.getState().detailsTarget).toMatchObject({
       place: { provider: 'osm', id: 'osm:node/1' },
-      name: 'Mercato Centrale',
+      name: 'Da Enzo',
+      stop: { title: 'Da Enzo', type: 'food', time: '19:30', durationMinutes: 90 },
     });
   });
 
@@ -258,16 +306,14 @@ describe('where to look and in which order', () => {
     const at = (id: string, meters: number, types: string[]) =>
       placeSummary({ id, types, primaryTypeLabel: undefined, location: { lat: meters / 111_195, lng: 0 } });
     const profile = { ...createDefaultProfile(), interests: ['art' as const] };
-    const order = rankNearby(
-      [
-        at('far-gallery', 900, ['art_gallery']),
-        at('shop', 50, ['store']),
-        at('gallery', 120, ['art_gallery']),
-      ],
-      from,
-      'sights',
-      profile,
-    ).map((r) => r.place.id);
-    expect(order).toEqual(['gallery', 'shop', 'far-gallery']);
+    const galleries = [at('far-gallery', 900, ['art_gallery']), at('gallery', 120, ['art_gallery'])];
+    const ranked = rankNearby([...galleries, at('shop', 50, ['store'])], from, 'sights', profile);
+    expect(ranked.map((r) => [r.place.id, r.suits])).toEqual([
+      ['gallery', true],
+      ['shop', false],
+      ['far-gallery', true],
+    ]);
+    // Nothing but galleries: to say so of each would tell none apart.
+    expect(rankNearby(galleries, from, 'sights', profile).some((r) => r.suits)).toBe(false);
   });
 });

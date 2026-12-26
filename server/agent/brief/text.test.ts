@@ -9,6 +9,7 @@ import {
   isWeatherStatement,
   plain,
 } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 const italy = { plugTypes: ['C', 'F', 'L'], drivingSide: 'right' as const, emergencyNumber: '112' };
 
@@ -18,14 +19,18 @@ describe('model text', () => {
       'See the site or now',
     );
     expect(plain('   ', 10)).toBeUndefined();
+    expect(plain('\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645', 40)).toBe(
+      '\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+    );
+    expect(plain('a\u200D b\u200C\u200Dc \u200Dd', 20)).toBe('a bc d');
     expect(plain('zero​width‮', 20)).toBe('zerowidth');
   });
 
   it('stays fast on text made to make a pattern backtrack', () => {
     // request fields such as activity hints pass through here before the model is asked
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of ['['.repeat(200_000), '[]('.repeat(66_000)]) plain(text, 120);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 
   it.each([
@@ -73,6 +78,65 @@ describe('model text', () => {
     expect(contradictsFacts(text, italy)).toBe(false);
   });
 
+  it.each([
+    'In caso di emergenza chiama il 118.',
+    'En caso de emergencia, marque el 911.',
+    'Composez le 17 pour la police.',
+    'Les pompiers répondent au 18.',
+    'Im Notfall wählen Sie die 110.',
+    'Die Polizei erreichen Sie unter 133.',
+    'Em emergência, ligue 190.',
+    'Bel 911 voor de politie.',
+    'Ring polisen på 911.',
+    'Politiet: 02800.',
+    'Hätänumero on 911.',
+    'Policja: 997.',
+    'Policie má číslo 158.',
+    'Αστυνομία: 100.',
+    'Acil durumda 155 numarasını arayın.',
+    'İtfaiye: 110.',
+    'Швидка допомога: 103.',
+    'Полиция: 102.',
+    'Викликайте поліцію за номером 102.',
+    'في حالات الطوارئ اتصل بالرقم 999.',
+    'במקרה חירום חייגו 100.',
+    'आपात स्थिति में 100 पर कॉल करें।',
+    'กรณีฉุกเฉินโทร 191',
+    'Gọi 113 để báo cảnh sát.',
+    'Dalam keadaan darurat hubungi 110.',
+    '緊急の場合は110に電話してください。',
+    '긴급 상황에는 119에 전화하세요.',
+    '遇到紧急情况请拨打110。',
+    'Dial 10111 for the police.',
+    'Police (17), fire (18).',
+    'Fire brigade: 18.',
+  ])('spots another emergency number in any language: %s', (text) => {
+    expect(contradictsFacts(text, italy)).toBe(true);
+  });
+
+  it.each([
+    'In caso di emergenza chiama il 112.',
+    'Composez le 112 pour la police ou les pompiers.',
+    'Im Notfall wählen Sie die 112.',
+    '緊急の場合は112に電話してください。',
+    'Keep 50 euros aside for emergencies in the evening.',
+    'The police museum closes at 17:30.',
+    'Polish and Czech visitors queue for 45 minutes.',
+    'The cloakroom policy limits bags to 40 cm.',
+    'It is polite to round up to the next 100 yen.',
+    'The facilities cost about 100 yen.',
+    'Political rallies can close the square for 120 minutes.',
+    'Bus 100 and bus 200 pass the main sights.',
+  ])('leaves the right one and everyday figures alone: %s', (text) => {
+    expect(contradictsFacts(text, italy)).toBe(false);
+  });
+
+  it('knows numbers of any length that the provider gave', () => {
+    const southAfrica = { emergencyNumber: '10111 (police), 10177 (ambulance), 112 (from mobiles)' };
+    expect(contradictsFacts('Dial 10111 for the police or 10177 for an ambulance.', southAfrica)).toBe(false);
+    expect(contradictsFacts('Dial 10112 for the police.', southAfrica)).toBe(true);
+  });
+
   it('accepts no emergency number when no provider gave one', () => {
     expect(contradictsFacts('For emergencies dial 112.', {})).toBe(true);
     expect(contradictsFacts('For emergencies ask your hotel.', {})).toBe(false);
@@ -80,6 +144,8 @@ describe('model text', () => {
 
   it.each([
     'Book your guide at best-tours.com.',
+    'Skip the line with rome-tickets.it.',
+    'Tickets: www2.colosseo.tours/fast',
     'Write to help@rome-help.example for tickets.',
     'Call our partner on +39 06 1234 5678.',
     'Ring 555-010-2030 to reserve.',

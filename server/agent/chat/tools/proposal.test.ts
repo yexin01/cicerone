@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
+import { createDefaultProfile } from '../../../../shared/profile.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
 import { createChatTools } from './index.ts';
+import { cpuTimer } from '../../../testing.ts';
 
 const stop = (title: string, extra: object = {}) => ({
   title,
@@ -90,6 +92,36 @@ describe('propose_changes', () => {
     }
   });
 
+  it('keeps to an hour the traveler named', async () => {
+    const h = setup();
+    const stopAt = (title: string, time: string, extra = {}) => {
+      const { op, dayNumber, activity } = add(title);
+      return { op, dayNumber, activity: { ...activity, time, ...extra } };
+    };
+    await h.call('propose_changes', {
+      summary: 'A tour at three',
+      ops: [stopAt('Tour', '15:00', { timeChosen: true }), stopAt('Arch', '17:30')],
+    });
+    const [proposed] = h.of('proposal');
+    expect(proposed?.change.ops.map((op) => op.op === 'add_activity' && op.activity.timeChosen)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+
+  it('makes the trip longer and fills the new day in one proposal', async () => {
+    const h = setup();
+    const result = await h.call('propose_changes', {
+      summary: 'One more day',
+      ops: [
+        { op: 'update_trip', patch: { durationDays: 3 } },
+        { ...add('Ostia Antica'), dayNumber: 3 },
+      ],
+    });
+    expect(result.problems).toBeUndefined();
+    expect(h.of('proposal')).toHaveLength(1);
+  });
+
   it('looks up at most twelve places for one proposal', async () => {
     const places = stubPlaces();
     const h = setup(places.provider);
@@ -169,6 +201,18 @@ describe('propose_changes', () => {
       });
     });
 
+    it('asks for the places of several handles together', async () => {
+      const prefetch = vi.fn(() => Promise.resolve());
+      const { provider } = stubPlaces({ search: (q) => [summary(`mock:${q.query}`, q.query)] });
+      const h = setup({ ...provider, prefetch });
+      await h.call('lookup_places', { queries: ['MAXXI', 'Pantheon'] });
+      await h.call('propose_changes', {
+        summary: 'Two more',
+        ops: [add('MAXXI', { placeHandle: 'pl1' }), add('Pantheon', { placeHandle: 'pl2' })],
+      });
+      expect(prefetch).toHaveBeenCalledWith(['mock:MAXXI', 'mock:Pantheon'], expect.anything());
+    });
+
     it('looks a named stop up itself, and leaves what it cannot match unverified', async () => {
       const places = stubPlaces({
         search: (q) =>
@@ -203,6 +247,27 @@ describe('propose_changes', () => {
         ops: [add('Atelier Qwertz'), add('Keats House')],
       });
       expect(result.unverified).toEqual(['Atelier Qwertz', 'Keats House']);
+    });
+
+    it('says when the place does not have what the traveler needs', async () => {
+      const { provider } = stubPlaces({
+        search: () => [summary('mock:grill', 'Griglia Nera')],
+        details: () => ({ attributes: { servesVegetarianFood: false } }),
+      });
+      const propose = (dietary: string[]) =>
+        harness(
+          chatRequest('dinner on day 2', {
+            itinerary: romeTrip(),
+            profile: { ...createDefaultProfile(), preferences: { dietary } },
+          }),
+          {
+            places: provider,
+          },
+        ).call('propose_changes', { summary: 'Dinner', ops: [add('Griglia Nera', { type: 'food' })] });
+      expect((await propose(['vegan'])).notWhatTheTravelerNeeds).toEqual([
+        'Griglia Nera: no vegetarian food',
+      ]);
+      expect(await propose([])).not.toHaveProperty('notWhatTheTravelerNeeds');
     });
 
     it('does not search for a stop that names no particular place', async () => {
@@ -385,13 +450,13 @@ describe('propose_changes', () => {
       const h = setup(google().provider, 'change my plan', itinerary);
       await h.call('lookup_places', { queries: ['dinner in Trastevere'] });
       const tips = ['Book ahead', 'Go early', 'Bring cash', 'Ask for the terrace', 'Try the artichokes'];
-      const started = performance.now();
+      const spent = cpuTimer();
       const result = await h.call('propose_changes', {
         summary: 'Dinners',
         ops: Array.from({ length: 8 }, (_, i) => add(`Dinner ${i} in Trastevere`, { type: 'food', tips })),
       });
       expect(result.proposed).toBe(true);
-      expect(performance.now() - started).toBeLessThan(2000);
+      expect(spent()).toBeLessThan(2000);
     });
 
     it('accepts a name that the traveler or our first query already used', async () => {
@@ -440,6 +505,57 @@ describe('propose_changes', () => {
     expect(op?.patch.logistics?.arrival).toEqual(itinerary.logistics.arrival);
   });
 
+  it('drops the flight number when the ride home changes, not when its airport is only named in full', async () => {
+    const itinerary = romeTrip();
+    itinerary.logistics.departure = {
+      type: 'flight',
+      location: 'FCO',
+      time: '10:15',
+      address: 'Rome Fiumicino',
+      reference: 'AZ 608',
+    };
+    const change = async (departure: object) => {
+      const h = setup(undefined, 'our way home changed', itinerary);
+      await h.call('propose_changes', {
+        summary: 'New way home',
+        ops: [{ op: 'update_trip', patch: { logistics: { departure } } }],
+      });
+      const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
+      return op?.patch.logistics?.departure;
+    };
+    expect(await change({ location: 'CIA', time: '21:35' })).toEqual({
+      type: 'flight',
+      location: 'CIA',
+      time: '21:35',
+    });
+    expect(await change({ type: 'train' })).not.toHaveProperty('reference');
+    expect(await change({ location: 'Rome Fiumicino (FCO)', time: '11:15' })).toMatchObject({
+      address: 'Rome Fiumicino',
+      reference: 'AZ 608',
+    });
+  });
+
+  it('finds a changed accommodation by its name, and keeps no more than the id of a Google place', async () => {
+    const zeta = {
+      ...summary('ChIJzeta', 'Hotel Zeta Roma'),
+      provider: 'google' as const,
+      types: ['lodging'],
+    };
+    const places = stubPlaces({ search: () => [zeta] }).provider;
+    const h = setup({ ...places, id: 'google' }, 'we now stay at Hotel Zeta');
+    await h.call('propose_changes', {
+      summary: 'New hotel',
+      ops: [{ op: 'update_trip', patch: { logistics: { accommodation: { name: 'Hotel Zeta' } } } }],
+    });
+    const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
+    expect(op?.patch.logistics?.accommodation).toEqual({
+      name: 'Hotel Zeta',
+      address: '',
+      coordinates: zeta.location,
+      place: { provider: 'google', id: 'ChIJzeta' },
+    });
+  });
+
   it('computes the warnings the trip would have, including closures', async () => {
     const places = stubPlaces({
       search: () => [summary('mock:shut', 'Shut Museum')],
@@ -463,5 +579,51 @@ describe('propose_changes', () => {
     expect(result.warningsAfter).toContainEqual(
       expect.objectContaining({ code: 'closed', stop: 'Shut Museum' }),
     );
+  });
+
+  describe('opening hours of the edited days', () => {
+    /** Day 2 has a museum at 10:00, and the trip is still ahead. */
+    const asked = (places: ReturnType<typeof stubPlaces>['provider']) => {
+      const itinerary = romeTrip();
+      Object.assign(itinerary.days[1]!.activities[0]!, {
+        title: 'Shut Museum',
+        type: 'culture',
+        place: { provider: 'mock', id: 'mock:shut' },
+      });
+      const context = { today: '2026-05-01' };
+      return harness(chatRequest('change day 2', { itinerary, context }), { places });
+    };
+    const noDinner = { summary: 'No dinner', ops: [{ op: 'remove_activity', activityId: 'dinner' }] };
+    const later = {
+      summary: 'Later',
+      ops: [{ op: 'update_activity', activityId: 'walk', patch: { time: '11:00' } }],
+    };
+
+    it('are read only for the stops that are new or at another time', async () => {
+      const { provider, detailCalls } = stubPlaces();
+      const unknown = expect.objectContaining({ code: 'hours_unknown', stop: 'Shut Museum' }) as object;
+
+      const removed = await asked(provider).call('propose_changes', noDinner);
+      expect(detailCalls).toEqual([]);
+      // nobody looked, so nobody may say that they are not known
+      expect(removed.warningsAfter).not.toContainEqual(unknown);
+
+      const moved = await asked(provider).call('propose_changes', later);
+      expect(detailCalls).toEqual(['mock:shut']);
+      expect(moved.warningsAfter).toContainEqual(unknown);
+    });
+
+    it('do not keep the card waiting', async () => {
+      let answer: (() => void) | undefined;
+      const h = asked({
+        ...stubPlaces().provider,
+        getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
+      });
+      const called = h.call('propose_changes', later);
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      expect(h.of('proposal')).toHaveLength(1);
+      answer?.();
+      expect(await called).toMatchObject({ proposed: true });
+    });
   });
 });

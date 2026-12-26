@@ -17,6 +17,7 @@ import {
   ActivityLinkSchema,
   ActivityTypeSchema,
   LatLngSchema,
+  MAX_TRIP_DAYS,
   PlaceRefSchema,
   PriceDetailSchema,
   TimeSchema,
@@ -32,6 +33,8 @@ export const NewActivitySchema = z.object({
   type: ActivityTypeSchema,
   /** Desired start time. Omit to let the scheduler place it. */
   time: TimeSchema.optional(),
+  /** Whether the hour was the traveler's own wish and later edits have to respect it. */
+  timeChosen: z.boolean().optional(),
   durationMinutes: z
     .number()
     .int()
@@ -41,6 +44,8 @@ export const NewActivitySchema = z.object({
   priceDetail: PriceDetailSchema.optional(),
   coordinates: LatLngSchema.optional(),
   place: PlaceRefSchema.optional(),
+  /** Whether `place` is surely the one meant: `verified` when left out. Means nothing without a place. */
+  verification: z.enum(['verified', 'ambiguous']).optional(),
   googleMapsUrl: z.string().optional(),
   imageUrl: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -67,7 +72,7 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('add_activity'),
     dayNumber: z.number().int().min(1),
-    /** Insert after this activity; omit both to append (or let `time` decide the slot). */
+    /** Insert after this activity. Without either, its `time` decides or, failing that, its kind: a sight goes ahead of dinner. */
     afterActivityId: z.string().optional(),
     /** Zero-based position in the day. Ignored when `afterActivityId` is set. */
     index: z.number().int().min(0).optional(),
@@ -93,7 +98,7 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
     op: z.literal('move_activity'),
     activityId: z.string(),
     toDayNumber: z.number().int().min(1),
-    /** Zero-based position in the target day; omit to append. */
+    /** Zero-based position in the target day; omit for the end of the same day, or where it fits another. */
     toIndex: z.number().int().min(0).optional(),
   }),
   z.object({
@@ -112,6 +117,8 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
       travelers: z.number().int().positive().optional(),
       interests: z.array(z.string()).optional(),
       startDate: z.string().optional(),
+      /** A shorter trip loses its last days with everything in them; a longer one ends with empty days. */
+      durationDays: z.number().int().min(1).max(MAX_TRIP_DAYS).optional(),
       notes: z.string().optional(),
       preferences: TravelPreferencesSchema.optional(),
       logistics: TripLogisticsSchema.optional(),

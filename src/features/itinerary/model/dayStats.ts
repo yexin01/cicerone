@@ -1,9 +1,9 @@
 /** The figures in a day's header. Each says whether it rests on estimates. */
 
+import { distinctWarnings } from '../../../lib/trip/labels.ts';
 import { getSelectedOption } from '../../../../shared/engine/transport.ts';
 import type { DayPlan } from '../../../../shared/schemas.ts';
 import { clock, daySpans } from './clock.ts';
-import { needsAttention } from './fixes.ts';
 
 export interface DayStats {
   stops: number;
@@ -16,9 +16,12 @@ export interface DayStats {
   walkEstimated: boolean;
   spend: number;
   spendEstimated: boolean;
-  /** Stops with a problem or a warning. */
   attention: number;
 }
+
+/** Problems and warnings of a day's stops, counted as the trip header and the Health panel count them. */
+export const toCheck = ({ activities }: DayPlan): number =>
+  activities.flatMap((a) => distinctWarnings(a.warnings ?? [])).filter((w) => w.severity !== 'info').length;
 
 const amount = (value: number | undefined) => (value !== undefined && Number.isFinite(value) ? value : 0);
 
@@ -55,6 +58,6 @@ export function dayStats(day: DayPlan): DayStats {
     walkEstimated,
     spend: Math.round(spend * 100) / 100,
     spendEstimated,
-    attention: day.activities.filter(needsAttention).length,
+    attention: toCheck(day),
   };
 }

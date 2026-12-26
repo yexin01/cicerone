@@ -10,7 +10,7 @@ import { formatDate } from '../../../shared/engine/time.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { useBriefStatus } from '../brief/index.ts';
-import { useTodayStore } from './store.ts';
+import { markBooked } from './actions.ts';
 
 function Item({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -101,26 +101,31 @@ export function BeforeTrip({
                 Nothing on your plan is marked as needing a booking.
               </p>
             ) : (
-              <ul className="flex flex-col gap-2">
-                {toBook.map(({ activity, date }) => {
-                  const url = bookingLink(activity);
-                  return (
-                    <li key={activity.id} className="flex flex-col gap-0.5">
-                      <Checkbox
-                        label={activity.title}
-                        description={`${formatDate(date)} at ${activity.time}`}
-                        checked={booked.has(activity.id)}
-                        onCheckedChange={(on) => useTodayStore.getState().setBooked(tripId, activity.id, on)}
-                      />
-                      {url ? (
-                        <ExternalLink href={url} className="pl-8 text-sm">
-                          Book {activity.title}
-                        </ExternalLink>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Tick what you have booked: it then keeps its time when the plan changes.
+                </p>
+                <ul className="flex flex-col gap-2">
+                  {toBook.map(({ activity, date }) => {
+                    const url = bookingLink(activity);
+                    return (
+                      <li key={activity.id} className="flex flex-col gap-0.5">
+                        <Checkbox
+                          label={activity.title}
+                          description={`${formatDate(date)} at ${activity.time}`}
+                          checked={booked.has(activity.id)}
+                          onCheckedChange={(on) => markBooked(tripId, activity, on)}
+                        />
+                        {url ? (
+                          <ExternalLink href={url} className="pl-8 text-sm">
+                            Book {activity.title}
+                          </ExternalLink>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
           </Item>
 

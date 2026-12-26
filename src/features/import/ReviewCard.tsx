@@ -44,6 +44,8 @@ export interface ReviewCardProps {
 }
 
 const LATER = 'later';
+/** Rows shown at first: a list of saved places can have hundreds. */
+const FIRST = 40;
 const PREVIEW_ONLY = /only shows a preview/i;
 
 function titleOf(job: ImportJob, item: WishlistItem): string {
@@ -85,6 +87,7 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
   const inTrip = useTripWorkspace() !== null;
   const { choose, fix, discard } = useImportJobs.getState();
   const [target, setTarget] = useState(LATER);
+  const [showAll, setShowAll] = useState(false);
   const trips = useTripList();
   const chosenTrip = tripId ?? (target === LATER ? undefined : target);
   const trip = useTrip(chosenTrip);
@@ -96,6 +99,8 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
   const { item } = result;
   const rows = reviewRows(item, job, trip);
   const chosen = rows.filter((row) => row.chosen);
+  // what has nothing to do with this trip goes last
+  const ordered = [...rows].sort((a, b) => Number(a.far) - Number(b.far));
   const title = titleOf(job, item);
   const Heading = `h${headingLevel}` as const;
 
@@ -209,7 +214,7 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
             <Selection rows={rows} chosen={chosen} onChoose={(which, on) => choose(job.id, which, on)} />
             {/* what takes focus must not stop behind the pinned actions below */}
             <ul className="flex flex-col divide-y divide-border [&_:is(a,button,input)]:scroll-mb-52">
-              {rows.map((row) => (
+              {ordered.slice(0, showAll ? undefined : FIRST).map((row) => (
                 <PlaceRow
                   key={`${row.row}-${row.extracted.name}`}
                   review={row}
@@ -219,6 +224,11 @@ export function ReviewCard({ job, tripId, headingLevel, onPasteText, onAddFiles 
                 />
               ))}
             </ul>
+            {rows.length > FIRST ? (
+              <Button variant="ghost" size="sm" className="self-start" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+              </Button>
+            ) : null}
           </>
         )}
       </div>

@@ -67,8 +67,12 @@ test('the credits are one link away from any page', async ({ page }) => {
 test('likes add up to a suggestion, shown quietly on the trip', async ({ page }) => {
   test.slow();
   await planTrip(page);
-  const likes = stopList(page, 1).getByRole('button', { name: /^Like / });
-  for (let index = 0; index < 5; index += 1) await likes.nth(index).click();
+  for (const day of [1, 2]) {
+    for (const like of await stopList(page, day)
+      .getByRole('button', { name: /^Like / })
+      .all())
+      await like.click();
+  }
 
   // the learner waits for the likes to settle before it sends them
   await expect(page.getByRole('button', { name: 'Review' })).toBeVisible({ timeout: 30_000 });

@@ -4,17 +4,20 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { editWithUndo } from '../../components/trip/undo.ts';
 import { Collapsible, EmptyState } from '../../components/ui/index.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { useMoment } from '../../lib/hooks/useMoment.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta, useTripWarnings } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
+import type { Fix, FixContext } from '../../lib/trip/fixes.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
-import { allStops, type Stop } from '../../lib/trip/selectors.ts';
+import { allStops, placesOf, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { AlternativesDialog } from './AlternativesDialog.tsx';
 import { RefineDialog } from './RefineDialog.tsx';
@@ -22,7 +25,6 @@ import { Cautions } from './health/Cautions.tsx';
 import { ChecksList } from './health/ChecksList.tsx';
 import { useRecheckStore } from './health/checked.ts';
 import { Findings, type FindingActions } from './health/Findings.tsx';
-import { fixesFor, type Fix } from './health/fixes.ts';
 import { HealthSummary } from './health/HealthSummary.tsx';
 import {
   checksOf,
@@ -30,7 +32,6 @@ import {
   groupByDay,
   hoursState,
   needsAttention,
-  placesOf,
   travelState,
   verdictOf,
   type Item,
@@ -39,7 +40,6 @@ import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextDat
 import { roughDays } from './weather/conditions.ts';
 import { Verification } from './health/Verification.tsx';
 import { focusIsLost } from './shared/focus.ts';
-import { editWithUndo } from './shared/undo.ts';
 import { useTripWeather } from './weather/useTripWeather.ts';
 
 type Opened =
@@ -77,20 +77,11 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const suggest = canPlan || status === 'loading';
   const preferences = useMemo(() => effectivePreferences(trip, profile), [trip, profile]);
   const items = useMemo(() => findingsOf(trip, warnings), [trip, warnings]);
-  const fixes = useMemo(() => {
-    const found = new Map<string, Fix[]>();
-    if (readOnly) return found;
-    for (const item of items) {
-      found.set(
-        item.key,
-        fixesFor(
-          { warning: item.warning, ...(item.stop ? { activityId: item.stop.activity.id } : {}) },
-          { trip, preferences, hours, canPlan: suggest },
-        ),
-      );
-    }
-    return found;
-  }, [items, trip, preferences, hours, suggest, readOnly]);
+  const moment = useMoment(trip);
+  const context = useMemo<FixContext | null>(
+    () => (readOnly ? null : { trip, preferences, hours, canPlan: suggest, moment }),
+    [readOnly, trip, preferences, hours, suggest, moment],
+  );
 
   const stops = allStops(trip);
   if (stops.length === 0) {
@@ -107,7 +98,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   }
 
   const places = placesOf(trip);
-  const rough = roughDays(trip, weather.days);
+  const rough = roughDays(trip, weather.days).filter(({ day }) => day.date >= moment.date);
   const kinds = { forecast: 0, climate: 0, observed: 0 };
   for (const day of weather.days.values()) kinds[day.kind] += 1;
   const checks = checksOf({
@@ -115,7 +106,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
     items,
     preferences,
     places,
-    hours: hoursState(trip, hydration?.checks ?? {}, hydration?.subjects, now.getTime()),
+    hours: hoursState(trip, hydration, now.getTime()),
     travel: travelState(trip),
     weather: { days: weather.days.size, kinds, concerns: rough.length },
     holidays: holidays?.length,
@@ -142,6 +133,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           label: fix.label,
           title: fix.label,
           description: fix.alsoMoves.length ? `Also moved ${fix.alsoMoves.join(', ')}.` : undefined,
+          taste: false,
         });
         setActed((n) => n + 1);
         return;
@@ -162,8 +154,8 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   };
 
   const actions: FindingActions = {
-    fixesFor: (item) =>
-      (fixes.get(item.key) ?? []).filter((fix) => fix.kind !== 'budget' || workspace !== null),
+    context,
+    offers: (fix) => fix.kind !== 'budget' || workspace !== null,
     apply,
     show,
   };

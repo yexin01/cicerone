@@ -15,6 +15,7 @@ export function renderTrip(
     days: itinerary.days.map((day) => ({
       dayNumber: day.dayNumber,
       date: day.date,
+      city: day.city && clip(day.city, 80),
       stops: day.activities.map((a) => ({
         id: a.id,
         time: a.time,
@@ -23,6 +24,7 @@ export function renderTrip(
         durationMinutes: a.durationMinutes,
         cost: a.estimatedCost,
         locked: a.isLocked,
+        hourSet: a.timeChosen === true,
         mustKeep: Boolean(a.isMandatory) || keep.has(a.id),
         frozen: frozen.has(a.id),
         // codes only: warning messages may quote opening hours

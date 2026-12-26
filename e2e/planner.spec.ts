@@ -1,4 +1,4 @@
-import { openView, stopList } from './support/app.ts';
+import { comingDay, flightTo, openView, stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 test('asks for a destination before planning', async ({ page }) => {
@@ -48,6 +48,62 @@ test('keeps what was typed through a reload', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Budget for everyone' })).toHaveValue('1,200');
 });
 
+test('a start date can be typed', async ({ page }) => {
+  const year = new Date().getFullYear() + 1;
+  await page.goto('/plan');
+  const date = page.getByLabel('Start date');
+  await date.focus();
+  // month, day, year: with a leading zero each part is briefly no date at all
+  await page.keyboard.type(`0602${year}`, { delay: 20 });
+  await expect(date).toHaveValue(`${year}-06-02`);
+  await expect(page.getByText(new RegExp(`Jun 2 – .*Jun 4, ${year}`)).first()).toBeVisible();
+
+  // changing only the month leaves the rest as it was
+  await date.blur();
+  await date.focus();
+  await page.keyboard.type('09', { delay: 20 });
+  await expect(date).toHaveValue(`${year}-09-02`);
+});
+
+test('a time that is only half typed is not left out in silence', async ({ page }) => {
+  await page.goto('/plan');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Rome');
+  await page.getByRole('button', { name: /Getting there and away/ }).click();
+  const time = page.getByLabel('Arrival time');
+  await time.focus();
+  await page.keyboard.type('9');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await expect(time).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Plan your trip' })).toBeVisible();
+
+  await page.keyboard.type('0905A');
+  await expect(time).toHaveValue('09:05');
+  await page.getByRole('button', { name: 'Plan my trip' }).click();
+  await page.waitForURL(/\/trip\//);
+});
+
+test('on a phone, what takes focus is not left behind the pinned button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/plan');
+  await page.getByRole('button', { name: /^Must-sees/ }).click();
+  await page.getByRole('combobox', { name: 'Destination' }).focus();
+  let checked = 0;
+  for (let press = 0; press < 60; press += 1) {
+    await page.keyboard.press('Tab');
+    // an expression, not a function: the end-to-end files are typed without the browser's globals
+    const gap = await page.evaluate<number | null>(`(() => {
+      const bar = document.querySelector('[data-pinned-button]');
+      const element = document.activeElement;
+      if (!element.closest('form') || bar.contains(element)) return null;
+      return bar.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+    })()`);
+    if (gap === null) continue;
+    checked += 1;
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }
+  expect(checked).toBeGreaterThan(20);
+});
+
 test('planning can be cancelled without losing anything', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -68,7 +124,8 @@ test('planning can be cancelled without losing anything', async ({ page }) => {
 });
 
 test('a plan that fails can be tried again as it was', async ({ page }) => {
-  const failure = { type: 'error', code: 'upstream_error', message: 'The model did not answer.' };
+  const message = 'The model did not answer.';
+  const failure = { type: 'error', code: 'upstream_error', message, retryable: true };
   await page.route(
     '**/api/trips/generate',
     (route) =>
@@ -113,9 +170,7 @@ test('a booking fills in the journey before there is a trip', async ({ page }) =
   await page.goto('/plan');
   await page.getByRole('button', { name: /Getting there and away/ }).click();
   await page.getByRole('button', { name: 'Import a booking' }).click();
-  await page
-    .getByRole('textbox', { name: 'Confirmation text' })
-    .fill('Flight AZ 611 JFK - FCO departs 5 April 2027 18:00, arrives 6 April 2027 08:05.');
+  await page.getByRole('textbox', { name: 'Confirmation text' }).fill(flightTo(comingDay(2, 100)));
   await page.getByRole('button', { name: 'Read booking' }).click();
   const review = page.getByRole('dialog', { name: 'Check what was found' });
   await review.getByRole('button', { name: 'Use these details' }).click();

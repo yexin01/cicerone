@@ -4,6 +4,7 @@ import {
   classifyTransportMode,
   getSelectedOption,
   legMinutes,
+  legPreferences,
   parseDurationText,
   parseLegacyTransport,
   pickDefaultOption,
@@ -95,6 +96,13 @@ describe('choosing an option', () => {
     expect(pickDefaultOption(all, prefs)).toBe(transit);
     expect(pickDefaultOption([walk, taxi], prefs)).toBe(taxi);
     expect(pickDefaultOption(all, { maxWalkMinutes: 5, transportModes: ['walk'] })).toBe(taxi);
+  });
+
+  it('supposes public transport where no mode was named, and the car of those who come in one', () => {
+    const far = [option('walk', 45), transit, taxi];
+    expect(pickDefaultOption(far, legPreferences({}, 'flight'))).toBe(transit);
+    expect(pickDefaultOption(far, legPreferences({}, 'car'))).toBe(taxi);
+    expect(pickDefaultOption(far, legPreferences({ transportModes: ['drive'] }, 'flight'))).toBe(taxi);
   });
 
   it('keeps the only choice even when it is a long walk', () => {

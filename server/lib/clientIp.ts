@@ -1,3 +1,7 @@
+/** Azure's gateway, for one, writes the port as well, and that is another one for every connection. */
+const withoutPort = (entry: string) =>
+  entry.replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1').replace(/^\[(.+)\](?::\d+)?$/, '$1');
+
 /**
  * The address that identifies a client for rate limiting.
  *
@@ -19,7 +23,7 @@ export function resolveClientIp(opts: {
       .filter(Boolean);
     // a chain shorter than the number of proxies did not come through them: use the socket
     const observed = chain.length >= trustedHops ? chain[chain.length - trustedHops] : undefined;
-    if (observed) return observed.slice(0, 64);
+    if (observed) return withoutPort(observed).slice(0, 64);
   }
   return (socketAddress || 'unknown').slice(0, 64);
 }

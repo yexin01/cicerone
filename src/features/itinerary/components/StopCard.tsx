@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  Clock,
   Lock,
   LockOpen,
   Pencil,
@@ -12,10 +13,21 @@ import {
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
-import { memo, useContext, useEffect, type FocusEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  type FocusEvent,
+  type MouseEvent,
+} from 'react';
 import { Badge, Button, ExternalLink, IconButton, cn, dayColor } from '../../../components/ui/index.ts';
 import { usePlaceDetails } from '../../../lib/api/queries.ts';
+import { useCapabilities } from '../../../lib/config.ts';
+import { useMoment } from '../../../lib/hooks/useMoment.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
+import { useTripsStore } from '../../../lib/stores/trips.ts';
 import { useUiStore } from '../../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
 import { formatDuration, formatMoney } from '../../../../shared/format.ts';
@@ -26,9 +38,9 @@ import { DraggingContext } from '../dnd/kit.ts';
 import { clockRange, daySpans } from '../model/clock.ts';
 import { stopDragId } from '../model/drag.ts';
 import { isAnchored } from '../model/edits.ts';
-import { fixFor, rankWarnings, type Fix } from '../model/fixes.ts';
 import { claimsAPlace } from '../model/lookups.ts';
 import type { Mark } from '../model/preview.ts';
+import { cardFix, rankWarnings, type CardFix } from '../model/warnings.ts';
 import { StopDetails } from './StopDetails.tsx';
 import { StopEditor } from './StopEditor.tsx';
 import { StopMenu } from './StopMenu.tsx';
@@ -45,6 +57,8 @@ export interface StopCardProps {
   checked: string | null;
   editing: EditField | null;
   marks?: Mark[] | undefined;
+  /** The day is in the past, seen from the destination. */
+  over?: boolean;
   /** A stop a suggestion would remove, listed for comparison. */
   ghost?: boolean;
 }
@@ -97,6 +111,7 @@ export const StopCard = memo(function StopCard({
   checked,
   editing,
   marks,
+  over = false,
   ghost = false,
 }: StopCardProps) {
   const env = useTimeline();
@@ -115,7 +130,8 @@ export const StopCard = memo(function StopCard({
   const changes = editable && !ghost;
   const unverified = activity.verification !== 'verified' && activity.verification !== 'ambiguous';
 
-  const warnings = rankWarnings(activity.warnings);
+  // Nothing about a day that is over can be put right any more.
+  const warnings = over ? [] : rankWarnings(activity.warnings);
   const top = warnings[0];
 
   useEffect(
@@ -282,6 +298,9 @@ export const StopCard = memo(function StopCard({
                   </Badge>
                 ) : null}
                 {activity.isLocked ? <Badge icon={<Lock aria-hidden="true" />}>Locked</Badge> : null}
+                {activity.timeChosen && !anchored ? (
+                  <Badge icon={<Clock aria-hidden="true" />}>Time set</Badge>
+                ) : null}
                 {activity.type === 'blocked' && !activity.isLocked ? (
                   <Badge icon={<CalendarClock aria-hidden="true" />}>Blocked time</Badge>
                 ) : null}
@@ -326,22 +345,45 @@ const StopWarning = memo(function StopWarning({
   warning: ActivityWarning;
   fixable: boolean;
 }) {
-  const { actions, open, getTrip } = useTimeline();
+  const { tripId, actions, open } = useTimeline();
+  const { status, canPlan } = useCapabilities();
   const { id, title } = activity;
+  const trip = useTripsStore((s) => s.trips[tripId]!);
+  const preferences = useProfileStore((s) => s.profile.preferences);
+  const moment = useMoment(trip);
   const wantsHours = fixable && warning.code === 'closed' && activity.place !== undefined;
   const hours = usePlaceDetails(wantsHours ? activity.place : null, { forDate: day.date, name: title }).data
     ?.openingHours;
 
-  let fix: Fix | null = null;
-  if (fixable) {
-    const trip = getTrip();
-    const preferences = effectivePreferences(trip, useProfileStore.getState().profile.preferences);
-    fix = fixFor({ trip, day, activity, warning, hours, preferences });
-  }
-  const applyFix = (chosen: Fix) => {
-    if (chosen.kind === 'apply') actions.fix(id, chosen.ops, chosen.label);
-    else if (chosen.kind === 'move-day') open({ kind: 'move', activityId: id });
-    else open({ kind: 'alternatives', activityId: id });
+  // While the configuration is loading nothing is known to be missing.
+  const suggest = canPlan || status === 'loading';
+  // The way out may lead to another day, so a change anywhere in the plan counts. All the cards on
+  // screen then work theirs out again, which must not hold up the change itself.
+  const asked = useDeferredValue(
+    useMemo(
+      () => ({
+        activity,
+        warning,
+        context: {
+          trip,
+          preferences: effectivePreferences(trip, preferences),
+          hours,
+          canPlan: suggest,
+          moment,
+        },
+      }),
+      [activity, warning, trip, preferences, hours, suggest, moment],
+    ),
+  );
+  const fix = useMemo(
+    () => (fixable ? cardFix(asked.activity, asked.warning, asked.context) : undefined),
+    [fixable, asked],
+  );
+  const applyFix = (chosen: CardFix) => {
+    // Pressed twice, or just after another change: this one was proven for the plan before it.
+    if (asked.context.trip !== trip) return;
+    if (chosen.kind === 'apply') actions.fix(id, chosen);
+    else open({ kind: 'alternatives', activityId: id, hint: chosen.hint });
   };
 
   return <WarningNotice warning={warning} fix={fix} onFix={applyFix} />;
@@ -420,37 +462,45 @@ function StopToolbar({ activity, index, count }: { activity: Activity; index: nu
   const { actions } = useTimeline();
   const { id, title } = activity;
   const anchored = isAnchored(activity);
+  // It is kept at its time as it is: there is no order to change and nothing to lock.
+  const blocked = activity.type === 'blocked';
   // Taste is about places and things to do, not flights or blocked hours.
   const rated = !['logistics', 'transport', 'blocked'].includes(activity.type);
   return (
     <div className="ml-auto flex items-center">
-      <IconButton
-        label={`Move ${title} up`}
-        size="sm"
-        data-focus={`up:${id}`}
-        disabled={anchored || index === 0}
-        onClick={() => actions.step(id, -1)}
-      >
-        <ArrowUp aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={`Move ${title} down`}
-        size="sm"
-        data-focus={`down:${id}`}
-        disabled={anchored || index === count - 1}
-        onClick={() => actions.step(id, 1)}
-      >
-        <ArrowDown aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={activity.isLocked ? `Unlock ${title}` : `Lock ${title}`}
-        size="sm"
-        data-focus={`lock:${id}`}
-        className={cn(activity.isLocked && 'bg-primary-subtle text-primary')}
-        onClick={() => actions.toggleLock(id)}
-      >
-        {activity.isLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
-      </IconButton>
+      {blocked ? null : (
+        <>
+          <IconButton
+            label={`Move ${title} up`}
+            size="sm"
+            data-focus={`up:${id}`}
+            disabled={anchored || index === 0}
+            onClick={() => actions.step(id, -1)}
+          >
+            <ArrowUp aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={`Move ${title} down`}
+            size="sm"
+            data-focus={`down:${id}`}
+            disabled={anchored || index === count - 1}
+            onClick={() => actions.step(id, 1)}
+          >
+            <ArrowDown aria-hidden="true" />
+          </IconButton>
+        </>
+      )}
+      {blocked && !activity.isLocked ? null : (
+        <IconButton
+          label={activity.isLocked ? `Unlock ${title}` : `Lock ${title}`}
+          size="sm"
+          data-focus={`lock:${id}`}
+          className={cn(activity.isLocked && 'bg-primary-subtle text-primary')}
+          onClick={() => actions.toggleLock(id)}
+        >
+          {activity.isLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
+        </IconButton>
+      )}
       {rated ? (
         <>
           <IconButton

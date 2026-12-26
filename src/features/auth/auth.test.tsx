@@ -12,6 +12,7 @@ import { API_PATHS } from '../../../shared/api.ts';
 import { Toaster } from '../../components/ui/Toaster.tsx';
 import { ConfirmHost } from '../../components/ui/ConfirmHost.tsx';
 import { apiFetch } from '../../lib/api/client.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import {
   createQueryWrapper,
@@ -21,14 +22,14 @@ import {
   setupMswServer,
   url,
 } from '../../test/msw/server.ts';
-import { resetAuth, useAuthStore } from './authStore.ts';
+import { accessToken, resetAuth, useAuthStore } from './authStore.ts';
 import { resetSupabase } from './client.ts';
 import { AccountMenu, CloudSync } from './index.ts';
-import { setSyncController, useCloudStore } from './runtime.ts';
+import { setSyncController, syncState, useCloudStore } from './runtime.ts';
 import { shortLinks } from './shortLinks.ts';
 import { RemoteError } from './sync/remote.ts';
 import { FakeCloud } from './testing/fakeCloud.ts';
-import { EMAIL_CODE, createFakeSupabase, session } from './testing/fakeSupabase.ts';
+import { EMAIL_CODE, PASSWORD, createFakeSupabase, session } from './testing/fakeSupabase.ts';
 import type { FakeSupabase } from './testing/fakeSupabase.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -40,6 +41,9 @@ vi.mock('./sync/supabaseRemote.ts', () => ({
   createSupabaseRemote: (_client: unknown, userId: string) => mocks.remoteFor(userId) as unknown,
   remoteError: vi.fn(),
 }));
+
+const restart = vi.hoisted(() => vi.fn());
+vi.mock('./restart.ts', () => ({ restart }));
 
 const server = setupMswServer();
 const SETTINGS = 'https://project.example/auth/v1/settings';
@@ -56,6 +60,7 @@ beforeEach(() => {
   supabase = createFakeSupabase();
   cloud = new FakeCloud();
   mocks.createClient.mockReset().mockImplementation(() => supabase);
+  restart.mockReset();
   mocks.remoteFor.mockReset().mockImplementation((userId: string) => cloud.forUser(userId));
   server.use(
     http.get(SETTINGS, () => HttpResponse.json({ external: { google: true, email: true, github: false } })),
@@ -153,11 +158,36 @@ describe('signing in', () => {
     await signedIn();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(await screen.findByText('Your trips are synced.')).toBeInTheDocument();
     expect(supabase.auth.verifyOtp).toHaveBeenLastCalledWith({
       email: 'ann@example.com',
       token: EMAIL_CODE,
       type: 'email',
     });
+  });
+
+  it('takes the password of an account made with the first version', async () => {
+    withAccounts();
+    const user = renderApp();
+    const dialog = await openSignIn(user);
+    await user.type(within(dialog).getByRole('textbox', { name: 'Email address' }), 'ann@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'Use a password instead' }));
+    const password = within(dialog).getByLabelText('Password');
+    expect(password).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+    expect(password).toBeInvalid();
+    expect(supabase.auth.signInWithPassword).not.toHaveBeenCalled();
+
+    await user.type(password, 'wrong{Enter}');
+    expect(await within(dialog).findByText(/do not match/)).toBeInTheDocument();
+    await user.clear(password);
+    await user.type(password, `${PASSWORD}{Enter}`);
+    await signedIn();
+    expect(supabase.auth.signInWithPassword).toHaveBeenLastCalledWith({
+      email: 'ann@example.com',
+      password: PASSWORD,
+    });
+    expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled();
   });
 
   it('hands over to a provider and comes back to the same page', async () => {
@@ -170,6 +200,17 @@ describe('signing in', () => {
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/trips?sort=date` },
     });
+  });
+
+  it('does not claim that trips are synced on a server that cannot store them yet', async () => {
+    withAccounts();
+    cloud.outdated = true;
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-out'));
+    act(() => supabase.emit('SIGNED_IN', session()));
+    expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(await screen.findByText(/only saved in this browser until this server/)).toBeInTheDocument();
+    expect(screen.queryByText(/are synced/)).not.toBeInTheDocument();
   });
 
   it('says why an email could not be sent', async () => {
@@ -252,6 +293,17 @@ describe('signed in', () => {
     expect(header).toBe('Bearer token-of-user-a');
   });
 
+  it('does not hold up other requests while the sign-in service is not answering', async () => {
+    renderApp();
+    await signedIn();
+    supabase.auth.getSession.mockReturnValue(new Promise(() => {}));
+    await expect(accessToken(50)).resolves.toBeNull();
+    // Later requests do not start waiting from the beginning.
+    const start = performance.now();
+    for (let i = 0; i < 10; i++) await expect(accessToken(50)).resolves.toBeNull();
+    expect(performance.now() - start).toBeLessThan(300);
+  });
+
   it('signs out of this browser only and keeps the trips', async () => {
     addTrip();
     const user = renderApp();
@@ -264,6 +316,26 @@ describe('signed in', () => {
     expect(Object.keys(useTripsStore.getState().trips)).toHaveLength(1);
     expect(useCloudStore.getState().state).toBe('off');
     expect(localStorage.getItem('cicerone.sync.v1')).toContain('"active":null');
+  });
+
+  it('says so when a trip deleted while signed out is back, and offers to delete it for good', async () => {
+    addTrip();
+    const user = renderApp();
+    await waitFor(() => expect(cloud.live('user-a')).toHaveLength(1));
+    act(() => supabase.emit('SIGNED_OUT', null));
+    const id = useTripsStore.getState().order[0]!;
+    act(() => void useTripsStore.getState().deleteTrip(id));
+
+    act(() => supabase.emit('SIGNED_IN', session()));
+    expect(await screen.findByText('“Two days in Florence” is back')).toBeInTheDocument();
+    expect(useTripsStore.getState().order).toEqual([id]);
+    expect(screen.queryByText(/Added a trip/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Delete it' }));
+    expect(useTripsStore.getState().order).toEqual([]);
+    expect(localStorage.getItem('cicerone.sync.v1')).toContain(`"deletes":{"${id}"`);
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(useTripsStore.getState().order).toEqual([id]);
   });
 
   it('signs out without a connection, though the server could not be told', async () => {
@@ -293,6 +365,57 @@ describe('signed in', () => {
     expect(useAuthStore.getState().status).toBe('signed-in');
   });
 
+  it('can leave nothing behind on a computer that others use', async () => {
+    addTrip();
+    act(() => void useProfileStore.getState().updateProfile({ homeCity: 'Turin' }));
+    const personal = {
+      'cicerone.planner.v1': '{"notes":"Turin secret"}',
+      'cicerone.landing.v1': 'Turin secret',
+      'cicerone.import.v1': '{"version":1,"items":["Turin secret"]}',
+      cicerone_saved_plans: '[{"destination":"Turin"}]',
+    };
+    for (const [key, value] of Object.entries(personal)) localStorage.setItem(key, value);
+    const user = renderApp();
+    await waitFor(() => expect(cloud.profiles.has('user-a')).toBe(true));
+    const menu = await openMenu(user);
+    await user.click(within(menu).getByRole('button', { name: 'Sign out and clear this browser…' }));
+    const question = await screen.findByRole('dialog', { name: 'Sign out and clear this browser?' });
+    expect(within(question).queryByText(/lost|for good/)).not.toBeInTheDocument();
+    await user.click(within(question).getByRole('button', { name: 'Sign out and clear' }));
+    await waitFor(() => expect(restart).toHaveBeenCalled());
+
+    expect(useAuthStore.getState().status).toBe('signed-out');
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/Turin|Florence|user-a/);
+    // The account has everything, and everything is back at the next sign-in, as if nothing was deleted.
+    expect(cloud.live('user-a')).toHaveLength(1);
+    act(() => supabase.emit('SIGNED_IN', session()));
+    expect(await screen.findByText('Added a trip from your account')).toBeInTheDocument();
+    await waitFor(() => expect(useProfileStore.getState().profile.homeCity).toBe('Turin'));
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Turin' });
+  });
+
+  it('says what clearing the browser would lose, and leaves another account’s trips', async () => {
+    const theirs = useTripsStore.getState().createTrip(sampleItinerary({ id: 'trip-theirs' }));
+    syncState.update((s) => void (s.owners[theirs] = 'user-b'));
+    const user = renderApp();
+    await signedIn();
+    await waitFor(() => expect(useCloudStore.getState().state).toBe('synced'));
+    cloud.offline = true;
+    addTrip();
+    const menu = await openMenu(user);
+    await user.click(within(menu).getByRole('button', { name: 'Sign out and clear this browser…' }));
+    const question = await screen.findByRole('dialog', { name: 'Sign out and clear this browser?' });
+    expect(question).toHaveTextContent('1 change has not reached your account yet and will be lost.');
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(useAuthStore.getState().status).toBe('signed-in');
+    expect(useTripsStore.getState().order).toHaveLength(2);
+
+    await user.click(within(await openMenu(user)).getByRole('button', { name: /clear this browser…$/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out and clear' }));
+    await waitFor(() => expect(restart).toHaveBeenCalled());
+    expect(useTripsStore.getState().order).toEqual([theirs]);
+  });
+
   it('shows what is wrong with sync and offers to try again', async () => {
     cloud.failures.set('listTrips', new RemoteError('setup', 'Cloud storage is not set up here.'));
     const user = renderApp();
@@ -303,6 +426,29 @@ describe('signed in', () => {
     cloud.failures.clear();
     await user.click(within(menu).getByRole('button', { name: 'Try again' }));
     expect(await within(menu).findByText('All changes saved')).toBeInTheDocument();
+  });
+
+  it('says why trips are only in this browser, and what helps', async () => {
+    cloud.room = 0;
+    addTrip();
+    const user = renderApp();
+    const menu = await openMenu(user);
+    expect(
+      await within(menu).findByText(/Your account is full\. 1 trip is only in this browser\. Delete trips/),
+    ).toBeInTheDocument();
+
+    cloud.room = Infinity;
+    cloud.refused.add('trip-florence');
+    await user.click(within(menu).getByRole('button', { name: 'Sync now' }));
+    expect(
+      await within(menu).findByText('The server did not accept 1 trip. It stays in this browser.'),
+    ).toBeInTheDocument();
+
+    cloud.refused.clear();
+    await user.click(within(menu).getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(cloud.live('user-a')).toHaveLength(1));
+    expect(await within(menu).findByText('All changes saved')).toBeInTheDocument();
+    expect(within(menu).queryByText(/in this browser\./)).not.toBeInTheDocument();
   });
 
   it('deletes the cloud data only after the word is typed, keeping the trips here', async () => {
@@ -351,6 +497,38 @@ describe('when the server requires a sign-in', () => {
     await act(() => call(API_PATHS.tripsParse, {}).catch(() => {}));
     const dialog = await screen.findByRole('dialog', { name: 'Sign in to Cicerone' });
     expect(dialog).toHaveTextContent(/asks you to sign in before it plans/);
+  });
+
+  it('offers it again when the session was ended on another device', async () => {
+    withAccounts({ authRequired: true });
+    supabase.restore(session());
+    supabase.auth.refreshSession.mockResolvedValue({
+      error: { status: 400, code: 'refresh_token_not_found' },
+    });
+    server.use(http.post(url(API_PATHS.tripsParse), refused));
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-in'));
+    await act(() => call(API_PATHS.tripsParse, {}).catch(() => {}));
+    expect(await screen.findByRole('dialog', { name: 'Sign in to Cicerone' })).toBeInTheDocument();
+    expect(syncState.read().active).toBeNull();
+  });
+
+  it.each([
+    ['the session could be renewed', null],
+    ['the sign-in service is down', { status: 503, name: 'AuthRetryableFetchError' }],
+    ['the sign-in service is busy', { status: 429, code: 'over_request_rate_limit' }],
+    ['another tab renewed it meanwhile', { status: 409, name: 'AuthRefreshDiscardedError' }],
+  ])('keeps the traveler signed in when %s', async (_, error) => {
+    withAccounts({ authRequired: true });
+    supabase.restore(session());
+    supabase.auth.refreshSession.mockResolvedValue({ error });
+    server.use(http.post(url(API_PATHS.tripsParse), refused));
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-in'));
+    await act(() => call(API_PATHS.tripsParse, {}).catch(() => {}));
+    await waitFor(() => expect(supabase.auth.refreshSession).toHaveBeenCalledOnce());
+    expect(useAuthStore.getState()).toMatchObject({ status: 'signed-in', prompt: false });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 
   it('stays quiet for background requests', async () => {

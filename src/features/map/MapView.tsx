@@ -16,6 +16,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { IconButton, useReducedMotion, useResizeObserver, useTheme } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useGeolocation } from '../../lib/hooks/useGeolocation.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -24,12 +25,12 @@ import { useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { locatedStops } from '../../lib/trip/selectors.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { FindPlaceDialog } from '../places/index.ts';
 import { AddToPlanDialog } from './AddToPlanDialog.tsx';
 import type { CanvasProps, Insets, MapCamera, MarkerSpec } from './canvas.ts';
 import { CanvasBoundary } from './CanvasBoundary.tsx';
 import { GoogleCanvas, LeafletCanvas } from './canvases.ts';
 import { declutter } from './declutter.ts';
-import { FindPlaceDialog } from './FindPlaceDialog.tsx';
 import type { GoogleFailure } from './GoogleCanvas.tsx';
 import { lineStyle } from './lineStyle.ts';
 import { MapLoading } from './MapLoading.tsx';
@@ -37,6 +38,8 @@ import {
   buildMapModel,
   initialView,
   isStopPin,
+  keptTitle,
+  stopFromPin,
   type MapPin,
   type PreviewPin,
   type SavedPin,
@@ -95,6 +98,7 @@ function zIndexOf(pin: MapPin, selected: boolean, hovered: boolean): number {
 export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }: MapViewProps) {
   // Anything from Google stays off a map that is not Google's.
   const withholdGoogle = provider.kind !== 'google';
+  const ownLabels = useCapabilities().placeDetailsUi === 'google_ui_kit';
   const selectedDay = useUiStore((s) => s.selectedDayNumber);
   const selectedId = useUiStore((s) => s.selectedActivityId);
   const hoveredId = useUiStore((s) => s.hoveredActivityId);
@@ -266,7 +270,7 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
     } else {
       ui.clearSelection();
       setExtraKey(key);
-      if (pin.kind === 'preview' && preview) ui.setPreviewPlaces({ ...preview, activeId: pin.place.id });
+      if (pin.kind === 'preview' && preview) ui.setPreviewPlaces({ ...preview, activeId: pin.place?.id });
     }
     if (via === 'keyboard') setFocusCard(true);
   };
@@ -324,10 +328,14 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
         forDate: pin.date,
         ...(place ? { place } : {}),
       });
-    } else {
-      const place = pin.kind === 'preview' ? pin.place : pin.kind === 'saved' ? pin.saved.place : undefined;
+    } else if (pin.kind !== 'stay') {
+      const place = pin.kind === 'preview' ? pin.place : pin.saved.place;
       if (place) {
-        ui.openDetails({ place: { provider: place.provider, id: place.id }, name: pin.title });
+        ui.openDetails({
+          place: { provider: place.provider, id: place.id },
+          name: pin.title,
+          stop: stopFromPin(pin, keptTitle(pin, ownLabels)),
+        });
       }
     }
   };
@@ -553,9 +561,11 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
           trip={trip}
           stop={finding}
           onClose={() => setFinding(null)}
-          onFound={(activityId) => {
+          onFound={() => {
             control.userMoved();
-            useUiStore.getState().focusOnMap(activityId);
+            useUiStore.getState().focusOnMap(finding.activityId);
+            // The button this was opened with may be gone: on to the stop, once the dialog is.
+            requestAnimationFrame(() => setFocusCard(true));
           }}
         />
       ) : null}

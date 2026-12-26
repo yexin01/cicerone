@@ -28,6 +28,7 @@ export function buildDeps(env: Env, overrides: Partial<AppDeps> = {}): AppDeps {
   const http = createHttp({ userAgent: buildUserAgent(config), logger });
   const ctx: ProviderContext = { env: config, cache, logger, http, now };
 
+  for (const problem of config.problems) logger.warn(problem);
   const { googleMapsServerKey: serverKey, googleMapsBrowserKey: browserKey } = config;
   if (!config.mock && Boolean(serverKey) !== Boolean(browserKey)) {
     logger.warn('Google Maps Platform needs both a server and a browser key; using open data');

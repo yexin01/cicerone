@@ -134,13 +134,14 @@ describe('looking up what is typed', () => {
 });
 
 describe('choosing', () => {
-  it('reports the suggestion with its ids, position and country', async () => {
+  it('reports the suggestion with its address, ids, position and country', async () => {
     autocomplete();
     const { box, onSelect } = setup();
     await userEvent.type(box, 'Lis');
     await userEvent.click(await option(/^Lisbon/));
     expect(onSelect).toHaveBeenLastCalledWith({
       name: 'Lisbon',
+      address: 'Portugal',
       placeId: 'osm:node/1',
       ref: { provider: 'osm', id: 'osm:node/1' },
       location: { lat: 38.72, lng: -9.14 },

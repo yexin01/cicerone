@@ -4,15 +4,24 @@
  * share links and fetches the rest (`CloudRuntime`).
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { API_PATHS } from '../../../shared/api.ts';
 import { toast } from '../../components/ui/index.ts';
 import { setAuthTokenProvider, setUnauthorizedListener } from '../../lib/api/client.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
-import { registerShareBackend } from '../share/index.ts';
+import { registerShareBackend } from '../share/shareBackend.ts';
 import { AuthDialog } from './AuthDialog.tsx';
-import { accessToken, dismissReturnError, setSignInPrompt, startAuth, useAuthStore } from './authStore.ts';
-import { syncState } from './runtime.ts';
+import {
+  REQUIRED_TOKEN_WAIT_MS,
+  accessToken,
+  dismissReturnError,
+  setSignInPrompt,
+  signInNeeded,
+  startAuth,
+  useAuthStore,
+} from './authStore.ts';
+import { syncState, useCloudStore } from './runtime.ts';
 import { shortLinks } from './shortLinks.ts';
 import { watchDeletions } from './sync/deletions.ts';
 import { useChunk } from './useChunk.ts';
@@ -35,6 +44,7 @@ const ASKED_FOR: ReadonlySet<string> = new Set([
 ]);
 
 export function CloudSync() {
+  const { authRequired } = useCapabilities();
   const config = useSupabaseConfig();
   const prompt = useAuthStore((s) => s.prompt);
   const runtime = useChunk(loadRuntime, config !== null).value;
@@ -44,11 +54,18 @@ export function CloudSync() {
 
   useEffect(() => {
     if (!config) return undefined;
-    setAuthTokenProvider(accessToken);
+    setAuthTokenProvider(() => accessToken(authRequired ? REQUIRED_TOKEN_WAIT_MS : undefined));
+    return () => setAuthTokenProvider(null);
+  }, [config, authRequired]);
+
+  useEffect(() => {
+    if (!config) return undefined;
     setUnauthorizedListener((path) => {
-      if (useAuthStore.getState().status === 'signed-out' && ASKED_FOR.has(path)) {
-        setSignInPrompt(true);
-      }
+      if (!ASKED_FOR.has(path)) return;
+      signInNeeded().then(
+        (needed) => needed && setSignInPrompt(true),
+        () => {},
+      );
     });
     // Offline when the page loaded: try again once there is a connection.
     const retry = () => {
@@ -57,7 +74,6 @@ export function CloudSync() {
     window.addEventListener('online', retry);
     return () => {
       window.removeEventListener('online', retry);
-      setAuthTokenProvider(null);
       setUnauthorizedListener(null);
     };
   }, [config]);
@@ -74,25 +90,41 @@ export function CloudSync() {
   );
 }
 
-function announceSignIn() {
-  toast.success('Signed in', { id: 'account', description: 'Your trips are now synced.' });
-}
-
 function useSignInNews() {
   const status = useAuthStore((s) => s.status);
   const returned = useAuthStore((s) => s.returned);
   const returnError = useAuthStore((s) => s.returnError);
+  const sync = useCloudStore((s) => s.state);
 
   // Signing in is news; a session restored on page load is not.
   const previous = useRef(status);
+  const greeting = useRef(false);
+  const announce = useEffectEvent(() => {
+    greeting.current = true;
+    toast.success('Signed in', { id: 'account', description: 'Getting your trips…' });
+  });
   useEffect(() => {
     const was = previous.current;
     previous.current = status;
-    if (status === 'signed-in' && was === 'signed-out') announceSignIn();
+    if (status === 'signed-in' && was === 'signed-out') announce();
   }, [status]);
   useEffect(() => {
-    if (returned) announceSignIn();
+    if (returned) announce();
   }, [returned]);
+  // That trips are synced is only said once it is so.
+  useEffect(() => {
+    if (!greeting.current || sync === 'off' || sync === 'syncing') return;
+    greeting.current = false;
+    if (sync === 'synced') {
+      toast.success('Signed in', { id: 'account', description: 'Your trips are synced.' });
+    } else {
+      toast.info('Signed in', {
+        id: 'account',
+        description: useCloudStore.getState().error ?? 'Your trips are synced once you are back online.',
+        duration: 10_000,
+      });
+    }
+  }, [sync]);
 
   useEffect(() => {
     if (!returnError) return;

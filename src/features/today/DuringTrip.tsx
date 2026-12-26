@@ -16,7 +16,6 @@ import { clockText } from './format.ts';
 import { travelTo } from './leave.ts';
 import { NearMe } from './NearMe.tsx';
 import { NextCard, NowCard } from './NowNext.tsx';
-import { skipOps } from './replan.ts';
 import { RetimeSheet, type RetimeStart } from './RetimeSheet.tsx';
 import { StayCard } from './StayCard.tsx';
 import { useTodayStore } from './store.ts';
@@ -52,7 +51,7 @@ export function DuringTrip({
   const [wrappingUp, setWrappingUp] = useState(false);
   const [change, setChange] = useState<Change | null>(null);
   // Re-read on every edit, so that the undo offer disappears once something else has changed.
-  useTripsStore((s) => s.history[tripId]?.past.at(-1));
+  useTripsStore((s) => s.versions[tripId]?.rev);
 
   const stops = useMemo(() => (day ? dayStops(day, nowMin, done, booked) : []), [day, nowMin, done, booked]);
   const { current, next } = nowAndNext(stops);
@@ -83,10 +82,9 @@ export function DuringTrip({
     });
   };
   const skip = (stop: DayStop) => {
-    if (!day) return;
     const made = applyChange(
       tripId,
-      skipOps(day, stop.activity.id),
+      [{ op: 'remove_activity', activityId: stop.activity.id }],
       'Skip a stop',
       `Skipped ${stop.activity.title}.`,
     );
@@ -181,7 +179,9 @@ export function DuringTrip({
             <Button
               variant="outline"
               leadingIcon={<CalendarCheck aria-hidden="true" />}
-              onClick={() => setWrappingUp(true)}
+              aria-disabled={openStops.length === 0 || undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => setWrappingUp(openStops.length > 0)}
             >
               I'm done for today
             </Button>
@@ -279,7 +279,6 @@ export function DuringTrip({
           trip={trip}
           dayNumber={day.dayNumber}
           stops={stops}
-          done={done}
           booked={booked}
           preferences={preferences}
           onClose={() => setWrappingUp(false)}

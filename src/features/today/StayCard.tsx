@@ -51,7 +51,10 @@ export function StayCard({
     name || address
       ? googleMapsDirectionsUrl({
           destination: {
-            name: [name, address].filter(Boolean).join(', '),
+            // Known only by name, it is looked for in the city of the trip and not all over the world.
+            name: [name, address || (accommodation.coordinates ? '' : trip.destination)]
+              .filter(Boolean)
+              .join(', '),
             ...(accommodation.coordinates ? { coordinates: accommodation.coordinates } : {}),
             ...(accommodation.place?.provider === 'google' ? { placeId: accommodation.place.id } : {}),
           },

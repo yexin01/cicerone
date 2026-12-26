@@ -115,6 +115,45 @@ describe('per trip state', () => {
   });
 });
 
+describe('the day shown', () => {
+  /** The page as it was just loaded: nothing is left in memory. */
+  const reload = (tripId: string) => {
+    resetUiStore();
+    ui().resetForTrip(tripId);
+  };
+
+  it('is still shown when the page is loaded again', () => {
+    ui().resetForTrip('a');
+    ui().selectDay(3);
+    reload('a');
+    expect(ui().selectedDayNumber).toBe(3);
+    ui().selectDay(null);
+    reload('a');
+    expect(ui().selectedDayNumber).toBeNull();
+  });
+
+  it('means nothing on another trip, and gives way to a day that was just asked for', () => {
+    ui().resetForTrip('a');
+    ui().selectDay(3);
+    reload('b');
+    expect(ui().selectedDayNumber).toBeNull();
+    reload('a');
+    expect(ui().selectedDayNumber).toBeNull();
+
+    ui().selectDay(3);
+    resetUiStore();
+    ui().selectDay(1);
+    ui().resetForTrip('a');
+    expect(ui().selectedDayNumber).toBe(1);
+  });
+
+  it('does without a storage that holds something else', () => {
+    sessionStorage.setItem('cicerone.day.v1', '{"tripId":"a","dayNumber":"3"}');
+    reload('a');
+    expect(ui().selectedDayNumber).toBeNull();
+  });
+});
+
 describe('what is persisted', () => {
   it('is only the units and the map visibility', () => {
     fill();

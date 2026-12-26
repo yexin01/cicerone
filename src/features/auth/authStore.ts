@@ -46,7 +46,14 @@ const initial: AuthState = {
 
 export const useAuthStore = create<AuthState>()(() => initial);
 
+/** Enough for a normal renewal. A request without the token is answered as a visitor's. */
+const TOKEN_WAIT_MS = 4000;
+/** Where the server turns visitors away, waiting is better than being refused. */
+export const REQUIRED_TOKEN_WAIT_MS = 15_000;
+
 let started: { key: string; client: Promise<SupabaseClient> } | null = null;
+/** The question for the token that has not been answered yet. */
+let asked: { at: number; token: Promise<string | null> } | null = null;
 
 function userOf(user: User): AuthUser {
   const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
@@ -61,13 +68,9 @@ function userOf(user: User): AuthUser {
   };
 }
 
-/** Deletions made from now on are nobody's to send. */
-const forgetActiveAccount = () =>
-  syncState.update((s) => {
-    s.active = null;
-  });
-
 function applySession(session: SupabaseSession | null): void {
+  // Offline, a session can be missing for a while: only signing out makes deletions nobody's.
+  if (session) syncState.setActive(session.user.id);
   useAuthStore.setState((s) => {
     if (!session) return s.status === 'signed-out' ? s : { status: 'signed-out', user: null };
     // A refreshed token is the same person: nothing needs to render again.
@@ -92,13 +95,13 @@ export function startAuth(config: SupabaseConfig): Promise<SupabaseClient> {
     const supabase = await loadSupabase(config);
     // Must not call back into the client from here (it holds a lock while notifying).
     supabase.auth.onAuthStateChange((event, session) => {
-      // Only a real sign-out: offline, a session can be missing for a while.
-      if (event === 'SIGNED_OUT') forgetActiveAccount();
+      if (event === 'SIGNED_OUT') syncState.setActive(null);
       applySession(session);
     });
     const { error } = await supabase.auth.initialize();
     removeCallbackFromAddress();
-    const { data } = await supabase.auth.getSession();
+    const { data, error: unread } = await supabase.auth.getSession();
+    if (!data.session && !unread) syncState.setActive(null);
     applySession(data.session);
     useAuthStore.setState({ unavailable: false });
 
@@ -127,11 +130,27 @@ function current(): Promise<SupabaseClient> {
   return started?.client ?? Promise.reject(new TypeError('Sign-in is not ready yet.'));
 }
 
-/** For API requests: the session's token, or `null` when signed out. */
-export async function accessToken(): Promise<string | null> {
+/**
+ * For API requests: the session's token, or `null` when signed out. Loading the library or renewing
+ * an expired session can take half a minute while the sign-in service does not answer; planning,
+ * maps and weather must not stand still for that long, so it is given up after `waitMs`. Requests
+ * made meanwhile wait for the same answer, and not all over again.
+ */
+export async function accessToken(waitMs = TOKEN_WAIT_MS): Promise<string | null> {
   if (!started) return null;
-  const { data } = await (await started.client).auth.getSession();
-  return data.session?.access_token ?? null;
+  asked ??= {
+    at: Date.now(),
+    token: started.client
+      .then((client) => client.auth.getSession())
+      .then(({ data }) => data.session?.access_token ?? null)
+      .finally(() => (asked = null)),
+  };
+  const { at, token } = asked;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const givenUp = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), at + waitMs - Date.now());
+  });
+  return Promise.race([token, givenUp]).finally(() => clearTimeout(timer));
 }
 
 type Outcome = string | null;
@@ -165,6 +184,10 @@ export function verifyEmailCode(code: string): Promise<Outcome> {
   return attempt((client) => client.auth.verifyOtp({ email, token: code, type: 'email' }));
 }
 
+/** For accounts made with the first version of the app, which all have a password. */
+export const signInWithPassword = (email: string, password: string): Promise<Outcome> =>
+  attempt((client) => client.auth.signInWithPassword({ email, password }));
+
 /** Leaves the page for the provider; returns only if that could not start. */
 export function signInWithProvider(provider: OAuthProvider['id']): Promise<Outcome> {
   return attempt((client) =>
@@ -177,9 +200,25 @@ export async function signOutHere(): Promise<Outcome> {
   // the session first, so failing to tell the server about it is not a failure here.
   let outcome = await attempt((client) => client.auth.signOut({ scope: 'local' }));
   if (outcome && !(await accessToken().catch(() => null))) outcome = null;
-  forgetActiveAccount();
+  syncState.setActive(null);
   applySession(null);
   return outcome;
+}
+
+/** A renewal refused with one of these is refused for good; anything else may be different next time. */
+const SESSION_OVER: ReadonlySet<unknown> = new Set([400, 401, 403, 404]);
+
+/**
+ * The server refused a request for want of a sign-in: is signing in the way on? A session that was
+ * ended on another device looks fine here until it is renewed, up to an hour later, so that is tried now.
+ */
+export async function signInNeeded(): Promise<boolean> {
+  const { status } = useAuthStore.getState();
+  if (status !== 'signed-in') return status === 'signed-out';
+  const { error } = await (await current()).auth.refreshSession();
+  if (!SESSION_OVER.has(error?.status)) return false;
+  await signOutHere();
+  return true;
 }
 
 /** Ends every session of this account, then this one. */
@@ -189,7 +228,7 @@ export async function signOutEverywhere(): Promise<void> {
     await signOutHere();
     return;
   }
-  forgetActiveAccount();
+  syncState.setActive(null);
   applySession(null);
 }
 
@@ -200,5 +239,6 @@ export const setSignInPrompt = (prompt: boolean) => useAuthStore.setState({ prom
 /** For tests. */
 export function resetAuth(): void {
   started = null;
+  asked = null;
   useAuthStore.setState(initial, true);
 }

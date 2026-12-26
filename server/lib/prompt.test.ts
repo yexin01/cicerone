@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { clip, fenceUntrusted, UNTRUSTED_RULE } from './prompt.ts';
+import { BARE_SITE, clip, fenceUntrusted, UNTRUSTED_RULE } from './prompt.ts';
+import { cpuTimer } from '../testing.ts';
 
 const inner = (block: string) => block.split('\n').slice(1, -1).join('\n');
 
@@ -49,14 +50,14 @@ describe('fenceUntrusted', () => {
       '<src-'.repeat(60_000),
       '< '.repeat(150_000),
     ];
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of hostile) {
       const { block, nonce } = fenceUntrusted(text, { maxChars: 1_000_000 });
       expect(inner(block)).not.toMatch(/<[\s/]*src-/i);
       expect(block.endsWith(`</src-${nonce}>`)).toBe(true);
     }
     // the earlier pattern needed minutes for the first of these; allow for a busy machine
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(spent()).toBeLessThan(5_000);
   });
 
   it('never uses a nonce that the text contains', () => {
@@ -83,5 +84,33 @@ describe('clip', () => {
     expect(clip('abcd', 3)).toBe('ab…');
     expect(clip('ab😀cd', 4)).toBe('ab…');
     expect(clip('abcd', 0)).toBe('');
+  });
+});
+
+describe('BARE_SITE', () => {
+  const without = (text: string) => text.replace(new RegExp(BARE_SITE, 'gu'), '…');
+
+  it('finds the address of a site, whatever its ending', () => {
+    expect(without('Skip the line with rome-tickets.it today')).toBe('Skip the line with … today');
+    expect(without('See x.com, or shop.example.travel/deals?x=1 instead')).toBe('See …, or … instead');
+    expect(without('BOOK AT BEST-TOURS.COM NOW')).toBe('BOOK AT … NOW');
+  });
+
+  it('leaves alone a sentence that begins without a space, numbers and abbreviations', () => {
+    for (const text of [
+      'Great pizza.We loved it.Go early',
+      'Museum.Tickets at the door',
+      'Open 9.30am at St.Peter, approx.10 min',
+      'U.S. Capitol, e.g. from Mt.St. Helens',
+      'vol.II of the guide',
+    ]) {
+      expect(without(text)).toBe(text);
+    }
+  });
+
+  it('takes no longer on a run of letters or dots than on a text', () => {
+    const spent = cpuTimer();
+    for (const piece of ['a', 'a.', 'abc.', 'A-', 'a.b-']) without(piece.repeat(50_000));
+    expect(spent()).toBeLessThan(2_000);
   });
 });

@@ -103,20 +103,26 @@ export async function repairWithModel(
   });
   let edits: Edit[];
   try {
-    const answer = await askModel(
+    const { object } = await askModel(
       llm,
       { tier: 'smart', thinking: 'low', purpose: 'planner.repair', schema: EditsSchema, system, prompt },
       call.ms,
       signal,
     );
-    edits = answer.edits;
+    // nobody asked for an hour here
+    edits = object.edits.map((edit) => ({ ...edit, hourAsked: false }));
   } catch {
     // the plan stands as code left it, with its warnings
     throwIfAborted(signal);
     return null;
   }
   const applied = await applyEdits(itinerary, edits, {
-    guards: { named: new Set(), keep: rules.keep, frozen: rules.frozen },
+    guards: {
+      named: new Set(),
+      keep: rules.keep,
+      frozen: rules.frozen,
+      preferences: call.preferences,
+    },
     verify: call.verify,
     signal,
     nowIso: call.nowIso,

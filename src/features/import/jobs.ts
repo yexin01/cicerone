@@ -112,7 +112,7 @@ export const useImportJobs = create<JobsState>()((set, get) => {
     const { source, context } = job;
     if (source.kind === 'link') return importUrl({ url: source.url, ...context }, { signal });
     if (source.kind === 'file') {
-      const { text, notice } = await readTextFile(source.file);
+      const { text, notice } = await readTextFile(source.file, context.near);
       signal.throwIfAborted();
       if (notice) patch(job.id, () => ({ fileNotice: notice }));
       return importText({ text, ...context }, { signal });
@@ -278,4 +278,14 @@ export const useImportJobs = create<JobsState>()((set, get) => {
       set({ jobs: [] });
     },
   };
+});
+
+/*
+ * Nothing on this list is saved yet, so the browser asks before the page is left, and the app does not
+ * reload itself for a new version either (`app/reloadForPage.ts`). A failed read is nothing to keep.
+ */
+const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+useImportJobs.subscribe(({ jobs }) => {
+  if (jobs.some((job) => job.status !== 'failed')) window.addEventListener('beforeunload', ask);
+  else window.removeEventListener('beforeunload', ask);
 });

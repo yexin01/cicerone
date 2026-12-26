@@ -6,6 +6,7 @@ import {
   blocksFor,
   bookingOps,
   draftFrom,
+  forTrip,
   hasAnything,
   mergeLogistics,
   reviewedResponse,
@@ -56,6 +57,7 @@ describe('draftFrom', () => {
       time: '10:40',
       reference: 'AZ 1',
       date: START_DATE,
+      item: FLIGHT.items?.[0],
     });
     expect(draft.departure.time).toBe('');
     expect(draft.departure.date).toBe('');
@@ -96,6 +98,144 @@ describe('draftFrom', () => {
     const [block] = blocksFor(trip, draft, undefined);
     expect(block?.activity).toBeUndefined();
     expect(block?.note).toContain('no date');
+  });
+});
+
+describe('a booking and the days of the trip', () => {
+  const [first, second] = trip.days;
+  // from the 4th to the 7th of May
+  const week = {
+    ...trip,
+    days: [
+      ...trip.days,
+      ...['2026-05-06', '2026-05-07'].map((date, i) => ({
+        ...second!,
+        date,
+        dayNumber: i + 3,
+        activities: [],
+      })),
+    ],
+  };
+  type Leg = Extract<NonNullable<ImportBookingResponse['items']>[number], { kind: 'transport' }>;
+  const leg = (value: Partial<Leg>): Leg => ({
+    kind: 'transport',
+    mode: 'train',
+    number: 'RV 1',
+    from: { name: 'Firenze SMN' },
+    to: { name: 'Siena' },
+    ...value,
+  });
+  const arriving = (
+    departDate: string,
+    departTime: string,
+    arriveDate: string | undefined,
+    arriveTime: string,
+  ) => leg({ role: 'arrival', departDate, departTime, arriveDate, arriveTime });
+
+  function apply(items: ImportBookingResponse['items'], logistics: ImportBookingResponse['logistics'] = {}) {
+    const answer = response({ items, logistics });
+    const draft = forTrip(draftFrom(answer), week);
+    const asked = (role: 'arrival' | 'departure') => ({ ...draft, [role]: { ...draft[role], anyDay: true } });
+    const result = (chosen = draft) =>
+      applyOps(week, bookingOps(week, chosen, answer, [])).itinerary.logistics;
+    return { draft, after: result(), anyway: (role: 'arrival' | 'departure') => result(asked(role)) };
+  }
+
+  it('keeps a ride in the middle of the trip apart from its arrival and departure', () => {
+    const { draft, after, anyway } = apply([
+      arriving('2026-05-06', '09:05', '2026-05-06', '10:35'),
+      leg({ role: 'departure', from: { name: 'Siena' }, departDate: '2026-05-06', departTime: '18:10' }),
+    ]);
+    expect(after).toEqual(week.logistics);
+    expect(blocksFor(week, draft, undefined).map((b) => [b.label, b.dayNumber, b.on])).toEqual([
+      ['Train RV 1 arrives at Siena', 3, true],
+      ['Train RV 1 leaves from Siena', 3, true],
+    ]);
+    expect(anyway('arrival').arrival).toMatchObject({ location: 'Siena', time: '10:35', reference: 'RV 1' });
+  });
+
+  it('keeps the flights of another trip out', () => {
+    const { after } = apply([
+      arriving('2026-06-20', '09:00', '2026-06-20', '11:00'),
+      leg({ role: 'departure', departDate: '2026-06-27', departTime: '18:00' }),
+    ]);
+    expect(after).toEqual(week.logistics);
+  });
+
+  it('takes a single ticket for the last day as the way home', () => {
+    const home = { ...arriving('2026-05-07', '18:00', '2026-05-07', '19:30'), to: { name: 'Roma' } };
+    expect(apply([home]).after).toMatchObject({
+      arrival: week.logistics.arrival,
+      departure: { type: 'train', location: 'Firenze SMN', time: '18:00', reference: 'RV 1' },
+    });
+
+    const onwards = arriving('2026-05-07', '20:00', '2026-05-07', '23:00');
+    const { draft } = apply([
+      leg({ departDate: '2026-05-07', departTime: '18:00', to: { name: 'Bologna' } }),
+      { ...onwards, from: { name: 'Bologna' } },
+    ]);
+    expect(draft.departure).toMatchObject({ location: 'Firenze SMN', time: '18:00' });
+    expect(draft.arrival.location).toBe('');
+    expect(draft.otherLegs.map(({ from }) => from.name)).toEqual(['Bologna']);
+  });
+
+  it.each([
+    ['the evening before', '2026-05-03', '20:00', '2026-05-03', '22:00'],
+    ['a night on the way', first!.date, '22:00', '2026-05-05', '07:00'],
+    ['a landing without a date, the morning after', first!.date, '22:00', undefined, '07:00'],
+  ])('takes over where, but not when, for %s', (_, from, at, to, lands) => {
+    const { arrival } = apply([arriving(from, at, to, lands)]).after;
+    expect(arrival).toMatchObject({ location: 'Siena', reference: 'RV 1' });
+    expect(arrival.time).not.toBe(lands);
+  });
+
+  it('takes over the time of a landing without a date that has to be the first day', () => {
+    const { arrival } = apply([arriving('2026-05-03', '22:00', undefined, '07:00')]).after;
+    expect(arrival.time).toBe('07:00');
+  });
+
+  it('goes by the day it leaves where a ticket says nothing of the landing', () => {
+    const pass = (departDate: string) =>
+      apply([leg({ role: 'arrival', departDate, departTime: '09:05' })]).after;
+    expect(pass('2026-06-20')).toEqual(week.logistics);
+    expect(pass('2025-05-04')).toEqual(week.logistics);
+    expect(pass('2026-05-04').arrival).toMatchObject({ location: 'Siena', reference: 'RV 1' });
+    expect(pass('2026-05-03').arrival).toMatchObject({ location: 'Siena', reference: 'RV 1' });
+  });
+
+  it('leaves out a stay of another time that states only its first night', () => {
+    const from = (checkIn: string) =>
+      apply([{ kind: 'stay', name: 'Hotel Nuovo', checkIn }], { accommodation: { name: 'Hotel Nuovo' } })
+        .after;
+    expect(from('2026-03-01')).toEqual(week.logistics);
+    expect(from('2026-06-01')).toEqual(week.logistics);
+    for (const day of ['2026-05-03', '2026-05-04', '2026-05-06']) {
+      expect(from(day).accommodation.name).toBe('Hotel Nuovo');
+    }
+  });
+
+  it('shows the dates of the stay it fills in, and leaves out one of another time', () => {
+    const airport = {
+      kind: 'stay',
+      name: 'Airport Inn',
+      checkIn: '2026-05-03',
+      checkOut: '2026-05-04',
+    } as const;
+    const nuovo = {
+      kind: 'stay',
+      name: 'Hotel Nuovo',
+      checkIn: '2026-05-04',
+      checkOut: '2026-05-07',
+    } as const;
+    const { draft, after } = apply([airport, nuovo], { accommodation: { name: 'Hotel Nuovo' } });
+    expect(draft.stay).toMatchObject({ checkIn: '2026-05-04', checkOut: '2026-05-07' });
+    expect(draft.stays).toEqual([airport, nuovo]);
+    expect(after.accommodation.name).toBe('Hotel Nuovo');
+
+    for (const other of [airport, { ...nuovo, checkIn: '2026-06-01', checkOut: '2026-06-03' }]) {
+      const { after } = apply([other], { accommodation: { name: other.name } });
+      expect(after).toEqual(week.logistics);
+    }
   });
 });
 

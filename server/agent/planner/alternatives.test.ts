@@ -10,6 +10,7 @@ import {
   failingPlaces,
   fakePlaces,
   live,
+  near,
   plan,
   romePlaces,
   scriptedModel,
@@ -26,11 +27,14 @@ beforeAll(async () => {
   trip = (await plan({}, { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) })).itinerary;
 });
 
-async function swaps(options: DraftStop[], extra: { places?: ReturnType<typeof fakePlaces> } = {}) {
+async function swaps(
+  options: DraftStop[],
+  extra: { places?: ReturnType<typeof fakePlaces>; itinerary?: Itinerary } = {},
+) {
   const spy = spyModel(scriptedModel({ 'planner.alternatives': () => ({ options }) }));
   const places = extra.places ?? fakePlaces(romePlaces());
   const request = AlternativesRequestSchema.parse({
-    itinerary: trip,
+    itinerary: extra.itinerary ?? trip,
     activityId: stopNamed(trip, 'Pantheon').id,
     hint: 'indoor',
   });
@@ -85,6 +89,32 @@ describe('suggestAlternatives', () => {
       }),
     ]);
     expect(JSON.stringify(result.alternatives)).not.toMatch(/evil|€5/);
+  });
+
+  it('says so when the place may be another one, before and after the swap', async () => {
+    const greek = {
+      provider: 'osm' as const,
+      id: 'greek',
+      name: 'Κολοσσαίο',
+      location: near(0.002, 0.002),
+      types: ['museum'],
+    };
+    const places = { ...fakePlaces(romePlaces()), searchText: () => Promise.resolve([greek]) };
+    const result = await swaps([stop('Hall of Wonders')], { places });
+    const applied = applyOps(trip, result.alternatives[0]?.ops ?? []);
+    expect(stopNamed(applied.itinerary, 'Hall of Wonders').verification).toBe('ambiguous');
+  });
+
+  it('takes over what was meant for the evening, or not', async () => {
+    const pantheon = stopNamed(trip, 'Pantheon');
+    const tagsAt = async (time: string) => {
+      const days = trip.days.map((d) => ({ ...d, activities: [{ ...pantheon, time }] }));
+      const options = [stop('Spanish Steps', { indoor: false, startTime: '10:00' })];
+      const [first] = (await swaps(options, { itinerary: { ...trip, days } })).alternatives;
+      return first?.ops[0]?.op === 'replace_activity' ? first.ops[0].activity.tags : undefined;
+    };
+    expect(await tagsAt('18:30')).toContain('evening');
+    expect(await tagsAt('10:00')).not.toContain('evening');
   });
 
   it('returns an empty list when nothing holds up', async () => {

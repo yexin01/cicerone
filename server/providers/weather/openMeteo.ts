@@ -5,12 +5,12 @@
  */
 import { z } from 'zod';
 import { addDays, diffDays, nowTimeInTimeZone, todayInTimeZone } from '../../../shared/engine/time.ts';
-import type { DailyWeather, HourlyWeather, LatLng, WeatherCondition } from '../../../shared/schemas.ts';
+import type { DailyWeather, HourlyWeather, WeatherCondition } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { WeatherProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { upstreamStatus } from '../places/common.ts';
+import { isOutage } from '../upstream.ts';
 import { datesBetween, round1, summarize } from './common.ts';
 
 /** Days of forecast, today included. */
@@ -95,6 +95,10 @@ const Response = z.object({
     .optional(),
 });
 type Response = z.infer<typeof Response>;
+const Heights = z.object({ elevation: z.array(z.number()).min(1) });
+
+/** What the weather is asked for: a place, or an area with this in its middle. */
+type Where = Pick<Parameters<WeatherProvider['getDaily']>[0], 'location' | 'area'>;
 
 /** One day as the service reports it. */
 interface Sample {
@@ -112,34 +116,36 @@ interface Sample {
 
 function samples({ daily, utc_offset_seconds: offset }: Response): Sample[] {
   const at = (values: (number | null)[] | undefined, i: number) => values?.[i] ?? undefined;
-  return daily.time.map((time, i) => ({
-    // a day starts at local midnight; reading it at noon survives a change of clocks
-    date: new Date((time + offset + DAY_SECONDS / 2) * 1000).toISOString().slice(0, 10),
-    code: at(daily.weather_code, i),
-    max: at(daily.temperature_2m_max, i),
-    min: at(daily.temperature_2m_min, i),
-    precipMm: at(daily.precipitation_sum, i),
-    precipProbability: at(daily.precipitation_probability_max, i),
-    windKph: at(daily.wind_speed_10m_max, i),
-    uvIndex: at(daily.uv_index_max, i),
-    sunrise: at(daily.sunrise, i),
-    sunset: at(daily.sunset, i),
-  }));
+  return daily.time.map((time, i) => {
+    const [sunrise, sunset] = [at(daily.sunrise, i), at(daily.sunset, i)];
+    // a polar night comes as a day without length, and the midnight sun as one of 24 hours
+    const daylight = (sunset ?? 0) - (sunrise ?? 0);
+    const hasSun = daylight > 0 && daylight < DAY_SECONDS;
+    return {
+      // a day starts at local midnight; reading it at noon survives a change of clocks
+      date: new Date((time + offset + DAY_SECONDS / 2) * 1000).toISOString().slice(0, 10),
+      code: at(daily.weather_code, i),
+      max: at(daily.temperature_2m_max, i),
+      min: at(daily.temperature_2m_min, i),
+      precipMm: at(daily.precipitation_sum, i),
+      precipProbability: at(daily.precipitation_probability_max, i),
+      windKph: at(daily.wind_speed_10m_max, i),
+      uvIndex: at(daily.uv_index_max, i),
+      ...(hasSun ? { sunrise, sunset } : {}),
+    };
+  });
 }
 
-/** Local `HH:MM` of an instant in seconds; nothing for the placeholders of polar day and night. */
-function clock(seconds: number | undefined, date: string, timeZone: string): string | undefined {
-  if (seconds === undefined) return undefined;
-  const near = Math.abs(seconds - Date.parse(`${date}T12:00:00Z`) / 1000) < 2 * DAY_SECONDS;
-  return near ? nowTimeInTimeZone(timeZone, new Date(seconds * 1000)) : undefined;
-}
+/** Local `HH:MM` of an instant in seconds. */
+const clock = (seconds: number | undefined, timeZone: string) =>
+  seconds === undefined ? undefined : nowTimeInTimeZone(timeZone, new Date(seconds * 1000));
 
 /** A forecast or observed day, or nothing when the temperatures are missing. */
 function toDay(sample: Sample, kind: DailyWeather['kind'], timeZone: string): DailyWeather[] {
   const { date, max, min } = sample;
   if (max === undefined || min === undefined) return [];
-  const sunrise = clock(sample.sunrise, date, timeZone);
-  const sunset = clock(sample.sunset, date, timeZone);
+  const sunrise = clock(sample.sunrise, timeZone);
+  const sunset = clock(sample.sunset, timeZone);
   const day: DailyWeather = {
     date,
     kind,
@@ -189,35 +195,23 @@ const FAILURE_SECONDS = 30;
 const OUTAGES_BEFORE_PAUSE = 3;
 const PAUSE_MS = 30_000;
 
-/** The service not coping, as opposed to refusing this one question. */
-function isOutage(error: AppError): boolean {
-  const status = upstreamStatus(error);
-  return status === undefined || status === 429 || status >= 500;
-}
+type Url = { name: 'api' | 'archive-api'; path: string };
 
 function createClient(ctx: ProviderContext) {
   const key = ctx.env.openMeteoApiKey;
-  const host = (name: 'api' | 'archive-api') => `https://${key ? 'customer-' : ''}${name}.open-meteo.com/v1`;
+  const host = (name: Url['name']) => `https://${key ? 'customer-' : ''}${name}.open-meteo.com/v1`;
   const outages = { api: 0, 'archive-api': 0 };
   const pausedUntil = { api: 0, 'archive-api': 0 };
 
-  return async function request(
-    url: { name: 'api' | 'archive-api'; path: string },
-    location: LatLng,
-    params: Record<string, string | number>,
+  async function ask<T>(
+    url: Url,
+    query: Record<string, string | number>,
+    schema: z.ZodType<T>,
     ttlSeconds: number,
     signal: AbortSignal | undefined,
-  ): Promise<Response> {
+    patience = { timeoutMs: 8_000, retries: 1 },
+  ): Promise<T> {
     const address = `${host(url.name)}/${url.path}`;
-    const query = {
-      // about a kilometre: the same weather, and a shared cache entry
-      latitude: location.lat.toFixed(2),
-      longitude: location.lng.toFixed(2),
-      timezone: 'auto',
-      // instants rather than local strings, so the zone's own clock changes are applied
-      timeformat: 'unixtime',
-      ...params,
-    };
     const cacheKey = `open-meteo:${url.path}:${Object.values(query).join(':')}`;
     const failedKey = `failed:${cacheKey}`;
     const failed = await ctx.cache.get<AppError>(failedKey);
@@ -231,11 +225,10 @@ function createClient(ctx: ProviderContext) {
           query: { ...query, ...(key ? { apikey: key } : {}) },
           signal,
           label: `open-meteo.${url.path}`,
-          timeoutMs: 8_000,
-          retries: 1,
+          ...patience,
         });
         outages[url.name] = 0;
-        const parsed = Response.safeParse(data);
+        const parsed = schema.safeParse(data);
         if (parsed.success) return parsed.data;
         throw new AppError('upstream_error', 'The weather service sent an unreadable answer.', {
           cause: parsed.error,
@@ -252,11 +245,69 @@ function createClient(ctx: ProviderContext) {
         throw error;
       }
     });
+  }
+
+  /**
+   * How high the lower parts of an area lie, from nine points all over it. The service corrects its
+   * temperatures by 6.5 °C per 1,000 m for the height of the very point it is asked for.
+   */
+  async function heightOf(
+    { south, west, north, east }: NonNullable<Where['area']>,
+    signal: AbortSignal | undefined,
+  ): Promise<number | undefined> {
+    const width = east >= west ? east - west : east - west + 360;
+    const parts = [1 / 6, 1 / 2, 5 / 6];
+    const points = parts.flatMap((up) =>
+      parts.map((along) => {
+        const lng = west + width * along;
+        return { lat: south + (north - south) * up, lng: lng >= 180 ? lng - 360 : lng };
+      }),
+    );
+    try {
+      const { elevation } = await ask(
+        HEIGHTS,
+        {
+          latitude: points.map((p) => p.lat.toFixed(2)).join(','),
+          longitude: points.map((p) => p.lng.toFixed(2)).join(','),
+        },
+        Heights,
+        30 * DAY_SECONDS,
+        signal,
+        { timeoutMs: 3_000, retries: 0 },
+      );
+      return elevation.toSorted((a, b) => a - b)[Math.floor(elevation.length / 4)];
+    } catch {
+      throwIfAborted(signal);
+      // the weather of its middle is better than none
+      return undefined;
+    }
+  }
+
+  return async function request(
+    url: Url,
+    { location, area }: Where,
+    params: Record<string, string | number>,
+    ttlSeconds: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> {
+    const elevation = area && (await heightOf(area, signal));
+    const query = {
+      // about a kilometre: the same weather, and a shared cache entry
+      latitude: location.lat.toFixed(2),
+      longitude: location.lng.toFixed(2),
+      ...(elevation === undefined ? {} : { elevation }),
+      timezone: 'auto',
+      // instants rather than local strings, so the zone's own clock changes are applied
+      timeformat: 'unixtime',
+      ...params,
+    };
+    return ask(url, query, Response, ttlSeconds, signal);
   };
 }
 
 const FORECAST = { name: 'api', path: 'forecast' } as const;
 const ARCHIVE = { name: 'archive-api', path: 'archive' } as const;
+const HEIGHTS = { name: 'api', path: 'elevation' } as const;
 
 const utcToday = (ctx: ProviderContext) => ctx.now().toISOString().slice(0, 10);
 
@@ -312,7 +363,7 @@ function climateDay(date: string, years: PastYear[]): DailyWeather[] {
   const sun = newest?.days.get(anchor);
   const shift = diffDays(anchor, date) * DAY_SECONDS;
   const sunAt = (seconds: number | undefined) =>
-    newest && seconds !== undefined ? clock(seconds + shift, date, newest.timeZone) : undefined;
+    newest && seconds !== undefined ? clock(seconds + shift, newest.timeZone) : undefined;
   const sunrise = sunAt(sun?.sunrise);
   const sunset = sunAt(sun?.sunset);
 
@@ -323,7 +374,8 @@ function climateDay(date: string, years: PastYear[]): DailyWeather[] {
     tempMaxC: round1(mean(pool.map((s) => s.max ?? 0)) ?? 0),
     tempMinC: round1(mean(pool.map((s) => s.min ?? 0)) ?? 0),
     precipProbability: Math.round(share * 100),
-    precipMm: round1(median(wet.map((s) => s.precipMm ?? 0))),
+    // of a day as usual: nothing where most of them are dry
+    precipMm: round1(median(pool.map((s) => s.precipMm ?? 0))),
     ...(wind === undefined ? {} : { windKph: round1(wind) }),
     ...(sunrise ? { sunrise } : {}),
     ...(sunset ? { sunset } : {}),
@@ -333,7 +385,7 @@ function climateDay(date: string, years: PastYear[]): DailyWeather[] {
 
 /** Typical weather for dates in ascending order. */
 export type ClimateSource = (
-  location: LatLng,
+  where: Where,
   dates: readonly string[],
   signal?: AbortSignal,
 ) => Promise<DailyWeather[]>;
@@ -341,7 +393,7 @@ export type ClimateSource = (
 export function createOpenMeteoClimate(ctx: ProviderContext): ClimateSource {
   const request = createClient(ctx);
 
-  return async (location, dates, signal) => {
+  return async (where, dates, signal) => {
     const [first] = dates;
     const last = dates.at(-1);
     if (!first || !last) return [];
@@ -365,7 +417,7 @@ export function createOpenMeteoClimate(ctx: ProviderContext): ClimateSource {
         try {
           const data = await request(
             ARCHIVE,
-            location,
+            where,
             { daily: ARCHIVE_DAILY, start_date: shiftYears(from, -back), end_date: shiftYears(to, -back) },
             30 * DAY_SECONDS,
             signal,
@@ -395,10 +447,10 @@ export function createOpenMeteoWeather(ctx: ProviderContext): WeatherProvider {
   const request = createClient(ctx);
   const climate = createOpenMeteoClimate(ctx);
 
-  async function forecast(location: LatLng, hourly: boolean, signal: AbortSignal | undefined) {
+  async function forecast(where: Where, hourly: boolean, signal: AbortSignal | undefined) {
     const data = await request(
       FORECAST,
-      location,
+      where,
       {
         forecast_days: HORIZON_DAYS,
         past_days: PAST_DAYS,
@@ -418,10 +470,10 @@ export function createOpenMeteoWeather(ctx: ProviderContext): WeatherProvider {
     );
   }
 
-  async function observed(location: LatLng, dates: string[], signal: AbortSignal | undefined) {
+  async function observed(where: Where, dates: string[], signal: AbortSignal | undefined) {
     const data = await request(
       ARCHIVE,
-      location,
+      where,
       { daily: ARCHIVE_DAILY, start_date: dates[0] ?? '', end_date: dates.at(-1) ?? '' },
       DAY_SECONDS,
       signal,
@@ -431,8 +483,9 @@ export function createOpenMeteoWeather(ctx: ProviderContext): WeatherProvider {
 
   return {
     id: 'open-meteo',
-    async getDaily({ location, start, end, hourly = false, signal }) {
+    async getDaily({ location, area, start, end, hourly = false, signal }) {
       throwIfAborted(signal);
+      const where = { location, area };
       const dates = datesBetween(start, end);
       const wanted = new Set(dates);
       const today = utcToday(ctx);
@@ -452,7 +505,7 @@ export function createOpenMeteoWeather(ctx: ProviderContext): WeatherProvider {
 
       // a day of slack on both sides: the local date can differ from the UTC one
       if (end >= addDays(today, -PAST_DAYS - 1) && start <= addDays(today, HORIZON_DAYS)) {
-        await collect(() => forecast(location, hourly, signal));
+        await collect(() => forecast(where, hourly, signal));
       }
 
       const archived = addDays(today, -ARCHIVE_LAG_DAYS);
@@ -460,8 +513,8 @@ export function createOpenMeteoWeather(ctx: ProviderContext): WeatherProvider {
       const past = missing.filter((date) => date <= archived && date >= ARCHIVE_START);
       const ahead = missing.filter((date) => date > archived);
       const rest: Promise<void>[] = [];
-      if (past.length > 0) rest.push(collect(() => observed(location, past, signal)));
-      if (ahead.length > 0) rest.push(collect(() => climate(location, ahead, signal)));
+      if (past.length > 0) rest.push(collect(() => observed(where, past, signal)));
+      if (ahead.length > 0) rest.push(collect(() => climate(where, ahead, signal)));
       await Promise.all(rest);
 
       if (days.size === 0 && failure !== undefined) throw failure as Error;

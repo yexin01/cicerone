@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { v1Trip } from '../../../../shared/__fixtures__/v1-trip.ts';
 import { createDefaultProfile } from '../../../../shared/profile.ts';
+import type { TravelerProfile } from '../../../../shared/profile.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 import { createMemoryStorage } from '../../../lib/stores/persistence.ts';
 import { PROFILE_STORAGE_KEY } from '../../../lib/stores/profile.ts';
-import { createClock, createDevice } from '../testing/device.ts';
+import { createClock, createDevice, createLimitedStorage } from '../testing/device.ts';
 import type { Clock, Device } from '../testing/device.ts';
 import { FakeCloud } from '../testing/fakeCloud.ts';
-import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal } from './engine.ts';
+import { adoptLocalTrips, detachAll, localOnlyTrips, profileStaysLocal, syncOnce } from './engine.ts';
 import { mergeProfiles, profileBase } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
+import { SYNC_STORAGE_KEY } from './state.ts';
 
 let cloud: FakeCloud;
 let clock: Clock;
@@ -21,7 +23,8 @@ beforeEach(() => {
 });
 
 const florence = (overrides: Partial<Itinerary> = {}) => sampleItinerary(overrides);
-const oslo = () => sampleItinerary({ id: 'trip-oslo', destination: 'Oslo', title: 'Oslo' });
+const oslo = (overrides: Partial<Itinerary> = {}) =>
+  sampleItinerary({ id: 'trip-oslo', destination: 'Oslo', title: 'Oslo', ...overrides });
 const rowsOf = (user = 'user-a') => cloud.live(user);
 const rowFor = (clientId: string) =>
   [...cloud.rows.values()].find((r) => (r.clientId ?? r.rowId) === clientId)!;
@@ -147,6 +150,17 @@ describe('rows of the first version of the app', () => {
     expect(cloud.calls.filter((c) => c.endsWith('getTrips'))).toEqual([]);
   });
 
+  it('looks at them again after the page was loaded: a newer build may read them', async () => {
+    cloud.legacy('user-a', v1Trip.id, v1Trip);
+    const device = createDevice(cloud, clock);
+    const { version } = cloud.rows.get(v1Trip.id)!;
+    // What an earlier build could not read.
+    device.state.updateAccount('user-a', (account) => void (account.unreadable[v1Trip.id] = version));
+    expect((await device.sync()).unreadable).toBe(1);
+    expect((await device.sync({ retryFailed: true })).unreadable).toBe(0);
+    expect(device.titles()).toEqual(['Roman Holiday']);
+  });
+
   it('does not overwrite a row from a newer app with the local copy', async () => {
     const { laptop, phone, id } = await twoDevices();
     Object.assign(rowFor(id), { schemaVersion: 3, version: cloud.stamp() });
@@ -155,6 +169,75 @@ describe('rows of the first version of the app', () => {
     await phone.sync();
     await laptop.sync();
     expect(cloud.writes()).toHaveLength(writes);
+  });
+});
+
+describe('a project whose table has not been updated yet', () => {
+  const other = { ...v1Trip, id: '1765637000002', destination: 'Paris', title: 'Paris' };
+  beforeEach(() => {
+    cloud.outdated = true;
+    cloud.legacy('user-a', v1Trip.id, v1Trip);
+    cloud.legacy('user-a', other.id, other);
+  });
+
+  it('shows the trips saved there, writes nothing, and says what is not synced', async () => {
+    const device = createDevice(cloud, clock);
+    const first = await device.sync();
+    expect(device.titles().sort()).toEqual(['Paris', 'Roman Holiday']);
+    expect(first.failure).toMatchObject({
+      kind: 'setup',
+      message: expect.stringContaining('this browser') as unknown,
+    });
+
+    device.rename(v1Trip.id, 'Edited');
+    device.trips.getState().deleteTrip(other.id);
+    device.trips.getState().createTrip(florence());
+    device.profile.getState().addMemory({ text: 'Vegetarian', kind: 'constraint' });
+    await device.sync();
+    expect(device.titles().sort()).toEqual(['Edited', 'Two days in Florence']);
+    expect(device.pending()).toBe(4);
+    expect(cloud.writes()).toEqual([]);
+    // What was read once is not fetched again.
+    expect(cloud.calls.filter((c) => c.endsWith('getTrips'))).toHaveLength(1);
+  });
+
+  it('catches up once it has been, without a copy of anything', async () => {
+    const laptop = createDevice(cloud, clock);
+    const phone = createDevice(cloud, clock);
+    await laptop.sync();
+    await phone.sync();
+    laptop.rename(v1Trip.id, 'Edited on the laptop');
+    laptop.trips.getState().deleteTrip(other.id);
+    phone.trips.getState().setTripMeta(v1Trip.id, { archived: true });
+    await laptop.sync();
+    await phone.sync();
+
+    // Every row gets a new version.
+    cloud.outdated = false;
+    for (let i = 0; i < 2; i++) {
+      expect((await laptop.sync()).conflicts).toEqual([]);
+      expect((await phone.sync()).conflicts).toEqual([]);
+    }
+    for (const device of [laptop, phone]) {
+      expect(device.titles()).toEqual(['Edited on the laptop']);
+      expect(device.trips.getState().meta[v1Trip.id]?.archived).toBe(true);
+      expect(device.pending()).toBe(0);
+    }
+    expect(rowsOf()).toHaveLength(1);
+  });
+
+  it('keeps a different version saved in this browser beside it, once', async () => {
+    const storage = createMemoryStorage({
+      cicerone_saved_plans: JSON.stringify([{ ...v1Trip, title: 'Saved here' }]),
+    });
+    const device = createDevice(cloud, clock, { storage });
+    for (let i = 0; i < 3; i++) await device.sync();
+    expect(device.titles()).toHaveLength(3);
+    cloud.outdated = false;
+    await device.sync();
+    expect(device.titles()).toHaveLength(3);
+    expect(rowsOf()).toHaveLength(3);
+    expect(device.pending()).toBe(0);
   });
 });
 
@@ -248,6 +331,20 @@ describe('edits', () => {
     expect(laptop.trips.getState().meta[id]?.archived).toBeFalsy();
   });
 
+  it('keep the time they were made at on the other device', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    const editedAt = (device: Device) => [
+      device.trips.getState().meta[id]!.updatedAt,
+      device.trip(id).updatedAt,
+    ];
+    expect(editedAt(phone)).toEqual(editedAt(laptop));
+    laptop.rename(id, 'Changed on the laptop');
+    clock.advance(3_600_000);
+    await laptop.sync();
+    await phone.sync();
+    expect(editedAt(phone)).toEqual(editedAt(laptop));
+  });
+
   it('made while the upload is on its way are sent afterwards', async () => {
     const { laptop, id } = await twoDevices();
     laptop.rename(id, 'First');
@@ -267,6 +364,61 @@ describe('edits', () => {
     expect(laptop.pending()).toBe(1);
     await laptop.sync();
     expect(titleIn(id)).toBe('Second');
+  });
+
+  it.each(['changed', 'deleted'])(
+    'in another tab during a pass survive what was %s elsewhere',
+    async (how) => {
+      const { laptop, phone, id } = await twoDevices();
+      const other = laptop.trips.getState().createTrip(oslo());
+      await laptop.sync();
+      const tab = createDevice(cloud, clock, { storage: laptop.storage });
+      if (how === 'changed') phone.rename(id, 'From the phone');
+      else phone.trips.getState().deleteTrip(id);
+      await phone.sync();
+
+      laptop.rename(other, 'Oslo by train');
+      const original = cloud.forUser.bind(cloud);
+      cloud.forUser = (user) => ({
+        ...original(user),
+        updateTrip: () => {
+          // The first tab has not heard of it when it goes on.
+          tab.rename(id, 'From the other tab');
+          cloud.forUser = original;
+          return Promise.reject(new RemoteError('server', 'Busy.'));
+        },
+      });
+      await laptop.sync();
+      await laptop.sync();
+      await phone.sync();
+      const titles = [
+        'From the other tab',
+        ...(how === 'changed' ? ['From the phone (conflicted copy)'] : []),
+        'Oslo by train',
+      ];
+      expect(laptop.titles().sort()).toEqual(titles);
+      expect(phone.titles().sort()).toEqual(titles);
+    },
+  );
+
+  it('that delete a trip in another tab while it is refused are not undone', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    const tab = createDevice(cloud, clock, { storage: laptop.storage });
+    laptop.rename(id, 'Refused');
+    const original = cloud.forUser.bind(cloud);
+    cloud.forUser = (user) => ({
+      ...original(user),
+      updateTrip: () => {
+        tab.trips.getState().deleteTrip(id);
+        cloud.forUser = original;
+        return Promise.reject(new RemoteError('rejected', 'Refused.'));
+      },
+    });
+    await laptop.sync();
+    await laptop.sync();
+    await phone.sync();
+    expect(laptop.titles()).toEqual([]);
+    expect(phone.titles()).toEqual([]);
   });
 
   it('by another device between reading and writing are not lost', async () => {
@@ -290,7 +442,205 @@ describe('edits', () => {
   });
 });
 
+describe('a write whose answer never came', () => {
+  /** The server does the work, the browser does not hear of it, and the traveler goes on. */
+  const unanswered = async (
+    device: Device,
+    method: 'insertTrip' | 'updateTrip' | 'deleteTrip' | 'insertProfile' | 'updateProfile',
+  ) => {
+    cloud.answersLost.add(method);
+    await expect(device.sync()).rejects.toMatchObject({ kind: 'offline' });
+    cloud.answersLost.clear();
+  };
+
+  it('is this browser’s own work, not a second version of the plan', async () => {
+    const device = createDevice(cloud, clock);
+    device.trips.getState().createTrip(florence());
+    await unanswered(device, 'insertTrip');
+    device.rename('trip-florence', 'First edit');
+    const inserted = await device.sync();
+    expect(titleIn('trip-florence')).toBe('First edit');
+
+    device.rename('trip-florence', 'Second edit');
+    await unanswered(device, 'updateTrip');
+    device.rename('trip-florence', 'Third edit');
+    const updated = await device.sync();
+    expect([...inserted.conflicts, ...updated.conflicts]).toEqual([]);
+    expect(device.titles()).toEqual(['Third edit']);
+    expect(titleIn('trip-florence')).toBe('Third edit');
+  });
+
+  it('several times in a row makes no copy either', async () => {
+    const { laptop, id } = await twoDevices();
+    for (const title of ['One', 'Two', 'Three']) {
+      laptop.rename(id, title);
+      await unanswered(laptop, 'updateTrip');
+    }
+    laptop.rename(id, 'Four');
+    await laptop.sync();
+    expect(laptop.titles()).toEqual(['Four']);
+    expect(rowsOf()).toHaveLength(1);
+  });
+
+  it('does not bring back a trip deleted right after it', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'Not that good');
+    await unanswered(laptop, 'updateTrip');
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    await phone.sync();
+    expect(laptop.saved()).toEqual([]);
+    expect(phone.saved()).toEqual([]);
+    expect(rowsOf()).toEqual([]);
+  });
+
+  it('does not bring back a memory deleted right after it', async () => {
+    const laptop = createDevice(cloud, clock);
+    const { addMemory, removeMemory } = laptop.profile.getState();
+    for (const method of ['insertProfile', 'updateProfile'] as const) {
+      const memory = addMemory({ text: `Sent by ${method}`, kind: 'like' })!;
+      await unanswered(laptop, method);
+      removeMemory(memory.id);
+      await laptop.sync();
+      expect(laptop.profile.getState().profile.memories).toEqual([]);
+      expect(cloud.profiles.get('user-a')?.data).toMatchObject({ memories: [] });
+      expect(laptop.pending()).toBe(0);
+    }
+  });
+
+  it('does not take back what is deleted once another device has gone on from it', async () => {
+    for (const everything of [false, true]) {
+      cloud = new FakeCloud();
+      const laptop = createDevice(cloud, clock);
+      const phone = createDevice(cloud, clock);
+      const { addMemory, removeMemory, resetProfile } = laptop.profile.getState();
+      const memory = addMemory({ text: 'Sent without an answer', kind: 'like' })!;
+      await unanswered(laptop, 'insertProfile');
+      await phone.sync();
+      phone.profile.getState().addMemory({ text: 'From the phone', kind: 'like' });
+      await phone.sync();
+      if (everything) resetProfile();
+      else removeMemory(memory.id);
+      for (const device of [laptop, phone]) await device.sync();
+      for (const device of [laptop, phone]) {
+        const texts = device.profile.getState().profile.memories.map((m) => m.text);
+        expect(texts).toEqual(everything ? [] : ['From the phone']);
+      }
+    }
+  });
+
+  it('of the profile is settled later when another account uses the browser meanwhile', async () => {
+    const laptop = createDevice(cloud, clock);
+    const { addMemory, removeMemory } = laptop.profile.getState();
+    addMemory({ text: 'Loves markets', kind: 'like' });
+    await laptop.sync();
+    const memory = addMemory({ text: 'Said by mistake', kind: 'like' })!;
+    await unanswered(laptop, 'updateProfile');
+    removeMemory(memory.id);
+    for (const user of ['user-b', 'user-a']) {
+      laptop.signIn(user);
+      await laptop.sync();
+    }
+    expect(laptop.profile.getState().profile.memories.map((m) => m.text)).toEqual(['Loves markets']);
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ memories: [{ text: 'Loves markets' }] });
+  });
+
+  it('counts as sent when another device deleted the trip meanwhile', async () => {
+    const laptop = createDevice(cloud, clock);
+    const phone = createDevice(cloud, clock);
+    laptop.trips.getState().createTrip(florence());
+    await unanswered(laptop, 'insertTrip');
+    await phone.sync();
+    phone.trips.getState().deleteTrip('trip-florence');
+    await phone.sync();
+    await laptop.sync();
+    expect(laptop.saved()).toEqual([]);
+    expect(laptop.pending()).toBe(0);
+  });
+
+  it('gives way to what another device made of the new trip since', async () => {
+    const laptop = createDevice(cloud, clock);
+    const phone = createDevice(cloud, clock);
+    laptop.trips.getState().createTrip(florence());
+    await unanswered(laptop, 'insertTrip');
+    await phone.sync();
+    phone.rename('trip-florence', 'Continued on the phone');
+    await phone.sync();
+    const report = await laptop.sync();
+    expect(report.conflicts).toEqual([]);
+    expect(laptop.titles()).toEqual(['Continued on the phone']);
+  });
+
+  it('a deletion that arrived can still be undone', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    await unanswered(laptop, 'deleteTrip');
+    restore();
+    const report = await laptop.sync();
+    await phone.sync();
+    expect(report.removed).toEqual([]);
+    expect(laptop.titles()).toEqual(['Two days in Florence']);
+    expect(phone.titles()).toEqual(['Two days in Florence']);
+  });
+
+  it('a deletion that was undone keeps both versions if another device filled the row meanwhile', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'Edited on the laptop');
+    await laptop.sync();
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    await unanswered(laptop, 'deleteTrip');
+    restore();
+    // The phone was offline: its version knows nothing of the laptop's edit.
+    phone.rename(id, 'Edited on the phone');
+    await phone.sync();
+    for (const device of [laptop, phone, laptop]) await device.sync();
+    for (const device of [laptop, phone]) {
+      expect(device.titles()).toHaveLength(2);
+      expect(device.titles().join()).toContain('Edited on the laptop');
+      expect(device.titles().join()).toContain('Edited on the phone');
+    }
+  });
+});
+
+describe('changes that do not touch each other', () => {
+  it('archiving on one device and editing on another are both kept, without a copy', async () => {
+    for (const first of ['laptop', 'phone'] as const) {
+      cloud = new FakeCloud();
+      const { laptop, phone, id } = await twoDevices();
+      laptop.trips.getState().setTripMeta(id, { archived: true });
+      phone.rename(id, 'Edited on the phone');
+      const order = first === 'laptop' ? [laptop, phone] : [phone, laptop];
+      for (const device of [...order, ...order, ...order]) await device.sync();
+      for (const device of [laptop, phone]) {
+        expect(device.titles()).toEqual(['Edited on the phone']);
+        expect(device.trips.getState().meta[id]?.archived).toBe(true);
+        expect(device.pending()).toBe(0);
+      }
+      expect(rowsOf()).toHaveLength(1);
+      expect(rowsOf()[0]).toMatchObject({ archived: true });
+    }
+  });
+});
+
 describe('deleting', () => {
+  it('is not taken back because the trip was only archived elsewhere', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    phone.trips.getState().setTripMeta(id, { archived: true });
+    laptop.trips.getState().deleteTrip(id);
+    await phone.sync();
+    await laptop.sync();
+    await phone.sync();
+    expect(laptop.saved()).toEqual([]);
+    expect(phone.saved()).toEqual([]);
+
+    const other = await twoDevices();
+    other.laptop.trips.getState().deleteTrip(id);
+    other.phone.trips.getState().setTripMeta(id, { archived: true });
+    await other.laptop.sync();
+    expect((await other.phone.sync()).conflicts).toEqual([]);
+    expect(other.phone.saved()).toEqual([]);
+  });
+
   it('leaves a marker without content and removes the trip on other devices', async () => {
     const { laptop, phone, id } = await twoDevices();
     laptop.trips.getState().deleteTrip(id);
@@ -320,6 +670,21 @@ describe('deleting', () => {
     expect(rowsOf()).toHaveLength(1);
   });
 
+  it('can be undone although another device changed the trip in the meantime', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'Not sent yet');
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    phone.rename(id, 'Changed on the phone');
+    await phone.sync();
+    // The way back is still on the screen: nothing may take its place.
+    await laptop.pass(60_000);
+    expect(laptop.saved()).toEqual([]);
+    restore();
+    await laptop.sync();
+    expect(laptop.titles().join(' ')).toContain('Not sent yet');
+    expect(laptop.titles().join(' ')).toContain('Changed on the phone');
+  });
+
   it('can be undone after it was sent', async () => {
     const { laptop, phone, id } = await twoDevices();
     const { restore } = laptop.trips.getState().deleteTrip(id);
@@ -330,6 +695,30 @@ describe('deleting', () => {
     expect(rowsOf()).toHaveLength(1);
     await phone.sync();
     expect(phone.titles()).toEqual(['Two days in Florence']);
+  });
+
+  it('can be undone after another device went on with the trip, and both versions stay', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'With the last changes');
+    await laptop.sync();
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    // The phone had changes of its own, so the trip lives on there without the laptop's.
+    phone.rename(id, 'From the phone');
+    await phone.sync();
+    expect(titleIn(id)).toBe('From the phone');
+
+    restore();
+    await laptop.sync();
+    await phone.sync();
+    for (const device of [laptop, phone]) {
+      expect(
+        device
+          .titles()
+          .map((t) => t.replace(' (conflicted copy)', ''))
+          .sort(),
+      ).toEqual(['From the phone', 'With the last changes']);
+    }
   });
 
   it('can be undone on the device that only learned of it', async () => {
@@ -376,13 +765,65 @@ describe('deleting', () => {
     expect(rowsOf()).toEqual([]);
   });
 
-  it('while signed out is not sent: the trip comes back on signing in', async () => {
+  it('while signed out only clears this browser: the trip comes back, and that is said', async () => {
     const { laptop, id } = await twoDevices();
     laptop.signOut();
     laptop.trips.getState().deleteTrip(id);
-    await laptop.sync();
+    laptop.signIn();
+    expect((await laptop.sync()).returned).toEqual([id]);
     expect(laptop.titles()).toEqual(['Two days in Florence']);
     expect(rowsOf()).toHaveLength(1);
+    // Asked once. Deleting it now counts for the account.
+    expect((await laptop.sync()).returned).toEqual([]);
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(rowsOf()).toEqual([]);
+  });
+
+  it('by another account is not sent either', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    laptop.signIn('user-b');
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(rowsOf('user-a')).toHaveLength(1);
+    laptop.signOut();
+    laptop.signIn('user-a');
+    expect((await laptop.sync()).returned).toEqual([id]);
+  });
+
+  it('counts from signing in, before the first sync', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    laptop.signIn();
+    laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    expect(laptop.saved()).toEqual([]);
+    expect(rowsOf()).toEqual([]);
+  });
+
+  it('is never put on an account because a sync was still running when it signed out', async () => {
+    const { laptop, id } = await twoDevices();
+    laptop.signOut();
+    await laptop.pass();
+    laptop.trips.getState().deleteTrip(id);
+    laptop.signIn();
+    await laptop.sync();
+    expect(rowsOf()).toHaveLength(1);
+  });
+
+  it('in a tab that slept while another one signed out and in again deletes nothing', async () => {
+    const { laptop, id } = await twoDevices();
+    const sleeping = createDevice(cloud, clock, { storage: laptop.storage });
+    laptop.signOut();
+    laptop.trips.getState().deleteTrip(id);
+    laptop.signIn();
+    // It wakes up before the trip is back, and only now hears that it is gone.
+    sleeping.trips.getState().syncFromStorage();
+    expect(sleeping.saved()).toEqual([]);
+    await laptop.sync();
+    expect(rowsOf()).toHaveLength(1);
+    expect(laptop.titles()).toEqual(['Two days in Florence']);
   });
 
   it('never happens because local data was lost', async () => {
@@ -430,6 +871,26 @@ describe('short links', () => {
 });
 
 describe('what leaves the browser', () => {
+  it('is text the database takes, also where an emoji was cut in half', async () => {
+    const half = '🍝'.slice(0, 1);
+    const device = createDevice(cloud, clock);
+    device.trips.getState().createTrip(florence({ title: `Pasta ${half}`, notes: 'pasted\0text \\ud83d' }));
+    device.profile.getState().addMemory({ text: `Loves ${half}pasta`, kind: 'like' });
+    const report = await device.sync();
+    expect(report).toMatchObject({ rejected: 0, failure: null });
+    expect(rowFor('trip-florence').data).toMatchObject({ title: 'Pasta ', notes: 'pastedtext \\ud83d' });
+    expect(JSON.stringify(cloud.profiles.get('user-a')?.data)).toContain('Loves pasta');
+    // Both sides agree: nothing is sent again, and another device's edit is not taken for a conflict.
+    const writes = cloud.writes().length;
+    const phone = createDevice(cloud, clock);
+    await phone.sync();
+    phone.rename('trip-florence', 'Pasta');
+    await phone.sync();
+    expect((await device.sync()).conflicts).toEqual([]);
+    expect(device.titles()).toEqual(['Pasta']);
+    expect(cloud.writes()).toHaveLength(writes + 1);
+  });
+
   it('contains nothing from Google Maps', async () => {
     const trip = florence();
     const stop = trip.days[0]!.activities[0]!;
@@ -518,13 +979,59 @@ describe('failures', () => {
     expect(rowsOf()).toHaveLength(2);
   });
 
+  it('sends a refused trip again when asked to: the server may take it now', async () => {
+    const { laptop: device, id } = await twoDevices();
+    cloud.refused.add(id).add('trip-oslo');
+    device.rename(id, 'Refused');
+    device.trips.getState().createTrip(oslo());
+    expect(await device.sync({ retryFailed: true })).toMatchObject({ rejected: 2, refusal: undefined });
+    cloud.refused.clear();
+    expect((await device.sync()).rejected).toBe(2);
+    expect(await device.sync({ retryFailed: true })).toMatchObject({ rejected: 0, uploaded: 2 });
+    expect(rowsOf().map((r) => r.destination)).toEqual(['Florence', 'Oslo']);
+    expect(titleIn('trip-florence')).toBe('Refused');
+  });
+
+  it('says when an account is full, and fills the room a deletion makes', async () => {
+    cloud.room = 1;
+    const device = createDevice(cloud, clock);
+    const trips = device.trips.getState();
+    trips.createTrip(florence());
+    await device.sync();
+    trips.createTrip(oslo());
+    trips.createTrip(oslo({ id: 'trip-oslo-2' }));
+    expect(await device.sync()).toMatchObject({ rejected: 2, refusal: 'space', again: false });
+    expect(device.pending()).toBe(0);
+
+    trips.deleteTrip('trip-florence');
+    expect(await device.sync()).toMatchObject({ uploaded: 1, rejected: 1, refusal: 'space', again: false });
+    expect(rowsOf()).toHaveLength(1);
+    // Not hammered while nothing changes.
+    const sent = cloud.sent.length;
+    await device.sync();
+    expect(cloud.sent).toHaveLength(sent);
+  });
+
+  it('a refused trip is not replaced by what another device changed', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    cloud.refused.add(id);
+    laptop.rename(id, 'Refused');
+    expect((await laptop.sync()).rejected).toBe(1);
+    cloud.refused.clear();
+    phone.rename(id, 'From the phone');
+    await phone.sync();
+    await laptop.sync();
+    expect(laptop.titles().join(' ')).toContain('Refused');
+    expect(laptop.titles().join(' ')).toContain('From the phone');
+  });
+
   it('a server error on one trip is reported and the rest still syncs', async () => {
     const { laptop, phone } = await twoDevices();
     laptop.trips.getState().createTrip(oslo());
     laptop.rename('trip-florence', 'Changed');
     cloud.failures.set('updateTrip', new RemoteError('server', 'Busy.'));
     const report = await laptop.sync();
-    expect(report.failure?.kind).toBe('server');
+    expect(report.failure).toMatchObject({ kind: 'server' });
     expect(rowsOf()).toHaveLength(2);
     cloud.failures.clear();
     await laptop.sync();
@@ -541,7 +1048,8 @@ describe('failures', () => {
       if (key === 'cicerone.trips.v2') throw new DOMException('full', 'QuotaExceededError');
       write(key, value);
     };
-    await expect(phone.sync()).rejects.toThrow(/storage is full/i);
+    await phone.sync();
+    expect(phone.trip(id).title).toBe('New from the laptop');
     phone.storage.setItem = write;
     phone.stopWatching();
     const reloaded = createDevice(cloud, clock, { storage: phone.storage });
@@ -549,6 +1057,28 @@ describe('failures', () => {
     await reloaded.sync();
     expect(reloaded.trip(id).title).toBe('New from the laptop');
     expect(titleIn(id)).toBe('New from the laptop');
+  });
+
+  it('a full browser storage does not fill the list with copies of a conflict', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'From the laptop');
+    await laptop.sync();
+    phone.rename(id, 'From the phone');
+    const write = phone.storage.setItem.bind(phone.storage);
+    phone.storage.setItem = (key, value) => {
+      if (key === 'cicerone.trips.v2') throw new DOMException('full', 'QuotaExceededError');
+      write(key, value);
+    };
+    for (let i = 0; i < 3; i++) {
+      expect((await phone.sync()).failure?.message).toMatch(/storage is full/i);
+    }
+    expect(phone.titles()).toEqual(['From the phone']);
+    expect(cloud.live('user-a')).toHaveLength(1);
+
+    phone.storage.setItem = write;
+    await phone.sync();
+    expect(phone.titles().sort()).toEqual(['From the laptop (conflicted copy)', 'From the phone']);
+    expect(cloud.live('user-a')).toHaveLength(2);
   });
 
   it('a full browser storage overwrites nothing', async () => {
@@ -560,12 +1090,186 @@ describe('failures', () => {
       if (key === 'cicerone.trips.v2') throw new DOMException('full', 'QuotaExceededError');
       write(key, value);
     };
-    await expect(phone.sync()).rejects.toThrow(/storage is full/i);
+    await phone.sync();
     phone.storage.setItem = write;
     const writes = cloud.writes().length;
     await phone.sync();
     expect(phone.trip(id).title).toBe('New from the laptop');
     expect(cloud.writes()).toHaveLength(writes);
+  });
+});
+
+describe('a trip the server refused', () => {
+  it('stays when another device changes something else about it', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    cloud.refused.add(id);
+    laptop.rename(id, 'Refused');
+    await laptop.sync();
+    cloud.refused.clear();
+    for (const archived of [true, false]) {
+      phone.trips.getState().setTripMeta(id, { archived });
+      await phone.sync();
+    }
+    await laptop.sync();
+    expect(laptop.titles()).toEqual(['Refused']);
+    await laptop.sync({ retryFailed: true });
+    expect(titleIn(id)).toBe('Refused');
+  });
+
+  it('is kept as a copy when it was deleted on another device', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    cloud.refused.add(id);
+    laptop.rename(id, 'Refused');
+    await laptop.sync();
+    phone.trips.getState().deleteTrip(id);
+    await phone.sync();
+    await laptop.sync();
+    await phone.sync();
+    expect(laptop.titles()).toEqual(['Refused (conflicted copy)']);
+    expect(phone.titles()).toEqual(['Refused (conflicted copy)']);
+  });
+});
+
+describe('a browser without room', () => {
+  /** More than the room that is left; a few words fit. */
+  const long = (word: string) => `${word} `.repeat(250);
+  const write = (device: Device, id: string, notes: string) =>
+    device.trips.getState().replaceTrip(id, { ...device.trip(id), notes });
+  const notesIn = (clientId: string) => (rowFor(clientId).data as Itinerary).notes;
+
+  async function twoTrips() {
+    const storage = createLimitedStorage();
+    const laptop = createDevice(cloud, clock, { storage });
+    laptop.trips.getState().createTrip(florence());
+    laptop.trips.getState().createTrip(oslo());
+    await laptop.sync();
+    storage.leave(1000);
+    return { laptop, storage };
+  }
+
+  it('goes on in memory: every change reaches the account, the only place that keeps it', async () => {
+    const { laptop } = await twoTrips();
+    write(laptop, 'trip-florence', long('museum'));
+    write(laptop, 'trip-oslo', long('fjord'));
+    expect(laptop.trips.getState().persistError?.kind).toBe('quota');
+    await laptop.sync();
+    expect(notesIn('trip-florence')).toBe(long('museum'));
+    expect(notesIn('trip-oslo')).toBe(long('fjord'));
+
+    write(laptop, 'trip-oslo', long('ferry'));
+    expect(await laptop.sync()).toMatchObject({ uploaded: 1, conflicts: [], failure: null });
+    expect(notesIn('trip-oslo')).toBe(long('ferry'));
+    expect(rowsOf()).toHaveLength(2);
+  });
+
+  it('takes those changes from the account after a reload, instead of sending the older copy', async () => {
+    const { laptop, storage } = await twoTrips();
+    write(laptop, 'trip-florence', long('museum'));
+    await laptop.sync();
+    laptop.rename('trip-oslo', 'Oslo by train');
+    await laptop.sync();
+
+    laptop.stopWatching();
+    const reopened = createDevice(cloud, clock, { storage });
+    expect(reopened.trip('trip-florence').notes).not.toBe(long('museum'));
+    storage.leave(Infinity);
+    await reopened.sync();
+    expect(notesIn('trip-florence')).toBe(long('museum'));
+    expect(reopened.trip('trip-florence').notes).toBe(long('museum'));
+    expect(reopened.trip('trip-oslo').title).toBe('Oslo by train');
+    expect(reopened.saved()).toHaveLength(2);
+  });
+
+  it('does the same with the profile', async () => {
+    const { laptop, storage } = await twoTrips();
+    const { updateProfile } = laptop.profile.getState();
+    updateProfile({ homeCity: 'Turin' });
+    await laptop.sync();
+    storage.leave(300);
+    updateProfile({ preferences: { notes: long('stairs') } });
+    expect(laptop.profile.getState().persistError?.kind).toBe('quota');
+    await laptop.sync();
+    const inCloud = () => cloud.profiles.get('user-a')?.data as TravelerProfile;
+    expect(inCloud().preferences.notes).toBe(long('stairs'));
+    const writes = cloud.writes().length;
+    await laptop.sync();
+    expect(cloud.writes()).toHaveLength(writes);
+
+    const reopened = createDevice(cloud, clock, { storage });
+    expect(reopened.profile.getState().profile.preferences.notes).toBeUndefined();
+    storage.leave(Infinity);
+    await reopened.sync();
+    expect(inCloud()).toMatchObject({ homeCity: 'Turin', preferences: { notes: long('stairs') } });
+    expect(reopened.profile.getState().profile.preferences.notes).toBe(long('stairs'));
+  });
+
+  it('does not bring back a trip that is deleted in another tab to make room', async () => {
+    const { laptop, storage } = await twoTrips();
+    const tab = createDevice(cloud, clock, { storage });
+    write(laptop, 'trip-florence', long('museum'));
+    await laptop.sync();
+    expect(laptop.trips.getState().persistError?.kind).toBe('quota');
+
+    storage.leave(3000);
+    tab.trips.getState().deleteTrip('trip-oslo');
+    await laptop.sync();
+    await tab.sync();
+    expect(laptop.titles()).toEqual(['Two days in Florence']);
+    expect(rowFor('trip-oslo').deletedAt).not.toBeNull();
+    expect(laptop.pending()).toBe(0);
+    expect(notesIn('trip-florence')).toBe(long('museum'));
+  });
+
+  it.each([1, 2])('leaves nothing for another tab to undo once it is saved (%i)', async (step) => {
+    const { laptop, storage } = await twoTrips();
+    const tab = createDevice(cloud, clock, { storage });
+    write(laptop, 'trip-florence', long('museum'));
+    await laptop.sync();
+    // Both make it fit again, without another pass in this tab.
+    if (step === 1) write(laptop, 'trip-florence', 'Museums on Monday');
+    else laptop.trips.getState().deleteTrip('trip-florence');
+    expect(laptop.trips.getState().persistError).toBeNull();
+
+    storage.leave(Infinity);
+    await tab.sync();
+    const titles = step === 1 ? ['Oslo', 'Two days in Florence'] : ['Oslo'];
+    expect(tab.titles().sort()).toEqual(titles);
+    if (step === 1) expect(notesIn('trip-florence')).toBe('Museums on Monday');
+    else expect(rowFor('trip-florence').deletedAt).not.toBeNull();
+  });
+
+  it('notes a deletion that makes the room for its own note', async () => {
+    const { laptop, storage } = await twoTrips();
+    storage.leave(0);
+    laptop.trips.getState().deleteTrip('trip-oslo');
+    await Promise.resolve();
+    laptop.stopWatching();
+    const reopened = createDevice(cloud, clock, { storage });
+    await reopened.sync();
+    expect(reopened.titles()).toEqual(['Two days in Florence']);
+    expect(rowFor('trip-oslo').deletedAt).not.toBeNull();
+  });
+
+  it('shows an account it cannot keep, without downloading it with every pass', async () => {
+    const { laptop } = await twoTrips();
+    const storage = createLimitedStorage();
+    const phone = createDevice(cloud, clock, { storage });
+    storage.leave(3000);
+    await phone.sync();
+    expect(phone.titles().sort()).toEqual(laptop.titles().sort());
+    expect(phone.trips.getState().persistError?.kind).toBe('quota');
+    const downloads = () => cloud.calls.filter((c) => c.endsWith('getTrips')).length;
+    const before = downloads();
+    for (let i = 0; i < 3; i++) await phone.sync();
+    expect(downloads()).toBe(before);
+
+    // Once there is room, everything is saved without another change.
+    storage.leave(Infinity);
+    await phone.sync();
+    const reopened = createDevice(cloud, clock, { storage });
+    expect(reopened.titles().sort()).toEqual(laptop.titles().sort());
+    await reopened.sync();
+    expect(downloads()).toBe(before);
   });
 });
 
@@ -599,6 +1303,28 @@ describe('several accounts on one browser', () => {
     await device.sync();
     expect(rowsOf('user-b')).toHaveLength(1);
     expect(localOnlyTrips(deps)).toEqual([]);
+  });
+
+  it('stops for one account once another tab has signed in to the next', async () => {
+    const device = createDevice(cloud, clock);
+    device.trips.getState().createTrip(florence());
+    await device.sync();
+    device.rename('trip-florence', 'Not sent yet');
+
+    const { trips, profile, state } = device;
+    // To the next account, the table holds nothing of the first one's.
+    const listTrips = () => {
+      state.setActive('user-b');
+      return Promise.resolve([]);
+    };
+    const remote = { ...cloud.forUser('user-a'), listTrips };
+    const late = syncOnce({ userId: 'user-a', remote, trips, profile, state, now: clock });
+    await expect(late).rejects.toThrow('stopped');
+
+    device.signIn('user-a');
+    await device.sync();
+    expect(device.titles()).toEqual(['Not sent yet']);
+    expect(titleIn('trip-florence')).toBe('Not sent yet');
   });
 
   it('gives a trip its own id when another account’s trip here already has it', async () => {
@@ -801,6 +1527,113 @@ describe('the traveler profile', () => {
     // Signing in elsewhere with data from before is not treated as "delete everything".
     expect((cloud.profiles.get('user-b')?.data as { wipedAt?: string }).wipedAt).toBeUndefined();
     expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Turin' });
+  });
+});
+
+describe('the profile of a shared browser', () => {
+  const homeCity = (device: Device) => device.profile.getState().profile.homeCity;
+  const homeInCloud = (user: string) =>
+    (cloud.profiles.get(user)?.data as { homeCity?: string } | undefined)?.homeCity;
+  const change = async (device: Device, user: string) => {
+    device.signOut();
+    device.signIn(user);
+    await device.sync();
+  };
+
+  it('keeps what never reached an account until its owner is back', async () => {
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    shared.profile.getState().addMemory({ text: 'Loves markets', kind: 'like' });
+    await shared.sync();
+    // Offline, then somebody else signs in; meanwhile the owner's phone changes something too.
+    shared.profile.getState().updateProfile({ homeCity: 'Milan' });
+    const phone = createDevice(cloud, clock);
+    await phone.sync();
+    phone.profile.getState().updateProfile({ displayName: 'Ann' });
+    phone.profile.getState().removeMemory(phone.profile.getState().profile.memories[0]!.id);
+    await phone.sync();
+
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBeUndefined();
+    shared.profile.getState().updateProfile({ homeCity: 'Oslo' });
+    await shared.sync();
+    expect(homeInCloud('user-b')).toBe('Oslo');
+
+    await change(shared, 'user-a');
+    expect(shared.profile.getState().profile).toMatchObject({ homeCity: 'Milan', displayName: 'Ann' });
+    expect(shared.profile.getState().profile.memories).toEqual([]);
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ homeCity: 'Milan', displayName: 'Ann' });
+    expect(homeInCloud('user-b')).toBe('Oslo');
+
+    // Both are up to date now, so each finds what the account says, and nothing old is sent.
+    phone.profile.getState().updateProfile({ homeCity: 'Rome' });
+    await phone.sync();
+    const writes = cloud.writes().length;
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBe('Oslo');
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Rome');
+    expect(cloud.writes()).toHaveLength(writes);
+    expect(JSON.stringify(shared.state.read())).not.toMatch(/Milan|Oslo|Rome/);
+  });
+
+  it('is not shown to the next account while the server cannot store profiles yet', async () => {
+    cloud.outdated = true;
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBeUndefined();
+    shared.profile.getState().updateProfile({ homeCity: 'Oslo' });
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Turin');
+    await change(shared, 'user-b');
+    expect(homeCity(shared)).toBe('Oslo');
+
+    cloud.outdated = false;
+    await shared.sync();
+    await change(shared, 'user-a');
+    expect(homeInCloud('user-b')).toBe('Oslo');
+    expect(homeInCloud('user-a')).toBe('Turin');
+  });
+
+  it('stays out of the account it was deleted from, also after somebody else was here', async () => {
+    const shared = createDevice(cloud, clock);
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    await cloud.forUser('user-a').purge();
+    const deps = { trips: shared.trips, profile: shared.profile, state: shared.state, userId: 'user-a' };
+    detachAll(deps);
+    await change(shared, 'user-b');
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Turin');
+    expect(profileStaysLocal(deps)).toBe(true);
+    expect(cloud.profiles.has('user-a')).toBe(false);
+  });
+
+  it('stays with its owner when there is no room to set it aside', async () => {
+    const storage = createMemoryStorage();
+    let full = false;
+    const shared = createDevice(cloud, clock, {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full && key === SYNC_STORAGE_KEY) throw new DOMException('full', 'QuotaExceededError');
+          storage.setItem(key, value);
+        },
+      },
+    });
+    shared.profile.getState().updateProfile({ homeCity: 'Turin' });
+    await shared.sync();
+    shared.profile.getState().updateProfile({ homeCity: 'Milan' });
+    full = true;
+    shared.signOut();
+    shared.signIn('user-b');
+    await expect(shared.sync()).rejects.toThrow(/storage is full/i);
+    full = false;
+    await change(shared, 'user-a');
+    expect(homeCity(shared)).toBe('Milan');
+    expect(cloud.profiles.has('user-b')).toBe(false);
   });
 });
 
@@ -1011,13 +1844,13 @@ describe('what was deleted from the profile stays deleted', () => {
     deleteEverything(laptop);
     await laptop.sync();
     full = true;
-    await expect(small.sync()).rejects.toThrow();
+    await small.sync();
     full = false;
     // After a reload the old profile is back from storage; it must still lose.
-    small.profile.getState().rehydrate();
-    expect(profileOf(small).homeCity).toBe('Turin');
-    await small.sync();
+    const reopened = createDevice(cloud, clock, { storage });
+    expect(profileOf(reopened).homeCity).toBe('Turin');
+    await reopened.sync();
     await phone.sync();
-    expectForgotten(small, phone, laptop);
+    expectForgotten(reopened, phone, laptop);
   });
 });

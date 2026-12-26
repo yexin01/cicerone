@@ -151,6 +151,14 @@ describe('Stepper', () => {
     await userEvent.tab();
     expect(input).toHaveValue('20');
   });
+
+  it('steps on from what was just typed', async () => {
+    render(<Travellers onChange={vi.fn()} />);
+    const input = screen.getByRole('spinbutton');
+    await userEvent.clear(input);
+    await userEvent.type(input, '6{ArrowUp}');
+    expect(input).toHaveValue('7');
+  });
 });
 
 describe('Chips', () => {

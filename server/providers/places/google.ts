@@ -23,9 +23,10 @@ import { abortedError, AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { PlaceAutocomplete, PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { abortable, isAbortError, languageTag, upstreamStatus, webUrl } from './common.ts';
+import { upstreamStatus } from '../upstream.ts';
+import { abortable, isAbortError, languageTag, webUrl } from './common.ts';
 import { lookupOsmHours } from './osmHours.ts';
-import { categoryForQuery, categoryForType } from './osmTypes.ts';
+import { categoryForQuery, categoryForType, isPhrase } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 
@@ -60,7 +61,7 @@ const PRO_FIELDS = [
   'googleMapsUri',
   'attributions',
 ];
-/** Place Details Enterprise (`timeZone` and `utcOffsetMinutes` are Pro). */
+/** Place Details Enterprise (`timeZone`, `utcOffsetMinutes` and `accessibilityOptions` are Pro). */
 const ENTERPRISE_FIELDS = [
   'rating',
   'userRatingCount',
@@ -69,6 +70,7 @@ const ENTERPRISE_FIELDS = [
   'currentOpeningHours',
   'timeZone',
   'utcOffsetMinutes',
+  'accessibilityOptions',
 ];
 /** Place Details Enterprise + Atmosphere: yes/no facts about the place. */
 const ATTRIBUTE_FIELDS = [
@@ -85,10 +87,9 @@ const ATTRIBUTE_FIELDS = [
   'takeout',
   'delivery',
 ] as const;
-/** What a full view adds: photos (IDs Only), accessibility (Pro), contact (Enterprise), prose. */
+/** What a full view adds: photos (IDs Only), contact (Enterprise), prose. */
 const FULL_FIELDS = [
   'photos',
-  'accessibilityOptions',
   'websiteUri',
   'internationalPhoneNumber',
   'nationalPhoneNumber',
@@ -657,7 +658,7 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
       googleMapsUri: `https://www.google.com/maps/search/?${link.toString()}`,
     };
     // a search phrase ("food in Rome") names no place whose hours could be found
-    const phrase = /\s(in|near|around)\s/i.test(name) && categoryForQuery(name) !== undefined;
+    const phrase = isPhrase(name) && categoryForQuery(name) !== undefined;
     if (name && !phrase && (o.level === 'planning' || o.level === 'full')) {
       const found = await lookupOsmHours(ctx, { name, location, forDate: o.forDate, signal: o.signal });
       if (found) {

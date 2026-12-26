@@ -2,6 +2,7 @@ import { BookmarkPlus, Clock, Inbox, MapPinCheck, Pencil, Save, Sparkles } from 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Page } from '../../app/layout/Page.tsx';
 import { Card, LinkButton } from '../../components/ui/index.ts';
+import { useCapabilities } from '../../lib/config.ts';
 import { ContinuePlanning } from './ContinuePlanning.tsx';
 import { DescribeCard } from './DescribeCard.tsx';
 import { Ideas } from './Ideas.tsx';
@@ -17,15 +18,17 @@ const PROMISES: Array<{ icon: ReactNode; title: string; text: string }> = [
   {
     icon: <Clock />,
     title: 'Hours and travel times',
-    text: 'Days are fitted around opening hours and the way between stops. Estimates are labelled.',
+    text: 'Days are fitted around opening hours and the way between stops. Estimates are labeled.',
   },
   { icon: <Pencil />, title: 'Yours to change', text: 'Move, swap, lock or remove any stop, and undo.' },
-  {
-    icon: <Save />,
-    title: 'Yours to keep',
-    text: 'Trips are saved in this browser, and you can download a backup of them.',
-  },
 ];
+const kept = (accounts: boolean) => ({
+  icon: <Save />,
+  title: 'Yours to keep',
+  text: accounts
+    ? 'Trips are saved in this browser, and in your account when you are signed in.'
+    : 'Trips are saved in this browser, and you can download a backup of them.',
+});
 
 function SavedCard() {
   return (
@@ -51,6 +54,7 @@ function SavedCard() {
 }
 
 export function LandingPage() {
+  const { cloud } = useCapabilities();
   const ideas = useRef<HTMLHeadingElement>(null);
   // Bring the ideas into view and to the keyboard, once they have a place on the page.
   const [asked, setAsked] = useState(0);
@@ -96,7 +100,7 @@ export function LandingPage() {
       <section aria-labelledby="trust-title" className="flex flex-col gap-4 border-t border-border pt-6">
         <h2 id="trust-title">Why you can trust the plan</h2>
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {PROMISES.map(({ icon, title, text }) => (
+          {[...PROMISES, kept(cloud)].map(({ icon, title, text }) => (
             <li key={title} className="flex flex-col gap-1.5">
               <span aria-hidden="true" className="text-primary [&_svg]:size-5">
                 {icon}

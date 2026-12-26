@@ -13,6 +13,7 @@ import {
   planStream,
   publicConfig,
   resetDataLayer,
+  sampleActivity,
   sampleItinerary,
   setupMswServer,
   sseResponse,
@@ -71,6 +72,26 @@ const show = (dayNumber?: number) =>
 const field = () => screen.findByRole('textbox', { name: 'What should change?' });
 const submit = () => userEvent.click(screen.getByRole('button', { name: 'Re-plan' }));
 
+/** Takes everything off day 2. */
+function emptyDay2() {
+  const next = trip();
+  useTripsStore.getState().replaceTrip('trip-florence', {
+    ...next,
+    days: next.days.map((d) => (d.dayNumber === 2 ? { ...d, activities: [] } : d)),
+  });
+}
+const withStopOnDay2 = (itinerary: Itinerary): Itinerary => ({
+  ...itinerary,
+  days: itinerary.days.map((d) =>
+    d.dayNumber === 2
+      ? {
+          ...d,
+          activities: [sampleActivity({ id: 'bargello', time: '10:00', title: 'Bargello', type: 'culture' })],
+        }
+      : d,
+  ),
+});
+
 describe('RefineDialog', () => {
   it('re-plans the day, lists what changed and undoes it in one step', async () => {
     planner(without('uffizi'));
@@ -81,7 +102,7 @@ describe('RefineDialog', () => {
 
     expect(await screen.findByText('Plan updated')).toBeVisible();
     expect(screen.getByText('Made the day lighter.')).toBeVisible();
-    expect(sent[0]).toMatchObject({ instruction: 'Slower please', dayNumber: 1, mode: 'refine' });
+    expect(sent[0]).toMatchObject({ instruction: 'Slower please', dayNumber: 1 });
     expect(screen.getByText(/Removed/)).toBeVisible();
     expect(titles()).not.toContain('Uffizi');
 
@@ -112,7 +133,7 @@ describe('RefineDialog', () => {
     show();
     await userEvent.type(await field(), 'Nothing really');
     await submit();
-    expect(await screen.findByText('Nothing needed to change')).toBeVisible();
+    expect(await screen.findByText('Nothing was changed')).toBeVisible();
     expect(screen.queryByText('Plan updated')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
@@ -203,6 +224,76 @@ describe('RefineDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'open' }));
     expect(await field()).toHaveValue('');
+  });
+
+  describe('for a day with nothing on it', () => {
+    const wish = () => screen.findByRole('textbox', { name: 'What would you like to do?' });
+    const plan = () => userEvent.click(screen.getByRole('button', { name: 'Plan the day' }));
+
+    it('plans it without a wish, and undoes that in one step', async () => {
+      emptyDay2();
+      planner(withStopOnDay2, 'Added Bargello.');
+      show(2);
+      expect(screen.getByRole('dialog', { name: 'Plan day 2' })).toBeVisible();
+      expect(await wish()).toHaveValue('');
+      // Nothing to be slower than, and no other day to change along with it.
+      expect(screen.queryByRole('button', { name: 'Slower pace' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+      await plan();
+
+      expect(await screen.findByText('Plan updated')).toBeVisible();
+      expect(sent[0]).toMatchObject({ instruction: 'Plan this day.', dayNumber: 2 });
+      expect(screen.getByRole('dialog', { name: 'Plan day 2' })).toBeVisible();
+      expect(titles()).toContain('Bargello');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(trip().days[1]?.activities).toEqual([]);
+      expect(await wish()).toHaveValue('');
+    });
+
+    it('sends the suggestions as a wish for the whole day, and keeps them after a failure', async () => {
+      emptyDay2();
+      planner((itinerary) => itinerary, 'No changes were made.');
+      show(2);
+      await userEvent.click(await screen.findByRole('button', { name: 'Relaxed' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Outdoors' }));
+      const wanted = 'Relaxed, with few stops. Mostly outdoors, with parks and views.';
+      expect(await wish()).toHaveValue(wanted);
+      await plan();
+      expect(await screen.findByText('Nothing was planned')).toBeVisible();
+      expect(sent[0]?.instruction).toBe(`Plan this day. ${wanted}`);
+    });
+
+    it('is offered with the others when the whole trip is planned again', async () => {
+      vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+      try {
+        emptyDay2();
+        planner(withStopOnDay2);
+        show();
+        await userEvent.click(await screen.findByRole('button', { name: 'Plan the empty days' }));
+        await submit();
+        await screen.findByText('Plan updated');
+        expect(sent[0]?.instruction).toBe('Plan the days that have nothing on them.');
+        expect(sent[0]?.dayNumber).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('does not bring up what was asked for another day', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.tripsRefine), () => stream.response()));
+    const first = show(1);
+    await userEvent.type(await field(), 'Cheaper');
+    await submit();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await field()).toHaveValue('Cheaper');
+    first.unmount();
+
+    show(2);
+    expect(await field()).toHaveValue('');
+    expect(screen.queryByText(/^Stopped/)).not.toBeInTheDocument();
   });
 
   it('says that re-planning needs a language model instead of offering a dead button', async () => {

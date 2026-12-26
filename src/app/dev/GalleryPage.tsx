@@ -47,7 +47,7 @@ import {
   Kbd,
   LinkButton,
   LoadingBlock,
-  Markdown,
+  MarkdownText,
   Menu,
   MenuCheckboxItem,
   MenuItem,
@@ -112,7 +112,7 @@ The **28 tram** is crowded after 10:00. See [the operator](https://www.carris.pt
 | ---- | ----: |
 | 15E  | 12 min |
 
-A relative [link](/trips) and a \`javascript:\` [one](javascript:alert(1)) stay text.`;
+Links stay text: a web page could have planted them.`;
 
 const chipsHtml = `<style>.c{display:inline-block;border:1px solid #8884;border-radius:999px;padding:6px 14px;margin:6px 6px 6px 0;text-decoration:none}</style>
 <a class="c" href="https://www.google.com/search?q=lisbon+strikes">lisbon strikes</a><a class="c" href="https://www.google.com/search?q=belem+opening+hours">belem opening hours</a>`;
@@ -664,7 +664,7 @@ function Content() {
     <Section title="Content from elsewhere" description="Rendered without trusting it.">
       <Card>
         <CardBody>
-          <Markdown>{markdownSample}</Markdown>
+          <MarkdownText>{markdownSample}</MarkdownText>
         </CardBody>
       </Card>
       <Card>

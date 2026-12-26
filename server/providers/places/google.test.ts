@@ -360,11 +360,11 @@ describe('full mode details', () => {
     ],
     [
       'planning',
-      `${DETAILS_MASKS.basic},rating,userRatingCount,priceLevel,regularOpeningHours,currentOpeningHours,timeZone,utcOffsetMinutes`,
+      `${DETAILS_MASKS.basic},rating,userRatingCount,priceLevel,regularOpeningHours,currentOpeningHours,timeZone,utcOffsetMinutes,accessibilityOptions`,
     ],
     [
       'full',
-      `${DETAILS_MASKS.planning},photos,accessibilityOptions,websiteUri,internationalPhoneNumber,nationalPhoneNumber,editorialSummary,reviewSummary,servesVegetarianFood,goodForChildren,goodForGroups,menuForChildren,reservable,outdoorSeating,liveMusic,restroom,allowsDogs,dineIn,takeout,delivery`,
+      `${DETAILS_MASKS.planning},photos,websiteUri,internationalPhoneNumber,nationalPhoneNumber,editorialSummary,reviewSummary,servesVegetarianFood,goodForChildren,goodForGroups,menuForChildren,reservable,outdoorSeating,liveMusic,restroom,allowsDogs,dineIn,takeout,delivery`,
     ],
   ] as const)('asks for the %s fields only', async (level, mask) => {
     const { places, sent } = setup('full');

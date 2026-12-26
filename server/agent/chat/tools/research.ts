@@ -48,7 +48,7 @@ function isGrounded(answer: LlmTextResult): boolean {
   );
 }
 
-/** `undefined` when Google grounding cannot be used, so that the fallback should run. */
+/** `undefined` when Google grounding gives no answer and the fallback should run. */
 async function grounded(turn: Turn, question: string, run: ToolRun): Promise<ToolResult | undefined> {
   if (!turn.deps.env.geminiSearchGrounding) return undefined;
   let answer: LlmTextResult;
@@ -63,9 +63,11 @@ async function grounded(turn: Turn, question: string, run: ToolRun): Promise<Too
       signal: run.signal,
     });
   } catch (err) {
-    if (err instanceof LlmError && (err.code === 'grounding_unavailable' || err.code === 'unsupported')) {
-      return undefined;
-    }
+    throwIfAborted(run.signal);
+    if (!(err instanceof LlmError)) throw err;
+    // a search provider needs no model, so a busy or failing one does not have to end the search
+    const cannotSearch = err.code === 'grounding_unavailable' || err.code === 'unsupported';
+    if (cannotSearch || turn.deps.search) return undefined;
     throw err;
   }
   if (!isGrounded(answer)) return undefined;
@@ -90,11 +92,8 @@ async function grounded(turn: Turn, question: string, run: ToolRun): Promise<Too
 
 async function searched(turn: Turn, question: string, run: ToolRun): Promise<ToolResult> {
   const search = turn.deps.search;
-  if (!search) {
-    return turn.deps.env.geminiSearchGrounding
-      ? { error: 'Live web search is not available right now. Say that you cannot check this.' }
-      : { error: 'web search is not configured' };
-  }
+  if (!search)
+    return { error: 'Live web search is not available right now. Say that you cannot check this.' };
   const destination = turn.req.itinerary?.destination ?? '';
   const found = await search.search({
     query: oneLine(`${question} ${destination}`, 380),

@@ -5,8 +5,7 @@ import { Badge, Card, LinkButton } from '../../components/ui/index.ts';
 import { useNow } from '../../lib/hooks/useNow.ts';
 import { useTripList, type TripListEntry } from '../../lib/stores/trips.ts';
 import { formatTripDates, tripName } from '../../lib/trip/labels.ts';
-import { isTripHappeningToday } from '../../lib/trip/selectors.ts';
-import { CoverCredit, TripCover } from '../trips/index.ts';
+import { CoverCredit, phaseOf, TripCover } from '../trips/index.ts';
 
 /** When the traveler last had something to do with a trip. */
 const lastUsed = ({ trip, meta }: TripListEntry): string => {
@@ -15,20 +14,23 @@ const lastUsed = ({ trip, meta }: TripListEntry): string => {
   return opened > edited ? opened : edited;
 };
 
-/** A trip under way, then the ones used most recently. */
+/** A trip under way, then the ones used most recently. Trips that are over only when there are no others. */
 export function ContinuePlanning() {
   const trips = useTripList();
   const now = useNow();
   if (trips.length === 0) return null;
-  const recent = trips
-    .map((entry) => ({ entry, current: isTripHappeningToday(entry.trip, now) }))
-    .sort(
-      (a, b) => Number(b.current) - Number(a.current) || lastUsed(b.entry).localeCompare(lastUsed(a.entry)),
+  const all = trips.map((entry) => ({ entry, phase: phaseOf(entry, now) }));
+  const ahead = all.filter(({ phase }) => phase !== 'past');
+  const recent = (ahead.length > 0 ? ahead : all)
+    .toSorted(
+      (a, b) =>
+        Number(b.phase === 'ongoing') - Number(a.phase === 'ongoing') ||
+        lastUsed(b.entry).localeCompare(lastUsed(a.entry)),
     )
     .slice(0, 3);
   return (
     <Section
-      title="Continue planning"
+      title={ahead.length > 0 ? 'Continue planning' : 'Your last trips'}
       actions={
         <LinkButton
           to="/trips"
@@ -42,8 +44,8 @@ export function ContinuePlanning() {
       }
     >
       <ul className="grid gap-3 sm:grid-cols-3">
-        {recent.map(({ entry: { id, trip }, current }) => (
-          <li key={id}>
+        {recent.map(({ entry: { id, trip }, phase }) => (
+          <li key={id} className="min-w-0">
             <Card interactive className="relative flex h-full overflow-hidden sm:flex-col">
               <TripCover
                 destination={trip.destination}
@@ -57,7 +59,7 @@ export function ContinuePlanning() {
                 <p className="text-caption text-muted-foreground">
                   {formatTripDates(trip) ?? trip.destination}
                 </p>
-                {current ? (
+                {phase === 'ongoing' ? (
                   <Badge tone="accent" className="self-start">
                     Happening now
                   </Badge>

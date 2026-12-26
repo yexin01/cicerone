@@ -50,6 +50,8 @@ export interface PlanRun<R> {
   /** The traveler edited the trip while it was refined; undo brings their version back. */
   replacedEdits: boolean;
   startedAt: string;
+  /** `null` while it runs. */
+  endedAt: string | null;
 }
 
 export interface GenerationState {
@@ -102,20 +104,42 @@ const newRun = <R>(request: R, tripId: string | null): PlanRun<R> => ({
   grounding: null,
   replacedEdits: false,
   startedAt: new Date().toISOString(),
+  endedAt: null,
 });
 
-function progressOf(run: AnyRun, stages: AnyRun['stages']): number {
-  const done = Object.values(stages).filter((s) => s !== 'start').length;
-  const running = Object.values(stages).includes('start') ? 0.5 : 0;
-  const fraction = (done + running) / PlanStageSchema.options.length;
-  return Math.max(run.progress, Math.min(0.99, fraction));
+const ended = <S extends RunStatus>(status: S) => ({ status, endedAt: new Date().toISOString() });
+
+/** Roughly what part of a run each stage takes. Writing the days is most of it. */
+const SHARE: Readonly<Record<PlanStage, number>> = {
+  research: 0.05,
+  candidates: 0.05,
+  draft: 0.6,
+  verify: 0.18,
+  routes: 0.06,
+  schedule: 0.03,
+  finalize: 0.03,
+};
+/** Of a stage that has not said how far it is: enough to see that it has begun. */
+const BEGUN = 0.1;
+
+function progressOf(run: AnyRun, stages: AnyRun['stages'], done = BEGUN): number {
+  const passed = PlanStageSchema.options.reduce(
+    (sum, stage) => sum + (stages[stage] ? SHARE[stage] * (stages[stage] === 'start' ? done : 1) : 0),
+    0,
+  );
+  return Math.max(run.progress, Math.min(0.99, passed));
 }
 
 const say = (messages: string[], message: string | undefined) =>
   message ? [...messages, message].slice(-MAX_MESSAGES) : messages;
 
 function afterEvent(run: AnyRun, event: PlanProgressEvent): Partial<AnyRun> {
-  if (event.type === 'progress') return { messages: say(run.messages, event.message) };
+  if (event.type === 'progress') {
+    return {
+      messages: say(run.messages, event.message),
+      progress: progressOf(run, run.stages, event.done),
+    };
+  }
   if (event.type === 'outline') return { outline: { title: event.title, days: event.days } };
   if (event.type !== 'stage') return {};
   const stages = { ...run.stages, [event.stage]: event.status };
@@ -166,7 +190,7 @@ export const useGenerationStore = create<GenerationState>()((set, get) => {
         });
         if (current()) {
           patch(key, () => ({
-            status: 'succeeded',
+            ...ended('succeeded'),
             tripId,
             progress: 1,
             replacedEdits,
@@ -179,7 +203,7 @@ export const useGenerationStore = create<GenerationState>()((set, get) => {
       } catch (cause) {
         const error = toApiError(cause);
         if (current()) {
-          patch(key, () => (isAbortError(error) ? { status: 'cancelled' } : { status: 'failed', error }));
+          patch(key, () => (isAbortError(error) ? ended('cancelled') : { ...ended('failed'), error }));
         }
         throw error;
       } finally {
@@ -255,7 +279,7 @@ export const useGenerationStore = create<GenerationState>()((set, get) => {
       if (!running) return;
       active.delete(key);
       running.controller.abort();
-      patch(key, () => ({ status: 'cancelled' }));
+      patch(key, () => ended('cancelled'));
     },
 
     retry: (tripId) => {
@@ -288,6 +312,15 @@ export function resetGenerationStore(): void {
 }
 
 export const useGeneration = () => useGenerationStore((s) => s.generation);
+
+/** The trip of a finished plan that has not been opened yet, if it is still there. */
+export function useUnopenedTrip(): string | null {
+  const tripId = useGenerationStore((s) =>
+    s.generation?.status === 'succeeded' ? s.generation.tripId : null,
+  );
+  const exists = useTripsStore((s) => tripId !== null && Object.hasOwn(s.trips, tripId));
+  return exists ? tripId : null;
+}
 
 export function useRefinement(tripId: string | null | undefined) {
   return useGenerationStore((s) =>

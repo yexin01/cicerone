@@ -17,7 +17,9 @@ export function stageEvents(emit: PlanEmit, signal: AbortSignal) {
       return result;
     },
     skip: (stage: PlanStage, message: string) => send({ type: 'stage', stage, status: 'skipped', message }),
-    progress: (message: string) => send({ type: 'progress', message }),
+    /** `done`: how much of the stage is behind it, from 0 to 1. */
+    progress: (message: string, done?: number) =>
+      send({ type: 'progress', message, ...(done === undefined ? {} : { done }) }),
     /** Repeats `message` while a slow call runs, so that the screen does not look stuck. */
     async waiting<T>(this: void, message: string, everyMs: number, work: () => Promise<T>): Promise<T> {
       const timer = setInterval(

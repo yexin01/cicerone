@@ -28,8 +28,9 @@ import type { AppDeps } from '../types.ts';
 export function tripsRoutes(deps: AppDeps): Hono {
   const app = new Hono();
   const { logger } = deps;
-  // a verification is one request but a paid lookup for every stop in it, so those are counted too
-  const lookups = workLimit({ limit: Math.max(2 * CAPS.verifyActivities, deps.env.rateLimitPerMinute * 20) });
+  // a verification is one request but a paid lookup for every stop in it and for the stay, so those
+  // are counted too
+  const lookups = workLimit(Math.max(2 * (CAPS.verifyActivities + 1), deps.env.rateLimitPerMinute * 20));
 
   app.post('/trips/generate', jsonBody(GenerateRequestSchema), (c) => {
     requireLlm(deps);
@@ -46,8 +47,13 @@ export function tripsRoutes(deps: AppDeps): Hono {
   // verification is deterministic: it works without a model
   app.post('/trips/verify', jsonBody(VerifyRequestSchema), async (c) => {
     const body = c.req.valid('json');
-    const stops = body.itinerary.days.reduce((n, day) => n + day.activities.length, 0);
-    const refusal = lookups(c, Math.min(stops, CAPS.verifyActivities));
+    // counted in the trip itself: one id can stand for many stops
+    const asked = body.activityIds && new Set(body.activityIds);
+    const stops = body.itinerary.days
+      .flatMap((day) => day.activities)
+      .filter((a) => !asked || asked.has(a.id));
+    const stay = !asked || body.stay ? 1 : 0;
+    const refusal = lookups(c, Math.min(stops.length, CAPS.verifyActivities) + stay);
     if (refusal) return refusal;
     return jsonReply(c, VerifyResponseSchema, await verifyTrip(deps, body, c.req.raw.signal));
   });

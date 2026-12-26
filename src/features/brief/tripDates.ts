@@ -75,7 +75,7 @@ export function eventActivity(event: TripEvent): NewActivity {
     ...(event.url && isSafeHttpUrl(event.url)
       ? { links: [{ kind: 'info' as const, label: 'Event page', url: event.url }] }
       : {}),
-    tips: ['Check the start time and tickets with the organiser before you go.'],
+    tips: ['Check the start time and tickets with the organizer before you go.'],
     tags: ['event'],
   };
 }

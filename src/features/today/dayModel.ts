@@ -9,17 +9,22 @@ import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { dayForDate, tripDateRange } from '../../lib/trip/selectors.ts';
 import type { TripClock } from './clock.ts';
 
-/** Why re-timing must leave a stop where it is. */
-export type FixedReason = 'locked' | 'blocked' | 'booked' | 'transport' | 'logistics';
+/** Why re-timing must leave a stop where it is. `to-book`: it needs a booking nobody has confirmed yet. */
+export type FixedReason = 'locked' | 'blocked' | 'booked' | 'to-book' | 'transport' | 'logistics';
 
 export function fixedReason(activity: Activity, booked: ReadonlySet<string>): FixedReason | undefined {
+  if (booked.has(activity.id)) return 'booked';
   if (activity.isLocked) return 'locked';
   if (activity.type === 'blocked') return 'blocked';
-  if (activity.bookingRequired || booked.has(activity.id)) return 'booked';
+  if (activity.bookingRequired) return 'to-book';
   if (activity.type === 'transport') return 'transport';
   if (activity.type === 'logistics') return 'logistics';
   return undefined;
 }
+
+/** Whether a stop has to stay on its day. With a booking nobody has made yet, that is the traveler's call. */
+export const staysOnDay = (reason: FixedReason | undefined): boolean =>
+  reason !== undefined && reason !== 'to-book';
 
 export type StopStatus = 'done' | 'current' | 'earlier' | 'upcoming';
 

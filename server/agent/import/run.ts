@@ -10,11 +10,11 @@ export interface ImportLimits {
   totalMs: number;
   /** Watching a video before falling back to its title and description. */
   videoMs: number;
-  /** Looking the places up. Whatever is unmatched by then stays in the list by name. */
+  /** Looking the places up, one a second. Whatever is unmatched by then stays in the list by name. */
   matchingMs: number;
 }
 
-const DEFAULT_LIMITS: ImportLimits = { totalMs: 90_000, videoMs: 45_000, matchingMs: 20_000 };
+const DEFAULT_LIMITS: ImportLimits = { totalMs: 90_000, videoMs: 45_000, matchingMs: 30_000 };
 
 /** What is being read, to word failures. */
 export type Material = 'page' | 'text' | 'picture' | 'booking';
@@ -68,7 +68,9 @@ function modelError(err: LlmError, material: Material): AppError {
         'rate_limited',
         err.retryable
           ? 'The AI service is at its limit. Wait a minute, then import again.'
-          : 'The AI quota of this server is used up for now. Try again later or add the places by hand.',
+          : `The AI quota of this site is used up for now. Try again later, or ${
+              material === 'booking' ? 'enter the times and addresses' : 'add the places'
+            } by hand.`,
         { cause, retryable: err.retryable },
       );
     case 'overloaded':

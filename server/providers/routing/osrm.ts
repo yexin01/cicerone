@@ -3,12 +3,12 @@
  * points at another root with the same `routed-foot` / `routed-bike` / `routed-car` layout.
  */
 import { z } from 'zod';
-import { decodePolyline, encodePolyline } from '../../../shared/engine/geo.ts';
+import { decodePolyline } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import type { ProviderContext } from '../context.ts';
 import type { ChainedProvider } from './common.ts';
-import { createOpenRouter, type OpenMode } from './openRouter.ts';
+import { createOpenRouter, lineOf, type OpenMode } from './openRouter.ts';
 
 const PUBLIC_ROOT = 'https://routing.openstreetmap.de';
 const PROFILES: Record<OpenMode, string> = {
@@ -34,6 +34,8 @@ const RouteResponse = z.object({
       }),
     )
     .optional(),
+  /** One for each of our points, with how far it is from the road. */
+  waypoints: z.array(z.object({ distance: z.number().optional() })).optional(),
 });
 const Cells = z.array(z.array(z.number().nullable()));
 const TableResponse = z.object({
@@ -57,7 +59,7 @@ function read<T extends { code: string }>(schema: z.ZodType<T>, data: unknown): 
 }
 
 /** The line of one leg, joined from its steps (the overview geometry is not split by leg). */
-function legLine(steps: { geometry: string }[]): string | undefined {
+function legLine(steps: { geometry: string }[], meters: number): string | undefined {
   const path: LatLng[] = [];
   for (const step of steps) {
     for (const point of decodePolyline(step.geometry)) {
@@ -65,7 +67,7 @@ function legLine(steps: { geometry: string }[]): string | undefined {
       if (last?.lat !== point.lat || last.lng !== point.lng) path.push(point);
     }
   }
-  return path.length > 1 ? encodePolyline(path) : undefined;
+  return lineOf(path, meters);
 }
 
 export function createOsrmRouting(ctx: ProviderContext): ChainedProvider {
@@ -99,10 +101,12 @@ export function createOsrmRouting(ctx: ProviderContext): ChainedProvider {
       if (!body) return null;
       const legs = body.routes?.[0]?.legs;
       if (legs?.length !== points.length - 1) throw unreadable();
-      return legs.map((leg) => ({
+      const gap = (i: number) => body.waypoints?.[i]?.distance ?? 0;
+      return legs.map((leg, i) => ({
         seconds: leg.duration,
         meters: leg.distance,
-        polyline: legLine(leg.steps),
+        polyline: legLine(leg.steps, leg.distance),
+        gaps: [gap(i), gap(i + 1)],
       }));
     },
     async table(points, mode, signal) {

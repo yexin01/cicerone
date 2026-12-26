@@ -1,13 +1,13 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
-import { Badge, Button, IconButton, Menu, MenuItem, toast } from '../../components/ui/index.ts';
+import { Badge, Button, IconButton, Menu, MenuItem } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useTrip, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
-import { editTrip } from '../../lib/trip/signals.ts';
-import { PlaceCard } from '../places/index.ts';
-import { activityFor, addToDay, dayFor, dayWith } from './places.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
+import { PlaceCard, addToDay } from '../places/index.ts';
+import { dayFor, dayWith } from './places.ts';
 
 const FIRST = 3;
 
@@ -35,29 +35,19 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
   }, [added]);
 
   const pin = (activeId?: string) =>
-    useUiStore.getState().setPreviewPlaces({ source: 'chat', places, ...(activeId ? { activeId } : {}) });
+    useUiStore.getState().setPreviewPlaces({
+      source: 'chat',
+      places,
+      ...(searched ? { searched } : {}),
+      ...(activeId ? { activeId } : {}),
+    });
+  const asStop = (place: PlaceSummary) =>
+    stopFromPlace(place, { searched, title: ownName ? place.name : undefined });
 
   const add = (place: PlaceSummary, dayNumber: number) => {
     const current = useTripsStore.getState().trips[tripId];
     if (!current) return;
-    const activity = activityFor(place, { ownName, ...(searched ? { searched } : {}) });
-    const label = `Add "${activity.title}" to day ${dayNumber}`;
-    const result = editTrip(tripId, [addToDay(current, dayNumber, activity)], { label });
-    if (!result || result.applied === 0) {
-      toast.error(result?.errors[0]?.message ?? 'This place could not be added.');
-      return;
-    }
-    setAdded(place.id);
-    toast.success(`Added to day ${dayNumber}`, {
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          // Only while it is still the last step: never take back something else.
-          const store = useTripsStore.getState();
-          if (store.lastUndoLabel(tripId) === label) store.undo(tripId);
-        },
-      },
-    });
+    if (addToDay(current, tripId, dayNumber, asStop(place))) setAdded(place.id);
   };
 
   const shown = all ? places : places.slice(0, FIRST);
@@ -126,6 +116,7 @@ export function PlaceResults({ tripId, places, dayInView, searched }: PlaceResul
                         useUiStore.getState().openDetails({
                           place: { provider: place.provider, id: place.id },
                           name: place.name,
+                          stop: asStop(place),
                         })
                       }
                     >

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, leg, option, random, trip } from '../__fixtures__/builders.ts';
 import type { ItineraryOp } from '../ops.ts';
-import type { Itinerary } from '../schemas.ts';
+import type { Activity, Itinerary } from '../schemas.ts';
 import { ItinerarySchema } from '../schemas.ts';
 import { applyOps, describeOps, diffItineraries } from './ops.ts';
+import { addDays } from './time.ts';
 
 const base = () =>
   trip([
@@ -84,6 +85,48 @@ describe('add_activity', () => {
     expect(find(result.itinerary, 'v')?.verification).toBe('verified');
   });
 
+  it('keeps the doubt about a place that may not be the one meant', () => {
+    const activity = {
+      ...gelato,
+      place: { provider: 'osm' as const, id: 'x' },
+      verification: 'ambiguous' as const,
+    };
+    const added = apply([{ op: 'add_activity', dayNumber: 2, activityId: 'v', activity }]);
+    const replaced = apply([{ op: 'replace_activity', activityId: 'uffizi', activity }]);
+    const { place, verification } = activity;
+    const updated = apply([{ op: 'update_activity', activityId: 'uffizi', patch: { place, verification } }]);
+    expect(find(added.itinerary, 'v')?.verification).toBe('ambiguous');
+    expect(find(replaced.itinerary, 'uffizi')?.verification).toBe('ambiguous');
+    expect(find(updated.itinerary, 'uffizi')?.verification).toBe('ambiguous');
+  });
+
+  it('takes the doubt away when the very same place is picked for sure', () => {
+    const place = { provider: 'osm' as const, id: 'x' };
+    const doubtful = apply([
+      { op: 'update_activity', activityId: 'uffizi', patch: { place, verification: 'ambiguous' } },
+    ]).itinerary;
+    const picked = (verification?: 'verified') =>
+      find(
+        apply([{ op: 'update_activity', activityId: 'uffizi', patch: { place, verification } }], {}, doubtful)
+          .itinerary,
+        'uffizi',
+      )?.verification;
+    expect(picked('verified')).toBe('verified');
+    expect(picked()).toBe('ambiguous');
+  });
+
+  it('confirms no stop that comes without a place', () => {
+    const activity = { ...gelato, verification: 'verified' as const };
+    const added = apply([{ op: 'add_activity', dayNumber: 2, activityId: 'v', activity }]);
+    expect(find(added.itinerary, 'v')?.verification).toBe('unverified');
+    const claimed = apply(
+      [{ op: 'update_activity', activityId: 'v', patch: { verification: 'verified' } }],
+      {},
+      added.itinerary,
+    );
+    expect(find(claimed.itinerary, 'v')?.verification).toBe('unverified');
+  });
+
   it('clears the leg that pointed at the old neighbour', () => {
     const result = apply([{ op: 'add_activity', dayNumber: 1, afterActivityId: 'uffizi', activity: gelato }]);
     expect(find(result.itinerary, 'uffizi')?.leg).toBeUndefined();
@@ -133,6 +176,85 @@ describe('remove_activity', () => {
     const result = apply([{ op: 'remove_activity', activityId: 'nope' }]);
     expect(result.errors).toEqual([{ index: 0, message: 'That activity is no longer in the trip.' }]);
     expect(result.itinerary).toEqual(base());
+  });
+});
+
+describe('a stop that is meant for the evening', () => {
+  /** When the terrace is visited once the museum before it has gone. */
+  const withoutMuseum = (time: string, tags: string[]) => {
+    const museum = act('museum', '14:30', { durationMinutes: 90 });
+    const source = trip([[act('duomo', '13:00'), museum, act('terrace', time, { type: 'nature', tags })]]);
+    const { itinerary } = apply([{ op: 'remove_activity', activityId: 'museum' }], {}, source);
+    return find(itinerary, 'terrace')?.time;
+  };
+
+  it('stays there when what came before it is gone, as dinner does', () => {
+    expect(withoutMuseum('18:45', ['outdoor', 'evening'])).toBe('18:45');
+    expect(withoutMuseum('18:45', ['outdoor'])).toBe('14:15');
+  });
+
+  it('is like any other once the traveler has moved it to the afternoon', () => {
+    expect(withoutMuseum('16:15', ['outdoor', 'evening'])).toBe('14:15');
+  });
+});
+
+describe('an hour the traveler asked for', () => {
+  /** A guided tour at half past three, after a morning with room to spare. */
+  const planned = (time = '15:30') =>
+    trip([
+      [
+        act('museum', '09:30'),
+        act('lunch', '13:00', { type: 'food' }),
+        act('tour', time, { timeChosen: true }),
+      ],
+    ]);
+  const tour = (itinerary: Itinerary) => find(itinerary, 'tour');
+
+  it('is kept when what came before it is gone, at any time of day', () => {
+    for (const time of ['15:30', '20:00']) {
+      const { itinerary } = apply([{ op: 'remove_activity', activityId: 'lunch' }], {}, planned(time));
+      expect(tour(itinerary)).toMatchObject({ time, timeChosen: true });
+    }
+  });
+
+  it('comes with a stop that is added or edited by hand, and with one that takes its place', () => {
+    const added = apply(
+      [
+        {
+          op: 'add_activity',
+          dayNumber: 2,
+          activityId: 'show',
+          activity: { title: 'Show', type: 'culture', durationMinutes: 60, time: '16:00', timeChosen: true },
+        },
+        { op: 'update_activity', activityId: 'boboli', patch: { time: '11:00', timeChosen: true } },
+      ],
+      {},
+    ).itinerary;
+    const alone = apply([{ op: 'remove_activity', activityId: 'boboli' }], {}, added).itinerary;
+    expect(find(added, 'boboli')).toMatchObject({ time: '11:00', timeChosen: true });
+    expect(find(alone, 'show')?.time).toBe('16:00');
+
+    const other = { title: 'Another tour', type: 'culture' as const, durationMinutes: 60 };
+    const swapped = (activity: typeof other & { time?: string }) =>
+      tour(apply([{ op: 'replace_activity', activityId: 'tour', activity }], {}, planned()).itinerary);
+    expect(swapped(other)?.timeChosen).toBe(true);
+    expect(swapped({ ...other, time: '17:00' })?.timeChosen).toBeUndefined();
+  });
+
+  it.each<[string, Partial<Activity>]>([
+    ['a tour that starts at nine', { timeChosen: true }],
+    ['breakfast', { type: 'food' }],
+  ])('is kept at the top of a day that begins later: %s', (_name, extra) => {
+    const plan = trip([[act('early', '09:00', extra), act('museum', '11:00')], [act('forum', '11:30')]]);
+    const move: ItineraryOp = { op: 'move_activity', activityId: 'early', toDayNumber: 2, toIndex: 0 };
+    expect(stops(apply([move], {}, plan).itinerary, 1)).toEqual(['early@09:00', 'forum@10:15']);
+  });
+
+  it('gives way when the stop is put ahead of something earlier', () => {
+    const ahead: ItineraryOp = { op: 'move_activity', activityId: 'tour', toDayNumber: 1, toIndex: 1 };
+    const { itinerary } = apply([ahead], {}, planned());
+    expect(stops(itinerary, 0)).toEqual(['museum@09:30', 'tour@10:45', 'lunch@13:00']);
+    expect(tour(itinerary)).not.toHaveProperty('timeChosen');
   });
 });
 
@@ -312,6 +434,34 @@ describe('replace_activity', () => {
   });
 });
 
+describe('a new price', () => {
+  const priced = () =>
+    trip([[act('a', '09:00', { estimatedCost: 0, priceDetail: { category: 'free', amount: 0 } })]]);
+  const cost = (estimatedCost: number, source = priced()) =>
+    find(
+      applyOps(source, [{ op: 'update_activity', activityId: 'a', patch: { estimatedCost } }]).itinerary,
+      'a',
+    );
+
+  it('ends what was said about the old one', () => {
+    expect(cost(12)).toMatchObject({ estimatedCost: 12 });
+    expect(cost(12)).not.toHaveProperty('priceDetail');
+  });
+
+  it('keeps the page to book on', () => {
+    const source = priced();
+    source.days[0]!.activities[0]!.priceDetail = {
+      category: 'free',
+      description: 'Free on Sundays',
+      bookingLink: 'https://museum.example/tickets',
+    };
+    expect(cost(12, source)?.priceDetail).toEqual({
+      category: 'paid',
+      bookingLink: 'https://museum.example/tickets',
+    });
+  });
+});
+
 describe('move_activity', () => {
   it('moves to another day and reschedules both', () => {
     const result = apply([{ op: 'move_activity', activityId: 'uffizi', toDayNumber: 2 }]);
@@ -427,6 +577,17 @@ describe('update_trip and update_day', () => {
     expect(stops(result.itinerary, 0)).toEqual(stops(base(), 0));
   });
 
+  it('takes an emptied title away, and nothing when there was none', () => {
+    const titled = apply([{ op: 'update_day', dayNumber: 2, patch: { title: 'Oltrarno' } }]).itinerary;
+    const emptied = applyOps(titled, [{ op: 'update_day', dayNumber: 2, patch: { title: '', summary: '' } }]);
+    expect(emptied.itinerary.days[1]).not.toHaveProperty('title');
+    expect(emptied.changedDayNumbers).toEqual([2]);
+    const again = applyOps(emptied.itinerary, [
+      { op: 'update_day', dayNumber: 2, patch: { title: '', summary: '' } },
+    ]);
+    expect(again.changedDayNumbers).toEqual([]);
+  });
+
   it('will not move a locked booking to another date for the agent', () => {
     const op: ItineraryOp = { op: 'update_trip', patch: { startDate: '2026-06-01' } };
     expect(apply([op], { respectLocks: true }).errors).toHaveLength(1);
@@ -434,6 +595,60 @@ describe('update_trip and update_day', () => {
       apply([{ op: 'update_trip', patch: { startDate: '2026-05-04' } }], { respectLocks: true }).errors,
     ).toEqual([]);
     expect(apply([{ op: 'update_trip', patch: { startDate: 'next week' } }]).errors).toHaveLength(1);
+  });
+
+  it('adds empty days at the end, which later operations can fill', () => {
+    const last = base().days.at(-1)!;
+    const result = apply([
+      { op: 'update_trip', patch: { durationDays: 4 } },
+      {
+        op: 'add_activity',
+        dayNumber: 4,
+        activityId: 'g',
+        activity: { title: 'Gelato', type: 'food', durationMinutes: 30 },
+      },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(result.itinerary.durationDays).toBe(4);
+    expect(result.itinerary.days.slice(0, 2)).toEqual(base().days);
+    expect(result.itinerary.days.map((d) => d.dayNumber)).toEqual([1, 2, 3, 4]);
+    expect(result.itinerary.days.slice(2).map((d) => d.date)).toEqual([
+      addDays(last.date, 1),
+      addDays(last.date, 2),
+    ]);
+    expect(result.itinerary.days[2]!.activities).toEqual([]);
+    expect(stops(result.itinerary, 3)).toEqual(['g@09:00']);
+    expect(result.changedDayNumbers).toEqual([3, 4]);
+  });
+
+  it('cuts the last days off, whatever length the trip claimed to have', () => {
+    const { itinerary, errors } = apply(
+      [{ op: 'update_trip', patch: { durationDays: 1 } }],
+      {},
+      {
+        ...base(),
+        durationDays: 1,
+      },
+    );
+    expect(errors).toEqual([]);
+    expect(itinerary.days).toEqual(base().days.slice(0, 1));
+    expect(diffItineraries(base(), itinerary).removed).toEqual(['boboli']);
+    expect(apply([{ op: 'update_trip', patch: { durationDays: 0 } }]).errors).toHaveLength(1);
+    expect(apply([{ op: 'update_trip', patch: { durationDays: 31 } }]).errors).toHaveLength(1);
+  });
+
+  it('applies new dates and a new length together or not at all', () => {
+    const patch = { startDate: '2026-06-01', durationDays: 3 };
+    const { itinerary } = apply([{ op: 'update_trip', patch }]);
+    expect(itinerary.days.map((d) => d.date)).toEqual(['2026-06-01', '2026-06-02', '2026-06-03']);
+
+    const source = base();
+    source.days[1]!.activities[0]!.isMandatory = true;
+    for (const refused of [patch, { title: 'Florence for a day', durationDays: 1 }]) {
+      const result = apply([{ op: 'update_trip', patch: refused }], { respectLocks: true }, source);
+      expect(result.errors).toHaveLength(1);
+      expect(result.itinerary).toBe(source);
+    }
   });
 
   it('merges preferences and updates day headings', () => {
@@ -452,6 +667,22 @@ describe('update_trip and update_day', () => {
     expect(result.itinerary.days[1]?.title).toBe('Oltrarno');
     expect(result.changedDayNumbers).toEqual([2]);
     expect(result.errors).toHaveLength(1);
+  });
+
+  it('changes nothing when the trip already says so', () => {
+    const source = { ...base(), totalBudget: 500, travelers: 2 };
+    source.preferences = { pace: 'relaxed', dietary: ['vegan'] };
+    const { title, startDate, logistics } = source;
+    const same: ItineraryOp[] = [
+      { op: 'update_trip', patch: { title, startDate, totalBudget: 500, travelers: 2 } },
+      { op: 'update_trip', patch: { logistics: structuredClone(logistics) } },
+      { op: 'update_trip', patch: { preferences: { dietary: ['vegan'] } } },
+      { op: 'update_trip', patch: {} },
+    ];
+    const result = apply(same, {}, source);
+    expect(result.itinerary).toBe(source);
+    expect(result.errors).toEqual([]);
+    expect(apply([{ op: 'update_trip', patch: { preferences: {} } }]).itinerary.preferences).toBeUndefined();
   });
 });
 
@@ -568,6 +799,16 @@ describe('diffItineraries', () => {
     );
   });
 
+  it('names a new length and new dates', () => {
+    const before = base();
+    const { itinerary: longer } = applyOps(before, [
+      { op: 'update_trip', patch: { durationDays: before.days.length + 1, startDate: '2027-01-04' } },
+    ]);
+    expect(diffItineraries(before, longer).summary).toBe(`Now ${before.days.length + 1} days; new dates.`);
+    const { itinerary: shorter } = applyOps(before, [{ op: 'update_trip', patch: { durationDays: 1 } }]);
+    expect(diffItineraries(before, shorter).summary).toMatch(/^Now 1 day; removed /);
+  });
+
   it('matches regenerated activities by title and notices replacements', () => {
     const before = base();
     const after = structuredClone(before);
@@ -602,6 +843,19 @@ describe('warnings and edits', () => {
     expect(a?.warnings).toEqual([rain]);
   });
 
+  it('keeps the doubt about a place at another hour, and drops it with the place', () => {
+    const doubt = { code: 'unverified_place' as const, severity: 'warn' as const, message: 'not found' };
+    const source = trip([[act('a', '09:00', { warnings: [stale, doubt] })]]);
+    const warningsAfter = (op: ItineraryOp) => find(applyOps(source, [op]).itinerary, 'a')?.warnings;
+    expect(warningsAfter({ op: 'update_activity', activityId: 'a', patch: { time: '10:00' } })).toEqual([
+      doubt,
+    ]);
+    const place = { provider: 'osm' as const, id: 'node/1' };
+    expect(
+      warningsAfter({ op: 'update_activity', activityId: 'a', patch: { place, time: '10:00' } }),
+    ).toBeUndefined();
+  });
+
   it('keeps them where nothing about the slot changed', () => {
     const { itinerary } = applyOps(before, [
       { op: 'update_activity', activityId: 'a', patch: { userNotes: 'hi' } },
@@ -609,9 +863,9 @@ describe('warnings and edits', () => {
     expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[stale, rain], [stale]]);
   });
 
-  it('drops them when the whole trip moves to other dates', () => {
+  it('drops all of them, with the weather, when the whole trip moves to other dates', () => {
     const { itinerary } = applyOps(before, [{ op: 'update_trip', patch: { startDate: '2026-07-01' } }]);
-    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([[rain], undefined]);
+    expect(itinerary.days[0]!.activities.map((x) => x.warnings)).toEqual([undefined, undefined]);
   });
 });
 
@@ -631,6 +885,182 @@ describe('start date and protected time', () => {
       { op: 'add_activity', dayNumber: 1, activity: { title: 'x', type: 'culture', durationMinutes: 60 } },
     ]);
     expect(itinerary.days[0]!.activities[0]?.time).toBe('10:30');
+  });
+
+  it('starts an empty day of arrival once the traveler is there', () => {
+    const fill = (time: string, dayNumber: number, dayStart = '08:00') => {
+      const source = trip([[], []], {
+        preferences: { dayStart },
+        logistics: {
+          arrival: { type: 'flight', location: 'FLR', time },
+          departure: { type: 'flight', location: 'FLR', time: '' },
+          accommodation: { name: '', address: '' },
+        },
+      });
+      const add = (activityId: string): ItineraryOp => ({
+        op: 'add_activity',
+        dayNumber,
+        activityId,
+        activity: { title: activityId, type: 'culture', durationMinutes: 45 },
+      });
+      return stops(apply([add('a'), add('b')], {}, source).itinerary, dayNumber - 1);
+    };
+    expect(fill('14:10', 1)).toEqual(['a@15:10', 'b@16:10']);
+    // here before the day begins, not said, or a time that leaves nothing of the day
+    for (const time of ['06:30', '', '23:30']) expect(fill(time, 1)[0], time).toBe('a@08:00');
+    expect(fill('14:10', 2)[0]).toBe('a@08:00');
+  });
+});
+
+describe('a change that names only the day', () => {
+  const full = () => [
+    act('museum', '09:00', { durationMinutes: 105 }),
+    act('shops', '14:25', { durationMinutes: 105 }),
+    act('church', '16:40', { durationMinutes: 105 }),
+    act('dinner', '19:30', { type: 'food', durationMinutes: 75 }),
+  ];
+  const ids = (itinerary: Itinerary, dayIndex: number) =>
+    itinerary.days[dayIndex]!.activities.map((a) => a.id);
+
+  it('moves a stop to its hour or, when the hour is not part of it, to where the day has room', () => {
+    const moved = (id: string, time: string, patch: Parameters<typeof act>[2] = {}) => {
+      const { itinerary } = applyOps(trip([[act(id, time, patch)], full()]), [
+        { op: 'move_activity', activityId: id, toDayNumber: 2 },
+      ]);
+      return stops(itinerary, 1);
+    };
+    expect(moved('lunch', '12:45', { type: 'food' })).toContain('lunch@12:45');
+    expect(moved('tour', '11:00', { timeChosen: true })).toContain('tour@11:00');
+    expect(moved('sunset', '18:30', { tags: ['evening'], durationMinutes: 30 }).at(-2)).toMatch(/^sunset@/);
+    expect(moved('bar', '22:00', { type: 'nightlife' }).at(-1)).toBe('bar@22:00');
+    // the gallery was planned after dark, or at noon: that was about the other day
+    for (const time of ['12:00', '20:30']) expect(moved('gallery', time).at(-1), time).toBe('dinner@19:30');
+  });
+
+  it('keeps an hour that the same change asked for', () => {
+    const { itinerary } = applyOps(trip([[act('gallery', '15:00')], full()]), [
+      { op: 'update_activity', activityId: 'gallery', patch: { time: '11:15' } },
+      { op: 'move_activity', activityId: 'gallery', toDayNumber: 2 },
+    ]);
+    expect(stops(itinerary, 1)).toContain('gallery@11:15');
+  });
+
+  it('adds sights ahead of dinner, in the order given, and what belongs after it at the end', () => {
+    const add = (activityId: string, type: 'culture' | 'nightlife' | 'transport'): ItineraryOp => ({
+      op: 'add_activity',
+      dayNumber: 1,
+      activityId,
+      activity: { title: activityId, type, durationMinutes: 30 },
+    });
+    const { itinerary } = applyOps(trip([full()]), [
+      add('a', 'culture'),
+      add('b', 'culture'),
+      add('bar', 'nightlife'),
+      add('taxi', 'transport'),
+    ]);
+    expect(ids(itinerary, 0)).toEqual(['museum', 'shops', 'church', 'a', 'b', 'dinner', 'bar', 'taxi']);
+  });
+});
+
+describe('a stop with an hour of its own that moves to a day that begins later', () => {
+  const moved = (target: Activity[], stop: Activity, toIndex?: number) => {
+    const op = { op: 'move_activity' as const, activityId: stop.id, toDayNumber: 1 };
+    const ops = [{ ...op, ...(toIndex === undefined ? {} : { toIndex }) }];
+    return stops(apply(ops, {}, trip([target, [stop]])).itinerary, 0);
+  };
+  const lunch = act('lunch', '12:45', { type: 'food' });
+  const train = act('train', '09:15', { type: 'transport' });
+
+  it('starts at its hour, and the day with it', () => {
+    const museum = [act('museum', '10:00')];
+    expect(moved(museum, train)).toEqual(['train@09:15', 'museum@10:30']);
+    expect(moved(museum, act('tour', '08:00', { timeChosen: true }))).toEqual(['tour@08:00', 'museum@09:15']);
+    const dinner = [act('dinner', '19:30', { type: 'food', isLocked: true })];
+    expect(moved(dinner, lunch)).toEqual(['lunch@12:45', 'dinner@19:30']);
+  });
+
+  it('gives it up when it is dragged ahead of something earlier', () => {
+    expect(moved([act('museum', '10:00')], lunch, 0)).toEqual(['lunch@10:00', 'museum@11:15']);
+  });
+});
+
+describe('a day with plans for the evening only', () => {
+  const dinner = (patch: Parameters<typeof act>[2] = {}) =>
+    act('dinner', '19:30', { type: 'food', isLocked: true, ...patch });
+  const gallery: ItineraryOp = {
+    op: 'add_activity',
+    dayNumber: 1,
+    activityId: 'gallery',
+    activity: { title: 'Gallery', type: 'culture', durationMinutes: 90 },
+  };
+  const on = (source: Itinerary, ...ops: ItineraryOp[]) => stops(apply(ops, {}, source).itinerary, 0);
+
+  it('is free until then for what is added or moved there', () => {
+    for (const isLocked of [true, false]) {
+      const plan = trip([[dinner({ isLocked })], [act('park', '15:00'), act('late', '20:30')]]);
+      for (const op of [gallery, { ...gallery, index: 0 }]) {
+        expect(on(plan, op)).toEqual(['gallery@09:00', 'dinner@19:30']);
+      }
+      for (const activityId of ['park', 'late']) {
+        const move = { op: 'move_activity' as const, activityId, toDayNumber: 1 };
+        expect(on(plan, move)).toEqual([`${activityId}@09:00`, 'dinner@19:30']);
+      }
+    }
+  });
+
+  it('leaves the evening as it is', () => {
+    const plan = trip([[act('walk', '18:15'), dinner()]]);
+    expect(on(plan, { ...gallery, index: 0 })).toEqual(['gallery@09:00', 'walk@18:15', 'dinner@19:30']);
+  });
+
+  it('is not free ahead of an arrival or a journey', () => {
+    for (const type of ['logistics', 'transport'] as const) {
+      const plan = trip([[act('late', '18:30', { type }), dinner({ time: '20:30' })]]);
+      expect(on(plan, gallery)).toEqual(['late@18:30', 'dinner@20:30', 'gallery@21:45']);
+    }
+  });
+
+  it('begins when the traveler is there', () => {
+    const plan = trip([[dinner()]]);
+    plan.logistics.arrival = { type: 'flight', location: 'FCO', time: '14:10' };
+    expect(on(plan, gallery)).toEqual(['gallery@15:10', 'dinner@19:30']);
+  });
+
+  it('keeps an evening an evening when only its order changes', () => {
+    const plan = trip([[dinner({ isLocked: false, durationMinutes: 60 }), act('walk', '21:00')]]);
+    const swapped = on(plan, { op: 'reorder_day', dayNumber: 1, activityIds: ['walk', 'dinner'] });
+    expect(swapped).toEqual(['walk@19:30', 'dinner@20:45']);
+  });
+});
+
+describe('a booked table', () => {
+  const plan = (church: string) =>
+    trip([
+      [
+        act('church', church, { durationMinutes: 105 }),
+        act('dinner', '19:30', { type: 'food', isLocked: true }),
+      ],
+    ]);
+  const add = (source: Itinerary) =>
+    stops(
+      apply(
+        [
+          {
+            op: 'add_activity',
+            dayNumber: 1,
+            activityId: 'gallery',
+            activity: { title: 'Gallery', type: 'culture', durationMinutes: 90 },
+          },
+        ],
+        {},
+        source,
+      ).itinerary,
+      0,
+    );
+
+  it('is not run into by a visit there is no time for', () => {
+    expect(add(plan('14:00'))).toEqual(['church@14:00', 'gallery@16:00', 'dinner@19:30']);
+    expect(add(plan('16:40'))).toEqual(['church@16:40', 'dinner@19:30', 'gallery@20:45']);
   });
 });
 
@@ -675,16 +1105,21 @@ describe('nights that run past midnight', () => {
     expect(stops(itinerary, 0)).toEqual(['bar@00:30']);
   });
 
-  it('appends an untimed daytime stop before the late-night one', () => {
-    const { itinerary } = applyOps(withBar(), [
-      {
-        op: 'add_activity',
-        dayNumber: 1,
-        activityId: 'x',
-        activity: { title: 'Gallery', type: 'culture', durationMinutes: 30 },
-      },
+  it('adds an untimed stop before the late-night one, and a gallery before dinner', () => {
+    const add = (activityId: string, type: 'culture' | 'food'): ItineraryOp => ({
+      op: 'add_activity',
+      dayNumber: 1,
+      activityId,
+      activity: { title: activityId, type, durationMinutes: 30 },
+    });
+    const { itinerary } = applyOps(withBar(), [add('gallery', 'culture'), add('gelato', 'food')]);
+    expect(stops(itinerary, 0)).toEqual([
+      'museum@10:00',
+      'gallery@11:15',
+      'dinner@20:00',
+      'gelato@21:15',
+      'bar@00:30',
     ]);
-    expect(stops(itinerary, 0)).toEqual(['museum@10:00', 'dinner@20:00', 'x@21:15', 'bar@00:30']);
   });
 
   it('does not pull the day after an early-morning stop that an edit adds', () => {

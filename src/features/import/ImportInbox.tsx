@@ -14,7 +14,7 @@ import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
-import type { Itinerary, PlaceSummary } from '../../../shared/schemas.ts';
+import type { ExtractedPlace, Itinerary, PlaceSummary } from '../../../shared/schemas.ts';
 import { ACCEPTED_FILES, attachmentKind } from './attachments.ts';
 import { BookingImportDialog } from './BookingImportDialog.tsx';
 import { Composer } from './Composer.tsx';
@@ -60,6 +60,11 @@ function sortFiles(files: readonly File[], booking: boolean): { sources: JobSour
           `${file.name}: KMZ is a zipped map. Export it as KML instead (in Google My Maps, tick “Export as KML”).`,
         );
         break;
+      case 'zip':
+        rejected.push(
+          `${file.name}: unzip it first, then add the files inside. Google Takeout keeps your lists in the folder “Saved”.`,
+        );
+        break;
       default:
         rejected.push(`${file.name}: not a picture or a map file, so there is nothing to read.`);
     }
@@ -79,21 +84,33 @@ function usePins(jobs: ImportJob[], trip: Itinerary | undefined) {
   const pinned = Boolean(workspace) && (open || followed);
 
   const places: PlaceSummary[] = [];
+  const unmatched: ExtractedPlace[] = [];
   const seen = new Set<string>();
   for (const job of jobs) {
     if (!job.result) continue;
     for (const { extracted, chosen } of reviewRows(job.result.item, job, trip)) {
       const { place } = extracted;
       const location = coordinatesOf(extracted);
-      if (!chosen || !place || !location || seen.has(place.id)) continue;
+      if (!chosen || !location) continue;
+      if (!place) {
+        unmatched.push(extracted);
+        continue;
+      }
+      if (seen.has(place.id)) continue;
       seen.add(place.id);
       // a Google place is labelled with the source's own name
       places.push({ ...place, location, ...(place.provider === 'google' ? { name: extracted.name } : {}) });
     }
   }
-  const key = JSON.stringify(places.map((place) => [place.id, place.location]));
-  const pin = useEffectEvent(() => useUiStore.getState().setPreviewPlaces({ source: 'import', places }));
-  const some = places.length > 0;
+  const count = places.length + unmatched.length;
+  const key = JSON.stringify([
+    places.map((place) => [place.id, place.location]),
+    unmatched.map((place) => [place.name, place.location]),
+  ]);
+  const pin = useEffectEvent(() =>
+    useUiStore.getState().setPreviewPlaces({ source: 'import', places, unmatched }),
+  );
+  const some = count > 0;
   useEffect(() => {
     if (!pinned || !some) return;
     pin();
@@ -102,7 +119,7 @@ function usePins(jobs: ImportJob[], trip: Itinerary | undefined) {
 
   const canShow = some && workspace && (workspace.mode !== 'desktop' || !workspace.mapVisible);
   return {
-    count: places.length,
+    count,
     show: canShow
       ? () => {
           setOnMap(true);

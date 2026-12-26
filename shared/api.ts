@@ -145,7 +145,6 @@ export const PublicConfigSchema = z.object({
   supabase: z.object({ url: z.string(), anonKey: z.string() }).optional(),
   /** Raster tile template + attribution for the OpenStreetMap fallback map. */
   tiles: z.object({ url: z.string(), attribution: z.string() }).optional(),
-  models: z.object({ smart: z.string().optional(), fast: z.string().optional() }).optional(),
   providers: z
     .object({
       places: PlaceProviderIdSchema,
@@ -214,11 +213,6 @@ export const RefineRequestSchema = z.object({
   profile: TravelerProfileSchema.optional(),
   /** Restrict changes to one day. */
   dayNumber: z.number().int().min(1).optional(),
-  /**
-   * `replan_from_now`: keep everything before `now` untouched and reshuffle the rest of that day.
-   */
-  mode: z.enum(['refine', 'replan_from_now']).default('refine'),
-  now: z.object({ date: DateSchema, time: TimeSchema, location: LatLngSchema.optional() }).optional(),
 });
 export type RefineRequest = z.infer<typeof RefineRequestSchema>;
 
@@ -242,7 +236,12 @@ export const PlanStreamEventSchema = z.discriminatedUnion('type', [
     message: z.string().optional(),
   }),
   /** Free-form progress line inside the current stage. */
-  z.object({ type: z.literal('progress'), message: z.string() }),
+  z.object({
+    type: z.literal('progress'),
+    message: z.string(),
+    /** How much of the stage is behind it, from 0 to 1, when that can be told. */
+    done: z.number().min(0).max(1).optional().catch(undefined),
+  }),
   /** Early skeleton so the UI can show day titles before verification finishes. */
   z.object({
     type: z.literal('outline'),
@@ -271,7 +270,13 @@ export type PlanStreamEvent = z.infer<typeof PlanStreamEventSchema>;
 /* POST /api/trips/verify : re-check places, hours and feasibility     */
 /* ------------------------------------------------------------------ */
 
-export const VerifyRequestSchema = z.object({ itinerary: ItinerarySchema });
+export const VerifyRequestSchema = z.object({
+  itinerary: ItinerarySchema,
+  /** Only these stops are looked up and reported; the rest of the trip is context. Default all. */
+  activityIds: z.array(z.string()).max(1000).optional(),
+  /** With `activityIds`: look for the stay as well. Without them that is always done. */
+  stay: z.boolean().optional(),
+});
 export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
 
 export const ActivityCheckSchema = z.object({
@@ -295,8 +300,12 @@ export const VerifyResponseSchema = z.object({
   checkedAt: z.string(),
   /** Set only when every place in the trip was looked up in this run: copy to `itinerary.verifiedAt`. */
   verifiedAt: z.string().optional(),
-  /** A Google hotel's position as read in this run: copy to `itinerary.logistics.accommodation`. */
+  /**
+   * Where the stay is, as read or found in this run: copy to `itinerary.logistics.accommodation`,
+   * with the place it was found to be.
+   */
   stayCoordinates: LatLngSchema.optional(),
+  stayPlace: PlaceRefSchema.optional(),
   provider: z.string(),
 });
 export type VerifyResponse = z.infer<typeof VerifyResponseSchema>;
@@ -334,6 +343,8 @@ export type ParseTripRequest = z.infer<typeof ParseTripRequestSchema>;
 
 export const ParseTripResponseSchema = z.object({
   draft: TripInputSchema.partial(),
+  /** The text names a month or a season and no day: `draft.startDate` is some day in it. */
+  monthOnly: z.boolean().optional(),
   /** Names of important fields the text did not specify, e.g. `startDate`. */
   missing: z.array(z.string()).default([]),
   /** At most one or two clarifying questions worth asking. */
@@ -688,6 +699,8 @@ export const ImportBookingResponseSchema = z.object({
   kind: z.enum(['flight', 'train', 'bus', 'hotel', 'rental', 'activity', 'mixed', 'unknown']),
   /** Human-readable list of what was extracted, for the confirmation step. */
   found: z.array(z.string()).default([]),
+  /** What to check before saving: a cancelled booking, dates that can be read two ways, ... */
+  cautions: z.array(z.string()).optional(),
   /** The same findings part by part, for a review that can edit them. Absent when there are none. */
   items: z.array(ImportBookingItemSchema).optional(),
   /** Booking or confirmation code, as printed. */

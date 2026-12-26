@@ -6,14 +6,28 @@ import {
   centroid,
   haversineMeters,
   isFixedActivity,
+  openIntervalsForDate,
   optimizeDayOrder,
 } from '../../../shared/engine/index.ts';
 import type { Activity, ActivityType, DayPlan, LatLng, TravelLeg } from '../../../shared/schemas.ts';
 import type { AppDeps } from '../../types.ts';
+import { busyClock, type LookupOptions } from './async.ts';
 import type { DayWindow } from './context.ts';
-import { dayIssues, issueCost, scheduleDay, type HoursLookup, type Issue, type Slot } from './schedule.ts';
-import { withEstimatedLegs, withRoutedLegs, type TravelContext } from './travel.ts';
+import {
+  byDay,
+  closedAllDay,
+  dayIssues,
+  easedHold,
+  ISSUE_WEIGHTS,
+  issueCost,
+  scheduleDay,
+  type HoursLookup,
+  type Issue,
+  type Slot,
+} from './schedule.ts';
+import { estimatedLeg, withLeg, withRoutedLegs, type TravelContext } from './travel.ts';
 import { weekdayName } from './prompts.ts';
+import { nameKey } from './text.ts';
 
 export interface Rules {
   windowFor: (day: DayPlan) => DayWindow;
@@ -26,6 +40,8 @@ export interface Rules {
   frozen: Set<string>;
   /** Stops that are never dropped: must-visits. */
   keep: Set<string>;
+  /** For a plan that is being changed: every stop stays where it is held, whatever is wrong with it. */
+  strict?: boolean;
 }
 
 /** Entries that are not a stop the traveler goes to see; pace limits do not count them. */
@@ -56,12 +72,23 @@ const pair = (from: Activity, to: Activity | undefined) =>
 export function createLegBook(
   deps: AppDeps,
   travel: TravelContext,
-  ms: number,
-  signal: AbortSignal,
+  { limits, left = () => Infinity, signal }: Omit<LookupOptions, 'languageCode'>,
 ): LegBook {
+  const clock = busyClock(() => limits.routeStageMs);
+  const ms = () => Math.min(clock.left(limits.routingMs), left());
   const routed = new Map<string, TravelLeg>();
   const preferred = new Map<string, TravelLeg['preferredMode']>();
+  /** By the two points: thousands of orders are tried, and most of them share their legs. */
+  const estimates = new Map<string, TravelLeg | undefined>();
   let estimated = 0;
+
+  function estimate(from: Activity, to: Activity): TravelLeg | undefined {
+    const [a, b] = [from.coordinates, to.coordinates];
+    if (!a || !b) return undefined;
+    const key = `${a.lat},${a.lng}>${b.lat},${b.lng}`;
+    if (!estimates.has(key)) estimates.set(key, estimatedLeg(from, to, travel));
+    return estimates.get(key);
+  }
 
   /** A mode the traveler chose for this hop survives recomputing it. */
   const choose = (key: string, leg: TravelLeg | undefined): TravelLeg | undefined => {
@@ -76,11 +103,10 @@ export function createLegBook(
       const key = pair(activity, day.activities[i + 1]);
       if (key && activity.leg?.preferredMode) preferred.set(key, activity.leg.preferredMode);
     });
-    const estimates = withEstimatedLegs(day.activities, travel);
-    const activities = estimates.map((activity, i) => {
-      const key = pair(activity, day.activities[i + 1]);
-      const leg = choose(key, routed.get(key) ?? activity.leg);
-      return leg ? { ...activity, leg } : activity;
+    const activities = day.activities.map((activity, i) => {
+      const next = day.activities[i + 1];
+      const key = pair(activity, next);
+      return withLeg(activity, next && choose(key, routed.get(key) ?? estimate(activity, next)));
     });
     return { ...day, activities };
   };
@@ -88,7 +114,9 @@ export function createLegBook(
   return {
     apply,
     async route(day) {
-      const result = await withRoutedLegs(deps, day.activities, day.date, travel, ms, signal);
+      const result = await clock.run(() =>
+        withRoutedLegs(deps, day.activities, day.date, travel, ms, signal),
+      );
       estimated += result.estimated;
       result.activities.forEach((activity, i) => {
         const key = pair(activity, result.activities[i + 1]);
@@ -102,26 +130,47 @@ export function createLegBook(
 
 /* Timing ----------------------------------------------------------------------------------------- */
 
-const timing = (rules: Rules, day: DayPlan) => ({
-  window: rules.windowFor(day),
-  hours: rules.hours,
-  holds: rules.holds,
-  buffer: rules.buffer,
-  fixedIds: [...rules.frozen],
-});
+function holdsOn(day: DayPlan, rules: Rules, window: DayWindow): ReadonlyMap<string, number> {
+  if (rules.strict) return rules.holds;
+  const holds = new Map<string, number>();
+  for (const stop of day.activities) {
+    const hold = rules.holds.get(stop.id);
+    if (hold === undefined) continue;
+    const about = { date: day.date, window, hours: rules.hours(stop) };
+    const slot = rules.slots.get(stop.id) ?? 'any';
+    holds.set(stop.id, easedHold(hold, slot, stop, about));
+  }
+  return holds;
+}
+
+const timing = (rules: Rules, day: DayPlan) => {
+  const window = rules.windowFor(day);
+  return {
+    window,
+    hours: rules.hours,
+    holds: holdsOn(day, rules, window),
+    buffer: rules.buffer,
+    fixedIds: [...rules.frozen],
+  };
+};
 
 export function settle(day: DayPlan, rules: Rules, legs: LegBook): DayPlan {
-  return legs.apply(scheduleDay(legs.apply(day), timing(rules, day)));
+  return scheduleDay(legs.apply(day), timing(rules, day));
 }
 
 export function issuesOf(day: DayPlan, rules: Rules): Issue[] {
   return dayIssues(day, { ...timing(rules, day), slot: (a) => rules.slots.get(a.id) ?? 'any' });
 }
 
-const overload = (day: DayPlan, rules: Rules) =>
-  Math.max(0, day.activities.filter((a) => !STRUCTURAL.has(a.type)).length - rules.maxStops);
+const visits = (day: DayPlan) => day.activities.filter((a) => !STRUCTURAL.has(a.type)).length;
 
-const dayCost = (day: DayPlan, rules: Rules) => issueCost(issuesOf(day, rules)) + 60 * overload(day, rules);
+const overload = (day: DayPlan, rules: Rules) => Math.max(0, visits(day) - rules.maxStops);
+
+/** What too many stops cost: the least a day can come to, however it is ordered. */
+const crowding = (count: number, rules: Rules) => 60 * Math.max(0, count - rules.maxStops);
+
+const dayCost = (day: DayPlan, rules: Rules) =>
+  issueCost(issuesOf(day, rules)) + crowding(visits(day), rules);
 
 /** The order that travels least, unless it breaks opening hours or the day window. */
 export function orderDay(day: DayPlan, rules: Rules, legs: LegBook, anchor?: LatLng): DayPlan {
@@ -140,9 +189,52 @@ export function orderDay(day: DayPlan, rules: Rules, legs: LegBook, anchor?: Lat
 /* Repair ----------------------------------------------------------------------------------------- */
 
 interface Change {
+  /** The days as they would be ordered, not timed yet. */
   days: [index: number, day: DayPlan][];
   /** Lower is better; negative improves the plan. */
   delta: number;
+}
+
+interface Board {
+  days: DayPlan[];
+  /** What each day costs now. */
+  costs: number[];
+  /** The middle of each day's stops. */
+  middles: (LatLng | null)[];
+  rules: Rules;
+  trials: Trials;
+}
+
+/**
+ * Stops a repair may time while it looks for better orders: a second or two of work, during which
+ * this server answers nobody else. Only long trips with most days overfull come near it.
+ */
+const MAX_TIMED_STOPS = 50_000;
+
+interface Trials {
+  /** What a day would cost once it is timed. */
+  costOf: (day: DayPlan) => number;
+  exhausted: () => boolean;
+}
+
+/** Remembers every order it was asked about: from one round to the next only a day or two changes. */
+function createTrials(rules: Rules, legs: LegBook): Trials {
+  const known = new Map<string, number>();
+  let timed = 0;
+  const costOf = (day: DayPlan): number => {
+    const stops = day.activities.map(
+      (a) => `${a.id}@${a.time}+${a.durationMinutes}~${rules.holds.get(a.id) ?? ''}`,
+    );
+    const key = `${day.dayNumber}|${stops.join('|')}`;
+    let cost = known.get(key);
+    if (cost === undefined) {
+      cost = dayCost(settle(day, rules, legs), rules);
+      known.set(key, cost);
+      timed += day.activities.length;
+    }
+    return cost;
+  };
+  return { costOf, exhausted: () => timed >= MAX_TIMED_STOPS };
 }
 
 const without = (day: DayPlan, id: string): DayPlan => ({
@@ -160,57 +252,82 @@ const replaceAt = (day: DayPlan, index: number, activity: Activity): DayPlan => 
   activities: day.activities.map((a, i) => (i === index ? activity : a)),
 });
 
-/** Going to another day costs a little more the further that day's stops are; another city is out. */
-function detour(activity: Activity, day: DayPlan): number {
-  const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
-  if (!activity.coordinates || !middle) return 5;
-  const km = haversineMeters(activity.coordinates, middle) / 1000;
+/** The day with one more stop, at every place in its order. */
+const withStop = (day: DayPlan, stop: Activity): DayPlan[] =>
+  Array.from({ length: day.activities.length + 1 }, (_, at) => insert(day, stop, at));
+
+/**
+ * Going to another day costs a little more the further that day's stops are; another city is out,
+ * also for a stop that is nowhere on the map.
+ */
+function detour(stop: Activity, from: DayPlan, to: DayPlan, middle = middleOf(to)): number {
+  if (!stop.coordinates || !middle) {
+    return nameKey(from.city ?? '') === nameKey(to.city ?? '') ? 5 : Number.POSITIVE_INFINITY;
+  }
+  const km = haversineMeters(stop.coordinates, middle) / 1000;
   return km > 40 ? Number.POSITIVE_INFINITY : 2 + Math.min(20, km);
 }
 
-function bestChange(
-  days: DayPlan[],
-  rules: Rules,
-  legs: LegBook,
-  from: number,
-  stop: Activity,
-  editable: (day: DayPlan) => boolean,
-): Change | null {
-  let best: Change | null = null;
-  const costs = days.map((d) => dayCost(d, rules));
-  const consider = (changed: [number, DayPlan][], penalty: number) => {
-    const settled = changed.map(([i, day]): [number, DayPlan] => [i, settle(day, rules, legs)]);
-    const delta = settled.reduce((sum, [i, day]) => sum + dayCost(day, rules) - (costs[i] ?? 0), 0) + penalty;
-    if (delta < 0 && (!best || delta < best.delta)) best = { days: settled, delta };
-  };
+/** How far it is from the first stop to the last, as the crow flies. */
+const walkOf = ({ activities }: DayPlan) => {
+  const points = activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
+  return points.reduce((sum, p, i) => sum + (i > 0 ? haversineMeters(points[i - 1] as LatLng, p) : 0), 0);
+};
 
+const middleOf = (day: DayPlan) =>
+  centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
+
+/**
+ * The move or swap of one stop that improves the plan most, by more than `below`. The nearest days
+ * come first, and a day is only tried while the least it can cost would still beat what was found.
+ */
+function bestChange(board: Board, from: number, stop: Activity, below: number): Change | undefined {
+  const { days, costs, middles, rules, trials } = board;
+  const { costOf } = trials;
   const home = days[from];
-  if (!home) return null;
+  if (!home) return undefined;
+  let best: Change | undefined;
+  let bar = below;
+  const consider = (changed: Change['days'], penalty: number) => {
+    if (trials.exhausted()) return;
+    const delta = changed.reduce((sum, [i, day]) => sum + costOf(day) - (costs[i] ?? 0), 0) + penalty;
+    if (delta >= bar) return;
+    bar = delta;
+    best = { days: changed, delta };
+  };
+  /** What a better order could save on a day that keeps its number of stops. */
+  const issues = (at: number) => (costs[at] ?? 0) - crowding(visits(days[at] as DayPlan), rules);
+
   const rest = without(home, stop.id);
   const here = home.activities.findIndex((a) => a.id === stop.id);
-
-  for (let at = 0; at <= rest.activities.length; at++) {
+  for (let at = 0; at <= rest.activities.length && 1 - issues(from) < bar; at++) {
     if (at !== here) consider([[from, insert(rest, stop, at)]], 1);
   }
 
-  days.forEach((other, to) => {
-    if (to === from || !editable(other)) return;
-    const penalty = detour(stop, other);
-    if (!Number.isFinite(penalty)) return;
+  const others = days
+    .map((day, to) => ({ day, to, penalty: detour(stop, home, day, middles[to]) }))
+    .filter(({ to, penalty }) => to !== from && Number.isFinite(penalty))
+    .sort((a, b) => a.penalty - b.penalty || a.to - b.to);
+  const hours = rules.hours(stop);
+  for (const { day: other, to, penalty } of others) {
+    const shut = hours && closedAllDay(hours, other.date) ? ISSUE_WEIGHTS.closed : 0;
     // a meal only trades places with the same meal, so no day ends up with two lunches
-    other.activities.forEach((candidate, at) => {
-      if (!movable(rules, candidate)) return;
-      if (rules.slots.get(candidate.id) !== rules.slots.get(stop.id)) return;
+    for (const [at, candidate] of other.activities.entries()) {
+      if (penalty + shut - issues(from) - issues(to) >= bar) break;
+      if (!movable(rules, candidate)) continue;
+      if (rules.slots.get(candidate.id) !== rules.slots.get(stop.id)) continue;
       consider(
         [
           [from, replaceAt(home, here, candidate)],
           [to, replaceAt(other, at, stop)],
         ],
-        penalty + detour(candidate, home),
+        penalty + detour(candidate, other, home, middles[from]),
       );
-    });
-    if (isMeal(rules, stop)) return;
+    }
+    if (isMeal(rules, stop)) continue;
+    const least = penalty + shut + crowding(visits(other) + 1, rules) - (costs[to] ?? 0);
     for (let at = 0; at <= other.activities.length; at++) {
+      if (least - (costs[from] ?? 0) >= bar || least + costOf(rest) - (costs[from] ?? 0) >= bar) break;
       consider(
         [
           [from, rest],
@@ -219,56 +336,99 @@ function bestChange(
         penalty,
       );
     }
-  });
+  }
   return best;
 }
 
-/** Which stop an overfull day loses first: unconfirmed ones, then sights, latest first. */
-function dropCandidate(day: DayPlan, rules: Rules): Activity | undefined {
+/** One more thing to see, of many. */
+const LEAST_LOSS = 30;
+
+/**
+ * What the traveler loses with a stop, on the scale of `ISSUE_WEIGHTS`: what has to be booked ahead is
+ * what the trip is for, and a day keeps its meals.
+ */
+const lossOf = (rules: Rules, stop: Activity) =>
+  stop.bookingRequired ? ISSUE_WEIGHTS.closed : isMeal(rules, stop) ? 2 * LEAST_LOSS : LEAST_LOSS;
+
+const droppable = (rules: Rules, stop: Activity) =>
+  movable(rules, stop) && !stop.isMandatory && !rules.keep.has(stop.id);
+
+/**
+ * Which stop an overfull day loses first, and what that costs: the one without which the traveler is
+ * best off, and of several the least certain, sights before meals, the latest. Nothing is lost with
+ * a sight that is closed.
+ */
+function dropCandidate(
+  day: DayPlan,
+  rules: Rules,
+  costOf: Trials['costOf'],
+): { victim: Activity; cost: number } | undefined {
+  const shut = new Set(
+    issuesOf(day, rules)
+      .filter((i) => i.kind === 'closed')
+      .map((i) => i.id),
+  );
   const rank = (a: Activity, i: number) =>
-    (a.verification === 'verified' ? 0 : 1000) +
-    (isMeal(rules, a) ? 0 : 500) +
-    (a.bookingRequired ? 0 : 100) +
-    i;
+    (a.verification === 'verified' ? 0 : 1000) + (isMeal(rules, a) ? 0 : 500) + i;
   return day.activities
-    .map((activity, i) => ({ activity, score: rank(activity, i) }))
-    .filter(({ activity: a }) => movable(rules, a) && !a.isMandatory && !rules.keep.has(a.id))
-    .sort((a, b) => b.score - a.score)[0]?.activity;
+    .map((victim, i) => ({ victim, score: rank(victim, i) }))
+    .filter(({ victim }) => droppable(rules, victim))
+    .map(({ victim, score }) => {
+      const useless = shut.has(victim.id) && !isMeal(rules, victim);
+      const cost = costOf(without(day, victim.id)) + (useless ? 0 : lossOf(rules, victim));
+      return { victim, score, cost };
+    })
+    .sort((a, b) => a.cost - b.cost || b.score - a.score)[0];
 }
 
 const SHORTEST_VISIT = 45;
 
-/** Every visit that may change, a quarter of an hour shorter; `null` when none can. */
-function shorterVisits(day: DayPlan, rules: Rules): DayPlan | null {
+const isLate = (issue: Issue) => issue.kind === 'late' || issue.kind === 'overlap';
+
+/** How many minutes too long the day is. */
+const lateBy = (day: DayPlan, rules: Rules) =>
+  issuesOf(day, rules).reduce((sum, i) => sum + (isLate(i) ? i.minutes : 0), 0);
+
+/**
+ * A quarter of an hour less for every visit that keeps a stop from being on time: itself and the
+ * ones before it, back to the last one with a fixed time. `null` when none can be any shorter.
+ */
+function shorterVisits(day: DayPlan, rules: Rules, shortest: (visit: Activity) => number): DayPlan | null {
+  const late = new Set(
+    issuesOf(day, rules)
+      .filter(isLate)
+      .map((i) => i.id),
+  );
+  const holding = new Set<string>();
+  let run: Activity[] = [];
+  for (const activity of day.activities) {
+    run = isFixedActivity(activity) || rules.frozen.has(activity.id) ? [] : [...run, activity];
+    if (late.has(activity.id)) for (const { id } of run) holding.add(id);
+  }
+
   let changed = false;
   const activities = day.activities.map((a) => {
-    if (!movable(rules, a) || a.type === 'food' || a.durationMinutes <= SHORTEST_VISIT) return a;
+    if (!holding.has(a.id) || STRUCTURAL.has(a.type) || a.type === 'food') return a;
+    const durationMinutes = Math.max(shortest(a), a.durationMinutes - 15);
+    if (durationMinutes >= a.durationMinutes) return a;
     changed = true;
-    return { ...a, durationMinutes: Math.max(SHORTEST_VISIT, a.durationMinutes - 15) };
+    return { ...a, durationMinutes };
   });
   return changed ? { ...day, activities } : null;
 }
 
-export interface RepairResult {
-  days: DayPlan[];
-  /** Notable decisions, for the change summary. */
-  notes: string[];
-}
-
-export interface RepairOptions {
-  /** Days that may change; others are left as they are. Default all. */
-  only?: ReadonlySet<number>;
-}
-
+/**
+ * Moves and swaps stops until no single change makes the days work better, then takes from the
+ * overfull ones what does not fit, and puts that wherever there is room for it. `drafted` is what an
+ * earlier repair started from: how long visits were meant to be, and what was left out since.
+ */
 export function repairDays(
   input: DayPlan[],
   rules: Rules,
   legs: LegBook,
-  { only }: RepairOptions = {},
-): RepairResult {
-  let days = input.map((day) => (only && !only.has(day.dayNumber) ? day : settle(day, rules, legs)));
-  const notes: string[] = [];
-  const editable = (day: DayPlan) => !only || only.has(day.dayNumber);
+  drafted: readonly DayPlan[] = input,
+): DayPlan[] {
+  const trials = createTrials(rules, legs);
 
   const problemStops = (day: DayPlan): Activity[] => {
     const flagged = new Set(issuesOf(day, rules).map((i) => i.id));
@@ -278,61 +438,292 @@ export function repairDays(
     );
   };
 
-  for (let round = 0; round < 24; round++) {
-    let best: { change: Change; stop: Activity; from: number } | null = null;
-    days.forEach((day, from) => {
-      if (!editable(day)) return;
-      for (const stop of problemStops(day)) {
-        const change = bestChange(days, rules, legs, from, stop, editable);
-        if (change && (!best || change.delta < best.change.delta)) best = { change, stop, from };
+  /**
+   * The day put together anew around its meals and fixed stops: first the visits with the fewest
+   * hours to choose from, each where it works best and then where it is nearest.
+   */
+  const rebuilt = (day: DayPlan): DayPlan => {
+    const { start, end } = rules.windowFor(day);
+    /** How many minutes there are in which the visit could begin. */
+    const choice = (stop: Activity) => {
+      const hours = rules.hours(stop);
+      const open = hours ? openIntervalsForDate(hours, day.date) : [{ startMin: start, endMin: end }];
+      return open.reduce((sum, { startMin, endMin }) => {
+        const last = Math.min(endMin, end) - stop.durationMinutes;
+        return sum + Math.max(0, last - Math.max(startMin, start));
+      }, 0);
+    };
+    const loose = day.activities.filter(
+      (a) => movable(rules, a) && (rules.slots.get(a.id) ?? 'any') === 'any',
+    );
+    const around = { ...day, activities: day.activities.filter((a) => !loose.includes(a)) };
+    return [...loose]
+      .sort((a, b) => choice(a) - choice(b))
+      .reduce((sofar, stop) => {
+        const [best] = withStop(sofar, stop)
+          .map((order) => ({ order, cost: trials.costOf(order), meters: walkOf(order) }))
+          .sort((a, b) => a.cost - b.cost || a.meters - b.meters);
+        return best ? best.order : sofar;
+      }, around);
+  };
+
+  /** Moves and swaps the stops of these days for as long as that makes them work better. */
+  const rearrange = (start: DayPlan[]): DayPlan[] => {
+    let days = start;
+    /** Days that no single change improves, until another day changes. */
+    const stuck = new Set<number>();
+    while (!trials.exhausted()) {
+      const costs = days.map((day) => dayCost(day, rules));
+      // the worst day first, so that a search cut short has mended what mattered most
+      const from = costs.reduce(
+        (worst, cost, i) => (!stuck.has(i) && cost > (costs[worst] ?? 0) ? i : worst),
+        -1,
+      );
+      const before = days[from];
+      if (!before) break;
+      const board: Board = { days, costs, middles: days.map(middleOf), rules, trials };
+      let best: Change | undefined;
+      for (const stop of problemStops(before)) {
+        best = bestChange(board, from, stop, best?.delta ?? 0) ?? best;
       }
+      if (!best) {
+        const anew = rebuilt(before);
+        if (trials.exhausted() || trials.costOf(anew) >= (costs[from] ?? 0)) {
+          stuck.add(from);
+          continue;
+        }
+        best = { days: [[from, anew]], delta: 0 };
+      }
+      stuck.clear();
+      for (const [i, day] of best.days) {
+        days = days.map((d, j) => (j === i ? settle(day, rules, legs) : d));
+      }
+    }
+    return days;
+  };
+
+  /**
+   * What was meant for the evening may come earlier when the evening has no room for it, or for the
+   * dinner after it: a view by day is better than none.
+   */
+  const easeEvening = (day: DayPlan): DayPlan => {
+    const held = new Map(
+      day.activities.flatMap(({ id }) => {
+        const hold = rules.slots.get(id) === 'evening' ? rules.holds.get(id) : undefined;
+        return hold === undefined ? [] : [[id, hold] as const];
+      }),
+    );
+    if (held.size === 0 || dayCost(day, rules) === 0) return day;
+    for (const id of held.keys()) {
+      rules.slots.set(id, 'any');
+      rules.holds.delete(id);
+    }
+    const activities = day.activities.map((a) => (held.has(a.id) ? byDay(a) : a));
+    const [freed] = rearrange([settle({ ...day, activities }, rules, legs)]);
+    if (freed && dayCost(freed, rules) < dayCost(day, rules)) return freed;
+    for (const [id, hold] of held) {
+      rules.slots.set(id, 'evening');
+      rules.holds.set(id, hold);
+    }
+    return day;
+  };
+
+  /** The better of two versions of a day; the first when the second gains nothing. */
+  const better = (kept: DayPlan, next: DayPlan): DayPlan =>
+    (dayCost(kept, rules) - dayCost(next, rules) || lateBy(kept, rules) - lateBy(next, rules)) > 0
+      ? next
+      : kept;
+
+  /** With visits as much shorter as it takes to be on time, or as far as that helps. */
+  const trim = (day: DayPlan, shortest: (visit: Activity) => number): DayPlan => {
+    let kept = day;
+    for (let current = day; lateBy(current, rules) > 0;) {
+      const next = shorterVisits(current, rules, shortest);
+      if (!next) break;
+      current = settle(next, rules, legs);
+      kept = better(kept, current);
+    }
+    return kept;
+  };
+
+  const planned = new Map(
+    drafted.flatMap((d) => d.activities.map((a) => [a.id, a.durationMinutes] as const)),
+  );
+  /** Three quarters of a visit are better than leaving another one out, and half when that is a main sight. */
+  const brief = (instead?: Activity) => {
+    const share = instead?.bookingRequired ? 0.5 : 0.75;
+    return ({ id, durationMinutes }: Activity) =>
+      Math.max(SHORTEST_VISIT, Math.ceil(((planned.get(id) ?? durationMinutes) * share) / 5) * 5);
+  };
+
+  /**
+   * An overfull day gets shorter visits, then loses stops, and if what is left may not be dropped,
+   * visits get as short as they can be. Only as far as it helps: a day that is as late without a
+   * stop as with it keeps the stop.
+   */
+  const fit = (full: DayPlan): DayPlan => {
+    let kept = easeEvening(full);
+    for (let current = kept; lateBy(current, rules) > 0 || overload(current, rules) > 0;) {
+      const drop = dropCandidate(current, rules, trials.costOf);
+      const trimmed = trim(current, brief(drop?.victim));
+      const fits = lateBy(trimmed, rules) === 0 && overload(trimmed, rules) === 0;
+      if (fits && dayCost(trimmed, rules) < (drop?.cost ?? Infinity)) {
+        kept = better(kept, trimmed);
+        break;
+      }
+      if (!drop) break;
+      const rest = settle(without(current, drop.victim.id), rules, legs);
+      current = rearrange([rest])[0] ?? rest;
+      kept = better(kept, current);
+    }
+    return trim(kept, () => SHORTEST_VISIT);
+  };
+
+  /** The day with this stop in it, in place of `out` if given, when that costs the others nothing. */
+  const seated = (day: DayPlan, stop: Activity, out?: Activity): DayPlan | undefined => {
+    const rest = out ? without(day, out.id) : day;
+    if (trials.exhausted() || visits(rest) >= rules.maxStops) return undefined;
+    const cost = dayCost(day, rules);
+    const works = (next: DayPlan) => trials.costOf(next) <= cost;
+    let order = withStop(rest, stop).find(works);
+    if (!order && lossOf(rules, stop) > LEAST_LOSS) order = [rebuilt(insert(rest, stop, 0))].find(works);
+    return order && settle(order, rules, legs);
+  };
+
+  /**
+   * What one day had no room for goes wherever there is some, the nearest day first. A main sight
+   * may take the place of a lesser one, and so may a meal, on a day that has none like it.
+   */
+  const takeBack = (start: DayPlan[]): DayPlan[] => {
+    let days = start;
+    const there = new Set(days.flatMap((day) => day.activities.map((a) => a.id)));
+    const left = drafted
+      .flatMap((home) => home.activities.map((stop) => ({ stop, home })))
+      .filter(({ stop }) => !there.has(stop.id))
+      .sort((a, b) => lossOf(rules, b.stop) - lossOf(rules, a.stop));
+    for (let next = left.shift(); next; next = left.shift()) {
+      const { stop, home } = next;
+      const slot = rules.slots.get(stop.id);
+      const near = days
+        .map((day) => ({ day, far: day.dayNumber === home.dayNumber ? 0 : detour(stop, home, day) }))
+        .filter(({ day, far }) => {
+          const taken = isMeal(rules, stop) && day.activities.some((a) => rules.slots.get(a.id) === slot);
+          return Number.isFinite(far) && !taken;
+        })
+        .sort((a, b) => a.far - b.far || a.day.dayNumber - b.day.dayNumber)
+        .map(({ day }) => day);
+      const put = (day: DayPlan, seat: DayPlan) => {
+        days = days.map((d) => (d === day ? seat : d));
+      };
+      const free = near.some((day) => {
+        const seat = seated(day, stop);
+        if (seat) put(day, seat);
+        return seat !== undefined;
+      });
+      if (free || lossOf(rules, stop) <= LEAST_LOSS) continue;
+      near.some((day) =>
+        day.activities.some((out) => {
+          const lesser = droppable(rules, out) && lossOf(rules, out) <= LEAST_LOSS;
+          const seat = lesser ? seated(day, stop, out) : undefined;
+          if (!seat) return false;
+          put(day, seat);
+          left.push({ stop: out, home: day });
+          return true;
+        }),
+      );
+    }
+    return days;
+  };
+
+  /** A visit that would go on after closing time ends with it, when that leaves most of it. */
+  const untilClosing = (day: DayPlan): DayPlan => {
+    const lost = new Map(
+      issuesOf(day, rules).flatMap((i) => (i.kind === 'partial' ? [[i.id, i.minutes] as const] : [])),
+    );
+    const activities = day.activities.map((a) => {
+      const durationMinutes = a.durationMinutes - (lost.get(a.id) ?? 0);
+      return movable(rules, a) && durationMinutes >= brief()(a) ? { ...a, durationMinutes } : a;
     });
-    if (!best) break;
-    const { change, stop, from } = best as { change: Change; stop: Activity; from: number };
-    const before = days[from] as DayPlan;
-    const reason = issuesOf(before, rules).find((i) => i.id === stop.id)?.kind;
-    for (const [i, day] of change.days) days = days.map((d, j) => (j === i ? day : d));
-    const now = days.find((d) => d.activities.some((a) => a.id === stop.id));
-    if (now && now.dayNumber !== before.dayNumber) {
-      const why =
-        reason === 'closed' || reason === 'partial'
-          ? ` because of its opening hours on ${weekdayName(before.date)}`
-          : ' so that both days work';
-      notes.push(`Moved ${stop.title} to ${weekdayName(now.date)} (day ${now.dayNumber})${why}.`);
-    } else if (reason === 'closed' || reason === 'partial') {
-      notes.push(`Rearranged day ${before.dayNumber} around the opening hours of ${stop.title}.`);
+    return lost.size > 0 ? better(day, settle({ ...day, activities }, rules, legs)) : day;
+  };
+
+  let days = input.map((day) => settle(day, rules, legs));
+  // what one day lost may make room for a stop that does not work on another
+  for (let before: DayPlan[] = []; days.some((day, i) => day !== before[i]);) {
+    before = days;
+    days = rearrange(days).map(fit);
+  }
+  return takeBack(days).map(untilClosing);
+}
+
+/**
+ * Without the sights that are closed when the plan has them, once nothing better was found for them. What
+ * the traveler asked for stays, with its warning, and so does a meal: the day needs one.
+ */
+export function withoutShut(
+  days: DayPlan[],
+  rules: Rules,
+): { days: DayPlan[]; /** The ids of the sights left out. */ shut: ReadonlySet<string> } {
+  const closed = days.flatMap((day) => issuesOf(day, rules)).filter((issue) => issue.kind === 'closed');
+  const found = new Set(closed.map((issue) => issue.id));
+  const useless = (a: Activity) => found.has(a.id) && droppable(rules, a) && !isMeal(rules, a);
+  const shut = new Set(days.flatMap((day) => day.activities.filter(useless).map((a) => a.id)));
+  const left = (day: DayPlan) => ({ ...day, activities: day.activities.filter((a) => !shut.has(a.id)) });
+  return { days: shut.size > 0 ? days.map(left) : days, shut };
+}
+
+/**
+ * What became of the days as they were drafted, by the stop or day it is about: what was left out or
+ * moved, and why, and which days are still too full. Read off the result, so it is true of it; `shut` are
+ * the sights that were left out because no time was found when they are open.
+ */
+export function repairNotes(
+  drafted: readonly DayPlan[],
+  days: readonly DayPlan[],
+  rules: Rules,
+  shut: ReadonlySet<string> = new Set(),
+): Map<string, string> {
+  const notes = new Map<string, string>();
+  const homes = new Map(days.flatMap((day) => day.activities.map((a) => [a.id, { day, stop: a }] as const)));
+  const places = new Set([...homes.values()].flatMap(({ stop }) => stop.place?.id ?? []));
+  const shortened = new Set<number>();
+  for (const { dayNumber, date, activities } of drafted) {
+    const weekday = weekdayName(date);
+    // with more must-sees than that on it, the day does not keep to the number
+    const full = days.some((day) => day.dayNumber === dayNumber && visits(day) === rules.maxStops);
+    for (const stop of activities) {
+      const { id, title, durationMinutes } = stop;
+      const now = homes.get(id);
+      const hours = rules.hours(stop);
+      const allDay = hours !== undefined && closedAllDay(hours, date);
+      if (now) {
+        const { dayNumber: to, date: when } = now.day;
+        if (now.stop.durationMinutes < durationMinutes) shortened.add(to);
+        if (to === dayNumber) continue;
+        const why = allDay ? `because of its opening hours on ${weekday}` : 'so that both days work';
+        notes.set(id, `Moved ${title} to ${weekdayName(when)} (day ${to}) ${why}.`);
+      } else if (!stop.place || !places.has(stop.place.id)) {
+        const at = `day ${dayNumber} (${weekday})`;
+        const why = allDay
+          ? `: it is closed on ${at}`
+          : shut.has(id)
+            ? `: it is not open when ${at} has time for it`
+            : full
+              ? ` to keep ${at} to ${rules.maxStops} stops`
+              : `: ${at} has no room for it`;
+        notes.set(id, `Left out ${title}${why}.`);
+      }
     }
   }
-
-  const isLate = (day: DayPlan) =>
-    issuesOf(day, rules).some((i) => i.kind === 'late' || i.kind === 'overlap');
-
-  days = days.map((day) => {
-    if (!editable(day)) return day;
-    let current = day;
-    for (;;) {
-      if (!isLate(current) && overload(current, rules) === 0) return current;
-      const victim = dropCandidate(current, rules);
-      if (!victim) break;
-      notes.push(
-        `Left out ${victim.title}: day ${current.dayNumber} (${weekdayName(current.date)}) has no room for it.`,
-      );
-      current = settle(without(current, victim.id), rules, legs);
+  for (const day of days) {
+    const { dayNumber } = day;
+    if (shortened.has(dayNumber)) {
+      notes.set(`shorter ${dayNumber}`, `Shortened visits on day ${dayNumber} to fit them in.`);
     }
-    // what is left may not be dropped, so visits get shorter before the timetable breaks
-    let shortened = false;
-    while (isLate(current)) {
-      const shorter = shorterVisits(current, rules);
-      if (!shorter) break;
-      current = settle(shorter, rules, legs);
-      shortened = true;
+    if (lateBy(day, rules) > 0) {
+      const more = `Day ${dayNumber} holds more than fits into it: another day would help.`;
+      notes.set(`full ${dayNumber}`, more);
     }
-    if (shortened) notes.push(`Shortened visits on day ${current.dayNumber} to fit them in.`);
-    if (isLate(current)) {
-      notes.push(`Day ${current.dayNumber} holds more than fits into it: another day would help.`);
-    }
-    return current;
-  });
-
-  return { days, notes: [...new Set(notes)] };
+  }
+  return notes;
 }

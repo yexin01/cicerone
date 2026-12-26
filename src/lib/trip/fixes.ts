@@ -1,0 +1,480 @@
+/**
+ * The one-tap ways out of a warning, for the stop's card and the Health panel alike. Each change is
+ * offered only once a dry run of it has passed (`safeChange.ts`).
+ */
+
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { checkOpen, openIntervalsForDate } from '../../../shared/engine/hours.ts';
+import { isFixedActivity, timelineStarts } from '../../../shared/engine/schedule.ts';
+import {
+  MINUTES_PER_DAY,
+  addDays,
+  formatTime,
+  isValidDate,
+  roundUpMinutes,
+  tryParseTime,
+} from '../../../shared/engine/time.ts';
+import { getSelectedOption, legMinutes } from '../../../shared/engine/transport.ts';
+import { formatDuration } from '../../../shared/format.ts';
+import type { ItineraryOp } from '../../../shared/ops.ts';
+import type {
+  Activity,
+  ActivityWarning,
+  ActivityWarningCode,
+  DayPlan,
+  OpeningHours,
+} from '../../../shared/schemas.ts';
+import {
+  locate,
+  staysPut,
+  tryChange,
+  windowFor,
+  type ChangeContext,
+  type Located,
+  type Trial,
+} from './safeChange.ts';
+
+export type Fix =
+  /** A change code can make. `alsoMoves` names the other stops whose time it changes. */
+  | { kind: 'apply'; text: string; label: string; ops: ItineraryOp[]; alsoMoves: string[] }
+  | { kind: 'alternatives'; text: string; activityId: string; hint?: string }
+  /** Without a day number: the whole trip. */
+  | { kind: 'replan'; text: string; dayNumber?: number; instruction: string }
+  | { kind: 'details'; text: string; activityId: string }
+  | { kind: 'budget'; text: string };
+
+export interface Finding {
+  warning: ActivityWarning;
+  /** Absent for warnings about the trip or a day as a whole. */
+  activityId?: string;
+}
+
+export interface FixContext extends ChangeContext {
+  /** Whether suggestions and re-planning are available. */
+  canPlan: boolean;
+  /** How many changes are asked for, best first. */
+  most?: number;
+}
+
+const PERMANENT = /closed permanently/i;
+const OPENS_AT = /it opens at (\d{1,2}:\d{2})/;
+const CLOSES_AT = /closes at (\d{1,2}:\d{2})/;
+
+/** Shorter visits than this are not worth offering. */
+const MIN_VISIT_MINUTES = 15;
+/** At most this many changes per warning, so that the choice stays quick. */
+const MOST_CHANGES = 2;
+/** The nearest days a stop is tried on. They hold every day of the week, whatever a place closes on. */
+const MOST_DAYS = 10;
+/** Times a fix proposes are on the five minutes. */
+const roundDown = (minutes: number) => Math.floor(minutes / 5) * 5;
+
+const clock = (minutes: number) =>
+  formatTime(((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY);
+
+/** The journey to the next stop, as the reducer counts it (a quarter hour while it is unknown). */
+const travelAfter = (activity: Activity | undefined) => (activity ? Math.ceil(legMinutes(activity)) : 0);
+
+/** The first minute the traveler can be at the stop, coming from the one before. */
+function earliestStart(day: DayPlan, index: number): number {
+  const previous = day.activities[index - 1];
+  const start = timelineStarts(day.activities)[index - 1];
+  if (!previous || start === null || start === undefined) return 0;
+  return roundUpMinutes(start + previous.durationMinutes + travelAfter(previous), 5);
+}
+
+/** Straight-line metres walked through a day's located stops, in order. */
+function dayDistance(day: DayPlan): number {
+  const points = day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
+  return points.reduce((sum, p, i) => (i === 0 ? 0 : sum + haversineMeters(points[i - 1]!, p)), 0);
+}
+
+interface Candidate {
+  text: string;
+  label: string;
+  ops: ItineraryOp[];
+  /** Further proof that this particular change works. */
+  accept?: (trial: Trial) => boolean;
+}
+
+/** The candidates that survive their dry run, best first. */
+function proven(
+  context: FixContext,
+  target: Located,
+  code: ActivityWarningCode,
+  candidates: Candidate[],
+): Fix[] {
+  const fixes: Fix[] = [];
+  const seen = new Set<string>();
+  for (const { text, label, ops, accept } of candidates) {
+    if (fixes.length >= (context.most ?? MOST_CHANGES)) break;
+    const key = JSON.stringify(ops);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const trial = tryChange(context, target.activity.id, code, ops);
+    if (!trial || (accept && !accept(trial))) continue;
+    fixes.push({ kind: 'apply', text, label, ops: trial.ops, alsoMoves: trial.alsoMoves });
+  }
+  return fixes;
+}
+
+const retime = (activity: Activity, minutes: number): Candidate['ops'] => [
+  { op: 'update_activity', activityId: activity.id, patch: { time: clock(minutes) } },
+];
+
+const resize = (activity: Activity, durationMinutes: number): Candidate['ops'] => [
+  { op: 'update_activity', activityId: activity.id, patch: { durationMinutes } },
+];
+
+const moveTo = (activity: Activity, minutes: number, text: string): Candidate => ({
+  text,
+  label: `Move ${activity.title} to ${clock(minutes)}`,
+  ops: retime(activity, minutes),
+});
+
+const shorten = (activity: Activity, length: number, text: string): Candidate => ({
+  text,
+  label: `Shorten ${activity.title}`,
+  ops: resize(activity, length),
+});
+
+const fits = (length: number, activity: Activity) =>
+  length >= MIN_VISIT_MINUTES && length < activity.durationMinutes;
+
+/** Trading places with the stop before or after, when neither is pinned down. */
+function swap(day: DayPlan, index: number, offset: -1 | 1): Candidate | null {
+  const activity = day.activities[index];
+  const other = day.activities[index + offset];
+  if (!activity || !other || staysPut(activity) || staysPut(other)) return null;
+  const activityIds = day.activities.map((a) => a.id);
+  activityIds[index] = other.id;
+  activityIds[index + offset] = activity.id;
+  return {
+    text: `Swap with ${other.title}`,
+    label: `Swap ${activity.title} and ${other.title}`,
+    ops: [{ op: 'reorder_day', dayNumber: day.dayNumber, activityIds }],
+  };
+}
+
+function otherDays(context: FixContext, at: Located, note = '', hours?: OpeningHours): Candidate[] {
+  const { activity, day } = at;
+  if (staysPut(activity)) return [];
+  const today = context.moment?.date ?? '';
+  /** Trying a day out is slow, and pointless when the place does not open for long enough. */
+  const opens = (date: string) =>
+    !hours ||
+    openIntervalsForDate(hours, date).some((i) => i.endMin - i.startMin >= activity.durationMinutes);
+  return context.trip.days
+    .filter((d) => d.dayNumber !== day.dayNumber && d.date >= today && opens(d.date))
+    .sort((a, b) => Math.abs(a.dayNumber - day.dayNumber) - Math.abs(b.dayNumber - day.dayNumber))
+    .slice(0, MOST_DAYS)
+    .map((d) => ({
+      text: `Move to day ${d.dayNumber}${note}`,
+      label: `Move ${activity.title} to day ${d.dayNumber}`,
+      ops: [
+        {
+          op: 'move_activity' as const,
+          activityId: activity.id,
+          toDayNumber: d.dayNumber,
+        },
+      ],
+    }));
+}
+
+const compact = <T>(list: Array<T | null>): T[] => list.filter((item): item is T => item !== null);
+
+/* Closed -------------------------------------------------------------- */
+
+/** The calendar date and clock minute of a position on a day's timeline. */
+function calendar(date: string, minutes: number): { date: string; minute: number } {
+  return minutes >= MINUTES_PER_DAY && isValidDate(date)
+    ? { date: addDays(date, 1), minute: minutes - MINUTES_PER_DAY }
+    : { date, minute: minutes };
+}
+
+function isOpen(hours: OpeningHours, at: Located): boolean {
+  const visit = calendar(at.day.date, at.start);
+  return checkOpen(hours, visit.date, visit.minute, at.activity.durationMinutes).status === 'open';
+}
+
+/** When the place next takes a visit of this length: later that day, otherwise earlier. */
+function openingFor(hours: OpeningHours, at: Located): number | null {
+  if (!isValidDate(at.day.date)) return null;
+  const visit = calendar(at.day.date, at.start);
+  const length = at.activity.durationMinutes;
+  const intervals = openIntervalsForDate(hours, visit.date);
+  const later = intervals.find((i) => Math.max(i.startMin, visit.minute) + length <= i.endMin);
+  const found = later
+    ? Math.max(later.startMin, visit.minute)
+    : (intervals.find((i) => i.startMin + length <= i.endMin)?.startMin ?? null);
+  return found === null ? null : found + (at.start - visit.minute);
+}
+
+function closingTime(hours: OpeningHours | undefined, at: Located, message: string): number | null {
+  if (hours && isValidDate(at.day.date)) {
+    const visit = calendar(at.day.date, at.start);
+    const check = checkOpen(hours, visit.date, visit.minute, at.activity.durationMinutes);
+    if (check.closesAtMin !== undefined) return check.closesAtMin + (at.start - visit.minute);
+  }
+  const stated = tryParseTime(CLOSES_AT.exec(message)?.[1]);
+  if (stated === null) return null;
+  // "closes at 01:00" for an evening visit means the night after.
+  return stated <= at.start && stated < 6 * 60 ? stated + MINUTES_PER_DAY : stated;
+}
+
+function closedChanges(context: FixContext, at: Located, warning: ActivityWarning): Fix[] {
+  const { activity, day, index, start } = at;
+  if (isFixedActivity(activity)) return [];
+  const hours = activity.place ? context.hours?.[activity.place.id] : undefined;
+  const opens = tryParseTime(OPENS_AT.exec(warning.message)?.[1]);
+  const closes = closingTime(hours, at, warning.message);
+  /** Without the hours, only what the warning states can be promised. */
+  const accept = (trial: Trial) => {
+    if (hours) return isOpen(hours, trial.at);
+    if (opens !== null) return trial.at.start >= opens;
+    return closes !== null && trial.at.end <= closes;
+  };
+
+  const moves: Array<{ to: number; change: Candidate }> = [];
+  const open = hours ? openingFor(hours, at) : opens;
+  if (open !== null && open !== start) {
+    const change = {
+      ...moveTo(activity, open, `Move to ${clock(open)}, when it is open`),
+      // Not to be pulled back in front of a closed door by the next edit.
+      ops: [
+        {
+          op: 'update_activity' as const,
+          activityId: activity.id,
+          patch: { time: clock(open), timeChosen: true },
+        },
+      ],
+    };
+    moves.push({ to: open, change });
+  }
+  const sooner = closes === null ? 0 : roundDown(closes - activity.durationMinutes);
+  if (sooner > 0 && sooner !== open && sooner < start && sooner >= earliestStart(day, index)) {
+    moves.push({ to: sooner, change: moveTo(activity, sooner, `Start at ${clock(sooner)} instead`) });
+  }
+  // The smallest change first: a visit late in the afternoon is not sent to the morning for an hour.
+  const [nearest, ...farther] = moves
+    .sort((a, b) => Math.abs(a.to - start) - Math.abs(b.to - start))
+    .map(({ change }) => change);
+  const length = (closes ?? start) - start;
+  const cut = fits(length, activity)
+    ? shorten(activity, length, `Shorten to ${formatDuration(length)}, until it closes`)
+    : null;
+  const candidates = compact([nearest ?? null, cut, ...farther]);
+  // A new slot can only be vouched for with the hours in hand.
+  if (hours) {
+    candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
+    candidates.push(...otherDays(context, at, ', when it is open', hours));
+  }
+  return proven(
+    context,
+    at,
+    'closed',
+    candidates.map((c) => ({ ...c, accept })),
+  );
+}
+
+/* Overlaps and tight connections -------------------------------------- */
+
+function clashChanges(context: FixContext, at: Located, warning: ActivityWarning): Fix[] {
+  const { activity, day, index, start, end } = at;
+  const previous = day.activities[index - 1];
+  const starts = timelineStarts(day.activities);
+  const previousStart = starts[index - 1];
+  const travel = travelAfter(previous);
+  const candidates: Candidate[] = [];
+  /** A visit cut by more than half is hardly one: only when nothing else helps. */
+  const lastResort: Candidate[] = [];
+
+  const earliest = earliestStart(day, index);
+  if (!staysPut(activity) && previous && earliest > start && earliest < MINUTES_PER_DAY + 5 * 60) {
+    candidates.push(moveTo(activity, earliest, `Move to ${clock(earliest)}, after ${previous.title}`));
+  }
+  if (previous && !staysPut(previous) && previousStart !== null && previousStart !== undefined) {
+    const length = roundDown(start - travel - previousStart);
+    if (fits(length, previous)) {
+      (length * 2 < previous.durationMinutes ? lastResort : candidates).push(
+        shorten(previous, length, `End ${previous.title} at ${clock(previousStart + length)}`),
+      );
+    }
+    const sooner = roundDown(start - travel - previous.durationMinutes);
+    if (sooner < previousStart && sooner >= earliestStart(day, index - 1)) {
+      candidates.push(moveTo(previous, sooner, `Start ${previous.title} at ${clock(sooner)}`));
+    }
+  }
+  // Whatever else is in the way of a stop that cannot move has to move itself.
+  if (staysPut(activity)) {
+    day.activities.forEach((other, i) => {
+      const otherStart = starts[i];
+      if (other === activity || staysPut(other) || otherStart === null || otherStart === undefined) return;
+      if (otherStart >= end || otherStart + other.durationMinutes <= start) return;
+      const after = roundUpMinutes(end + travelAfter(activity), 5);
+      const before = roundDown(start - travelAfter(other) - other.durationMinutes);
+      if (after < MINUTES_PER_DAY) {
+        candidates.push(moveTo(other, after, `Move ${other.title} to ${clock(after)}`));
+      }
+      if (before >= 0) candidates.push(moveTo(other, before, `Move ${other.title} to ${clock(before)}`));
+    });
+  }
+  candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
+  candidates.push(...otherDays(context, at));
+  const found = proven(context, at, warning.code, candidates);
+  return found.length > 0 ? found : proven(context, at, warning.code, lastResort);
+}
+
+/* The day window, arrival and departure ------------------------------- */
+
+function windowChanges(context: FixContext, at: Located): Fix[] {
+  const { activity, day, index, start, end } = at;
+  const { from, until } = windowFor(context.trip, day, context.preferences);
+  const latest = until ?? MINUTES_PER_DAY;
+  const candidates: Candidate[] = [];
+  if (!staysPut(activity)) {
+    if (from !== null && start < from) {
+      candidates.push(moveTo(activity, from, `Move to ${clock(from)}`));
+    }
+    if (end > latest) {
+      const sooner = roundDown(latest - activity.durationMinutes);
+      if (sooner < start && sooner >= Math.max(from ?? 0, earliestStart(day, index))) {
+        candidates.push(moveTo(activity, sooner, `Start at ${clock(sooner)} instead`));
+      }
+      const length = latest - start;
+      if (fits(length, activity)) {
+        candidates.push(shorten(activity, length, `Shorten to ${formatDuration(length)}`));
+      }
+    }
+  }
+  candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
+  candidates.push(...otherDays(context, at));
+  return proven(context, at, 'outside_day_window', candidates);
+}
+
+/* Long walks ----------------------------------------------------------- */
+
+function farChanges(context: FixContext, at: Located): Fix[] {
+  const { activity, day, index } = at;
+  const previous = day.activities[index - 1];
+  const candidates: Candidate[] = [];
+  const chosen = getSelectedOption(previous?.leg);
+  if (previous && chosen?.mode === 'walk') {
+    const faster = previous.leg?.options
+      .filter((o) => o.mode !== 'walk' && o.durationMinutes < chosen.durationMinutes)
+      .sort((a, b) => a.durationMinutes - b.durationMinutes)[0];
+    if (faster) {
+      candidates.push({
+        text: `Go by ${faster.label.toLowerCase()}, ${formatDuration(faster.durationMinutes)}`,
+        label: `Travel to ${activity.title} by ${faster.label.toLowerCase()}`,
+        ops: [
+          { op: 'update_activity', activityId: previous.id, patch: { selectedTransportOptionId: faster.id } },
+        ],
+      });
+    }
+  }
+  // Trading places only counts when the day gets shorter, not when the walk just moves elsewhere.
+  const shorter = (trial: Trial) => dayDistance(trial.at.day) < dayDistance(day) - 100;
+  candidates.push(
+    ...compact([swap(day, index, -1), swap(day, index, 1)]).map((c) => ({ ...c, accept: shorter })),
+  );
+  return proven(context, at, 'far_from_previous', candidates);
+}
+
+/* ---------------------------------------------------------------------- */
+
+const alternatives = (activity: Activity, text = 'Find an alternative', hint?: string): Fix => ({
+  kind: 'alternatives',
+  text,
+  activityId: activity.id,
+  ...(hint ? { hint } : {}),
+});
+
+/** Advice about a day or the whole trip is something to re-plan, not one edit. */
+function tripFixes({ warning }: Finding, context: FixContext): Fix[] {
+  if (warning.code === 'over_budget') {
+    return [
+      { kind: 'budget', text: 'Open the budget' },
+      ...(context.canPlan
+        ? [
+            {
+              kind: 'replan' as const,
+              text: 'Re-plan to spend less',
+              instruction: 'Make the plan cheaper so that it fits the budget.',
+            },
+          ]
+        : []),
+    ];
+  }
+  if (!context.canPlan) return [];
+  const pace = /^Day (\d+) has \d+ stops/.exec(warning.message);
+  if (pace) {
+    return [
+      {
+        kind: 'replan',
+        text: `Slow down day ${pace[1]}`,
+        dayNumber: Number(pace[1]),
+        instruction: 'Slower pace, with fewer stops and more time at each.',
+      },
+    ];
+  }
+  const meal = /^Day (\d+) leaves no time for (lunch|dinner)/.exec(warning.message);
+  if (meal) {
+    return [
+      {
+        kind: 'replan',
+        text: `Make time for ${meal[2]}`,
+        dayNumber: Number(meal[1]),
+        instruction: `Leave time for ${meal[2]} and add a place to eat.`,
+      },
+    ];
+  }
+  return [];
+}
+
+export function fixesFor(finding: Finding, context: FixContext): Fix[] {
+  const { warning, activityId } = finding;
+  if (activityId === undefined) return tripFixes(finding, context);
+  const at = locate(context.trip, activityId);
+  if (!at) return [];
+  const { activity } = at;
+  const swapOut = context.canPlan ? [alternatives(activity)] : [];
+  const details: Fix = { kind: 'details', text: 'Check the place', activityId };
+
+  switch (warning.code) {
+    case 'closed': {
+      if (!PERMANENT.test(warning.message)) return [...closedChanges(context, at, warning), ...swapOut];
+      if (isFixedActivity(activity) || activity.isMandatory === true) return swapOut;
+      // A place that is gone can always be taken out, with or without a model to suggest another.
+      const remove: Fix = {
+        kind: 'apply',
+        text: 'Remove from the day',
+        label: `Remove ${activity.title}`,
+        ops: [{ op: 'remove_activity', activityId }],
+        alsoMoves: [],
+      };
+      return [...swapOut, remove];
+    }
+    case 'overlap':
+    case 'tight_connection':
+    case 'locked_conflict':
+      return clashChanges(context, at, warning);
+    case 'outside_day_window':
+      return windowChanges(context, at);
+    case 'far_from_previous':
+      return [
+        ...farChanges(context, at),
+        ...(context.canPlan ? [alternatives(activity, 'Find something closer', 'closer')] : []),
+      ];
+    case 'weather':
+      return context.canPlan ? [alternatives(activity, 'Find an indoor alternative', 'indoors')] : [];
+    case 'unverified_place':
+      return [details, ...swapOut];
+    case 'hours_unknown':
+      return [{ ...details, text: 'Check opening hours' }];
+    case 'booking_recommended':
+      return [{ ...details, text: 'Booking options' }];
+    default:
+      return [];
+  }
+}

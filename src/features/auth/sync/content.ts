@@ -4,12 +4,24 @@ import { migrateItinerary } from '../../../../shared/migrate.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sanitizeForSharing, sanitizeForStorage } from '../../../../shared/storage.ts';
 import { isRecord, parseJson } from '../../../lib/stores/persistence.ts';
-import { getSelectedOption } from '../../../../shared/engine/transport.ts';
+
+/**
+ * The value without what PostgreSQL's jsonb refuses, which would refuse the whole document: a NUL
+ * (pasted text) and half of a surrogate pair (an emoji where a text was cut to length). In JSON
+ * text both are always written as an escape, and nothing else that starts like them is.
+ */
+export function storable<T>(value: T): T {
+  const json = JSON.stringify(value);
+  const clean = json.replace(/\\(?:u0000|ud[89a-f][0-9a-f]{2}|.)/g, (escape) =>
+    escape.length === 6 ? '' : escape,
+  );
+  return clean === json ? value : (JSON.parse(clean) as T);
+}
 
 /** The stored copy of a trip. Google content never leaves the browser, however fresh it is. */
 export function uploadDocument(trip: Itinerary, id: string, updatedAt: string, now: string): Itinerary {
   const clean = sanitizeForSharing(sanitizeForStorage(trip, { now }));
-  return { ...clean, id, updatedAt };
+  return storable({ ...clean, id, updatedAt });
 }
 
 /** JSON with sorted keys: the database does not keep the order keys were written in. */
@@ -23,6 +35,20 @@ export function canonical(value: unknown): string {
         )
       : v,
   );
+}
+
+/** A short stable fingerprint (cyrb53): enough to notice a change. */
+export function hashOf(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
 const withoutStamps = (trip: Itinerary) => ({
@@ -52,8 +78,10 @@ function essence(trip: Itinerary) {
         verification: undefined,
         warnings: undefined,
         googleMapsUrl: undefined,
-        // Only the way the traveler chose to travel is theirs.
-        leg: activity.leg?.preferredMode ?? getSelectedOption(activity.leg)?.mode,
+        transportToNext: undefined,
+        selectedTransport: undefined,
+        // Only the way the traveler chose to travel is theirs; the other modes are suggestions.
+        leg: activity.leg?.preferredMode,
       })),
     })),
   };
@@ -69,6 +97,9 @@ export function compareTrips(a: Itinerary, b: Itinerary): Likeness {
   if (canonical(withoutStamps(a)) === canonical(withoutStamps(b))) return 'same';
   return canonical(essence(a)) === canonical(essence(b)) ? 'alike' : 'different';
 }
+
+/** Fingerprint of the plan: equal for two copies that are `same` or `alike`. */
+export const planPrint = (trip: Itinerary) => hashOf(canonical(essence(trip)));
 
 export interface RemoteTripFields {
   rowId: string;
@@ -100,7 +131,8 @@ export function readRemoteTrip(
   if (!trip) return null;
   const createdAt = trip.createdAt ?? rowCreatedAt;
   const editedAt = typeof data.updatedAt === 'string' ? data.updatedAt : (createdAt ?? '');
-  return { trip: { ...trip, id: localId, ...(createdAt ? { createdAt } : {}) }, editedAt };
+  const dates = { ...(createdAt ? { createdAt } : {}), ...(editedAt ? { updatedAt: editedAt } : {}) };
+  return { trip: { ...trip, id: localId, ...dates }, editedAt };
 }
 
 const COPY_SUFFIX = / \(conflicted copy\)$/;

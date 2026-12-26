@@ -1,12 +1,15 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, VerifyRequestSchema, type ActivityCheck } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
-import { useTripsStore } from '../../lib/stores/trips.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
+import { tripWarningsOf, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
+import { EDIT_CHECK_DEBOUNCE_MS, useTripHydration } from '../../lib/trip/hydrate.ts';
 import { revalidate } from '../../lib/trip/itinerary.ts';
+import { warningCounts } from '../../lib/trip/labels.ts';
 import {
   createQueryWrapper,
   resetDataLayer,
@@ -18,7 +21,12 @@ import {
 import { TripHealthPanel } from './index.ts';
 
 const server = setupMswServer();
-beforeEach(() => resetDataLayer());
+beforeEach(() => {
+  resetDataLayer();
+  // The sample trip is still to come.
+  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 /** With the warnings on each stop that a planned or edited trip carries. */
 function createTrip(patches: Record<string, Partial<Activity>> = {}, overrides: Partial<Itinerary> = {}) {
@@ -109,6 +117,25 @@ describe('TripHealthPanel', () => {
     expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
   });
 
+  it('does not bring up a day that is over', () => {
+    createTrip({ lunch: { time: '09:30' }, gelato: { time: '10:15' } });
+    vi.setSystemTime(new Date('2026-05-05T08:00:00Z'));
+    panel();
+    const section = within(screen.getByRole('region', { name: 'To fix and check' }));
+    expect(section.getByRole('heading', { name: /Day 2/ })).toBeVisible();
+    expect(section.queryByRole('heading', { name: /Day 1/ })).not.toBeInTheDocument();
+  });
+
+  it('lists as many findings as the tab and the header count', () => {
+    // A clash with a locked stop is one sentence under two codes.
+    const id = createTrip({ duomo: { durationMinutes: 240 }, lunch: { isLocked: true } });
+    panel();
+    const section = within(screen.getByRole('region', { name: 'To fix and check' }));
+    const { attention } = warningCounts(tripWarningsOf(useTripsStore.getState().trips[id]));
+    expect(section.getAllByText(/^(Problem|Warning):/)).toHaveLength(attention);
+    expect(section.getAllByText(/starts at 12:30 while "Duomo" runs until 13:00/)).toHaveLength(1);
+  });
+
   it('selects and focuses the stop a problem belongs to', async () => {
     createTrip({ lunch: { time: '09:30' } });
     useUiStore.getState().selectDay(2);
@@ -157,6 +184,43 @@ describe('TripHealthPanel', () => {
     expect(within(verification).queryByText(/changed since the check/)).not.toBeInTheDocument();
   });
 
+  it('says which stops have changed since the check, until they have been asked about', async () => {
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    verifying()((activity) => ({ openAtScheduledTime: true, place: activity.place! }));
+    const known = (id: string): Partial<Activity> => ({
+      place: { provider: 'osm', id: `osm:node/${id}`, name: id },
+      verification: 'verified',
+    });
+    const ids = ['duomo', 'lunch', 'uffizi', 'boboli', 'gelato'];
+    const id = createTrip(Object.fromEntries(ids.map((stop) => [stop, known(stop)])), {
+      verifiedAt: '2026-04-29T12:00:00Z',
+      updatedAt: '2026-04-29T12:00:00Z',
+    });
+    const OpenTrip = () => {
+      useTripHydration(id);
+      return <TripHealthPanel tripId={id} />;
+    };
+    render(<OpenTrip />, { wrapper: createQueryWrapper() });
+    const verification = screen.getByRole('region', { name: 'Verification' });
+    expect(verification).toHaveTextContent(/Checked on (\d+ Apr|Apr \d+)/);
+
+    const move = [{ op: 'move_activity' as const, activityId: 'uffizi', toDayNumber: 2 }];
+    act(() => void useTripsStore.getState().applyOps(id, move, { source: 'user' }));
+    expect(verification).toHaveTextContent('1 stop changed since the check.');
+    const soon = { timeout: EDIT_CHECK_DEBOUNCE_MS + 2000 };
+    await waitFor(() => expect(verification).not.toHaveTextContent(/changed since the check/), soon);
+  });
+
+  it('does not call the travel checked while nobody knows where the stops are', async () => {
+    const nowhere = Object.fromEntries(
+      ['duomo', 'lunch', 'uffizi', 'boboli', 'gelato'].map((id) => [id, { coordinates: undefined }]),
+    );
+    createTrip(nowhere);
+    panel();
+    expect(screen.queryByText('There is nothing to travel between.')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Your stops have not been located yet.')).not.toHaveLength(0);
+  });
+
   it('says why the places could not be checked', async () => {
     server.use(
       http.post(url(API_PATHS.tripsVerify), () =>
@@ -180,6 +244,16 @@ describe('TripHealthPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Find an alternative (Duomo)' }));
     expect(await screen.findByRole('dialog', { name: 'Alternatives for Duomo' })).toBeVisible();
+  });
+
+  it('takes out a place that has closed for good without calling it a dislike', async () => {
+    verifying()(closedForGood);
+    createTrip({ duomo: { tags: ['church'] } });
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove from the day (Duomo)' }));
+    expect(timeOf('duomo')).toBeUndefined();
+    expect(useProfileStore.getState().pendingSignals).toEqual([]);
   });
 
   it('opens the re-plan dialog with the wording the warning calls for', async () => {

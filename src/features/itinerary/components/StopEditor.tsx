@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Button, Field, Input, Select, Textarea } from '../../../components/ui/index.ts';
+import { isPriceKnown } from '../../../lib/trip/selectors.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { ActivityPatch } from '../../../../shared/ops.ts';
 import { ActivityTypeSchema, type Activity } from '../../../../shared/schemas.ts';
@@ -31,7 +32,9 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
   const [time, setTime] = useState(activity.time);
   const [duration, setDuration] = useState(String(activity.durationMinutes));
   const [location, setLocation] = useState(activity.location);
-  const [estimate, setEstimate] = useState(amountText(activity.estimatedCost));
+  const [estimate, setEstimate] = useState(
+    amountText(isPriceKnown(activity) ? activity.estimatedCost : undefined),
+  );
   const [actual, setActual] = useState(amountText(activity.actualCost));
   const [notes, setNotes] = useState(activity.userNotes ?? '');
   const [submitted, setSubmitted] = useState(false);
@@ -66,11 +69,15 @@ export function StopEditor({ activity, currency, field, locked, onSave, onCancel
     if (name !== opened.title) patch.title = name;
     if (type !== opened.type) patch.type = type;
     if (!locked) {
-      if (time !== opened.time) patch.time = time;
+      if (time !== opened.time) Object.assign(patch, { time, timeChosen: true });
       if (Number(duration) !== opened.durationMinutes) patch.durationMinutes = Number(duration);
       if (location.trim() !== opened.location) patch.location = location.trim();
     }
     if ((cost ?? 0) !== opened.estimatedCost) patch.estimatedCost = cost ?? 0;
+    // Typing 0 says that it is free; leaving the field empty says nothing.
+    if (cost === 0 && opened.priceDetail?.category !== 'free') {
+      patch.priceDetail = { ...opened.priceDetail, category: 'free', amount: 0, perPerson: 0 };
+    }
     // An emptied field takes a recorded amount away.
     if (paid !== undefined && paid !== (opened.actualCost ?? null)) patch.actualCost = paid;
     if (notes.trim() !== (opened.userNotes ?? '')) patch.userNotes = notes.trim();

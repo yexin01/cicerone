@@ -89,10 +89,10 @@ Google's content security policy guide for the Maps JavaScript API lists `'unsaf
 server adds it only when both Google keys are set. `vercel.json` cannot depend on your variables
 and always carries it: remove it there if you do not use a Google map.
 
-**Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops
-per client address and per server instance, but one import of a map file or link list can still make
-about 50 place lookups, and the photo endpoint (global mode only) is billed and cannot require
-sign-in.
+**Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops per
+visitor and per server instance, but those limits still let one visitor who tries cause tens of
+thousands of place lookups and route elements an hour (a plan of a month alone may look up 250 places),
+and the photo endpoint (global mode only) is billed and cannot require sign-in.
 
 `GOOGLE_MAPS_EEA` follows your **billing account's** country, not your visitors'. In the European
 mode, only place ids and positions come from Google's place search: names are not compared, so a
@@ -116,20 +116,20 @@ Supabase.
 ### Optional extras
 
 Live web answers use Google Search grounding when the Gemini key allows it
-(`GEMINI_SEARCH_GROUNDING`, on by default). `GEMINI_MAPS_GROUNDING=1` also lets the assistant use
-Google Maps grounding. Each of these adds one more thing:
+(`GEMINI_SEARCH_GROUNDING`, on by default). Each of these adds one more thing:
 
 | Set                                        | Adds                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
 | `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` | web search for research, and live answers when grounding is off or unavailable |
 | `TICKETMASTER_API_KEY`                     | concerts, sport and other events during the trip                               |
-| `JINA_API_KEY`                             | higher limits for reading pages that cannot be fetched directly                |
+| `JINA_API_KEY`                             | reading pages that need JavaScript, through Jina Reader, which gets their link |
 | `OPEN_METEO_API_KEY`                       | Open-Meteo's commercial service                                                |
 
 ## Deploy
 
 - **Vercel**: import the repository; `vercel.json` sets the function, rewrites and security
-  headers. Add your variables in the project settings.
+  headers. Add your variables in the project settings. Once connected, every push to `main` goes live
+  and every other branch gets a preview.
 - **Docker**: `docker build -t cicerone . && docker run -p 3000:3000 --env-file .env.local cicerone`
 - **Any Node 22 host**: `npm ci && npm run build && npm start`. Behind a reverse proxy set
   `TRUST_PROXY` to the number of proxies, or every visitor shares one rate limit.
@@ -137,20 +137,37 @@ Google Maps grounding. Each of these adds one more thing:
 The rate limiter believes the `x-real-ip` header, which the included server and Vercel write
 themselves. Do not serve the API from anything that passes a client's own header through.
 
+**Whoever can open the site spends your Gemini key.** By default one visitor can send 30 AI requests a
+minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages, 30 imports and 30 briefings in
+ten minutes, and every server instance counts for itself. A plan of a week is about 8 model calls, one of
+a month about 31 and a chat message up to 10, so a visitor who tries can cause some 8,000 model calls an
+hour.
+Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/` in the
+Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
+
+A visitor is an account or, for people who are not signed in, an internet address: everybody in one
+hotel or office shares these limits. Do not put another proxy in front of Vercel (Cloudflare with its
+proxy switched on, for example). Vercel then sees the proxy's address, and strangers use up each
+other's limits.
+
 ## Upgrading from the old version
 
 - **Rotate your Gemini key.** The previous version compiled it into the JavaScript sent to every
   visitor, so treat it as public.
 - Trips saved in the browser are picked up automatically. The Supabase `travels` table is kept and
-  extended by the migrations. They **replace every earlier access policy** on `travels` and
-  `profiles` with "your own rows only", so back up first and re-add any extra policy you need.
+  extended by the migrations. They **replace every earlier access policy** on `travels` with "your
+  own rows only", so back up first and re-add any extra policy you need.
+- Until the migrations have run, people can sign in (their old password still works) and open the
+  trips in their account, but nothing new is synced and there are no short links. The app says so.
+  What they change meanwhile waits in their browser and is sent afterwards. The order of deploying and
+  migrating does not matter: a first version that is still open can go on saving its trips.
 
 ## Development
 
 ```bash
 npm run check                       # lint, types, unit tests (Node 22.22 or later)
 npx playwright install chromium     # once, before the browser tests
-npm run test:e2e                    # browser tests against a production build in demo mode
+npm run test:e2e                    # browser tests of the production build: demo mode, and live mode on stand-in services
 npm run format
 ```
 
@@ -181,8 +198,10 @@ These come from the providers' terms; this is a description, not legal advice.
 
 ## Known limits
 
-- Nothing has run against a real Gemini key, a real Google Maps key or the live open-data services:
-  the tests use stand-ins. That includes the Content-Security-Policy with the Google map and UI Kit.
+- The automated tests use stand-ins for Gemini, Google and the open-data services: they cannot tell
+  whether the real ones answer as expected, or when one of them changes. `npm run smoke:live` can.
+  The Google mode has never run with real keys, its map and UI Kit under the Content-Security-Policy
+  included.
 - Accounts, sync and short links have never run against a real Supabase project.
 - A link carries the whole trip in its address, so a long trip makes a long link; some chat apps
   cut it. Send a file, or use a short link.
@@ -190,7 +209,6 @@ These come from the providers' terms; this is a description, not legal advice.
 - Booking and map links are built from documented URL formats and may change.
 - Opening hours from OpenStreetMap are weekly patterns; holidays may differ.
 - The rate limit and caches live in one server instance.
-- The database sets no size limit on what a signed-in user stores, and an attached PDF is limited by
-  size (3 MB), not by page count, so a long one costs more model tokens.
+- An attached PDF is limited by size (3 MB), not by page count, so a long one costs more model tokens.
 - Inside the assistant, place names from OpenStreetMap and your own profile text reach the model
   as plain text; the assistant can only propose changes, which you approve.

@@ -25,6 +25,7 @@ import { sanitizeForStorage } from '../../../shared/storage.ts';
 import { effectivePreferences, isEqual, revalidate, sameContent } from '../trip/itinerary.ts';
 import { planProposal, proposalBasis, withStableIds } from '../trip/proposals.ts';
 import type { OpFailure, ProposalStatus, TripProposal } from '../trip/proposals.ts';
+import { destinationNow, type LocalMoment } from '../trip/selectors.ts';
 import { applyChoices, carryViewData, choiceKey } from '../trip/viewData.ts';
 import {
   browserStorage,
@@ -66,6 +67,7 @@ export interface HistoryEntry {
   itinerary: Itinerary;
   hints: TripHints;
   proposalId?: string;
+  onHistory?: ApplyOptions['onHistory'];
   /** Background data was added after the snapshot was taken, so its warnings need recomputing. */
   stale?: boolean;
 }
@@ -81,6 +83,10 @@ export interface ApplyOptions {
   /** Undo label. Default: the first change, described. */
   label?: string;
   respectLocks?: boolean;
+  /** `false`: every time stays as the operations have it, for a day worked out by the caller. */
+  retime?: false;
+  /** Called whenever this step has been undone or redone. */
+  onHistory?: (direction: 'undo' | 'redo') => void;
 }
 
 export interface ProposalPreview {
@@ -122,9 +128,16 @@ export interface TripsState {
   editedDays: Record<string, number[]>;
   /** Internal: where ephemeral trips came from. */
   ephemeralSources: Record<string, { source: Itinerary; adoptedAs?: string }>;
+  /** Internal: the saved trips last changed to match storage (another tab), not by a call in this one. */
+  fromStorage: boolean;
 
   createTrip: (itinerary: Itinerary, options?: { origin?: TripOrigin }) => string;
-  replaceTrip: (id: string, itinerary: Itinerary, options?: { history?: boolean; label?: string }) => boolean;
+  /** `editedAt`: when it was edited, if that was not now but on another device. */
+  replaceTrip: (
+    id: string,
+    itinerary: Itinerary,
+    options?: { history?: boolean; label?: string; editedAt?: string },
+  ) => boolean;
   /**
    * Changes the saved places of a trip as one undo step (the itinerary operations do not cover the
    * wishlist). `false` for a missing or read-only trip.
@@ -132,7 +145,7 @@ export interface TripsState {
   setWishlist: (
     id: string,
     change: (wishlist: WishlistItem[]) => WishlistItem[],
-    options?: { label?: string },
+    options?: Pick<ApplyOptions, 'label' | 'onHistory'>,
   ) => boolean;
   deleteTrip: (id: string) => { restore: () => void };
   duplicateTrip: (id: string) => string | null;
@@ -154,7 +167,11 @@ export interface TripsState {
 
   addProposal: (id: string, change: ProposedChange, options?: { messageId?: string }) => string | null;
   previewProposal: (id: string, proposalId: string) => ProposalPreview | null;
-  acceptProposal: (id: string, proposalId: string) => ApplyOpsResult | null;
+  acceptProposal: (
+    id: string,
+    proposalId: string,
+    options?: Pick<ApplyOptions, 'onHistory'>,
+  ) => ApplyOpsResult | null;
   rejectProposal: (id: string, proposalId: string) => void;
   proposalsFor: (id: string) => TripProposal[];
 
@@ -247,23 +264,26 @@ function updateHints(
   return { modes: newest(modes), pinned: newest(pinned) };
 }
 
+/** Without `errors` those of the last time it was applied stay: a redo brings the same result back. */
 const withStatus = (
   all: Record<string, TripProposal[]>,
   tripId: string,
   proposalId: string,
   status: ProposalStatus,
-  errors: OpFailure[] = [],
+  errors?: OpFailure[],
 ): Record<string, TripProposal[]> => ({
   ...all,
-  [tripId]: (own(all, tripId) ?? []).map((p) => (p.id === proposalId ? { ...p, status, errors } : p)),
+  [tripId]: (own(all, tripId) ?? []).map((p) =>
+    p.id === proposalId ? { ...p, status, errors: errors ?? p.errors } : p,
+  ),
 });
 
-/** Runs a proposal's operations without storing anything. */
+/** Runs a proposal's operations without storing anything. Returns `trip` itself if nothing changes. */
 function dryRun(trip: Itinerary, proposal: TripProposal) {
   const plan = planProposal(trip, proposal);
   const preferences = preferencesFor(trip);
   const result = reduceOps(trip, plan.ops, { respectLocks: true, preferences });
-  const itinerary = result.itinerary === trip ? trip : revalidate(result.itinerary, preferences);
+  const itinerary = sameContent(result.itinerary, trip) ? trip : revalidate(result.itinerary, preferences);
   const errors = [
     ...plan.stale,
     ...result.errors.map((e) => ({ index: plan.indices[e.index] ?? e.index, message: e.message })),
@@ -292,7 +312,11 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
   /** Unreadable stored data without a backup yet: do not overwrite it until there is one. */
   let unsaved: string | null = null;
   const persisted = new Map<string, string>();
-  const serialized = new Map<string, { inputs: unknown[]; json: string }>();
+  /** The stored form of each trip, for as long as nothing it was made from changes. */
+  const serialized = new Map<
+    string,
+    { itinerary: Itinerary; meta: TripMeta; version: TripVersion; day: string; json: string }
+  >();
 
   const nowIso = () => clock().toISOString();
   const nextRev = (previous = 0) => Math.max(previous + 1, clock().getTime());
@@ -321,21 +345,30 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       const meta = own(s.meta, id);
       const version = own(s.versions, id);
       if (!itinerary || !meta || !version) return null;
-      // The day is an input because expiry of provider coordinates depends on the date.
-      const inputs = [itinerary, meta, version, now.slice(0, 10)];
-      const hit = serialized.get(id);
-      if (hit && hit.inputs.every((input, i) => input === inputs[i])) return hit.json;
+      const day = now.slice(0, 10);
+      const known = serialized.get(id);
+      const hit =
+        known?.itinerary === itinerary && known.meta === meta && known.version === version
+          ? known
+          : undefined;
+      if (hit?.day === day) return hit.json;
       try {
+        // On another day provider coordinates may have expired. If nothing has to go, the entry stays
+        // as it is, with whatever a newer build of the app keeps in it that this one does not know.
+        const clean = sanitizeForStorage(itinerary, { now });
         const storedMeta = { ...meta };
         delete storedMeta.ephemeral;
-        const json = JSON.stringify({
-          itinerary: sanitizeForStorage(itinerary, { now }),
-          meta: storedMeta,
-          rev: version.rev,
-          metaRev: version.metaRev,
-          hints: version.hints,
-        });
-        serialized.set(id, { inputs, json });
+        const json =
+          hit && isEqual(clean, itinerary)
+            ? hit.json
+            : JSON.stringify({
+                itinerary: clean,
+                meta: storedMeta,
+                rev: version.rev,
+                metaRev: version.metaRev,
+                hints: version.hints,
+              });
+        serialized.set(id, { itinerary, meta, version, day, json });
         return json;
       } catch {
         return null;
@@ -411,10 +444,18 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const current = own(trips, id);
         const currentMeta = own(meta, id);
         const { itinerary, meta: storedMeta, rev, metaRev, hints } = record;
+        /** Until this tab changes the trip, the entry is written back as it was read. */
+        const keepEntry = () => {
+          if (record.intact && isEqual(meta[id], storedMeta)) {
+            const inputs = { itinerary: trips[id]!, meta: meta[id]!, version: versions[id]! };
+            serialized.set(id, { ...inputs, day: '', json });
+          }
+        };
         if (!mine || !current || !currentMeta) {
           trips[id] = itinerary;
           meta[id] = storedMeta;
           versions[id] = { rev, metaRev, hints };
+          keepEntry();
           continue;
         }
         const lastOpenedAt = latest(currentMeta.lastOpenedAt, storedMeta.lastOpenedAt);
@@ -443,6 +484,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         }
         meta[id] = lastOpenedAt ? { ...nextMeta, lastOpenedAt } : nextMeta;
         versions[id] = nextVersion;
+        if (rev >= mine.rev && metaRev >= mine.metaRev) keepEntry();
       }
       unreadable = failed;
 
@@ -474,6 +516,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         serverWarnings,
         order: [...kept, ...stored, ...extra],
         skippedEntries: s.skippedEntries + skipped,
+        fromStorage: true,
       };
     };
 
@@ -506,7 +549,12 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       let expired = false;
       for (const [id, trip] of Object.entries(trips)) {
         const allowed = sanitizeForStorage(trip, { now });
-        if (isEqual(allowed, trip)) continue;
+        if (isEqual(allowed, trip)) {
+          // Checked for today: the first change after loading need not do it again for every trip.
+          const known = serialized.get(id);
+          if (known?.itinerary === trip) known.day = now.slice(0, 10);
+          continue;
+        }
         trips[id] = allowed;
         expired = true;
       }
@@ -520,7 +568,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       syncFromStorage();
       const patch = change(get(), nowIso());
       if (!patch) return false;
-      set(patch);
+      set({ ...patch, fromStorage: false });
       write();
       return true;
     };
@@ -559,7 +607,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       itinerary,
       meta: {
         createdAt: itinerary.createdAt ?? now,
-        updatedAt: now,
+        // Coming from the traveler's own account is not an edit.
+        updatedAt: (origin === 'cloud' && itinerary.updatedAt) || now,
         lastOpenedAt: now,
         origin,
       },
@@ -592,7 +641,10 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const result = reduceOps(trip, prepared, {
           respectLocks: options.source === 'assistant' || options.respectLocks === true,
           preferences,
+          retime: options.retime,
         });
+        // Travel times that arrive later re-time an edited day, which this one asked not to be.
+        const edited = options.retime === false ? [] : result.changedDayNumbers;
         if (sameContent(result.itinerary, trip)) {
           outcome = { ...result, itinerary: trip, changedDayNumbers: [] };
           return null;
@@ -604,6 +656,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           itinerary: trip,
           hints: version.hints,
           ...(proposalId ? { proposalId } : {}),
+          ...(options.onHistory ? { onHistory: options.onHistory } : {}),
         };
         return {
           trips: { ...s.trips, [id]: next },
@@ -622,7 +675,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           },
           editedDays: {
             ...s.editedDays,
-            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...result.changedDayNumbers])],
+            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...edited])],
           },
           serverWarnings: {
             ...s.serverWarnings,
@@ -636,7 +689,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
 
     /** Undo (`from: 'past'`) or redo (`from: 'future'`). */
     const step = (id: string, from: 'past' | 'future'): string | null => {
-      let label = null as string | null;
+      let done = null as HistoryEntry | null;
       commit((s, now) => {
         const history = own(s.history, id);
         const entry = history?.[from].at(-1);
@@ -653,8 +706,9 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           itinerary: trip,
           hints: version.hints,
           ...(entry.proposalId ? { proposalId: entry.proposalId } : {}),
+          ...(entry.onHistory ? { onHistory: entry.onHistory } : {}),
         };
-        label = entry.label;
+        done = entry;
         return {
           trips: { ...s.trips, [id]: { ...restored, updatedAt: now } },
           meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
@@ -672,7 +726,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             : s.proposals,
         };
       });
-      return label;
+      done?.onHistory?.(from === 'past' ? 'undo' : 'redo');
+      return done?.label ?? null;
     };
 
     const findProposal = (id: string, proposalId: string) =>
@@ -721,6 +776,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       hydrated: false,
       persistError: null,
       skippedEntries: 0,
+      fromStorage: true,
 
       createTrip: (itinerary, { origin = 'local' } = {}) => {
         let id = '';
@@ -732,7 +788,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return id;
       },
 
-      replaceTrip: (id, itinerary, { history = true, label = 'Replace trip' } = {}) => {
+      replaceTrip: (id, itinerary, { history = true, label = 'Replace trip', editedAt } = {}) => {
         let found = false;
         commit((s, now) => {
           const current = own(s.trips, id);
@@ -741,17 +797,18 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           if (!current || !meta || !version) return null;
           found = true;
           const createdAt = current.createdAt ?? itinerary.createdAt;
+          const updatedAt = editedAt ?? now;
           const next: Itinerary = {
             ...itinerary,
             id,
-            updatedAt: now,
+            updatedAt,
             ...(createdAt ? { createdAt } : {}),
           };
           if (sameContent(current, next)) return null;
           const entry: HistoryEntry = { label, itinerary: current, hints: version.hints };
           return {
             trips: { ...s.trips, [id]: next },
-            meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
+            meta: { ...s.meta, [id]: { ...meta, updatedAt } },
             versions: { ...s.versions, [id]: { ...version, rev: nextRev(version.rev) } },
             // Without an undo step, older snapshots would revert the replacement, so they go.
             history:
@@ -771,7 +828,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return found;
       },
 
-      setWishlist: (id, change, { label = 'Change saved places' } = {}) => {
+      setWishlist: (id, change, { label = 'Change saved places', onHistory } = {}) => {
         let ok = false;
         commit((s, now) => {
           const trip = own(s.trips, id);
@@ -781,7 +838,12 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           ok = true;
           const wishlist = change(trip.wishlist);
           if (isEqual(wishlist, trip.wishlist)) return null;
-          const entry: HistoryEntry = { label, itinerary: trip, hints: version.hints };
+          const entry: HistoryEntry = {
+            label,
+            itinerary: trip,
+            hints: version.hints,
+            ...(onHistory ? { onHistory } : {}),
+          };
           return {
             trips: { ...s.trips, [id]: { ...trip, wishlist, updatedAt: now } },
             meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
@@ -826,8 +888,16 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             const saved = removed;
             removed = null;
             if (!saved) return;
-            commit((s) => {
-              if (Object.hasOwn(s.trips, id)) return null;
+            commit((s, now) => {
+              const back = own(s.trips, id);
+              if (back) {
+                // It came back by itself, changed on another device: neither version is dropped.
+                const { itinerary, meta } = saved.record;
+                if (sameContent(back, itinerary)) return null;
+                const copy = freeId(newId('trip'));
+                const title = `${itinerary.title || itinerary.destination} (copy)`;
+                return insert(s, copy, freshRecord({ ...itinerary, id: copy, title }, meta.origin, now));
+              }
               const rev = nextRev(Math.max(saved.record.rev, own(tombstones, id) ?? 0));
               delete tombstones[id];
               const ephemeral = saved.record.meta.ephemeral;
@@ -1026,7 +1096,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return { itinerary, errors, diff: diffItineraries(trip, itinerary) };
       },
 
-      acceptProposal: (id, proposalId) => {
+      acceptProposal: (id, proposalId, { onHistory } = {}) => {
         syncFromStorage();
         const trip = own(get().trips, id);
         const proposal = findProposal(id, proposalId);
@@ -1037,6 +1107,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const options: ApplyOptions = {
           source: 'assistant',
           ...(complete ? { label: proposal.change.summary } : {}),
+          ...(onHistory ? { onHistory } : {}),
         };
         const result: ApplyOpsResult =
           plan.ops.length > 0
@@ -1112,7 +1183,11 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       setServerWarnings: (id, warnings) =>
         set((s) => ({ serverWarnings: { ...s.serverWarnings, [id]: warnings } })),
 
-      syncFromStorage,
+      syncFromStorage: () => {
+        syncFromStorage();
+        // What could not be saved before may fit by now.
+        if (get().persistError && !newer) write();
+      },
 
       rehydrate: () => {
         tombstones = {};
@@ -1130,6 +1205,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           ...memoryOnly(),
           persistError: available ? null : persistError('unavailable'),
           skippedEntries: 0,
+          fromStorage: true,
         });
         syncFromStorage();
         importLegacy();
@@ -1193,21 +1269,31 @@ export interface TripWarnings {
 
 const NO_WARNINGS: TripWarnings = { trip: [], byActivity: {}, score: 100, count: 0 };
 
+/**
+ * Worked out here from the trip as it is now. The server's copy is from when it answered: with new
+ * fares since, the plan would be over its budget twice, by two amounts.
+ */
+const WORKED_OUT_HERE: ReadonlySet<string> = new Set(['over_budget', 'outside_day_window']);
+
+/** With `now`, days that are over are left out: nothing about them can be put right any more. */
 export function tripWarningsOf(
   trip: Itinerary | undefined,
   server: ActivityWarning[] = [],
   profile?: TravelPreferences,
+  now?: LocalMoment,
 ): TripWarnings {
   if (!trip) return NO_WARNINGS;
-  const result = validateItinerary(trip, { preferences: effectivePreferences(trip, profile) });
+  const preferences = effectivePreferences(trip, profile);
+  const result = validateItinerary(trip, { preferences, ...(now ? { now } : {}) });
   const seen = new Set<string>();
-  const overall = [...result.trip, ...server].filter((w) => {
+  const told = server.filter((w) => !WORKED_OUT_HERE.has(w.code));
+  const overall = [...result.trip, ...told].filter((w) => {
     const key = `${w.code}|${w.message}`;
     return seen.has(key) ? false : Boolean(seen.add(key));
   });
   const byActivity: Record<string, ActivityWarning[]> = {};
   let count = overall.length;
-  for (const activity of trip.days.flatMap((d) => d.activities)) {
+  for (const activity of trip.days.flatMap((d) => (now && d.date < now.date ? [] : d.activities))) {
     if (!activity.warnings?.length) continue;
     byActivity[activity.id] = activity.warnings;
     count += activity.warnings.length;
@@ -1219,7 +1305,11 @@ export function useTripWarnings(id: string | null | undefined): TripWarnings {
   const trip = useTrip(id);
   const server = useTripsStore((s) => (id ? own(s.serverWarnings, id) : undefined));
   const preferences = useProfileStore((s) => s.profile.preferences);
-  return useMemo(() => tripWarningsOf(trip, server, preferences), [trip, server, preferences]);
+  const today = trip && destinationNow(trip).date;
+  return useMemo(
+    () => tripWarningsOf(trip, server, preferences, today ? { date: today, time: '00:00' } : undefined),
+    [trip, server, preferences, today],
+  );
 }
 
 export interface TripHistoryStatus {

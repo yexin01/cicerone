@@ -8,10 +8,10 @@ import {
   type Part,
 } from '@google/genai';
 import type { SourceRef } from '../../../shared/schemas.ts';
-import type { GroundedPlace, LlmTextResult, LlmUsage } from '../../types.ts';
+import type { LlmTextResult, LlmUsage } from '../../types.ts';
 import { Failure } from './errors.ts';
 
-export type Grounded = Pick<LlmTextResult, 'sources' | 'places' | 'searchQueries' | 'searchEntryPointHtml'>;
+export type Grounded = Pick<LlmTextResult, 'sources' | 'searchQueries' | 'searchEntryPointHtml'>;
 
 export interface Turn extends Grounded {
   /** Every part exactly as received: thought signatures must be sent back unchanged. */
@@ -43,7 +43,6 @@ function domainOf(url: URL, title: string | undefined): string | undefined {
 
 function createGroundingCollector() {
   const sources = new Map<string, SourceRef>();
-  const places = new Map<string, GroundedPlace>();
   const queries = new Set<string>();
   let html: string | undefined;
 
@@ -62,20 +61,8 @@ function createGroundingCollector() {
   return {
     add(candidate: Candidate): void {
       const metadata = candidate.groundingMetadata;
-      for (const chunk of metadata?.groundingChunks ?? []) {
-        if (chunk.web) addSource(chunk.web.uri, chunk.web.title, chunk.web.domain);
-        const maps = chunk.maps;
-        if (!maps) continue;
-        const placeId = maps.placeId?.replace(/^places\//, '') || undefined;
-        const uri = webUrl(maps.uri) ? maps.uri : undefined;
-        const key = placeId ?? uri ?? maps.title;
-        if (!key || places.has(key)) continue;
-        places.set(key, {
-          title: maps.title ?? 'Place on Google Maps',
-          ...(placeId ? { placeId } : {}),
-          ...(uri ? { uri } : {}),
-          ...(maps.text ? { text: maps.text } : {}),
-        });
+      for (const { web } of metadata?.groundingChunks ?? []) {
+        if (web) addSource(web.uri, web.title, web.domain);
       }
       for (const query of metadata?.webSearchQueries ?? []) queries.add(query);
       html = metadata?.searchEntryPoint?.renderedContent || html;
@@ -88,7 +75,6 @@ function createGroundingCollector() {
     result(): Grounded {
       return {
         sources: [...sources.values()],
-        places: [...places.values()],
         ...(queries.size > 0 ? { searchQueries: [...queries] } : {}),
         ...(html ? { searchEntryPointHtml: html } : {}),
       };
@@ -146,6 +132,15 @@ const BROKEN = new Set<FinishReason>([
   FinishReason.MALFORMED_RESPONSE,
 ]);
 
+/** Now and then a model writes its call into the text, as code, instead of making it. */
+const WRITTEN_CALLS = [
+  '```tool_code',
+  '```tool_call',
+  '```pythonprint(default_api',
+  'print(default_api',
+  'default_api',
+];
+
 /** An empty object or a bare empty string carries nothing; anything else (a signature) is kept. */
 const isNoise = (part: Part) => {
   const keys = Object.keys(part);
@@ -167,6 +162,20 @@ export function createTurnCollector(): TurnCollector {
   let finishReason: FinishReason | undefined;
   let usage: LlmUsage | undefined;
   let blocked = false;
+  /** The beginning, as long as it can still become a call written as code. */
+  let held: string | undefined = '';
+  let isCode = false;
+
+  const pass = (delta: string): string => {
+    if (held === undefined) return isCode ? '' : delta;
+    held += delta;
+    const start = held.replace(/\s+/g, '');
+    isCode = WRITTEN_CALLS.some((call) => start.startsWith(call));
+    if (!isCode && !finishReason && WRITTEN_CALLS.some((call) => call.startsWith(start))) return '';
+    const opening = held;
+    held = undefined;
+    return isCode ? '' : opening;
+  };
 
   return {
     add(response) {
@@ -190,7 +199,7 @@ export function createTurnCollector(): TurnCollector {
         else if (part.text && !part.thought) delta += part.text;
       }
       text += delta;
-      return delta;
+      return pass(delta);
     },
 
     finish({ streamed }) {
@@ -199,6 +208,8 @@ export function createTurnCollector(): TurnCollector {
         throw new Failure('bad_reply', { detail: `finishReason ${finishReason}` });
       }
       if (streamed && !finishReason) throw new Failure('truncated');
+      if (isCode && calls.length === 0) throw new Failure('bad_reply', { detail: 'call written as text' });
+      if (isCode) text = '';
       if (!text && calls.length === 0) {
         throw new Failure(finishReason === FinishReason.MAX_TOKENS ? 'out_of_tokens' : 'empty');
       }

@@ -25,7 +25,15 @@ export function DayButton({
   if (!only) return null;
   if (others.length === 0) {
     return (
-      <Button variant="outline" size="sm" leadingIcon={icon} onClick={() => onPick(only.dayNumber)}>
+      <Button
+        variant="outline"
+        size="sm"
+        leadingIcon={icon}
+        onClick={(event) => {
+          // a double click adds it once
+          if (event.detail <= 1) onPick(only.dayNumber);
+        }}
+      >
         {label} {only.dayNumber}
       </Button>
     );
@@ -66,11 +74,6 @@ export interface PlaceActionsProps {
 
 export function PlaceActions({ point, addTo, moveTo, onFindAlternatives, onAsk }: PlaceActionsProps) {
   const directions = googleMapsDirectionsUrl({ destination: point });
-  const maps = googleMapsPlaceUrl({
-    name: point.name ?? '',
-    ...(point.coordinates ? { coordinates: point.coordinates } : {}),
-    ...(point.placeId ? { placeId: point.placeId } : {}),
-  });
   return (
     <div role="group" aria-label="Actions" className="flex flex-wrap gap-2">
       {addTo ? <DayButton label="Add to day" icon={<Plus aria-hidden="true" />} {...addTo} /> : null}
@@ -81,7 +84,7 @@ export function PlaceActions({ point, addTo, moveTo, onFindAlternatives, onAsk }
         </ExternalLink>
       ) : null}
       <ExternalLink
-        href={maps}
+        href={googleMapsPlaceUrl(point)}
         showHost={false}
         plain
         className={buttonClass({ variant: 'outline', size: 'sm' })}
