@@ -168,6 +168,22 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('20:00');
   });
 
+  it.each([
+    ['a winery', 'Cantina Antinori', ['winery', 'craft=winery'], 90],
+    ['a brewery that is a sight', 'Birrificio Porta', ['tourist_attraction', 'bar', 'brewery'], 90],
+    ['a pastry shop', 'Pasticceria Regoli', ['pastry', 'shop=pastry'], 45],
+  ])('takes %s for no dinner, and leaves the dinner in the plan', async (_what, name, types, minutes) => {
+    const places = fakePlaces([...romePlaces(), { name, location: near(0.003), types }]);
+    const dinner = stop('Osteria Corvo', { type: 'food', startTime: '20:00' });
+    const { itinerary } = await plan(
+      { mustVisit: name },
+      { deps: rome([[stop('Pantheon'), dinner]], places) },
+    );
+    expect(stopNamed(itinerary, name)).toMatchObject({ type: 'food', durationMinutes: minutes });
+    expect(stopNamed(itinerary, name).time < '19:00').toBe(true);
+    expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('20:00');
+  });
+
   it('does not take a must-see for the town it is named after, or for a neighbor of its name', async () => {
     const places = [
       { name: 'Rome Cathedral', location: near(0.003) },

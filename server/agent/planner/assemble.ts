@@ -161,11 +161,22 @@ function kindOfWish(place: PlaceSummary | undefined): StopType {
   return kind ?? 'culture';
 }
 
-const SNACKS = kindWords('cafe|coffee|tea|bakery|ice_cream|dessert');
+const SNACKS = kindWords(
+  'cafe|coffee|tea|bakery|pastry|confectionery|ice_cream|gelato|dessert|do(?:ugh)?nut|juice',
+);
 
 /** Somewhere for a coffee or an ice cream, and not for lunch or dinner. */
 const isSnackBar = ({ primaryType, types = [] }: PlaceSummary) =>
   primaryType ? SNACKS.test(primaryType) : types.some((t) => SNACKS.test(t)) && !types.includes('restaurant');
+
+const MAKERS = kindWords('winery|vineyard|brewery|distillery');
+const RESTAURANT = kindWords('restaurant');
+
+/** Where people go to see how wine or beer is made and to taste it: a visit by day, and no meal. */
+const isMaker = ({ primaryType = '', types = [] }: PlaceSummary) => {
+  const told = [primaryType, ...types];
+  return told.some((t) => MAKERS.test(t)) && !told.some((t) => RESTAURANT.test(t));
+};
 
 export async function assembleDays(
   ctx: AssembleContext,
@@ -441,10 +452,9 @@ function addMissingWishes(
       const place = resolution.status === 'matched' ? resolution.place : undefined;
       const type = kindOfWish(place);
       const snack = place !== undefined && type === 'food' && isSnackBar(place);
-      const table =
-        resolution.status === 'matched' && type === 'food' && !snack
-          ? tableAt(ctx, out, resolution)
-          : undefined;
+      const tasting = place !== undefined && type === 'food' && isMaker(place);
+      const meal = type === 'food' && !snack && !tasting;
+      const table = resolution.status === 'matched' && meal ? tableAt(ctx, out, resolution) : undefined;
       const at = table?.at ?? chooseDay(ctx, out, place?.location);
       if (at === undefined) {
         leaveOut(wish.name, 'too far from the rest of the trip');
@@ -459,8 +469,9 @@ function addMissingWishes(
           name: wish.name,
           query: wish.name,
           type,
-          start: table?.start ?? (snack ? 16 * 60 : undefined),
-          durationMinutes: snack ? 45 : type === 'food' ? MEAL_MINUTES : 90,
+          // between meals, or it would be taken for one
+          start: table?.start ?? (snack || tasting ? 16 * 60 : undefined),
+          durationMinutes: snack ? 45 : meal ? MEAL_MINUTES : 90,
           indoor: type !== 'nature',
           mustBook: false,
           why: 'You asked to see it.',
