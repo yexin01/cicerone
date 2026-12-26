@@ -570,7 +570,8 @@ async function attachPlaces(
     const city = day?.city ?? itinerary.destination;
     if (NOT_A_VENUE.has(type) || !isVenue(name, city) || searches >= MAX_SEARCHES) return undefined;
     searches += 1;
-    return search({ name, type, date: day?.date }, location || city, await placeOfDay(turn, day, signal));
+    const around = await placeOfDay(turn, day, signal);
+    return search({ name, type, date: day?.date }, location || city, around?.location);
   };
 
   const attachStay = async (stay: TripLogistics['accommodation']) => {
