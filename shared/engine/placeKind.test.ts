@@ -81,6 +81,22 @@ describe('kindOfPlace', () => {
     expect(kindOfPlace({}, '', 'City Park')).toBe('nature');
     expect(kindOfPlace({}, 'things to do', 'The Bishop')).toBeUndefined();
   });
+
+  it('is a meal for whoever asks for one, wherever it is served', () => {
+    const pub = { ...typed('pub', ['bar', 'restaurant', 'food'], 'Pub'), name: 'The Old Bakery' };
+    expect(kindOfPlace(pub, 'dinner', pub.name)).toBe('food');
+    expect(kindOfPlace(typed('hotel', ['lodging', 'restaurant']), 'breakfast near the river')).toBe('food');
+    expect(kindOfPlace(typed('market', ['food']), 'Lunch')).toBe('food');
+    expect(kindOfPlace(typed('bar', ['amenity=bar'], 'Bar'), 'Coffee')).toBe('food');
+    // nobody asked for one: the name on the door means nothing
+    expect(kindOfPlace(pub, '', pub.name)).toBe('nightlife');
+    expect(kindOfPlace(pub, 'live music', pub.name)).toBe('nightlife');
+    // or what they asked for is something else
+    expect(kindOfPlace(typed('market', ['food']), 'food market')).toBe('shopping');
+    expect(kindOfPlace(typed('museum', ['restaurant']), 'museum café')).toBe('culture');
+    // or nobody says that there is anything to eat
+    expect(kindOfPlace(typed('hotel', ['lodging']), 'dinner')).toBe('custom');
+  });
 });
 
 describe('visitOf', () => {

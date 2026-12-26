@@ -87,15 +87,29 @@ export const kindOfWords = (text: string): ActivityType | undefined =>
 
 export type PlaceTypes = Pick<PlaceSummary, 'primaryType' | 'primaryTypeLabel' | 'types'>;
 
+/** Besides what is called something to eat. */
+const SERVING: Kinds = [
+  ['food', EATING],
+  ['food', anyOf('bar|pub')],
+];
+
 /**
  * The kind of stop a place makes, by what its provider calls it, else by the first of the `words`
  * that says it (what was searched for, its name): a coffee museum is a museum, also one found near
- * the lunch spot.
+ * the lunch spot. Only whoever asks for a meal gets one wherever it is served: dinner in a pub or a
+ * hotel is a dinner.
  */
-export function kindOfPlace(place: PlaceTypes, ...words: string[]): ActivityType | undefined {
-  const { primaryType, primaryTypeLabel, types = [] } = place;
+export function kindOfPlace(
+  place: PlaceTypes & Partial<Pick<PlaceSummary, 'name'>>,
+  ...words: string[]
+): ActivityType | undefined {
+  const { primaryType, primaryTypeLabel, types = [], name } = place;
   const all = types.join(', ');
   const told = [primaryType, primaryTypeLabel, all];
+  // a pub called The Old Bakery is a pub
+  const wishes = words.filter((said) => said !== name).map((said) => kindIn(asked(said), OF_PLACES));
+  const isMeal = wishes.find((kind) => kind !== undefined) === 'food';
+  if (isMeal && told.some((text) => kindIn(text, SERVING))) return 'food';
   for (const text of told) {
     const kind = kindIn(text, OF_PLACES);
     if (kind) return kind;

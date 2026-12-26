@@ -51,6 +51,17 @@ describe('the stop a place becomes', () => {
     expect(stopFromPlace(cafe, { searched: 'dinner in Soho', title: cafe.name }).time).toBe('19:30');
   });
 
+  it('is the dinner that was searched for, also in a pub', () => {
+    const pub = { ...google, primaryType: 'pub', types: ['pub', 'bar', 'restaurant', 'food'] };
+    expect(stopFromPlace(pub, { searched: 'dinner' })).toMatchObject({
+      title: 'Dinner',
+      type: 'food',
+      time: '19:30',
+      durationMinutes: 90,
+    });
+    expect(stopFromPlace(pub)).toMatchObject({ title: 'Night out', type: 'nightlife' });
+  });
+
   it('is made of the words alone when no place was matched', () => {
     expect(stopFromPlace(undefined, { title: 'Dinner at Marta’s' })).toEqual({
       title: 'Dinner at Marta’s',
