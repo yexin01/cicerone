@@ -298,10 +298,13 @@ describe('editing', () => {
   });
 
   it('moves blocked time to another day at its own hour', async () => {
-    const { user } = await open(
-      variant({ uffizi: { type: 'blocked', title: 'Work call', time: '12:00', durationMinutes: 45 } }),
-    );
-    await fromMenu(user, 'Work call', /^Move to/);
+    const call = { type: 'blocked' as const, title: 'Work call', time: '12:00', durationMinutes: 45 };
+    const { user } = await open(variant({ uffizi: { ...call, coordinates: undefined } }));
+    await user.click(screen.getByRole('button', { name: 'More actions for Work call' }));
+    const move = await screen.findByRole('menuitem', { name: /^Move to/ });
+    // It is nowhere on the map.
+    expect(screen.queryByRole('menuitem', { name: 'Show on map' })).not.toBeInTheDocument();
+    await user.click(move);
     const dialog = await screen.findByRole('dialog', { name: 'Move Work call' });
     // Its time says where it goes.
     expect(within(dialog).queryByLabelText('Position')).not.toBeInTheDocument();

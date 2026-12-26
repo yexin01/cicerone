@@ -222,6 +222,18 @@ describe('insertActivityAtBestSlot', () => {
     expect(times(result.day)).toEqual(['09:00', '10:15', '11:30']);
   });
 
+  it('lets a visit wait for blocked time that starts at the same minute', () => {
+    const plan = day([act('a', '09:00'), act('b', '15:00'), act('c', '17:00')]);
+    const call = act('call', '15:00', { type: 'blocked' });
+    const result = insertActivityAtBestSlot(plan, call);
+    expect(ids(result.day)).toEqual(['a', 'call', 'b', 'c']);
+    expect(times(result.day)).toEqual(['09:00', '15:00', '16:15', '17:30']);
+    expect(result.warnings).toEqual({});
+    // Two fixed things at one time stay a clash the traveler has to settle.
+    const booked = day([act('a', '09:00'), act('b', '15:00', { isLocked: true })]);
+    expect(ids(insertActivityAtBestSlot(booked, call).day)).toEqual(['a', 'b', 'call']);
+  });
+
   it('chooses the smallest detour for an untimed activity', () => {
     const plan = day([at('south', '09:00', 0), at('mid', '11:00', 0.02), at('north', '14:00', 0.04)]);
     const untimed = withoutTime(at('new', '00:00', 0.03));

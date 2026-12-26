@@ -282,6 +282,8 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
   const previousStart = starts[index - 1];
   const travel = travelAfter(previous);
   const candidates: Candidate[] = [];
+  /** A visit cut by more than half is hardly one: only when nothing else helps. */
+  const lastResort: Candidate[] = [];
 
   const earliest = earliestStart(day, index);
   if (!staysPut(activity) && previous && earliest > start && earliest < MINUTES_PER_DAY + 5 * 60) {
@@ -290,7 +292,9 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
   if (previous && !staysPut(previous) && previousStart !== null && previousStart !== undefined) {
     const length = roundDown(start - travel - previousStart);
     if (fits(length, previous)) {
-      candidates.push(shorten(previous, length, `End ${previous.title} at ${clock(previousStart + length)}`));
+      (length * 2 < previous.durationMinutes ? lastResort : candidates).push(
+        shorten(previous, length, `End ${previous.title} at ${clock(previousStart + length)}`),
+      );
     }
     const sooner = roundDown(start - travel - previous.durationMinutes);
     if (sooner < previousStart && sooner >= earliestStart(day, index - 1)) {
@@ -303,8 +307,8 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
       const otherStart = starts[i];
       if (other === activity || staysPut(other) || otherStart === null || otherStart === undefined) return;
       if (otherStart >= end || otherStart + other.durationMinutes <= start) return;
-      const after = roundUpMinutes(end, 5);
-      const before = roundDown(start - other.durationMinutes);
+      const after = roundUpMinutes(end + travelAfter(activity), 5);
+      const before = roundDown(start - travelAfter(other) - other.durationMinutes);
       if (after < MINUTES_PER_DAY) {
         candidates.push(moveTo(other, after, `Move ${other.title} to ${clock(after)}`));
       }
@@ -313,7 +317,8 @@ function clashChanges(context: FixContext, at: Located, warning: ActivityWarning
   }
   candidates.push(...compact([swap(day, index, -1), swap(day, index, 1)]));
   candidates.push(...otherDays(context, at, ''));
-  return proven(context, at, warning.code, candidates);
+  const found = proven(context, at, warning.code, candidates);
+  return found.length > 0 ? found : proven(context, at, warning.code, lastResort);
 }
 
 /* The day window, arrival and departure ------------------------------- */
