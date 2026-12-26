@@ -1,5 +1,6 @@
 import lzString from 'lz-string';
 import { describe, expect, it, vi } from 'vitest';
+import { isForTheEvening } from './engine/schedule.ts';
 import { ItinerarySchema } from './schemas.ts';
 import type { Activity, Itinerary, TripLogistics } from './schemas.ts';
 import { act, leg, option, random, trip } from './__fixtures__/builders.ts';
@@ -226,6 +227,13 @@ describe('toShareable by default', () => {
 });
 
 describe('toShareable options', () => {
+  it('keeps the mark of what is meant for the evening, so that a copy leaves it there', () => {
+    const plan = trip([[act('view', '19:00', { type: 'nature', tags: ['outdoor', 'romantic', 'evening'] })]]);
+    const [view] = stops(toShareable(plan));
+    expect(view?.tags).toEqual(['outdoor', 'evening']);
+    expect(isForTheEvening(view!)).toBe(true);
+  });
+
   it('can keep the logistics', () => {
     const shared = toShareable(privateTrip(), { includeLogistics: true });
     expect(shared.logistics.arrival).toMatchObject({

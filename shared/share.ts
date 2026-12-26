@@ -10,6 +10,7 @@ import lzString from 'lz-string';
 import { ItinerarySchema } from './schemas.ts';
 import type { Activity, ActivityType, Itinerary, TravelLeg, TripLogistics } from './schemas.ts';
 import { haversineMeters } from './engine/geo.ts';
+import { EVENING_TAG } from './engine/schedule.ts';
 import { isValidDate } from './engine/time.ts';
 import { isSafeHttpUrl } from './links.ts';
 import { sanitizeForSharing } from './storage.ts';
@@ -38,6 +39,8 @@ const STAY_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
 const STAY_RADIUS_METERS = 150;
 /** This close it is the hotel's own breakfast room, whatever the stop is called. */
 const SAME_BUILDING_METERS = 30;
+/** Tags that say nothing about the traveler. */
+const PLAIN_TAGS: ReadonlySet<string> = new Set(['indoor', 'outdoor', EVENING_TAG]);
 const STAY_WORDS = /\b(check[\s-]?(in|out)|hotel|hostel|apartment|airbnb|accommodation|luggage)\b/i;
 /** A "check-in" that is about the journey, not the stay. */
 const JOURNEY_WORDS = /\b(flight|airport|train|ferry|bus)\b/i;
@@ -349,8 +352,8 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
     const travel = a.type === 'transport' || a.type === 'logistics';
     const price = a.priceDetail;
     // Tags can say what the traveler needs ("vegan", "step-free") and are shown nowhere. The weather
-    // check and the schedule read these three.
-    const setting = (a.tags ?? []).filter((tag) => /^(indoor|outdoor|evening)$/i.test(tag.trim()));
+    // check and the timing of a day read these three.
+    const setting = (a.tags ?? []).filter((tag) => PLAIN_TAGS.has(tag.trim().toLowerCase()));
     return defined({
       id: a.id,
       time: a.time,
