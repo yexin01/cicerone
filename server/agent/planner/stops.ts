@@ -3,7 +3,13 @@
  * place, coordinates and links come from the places provider and code.
  */
 import { activityMapsUrl, isSafeHttpUrl } from '../../../shared/links.ts';
-import { formatTime, normalizeTime, parseTime } from '../../../shared/engine/index.ts';
+import {
+  EARLIEST_EVENING,
+  EVENING_TAG,
+  formatTime,
+  normalizeTime,
+  parseTime,
+} from '../../../shared/engine/index.ts';
 import type { Activity, ActivityWarning, Itinerary } from '../../../shared/schemas.ts';
 import { STOP_TYPES, type DraftStop, type StopType } from './llmSchemas.ts';
 import { placeRef, type Resolution } from './resolve.ts';
@@ -86,6 +92,13 @@ export function priceOf(
   return { estimatedCost: cost, priceDetail };
 }
 
+/** By then museums have closed, and what is still planned indoors is a concert or a play. */
+const EVENING_INDOORS = 19 * 60;
+
+/** Whether the time is the point of a stop: outdoors for the light, indoors for what is on. */
+const isEvening = ({ type, indoor, start = 0 }: Proposal) =>
+  type !== 'food' && type !== 'nightlife' && start >= (indoor ? EVENING_INDOORS : EARLIEST_EVENING);
+
 /** The activity as proposed, before anything confirmed it. */
 export function proposedActivity(
   proposal: Proposal,
@@ -94,6 +107,7 @@ export function proposedActivity(
   fallbackStart: number,
   plan: PlanMoney,
 ): Activity {
+  const about = [proposal.indoor ? 'indoor' : 'outdoor', ...(isEvening(proposal) ? [EVENING_TAG] : [])];
   return {
     id,
     time: formatTime(Math.min(23 * 60 + 55, proposal.start ?? fallbackStart)),
@@ -106,7 +120,7 @@ export function proposedActivity(
     isLocked: false,
     feedback: 'neutral',
     verification: 'unverified',
-    tags: [...new Set([...proposal.tags, proposal.indoor ? 'indoor' : 'outdoor'])],
+    tags: [...new Set([...proposal.tags, ...about])],
     ...(proposal.why ? { why: proposal.why } : {}),
     ...(proposal.tips.length > 0 ? { tips: proposal.tips } : {}),
     ...(proposal.mustBook ? { bookingRequired: true } : {}),

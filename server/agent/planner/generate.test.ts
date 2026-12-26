@@ -12,6 +12,7 @@ import {
   drafts,
   failingPlaces,
   fakePlaces,
+  hours,
   near,
   plan,
   planRequest,
@@ -360,6 +361,56 @@ describe('generateTrip: scheduling', () => {
     const bar = stopNamed(itinerary, 'Bar Notte');
     expect(bar.warnings?.map((w) => w.code) ?? []).not.toContain('overlap');
     expect(bar.warnings?.map((w) => w.code) ?? []).not.toContain('closed');
+  });
+
+  describe('what is meant for the evening', () => {
+    // on the way from the lunch to the museum, so that the shortest walk passes it in the afternoon
+    const terrace = (open?: ReturnType<typeof hours>) => ({
+      name: 'Pincio Terrace',
+      location: near(-0.003, 0.003),
+      types: ['viewpoint'],
+      ...(open ? { hours: open } : {}),
+    });
+    const hall = { name: 'Teatro Corvo', location: near(-0.003, 0.002), types: ['theatre'] };
+    const planned = async (
+      evening: Parameters<typeof stop>[1] & { name: string },
+      place: Parameters<typeof fakePlaces>[0][number],
+      input: Parameters<typeof plan>[0] = {},
+    ) => {
+      const { name, ...extra } = evening;
+      const afternoon = stop('Capitoline Museums', { startTime: '14:30', durationMinutes: 90 });
+      const deps = rome([[lunch, afternoon, stop(name, extra)]], fakePlaces([...romePlaces(), place]));
+      const { itinerary } = await plan(input, { deps });
+      return stopsOf(itinerary).map((a) => `${a.time} ${a.title}`);
+    };
+    const sunset = { name: 'Pincio Terrace', indoor: false, startTime: '18:45', durationMinutes: 45 };
+
+    it('is not pulled into the afternoon to save a walk or to close a gap', async () => {
+      const [, museum, view] = await planned(sunset, terrace());
+      expect(museum).toMatch(/^14:\d\d Capitoline Museums$/);
+      expect(view).toBe('18:45 Pincio Terrace');
+      const concert = { name: 'Teatro Corvo', indoor: true, startTime: '20:00', durationMinutes: 90 };
+      expect((await planned(concert, hall)).at(-1)).toBe('20:00 Teatro Corvo');
+    });
+
+    it('goes where there is room for it when the place is shut by then', async () => {
+      const stops = await planned(sunset, terrace(hours('09:00', '18:00')));
+      const visit = stops.find((s) => s.endsWith('Pincio Terrace')) ?? '';
+      expect(visit).not.toBe('');
+      expect(visit < '17:20').toBe(true);
+    });
+
+    it('goes where there is room for it when the traveler has left by then', async () => {
+      const none = { type: 'flight' as const, location: '', time: '' };
+      const logistics = {
+        arrival: none,
+        departure: { ...none, type: 'train' as const, time: '19:00' },
+        accommodation: { name: '', address: '' },
+      };
+      const stops = await planned(sunset, terrace(), { logistics });
+      expect(stops).toHaveLength(3);
+      expect(stops.every((s) => s < '18:00')).toBe(true);
+    });
   });
 
   it('plans nothing before a late arrival or after an early departure', async () => {

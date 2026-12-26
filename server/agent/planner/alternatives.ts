@@ -132,7 +132,7 @@ export async function suggestAlternatives(
     }
     usedPlaces.add(resolution.place.id);
 
-    const draft = proposedActivity(proposal, activityId, city, start, {
+    const draft = proposedActivity({ ...proposal, start }, activityId, city, start, {
       travelers: itinerary.travelers ?? 1,
       currency: itinerary.currency,
     });

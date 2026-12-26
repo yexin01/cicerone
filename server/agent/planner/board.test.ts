@@ -161,6 +161,43 @@ describe('repairDays', () => {
     expect(result.notes).toEqual(['Day 1 holds more than fits into it: another day would help.']);
   });
 
+  describe('with a view meant for the evening', () => {
+    const view = (time: string) =>
+      at('view', time, { type: 'nature', durationMinutes: 60, tags: ['outdoor', 'evening'] });
+    const dinner = (time: string) => at('dinner', time, { type: 'food' });
+    const evening = (holds: { view: number; dinner: number }, opening: Record<string, OpeningHours> = {}) =>
+      rules(opening, {
+        slots: new Map([
+          ['view', 'evening'],
+          ['dinner', 'dinner'],
+        ]),
+        holds: new Map(Object.entries(holds)),
+      });
+    const seen = (result: ReturnType<typeof repair>) =>
+      result.days[0]?.activities.find((a) => a.id === 'view');
+
+    it('keeps its hour while the evening has room for it', () => {
+      const result = repair(
+        days([at('museum', '09:00'), view('18:00'), dinner('19:30')]),
+        evening({ view: 18 * 60, dinner: 19 * 60 }, { museum: MONDAYS_SHUT }),
+      );
+      expect(result.issues.map((i) => i.kind)).toEqual(['closed']);
+      expect(seen(result)).toMatchObject({ time: '18:00', tags: ['outdoor', 'evening'] });
+    });
+
+    it('has it seen by day rather than not at all', () => {
+      // both at eight: whichever comes second ends after ten
+      const result = repair(
+        days([at('museum', '09:00'), view('20:00'), dinner('20:00')]),
+        evening({ view: 20 * 60, dinner: 20 * 60 }),
+      );
+      expect(result.issues).toEqual([]);
+      expect(result.ids[0]).toHaveLength(3);
+      expect(seen(result)?.time).toBe('10:30');
+      expect(seen(result)?.tags).toEqual(['outdoor']);
+    });
+  });
+
   it('stays quick for a month in which every day is overfull', { timeout: 30_000 }, () => {
     const month = Array.from({ length: 30 }, (_, d): DayPlan => ({
       date: addDays('2027-03-29', d),

@@ -7,8 +7,7 @@
 
 import type { VerifyResponse } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
-import { TIME_BOUND } from '../../../shared/engine/ops.ts';
-import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
+import { SMALL_HOURS_END, isTimeBound, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
@@ -117,7 +116,7 @@ function retimeAfterLegs(day: DayPlan, first: number, options: LegApplyOptions):
   day.activities.forEach((activity, i) => {
     if (i <= first || activity.type === 'logistics') fixedIds.push(activity.id);
     const asked = options.pinned?.[activity.id];
-    if (!edited || TIME_BOUND.has(activity.type)) notBefore[activity.id] = activity.time;
+    if (!edited || isTimeBound(activity)) notBefore[activity.id] = activity.time;
     else if (asked !== undefined && notAfter(asked, starts[i])) notBefore[activity.id] = asked;
   });
   // Unknown journeys keep the gap they have unless the day is being rescheduled anyway.

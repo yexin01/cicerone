@@ -10,11 +10,15 @@ import type { Activity, ActivityWarning, DayPlan, LatLng } from '../schemas.ts';
 import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
 import {
+  EARLIEST_EVENING,
   EVENING,
+  EVENING_TAG,
   SMALL_HOURS_END,
   clearStaleLegs,
   indexByTime,
+  isForTheEvening,
   isNightOwl,
+  isTimeBound,
   nextActivityIds,
   quoted,
   stripLeg,
@@ -31,6 +35,8 @@ export const DEFAULT_DAY_END = '22:00';
  * day's timeline (a 00:30 bar after dinner is 24:30), which is what "earlier" and "later" mean here.
  */
 export { SMALL_HOURS_END, timelineStarts };
+/** What closing gaps and saving steps leave at its time of day. */
+export { EARLIEST_EVENING, EVENING_TAG, isForTheEvening, isTimeBound };
 
 export interface RetimeOptions {
   /** Start of the first activity. Default: the earliest time already on the day, else 09:00. */

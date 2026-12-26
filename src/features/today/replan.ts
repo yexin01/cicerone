@@ -12,6 +12,7 @@ import {
   dayEndMinutes,
   DEFAULT_DAY_END,
   DEFAULT_DAY_START,
+  isTimeBound,
   SMALL_HOURS_END,
   timelineStarts,
 } from '../../../shared/engine/schedule.ts';
@@ -20,7 +21,6 @@ import { getSelectedOption } from '../../../shared/engine/transport.ts';
 import { newId } from '../../../shared/id.ts';
 import type {
   Activity,
-  ActivityType,
   DayPlan,
   Itinerary,
   OpeningHours,
@@ -33,8 +33,6 @@ import { estimate } from './leave.ts';
 /** The reducer would otherwise re-time the day by its own rules, which know nothing of bookings. */
 export const EXACT = { retime: false } as const;
 
-/** Stops whose time of day is part of what they are: starting from now does not pull them earlier. */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set(['food', 'nightlife', 'transport', 'logistics']);
 const SHORTEST_VISIT = 15;
 const DEFAULT_TRAVEL = 15;
 const ROUND = 5;
@@ -340,7 +338,7 @@ function placeOnDay(
       overlapsIn(settled) -
       overlapsIn(slots) +
       others.filter((o, i) => runsLate(o, slots[i]!)).length +
-      Number(runsLate(placed, moved) || (TIME_BOUND.has(activity.type) && away > SAME_MEAL));
+      Number(runsLate(placed, moved) || (isTimeBound(activity) && away > SAME_MEAL));
     const score = [
       wrong,
       Number(checkOpen(hours?.[activity.id], day.date, placed.start, minutes).status === 'closed'),
@@ -476,7 +474,7 @@ function simulate(
   const remaining = new Set(candidates.map((s) => s.activity.id));
   const notBefore = new Map<string, number>();
   for (const { activity, start, status } of candidates) {
-    const keepsTime = request.mode.kind === 'late' || TIME_BOUND.has(activity.type);
+    const keepsTime = request.mode.kind === 'late' || isTimeBound(activity);
     const earliest =
       activity.id === request.startId
         ? floor
