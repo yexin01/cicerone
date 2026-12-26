@@ -45,8 +45,8 @@ export interface SyncDeps {
   now?: () => Date;
   /** How long a deletion stays local, so that Undo does not have to travel. */
   undoWindowMs?: number;
-  /** Send what the server refused before again: the reason may be gone. */
-  retryRefused?: boolean;
+  /** Try again what the server refused and what this app could not read: the reason may be gone. */
+  retryFailed?: boolean;
   signal?: AbortSignal | undefined;
 }
 
@@ -308,7 +308,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const wanted = new Set<string>();
   for (const [id, row] of rowFor) {
     if (row.deletedAt !== null) continue;
-    if (row.schemaVersion > SCHEMA_VERSION || own(before.unreadable, row.rowId) === row.version) {
+    const failedBefore = !deps.retryFailed && own(before.unreadable, row.rowId) === row.version;
+    if (row.schemaVersion > SCHEMA_VERSION || failedBefore) {
       unreadable.set(row.rowId, row.version);
       continue;
     }
@@ -527,7 +528,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     }
     if (link && link !== known)
       record(id, row?.deletedAt === null ? { ...link, archived: row.archived } : link);
-    if (deps.retryRefused && link?.state === 'rejected') link = { ...link, localUpdatedAt: '' };
+    if (deps.retryFailed && link?.state === 'rejected') link = { ...link, localUpdatedAt: '' };
 
     const pendingDelete = own(account.deletes, id) ?? null;
     const action = decide({

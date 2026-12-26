@@ -62,7 +62,7 @@ const AccountSchema = z.object({
   away: z.record(z.string(), z.string()).catch({}),
   /** Local trip id -> writes on their way, latest last. */
   sent: z.record(z.string(), z.array(SentSchema)).catch({}),
-  /** Cloud row id -> version of rows this app cannot read; they are left alone. */
+  /** Cloud row id -> version of rows this app cannot read; they are left alone until it is loaded again. */
   unreadable: z.record(z.string(), z.string()).catch({}),
   profile: ProfileBaseSchema.optional().catch(undefined),
   /** This account's profile, kept while another one uses the browser: it has changes not yet sent. */
