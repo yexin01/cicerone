@@ -108,7 +108,7 @@ async function fakeProject(page: Page) {
         return answer(route, {});
       case '/rest/v1/travels':
         return table(route, travels, url);
-      case '/rest/v1/profiles':
+      case '/rest/v1/traveler_profiles':
         return table(route, profiles, url);
       default:
         return answer(route, { message: `not faked: ${url.pathname}` }, 404);

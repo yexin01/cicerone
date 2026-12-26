@@ -5,11 +5,11 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { sampleItinerary, setupMswServer } from '../../../test/msw/server.ts';
 import { RemoteError } from './remote.ts';
-import { createSupabaseRemote } from './supabaseRemote.ts';
+import { createSupabaseRemote, remoteError } from './supabaseRemote.ts';
 
 const server = setupMswServer();
 const TRAVELS = 'https://project.example/rest/v1/travels';
-const PROFILES = 'https://project.example/rest/v1/profiles';
+const PROFILES = 'https://project.example/rest/v1/traveler_profiles';
 const VERSION = '2026-01-01T00:00:01.000123+00:00';
 
 // Built the way the app builds it.
@@ -211,9 +211,23 @@ describe('failures', () => {
     [503, '', 'unavailable', 'server'],
     [400, '22P02', 'invalid input', 'rejected'],
     [413, '', 'too large', 'rejected'],
+    [413, 'PT413', 'This trip is too large to store.', 'rejected'],
+    [403, 'PT403', 'This account is full.', 'rejected'],
+    [405, '25006', 'cannot execute INSERT in a read-only transaction', 'server'],
   ] as const)('%i %s is reported as %s', async (status, code, message, kind) => {
     server.use(http.get(TRAVELS, () => refusal(status, code, message)));
     await expect(failureKind(remote().listTrips())).resolves.toBe(kind);
+  });
+
+  it('says what can be done about a refusal', async () => {
+    const why = (status: number, code: string) =>
+      remoteError({ error: { code, message: '' }, status }).refusal;
+    expect([why(413, ''), why(413, 'PT413'), why(403, 'PT403'), why(400, '22P02')]).toEqual([
+      'size',
+      'size',
+      'space',
+      undefined,
+    ]);
   });
 
   it.each([200, 403])('does not take a page from something in between (%i) for a refusal', async (status) => {

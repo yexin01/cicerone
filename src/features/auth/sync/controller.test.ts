@@ -205,6 +205,24 @@ describe('trouble', () => {
     expect(status).toMatchObject({ state: 'synced', rejected: 1 });
     expect(cloud.live('user-a')).toHaveLength(1);
   });
+
+  it('sends what was refused again when asked to, also in the middle of a pass, but not by the clock', async () => {
+    cloud.refused.add(TRIP);
+    added();
+    const controller = await start();
+    const sent = () => cloud.sent.filter((json) => json.includes(TRIP)).length;
+    expect(sent()).toBe(1);
+    await wait(2 * TIMING.period);
+    expect(sent()).toBe(1);
+
+    cloud.refused.clear();
+    const running = controller.sync();
+    void controller.sync();
+    await running;
+    await wait(1);
+    expect(status).toMatchObject({ state: 'synced', rejected: 0 });
+    expect(cloud.live('user-a')).toHaveLength(1);
+  });
 });
 
 describe('looking for changes made elsewhere', () => {

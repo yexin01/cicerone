@@ -56,6 +56,10 @@ interface Answer {
 const MISSING_COLUMN = '42703';
 /** Missing tables, columns, functions: the migrations have not been applied. */
 const SETUP_CODES = new Set(['42P01', MISSING_COLUMN, 'PGRST202', 'PGRST204', 'PGRST205']);
+/** The database takes no writes at the moment, as when a project has filled its disk. */
+const READ_ONLY = '25006';
+/** Raised by `supabase/migrations/..._limits.sql`. */
+const ACCOUNT_FULL = 'PT403';
 
 export function remoteError({ error, status }: Pick<Answer, 'error' | 'status'>): RemoteError {
   const code = error?.code ?? '';
@@ -67,9 +71,15 @@ export function remoteError({ error, status }: Pick<Answer, 'error' | 'status'>)
   if (SETUP_CODES.has(code) || (code === '42501' && /permission denied/i.test(error!.message))) {
     return new RemoteError('setup', 'Cloud storage is not set up on this server yet.');
   }
-  // Only the database, whose refusals carry a code, or a size limit in front of it says no for good.
-  // A page from anything else on the way is not about this trip.
-  const refused = status === 413 || (status < 500 && code !== '');
+  if (status === 413) {
+    return new RemoteError('rejected', 'This trip is too large to keep in your account.', 'size');
+  }
+  if (code === ACCOUNT_FULL) {
+    return new RemoteError('rejected', 'Your account is full. Delete trips you no longer need.', 'space');
+  }
+  // Only the database, whose refusals carry a code, says no for good. A page from anything else on
+  // the way is not about this trip.
+  const refused = status < 500 && code !== '' && code !== READ_ONLY;
   if (!refused || status === 408 || status === 429) {
     return new RemoteError('server', 'The server is busy. Trying again shortly.');
   }
@@ -105,7 +115,7 @@ export function createSupabaseRemote(
 ): RemoteStore {
   const stop = signal ?? new AbortController().signal;
   const travels = () => client.from('travels');
-  const profiles = () => client.from('profiles');
+  const profiles = () => client.from('traveler_profiles');
   /** The migrations have not been run on this project yet. */
   let first = false;
   /** Rows of either table in the current form. */

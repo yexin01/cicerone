@@ -28,7 +28,7 @@ import {
 import { decide, isDirty, settledLink } from './decide.ts';
 import { hasSubstance, mergeProfiles, profileBase, profileHash, readRemoteProfile } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
-import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
+import type { Refusal, RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 import { accountIn } from './state.ts';
 import type { ProfileBase, SentTrip, SyncStateStore, TripLink } from './state.ts';
 
@@ -44,6 +44,8 @@ export interface SyncDeps {
   now?: () => Date;
   /** How long a deletion stays local, so that Undo does not have to travel. */
   undoWindowMs?: number;
+  /** Send what the server refused before again: the reason may be gone. */
+  retryRefused?: boolean;
   signal?: AbortSignal | undefined;
 }
 
@@ -60,8 +62,9 @@ export interface SyncReport {
   uploaded: number;
   /** Cloud rows this app cannot read. */
   unreadable: number;
-  /** Trips the server refuses as they are. */
+  /** Trips the server refuses as they are, and why, if it gave a reason that applies to all. */
   rejected: number;
+  refusal: Refusal | undefined;
   /** Something changed while syncing: run another pass. */
   again: boolean;
   /** A deletion is waiting out its undo window. */
@@ -82,6 +85,8 @@ const READ_ONLY_MESSAGE =
   'Trips from your account are shown here, but changes are only saved in this browser until this server is updated.';
 const NO_PROFILES_MESSAGE =
   'Your trips are synced. Your travel profile is only saved in this browser until this server is updated.';
+const PROFILE_REFUSED_MESSAGE =
+  'Your trips are synced. The server did not accept your travel profile, so it is only saved in this browser.';
 
 interface Saved {
   trip: Itinerary;
@@ -228,6 +233,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     uploaded: 0,
     unreadable: 0,
     rejected: 0,
+    refusal: undefined,
     again: false,
     wakeInMs: null,
     failure: null,
@@ -393,6 +399,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
       record(id, {
         ...liveLink({ rowId, version: row?.version ?? '' }, saved, agreed),
         state: 'rejected',
+        refusal: error.refusal,
       });
       return;
     }
@@ -508,7 +515,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
 
     const account = state.account(userId);
     const known = own(account.trips, id) ?? null;
-    const link = row ? settledLink(known, own(account.sent, id) ?? [], row, cloud?.print) : known;
+    let link = row ? settledLink(known, own(account.sent, id) ?? [], row, cloud?.print) : known;
     let saved = mine.has(id) ? savedTrip(trips, id) : null;
     // Archiving is a change of its own: the side that did it since both last agreed is right.
     if (
@@ -523,6 +530,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     }
     if (link && link !== known)
       record(id, row?.deletedAt === null ? { ...link, archived: row.archived } : link);
+    if (deps.retryRefused && link?.state === 'rejected') link = { ...link, localUpdatedAt: '' };
 
     const pendingDelete = own(account.deletes, id) ?? null;
     const action = decide({
@@ -599,6 +607,12 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
           else delete next.deletes[id];
           delete next.sent[id];
           next.trips[id] = { rowId, version, localUpdatedAt, archived: false, state: 'deleted' };
+          for (const other of Object.values(next.trips)) {
+            if (other.refusal !== 'space') continue;
+            // There is room now: as good as changed.
+            other.localUpdatedAt = '';
+            report.again = true;
+          }
         });
         return;
       }
@@ -673,7 +687,10 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   state.updateAccount(userId, (account) => {
     account.away = {};
     account.unreadable = Object.fromEntries(unreadable);
-    report.rejected = Object.values(account.trips).filter((l) => l.state === 'rejected').length;
+    const refused = Object.values(account.trips).filter((l) => l.state === 'rejected');
+    const [reason, ...others] = new Set(refused.map((l) => l.refusal));
+    report.rejected = refused.length;
+    report.refusal = others.length === 0 ? reason : undefined;
   });
   report.unreadable = unreadable.size;
 
@@ -687,7 +704,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
     if (!(error instanceof RemoteError) || error.kind === 'offline' || error.kind === 'auth') {
       throw error;
     }
-    report.failure = error.kind === 'setup' ? new RemoteError('setup', NO_PROFILES_MESSAGE) : error;
+    const message = { setup: NO_PROFILES_MESSAGE, rejected: PROFILE_REFUSED_MESSAGE, server: '' }[error.kind];
+    report.failure = message ? new RemoteError(error.kind, message) : error;
   }
 
   if (!report.failure) {

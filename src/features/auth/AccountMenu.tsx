@@ -290,8 +290,13 @@ function SignedIn({
       ) : null}
       {sync.rejected > 0 ? (
         <p className="text-caption text-muted-foreground">
-          The server did not accept {plural(sync.rejected, 'trip', 'trips')}.{' '}
-          {sync.rejected === 1 ? 'It stays' : 'They stay'} in this browser.
+          {sync.refusal === 'space'
+            ? `Your account is full. ${plural(sync.rejected, 'trip is', 'trips are')} only in this browser. Delete trips you no longer need to make room.`
+            : `${
+                sync.refusal === 'size'
+                  ? `${plural(sync.rejected, 'trip is', 'trips are')} too large for your account.`
+                  : `The server did not accept ${plural(sync.rejected, 'trip', 'trips')}.`
+              } ${sync.rejected === 1 ? 'It stays' : 'They stay'} in this browser.`}
         </p>
       ) : null}
       {sync.localOnly > 0 || sync.profileLocal ? (

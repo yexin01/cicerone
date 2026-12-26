@@ -20,6 +20,8 @@ export class FakeCloud {
   readonly answersLost = new Set<Method>();
   /** Rows the server refuses to take, by trip id. */
   readonly refused = new Set<string>();
+  /** How many trips fit into an account. */
+  room = Infinity;
   /** The migrations have not been run: the table has no versions and nothing may be written to it. */
   outdated = false;
   offline = false;
@@ -111,6 +113,7 @@ export class FakeCloud {
           const taken = [...this.rows.values()].some((r) => r.userId === userId && r.clientId === clientId);
           if (taken || this.rows.has(rowId)) return null;
           const data = take(clientId, upload);
+          if (this.live(userId).length >= this.room) throw new RemoteError('rejected', 'Full.', 'space');
           const version = this.stamp();
           this.rows.set(rowId, {
             userId,

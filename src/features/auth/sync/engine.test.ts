@@ -22,7 +22,8 @@ beforeEach(() => {
 });
 
 const florence = (overrides: Partial<Itinerary> = {}) => sampleItinerary(overrides);
-const oslo = () => sampleItinerary({ id: 'trip-oslo', destination: 'Oslo', title: 'Oslo' });
+const oslo = (overrides: Partial<Itinerary> = {}) =>
+  sampleItinerary({ id: 'trip-oslo', destination: 'Oslo', title: 'Oslo', ...overrides });
 const rowsOf = (user = 'user-a') => cloud.live(user);
 const rowFor = (clientId: string) =>
   [...cloud.rows.values()].find((r) => (r.clientId ?? r.rowId) === clientId)!;
@@ -799,6 +800,39 @@ describe('failures', () => {
     device.rename('trip-florence', 'Shorter now');
     await device.sync();
     expect(rowsOf()).toHaveLength(2);
+  });
+
+  it('sends a refused trip again when asked to: the server may take it now', async () => {
+    const { laptop: device, id } = await twoDevices();
+    cloud.refused.add(id).add('trip-oslo');
+    device.rename(id, 'Refused');
+    device.trips.getState().createTrip(oslo());
+    expect(await device.sync({ retryRefused: true })).toMatchObject({ rejected: 2, refusal: undefined });
+    cloud.refused.clear();
+    expect((await device.sync()).rejected).toBe(2);
+    expect(await device.sync({ retryRefused: true })).toMatchObject({ rejected: 0, uploaded: 2 });
+    expect(rowsOf().map((r) => r.destination)).toEqual(['Florence', 'Oslo']);
+    expect(titleIn('trip-florence')).toBe('Refused');
+  });
+
+  it('says when an account is full, and fills the room a deletion makes', async () => {
+    cloud.room = 1;
+    const device = createDevice(cloud, clock);
+    const trips = device.trips.getState();
+    trips.createTrip(florence());
+    await device.sync();
+    trips.createTrip(oslo());
+    trips.createTrip(oslo({ id: 'trip-oslo-2' }));
+    expect(await device.sync()).toMatchObject({ rejected: 2, refusal: 'space', again: false });
+    expect(device.pending()).toBe(0);
+
+    trips.deleteTrip('trip-florence');
+    expect(await device.sync()).toMatchObject({ uploaded: 1, rejected: 1, refusal: 'space', again: false });
+    expect(rowsOf()).toHaveLength(1);
+    // Not hammered while nothing changes.
+    const sent = cloud.sent.length;
+    await device.sync();
+    expect(cloud.sent).toHaveLength(sent);
   });
 
   it('a refused trip is not replaced by what another device changed', async () => {

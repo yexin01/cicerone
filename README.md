@@ -142,8 +142,8 @@ themselves. Do not serve the API from anything that passes a client's own header
 - **Rotate your Gemini key.** The previous version compiled it into the JavaScript sent to every
   visitor, so treat it as public.
 - Trips saved in the browser are picked up automatically. The Supabase `travels` table is kept and
-  extended by the migrations. They **replace every earlier access policy** on `travels` and
-  `profiles` with "your own rows only", so back up first and re-add any extra policy you need.
+  extended by the migrations. They **replace every earlier access policy** on `travels` with "your
+  own rows only", so back up first and re-add any extra policy you need.
 - Until the migrations have run, people can sign in (their old password still works) and open the
   trips in their account, but nothing new is synced and there are no short links. The app says so.
 
@@ -192,7 +192,6 @@ These come from the providers' terms; this is a description, not legal advice.
 - Booking and map links are built from documented URL formats and may change.
 - Opening hours from OpenStreetMap are weekly patterns; holidays may differ.
 - The rate limit and caches live in one server instance.
-- The database sets no size limit on what a signed-in user stores, and an attached PDF is limited by
-  size (3 MB), not by page count, so a long one costs more model tokens.
+- An attached PDF is limited by size (3 MB), not by page count, so a long one costs more model tokens.
 - Inside the assistant, place names from OpenStreetMap and your own profile text reach the model
   as plain text; the assistant can only propose changes, which you approve.

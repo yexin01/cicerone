@@ -22,16 +22,17 @@ const LinkSchema = z.object({
   archived: z.boolean(),
   /**
    * `deleted`: the trip is deleted in the cloud. `detached`: kept in this browser only.
-   * `rejected`: the server refused it; it is tried again once it changes.
+   * `rejected`: the server refused it; it is tried again once it changes, or there may be room.
    */
   state: z.enum(['live', 'deleted', 'detached', 'rejected']),
+  refusal: z.enum(['size', 'space']).optional().catch(undefined),
   /** Fingerprint of the plan in the cloud at that version: a new version of the same plan is no edit. */
   print: z.string().optional(),
 });
 export type TripLink = z.infer<typeof LinkSchema>;
 
 /** A write that has not been answered. If the answer never comes, this tells what is its result. */
-const SentSchema = LinkSchema.omit({ version: true, state: true }).extend({
+const SentSchema = LinkSchema.omit({ version: true, state: true, refusal: true }).extend({
   /** Set when it was a deletion. */
   deletedAt: z.string().optional(),
 });

@@ -63,12 +63,17 @@ export interface RemoteStore {
  */
 export type RemoteErrorKind = 'offline' | 'auth' | 'setup' | 'rejected' | 'server';
 
+/** Why a write was refused, if it is something to act on: too large, or no room left in the account. */
+export type Refusal = 'size' | 'space';
+
 export class RemoteError extends Error {
   readonly kind: RemoteErrorKind;
+  readonly refusal: Refusal | undefined;
 
-  constructor(kind: RemoteErrorKind, message: string) {
+  constructor(kind: RemoteErrorKind, message: string, refusal?: Refusal) {
     super(message);
     this.name = 'RemoteError';
     this.kind = kind;
+    this.refusal = refusal;
   }
 }

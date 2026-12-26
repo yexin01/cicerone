@@ -4,7 +4,7 @@ Everything here is optional. Without it Cicerone keeps trips in the browser and 
 
 ## 1. Create the tables
 
-The three files in `migrations/` are safe to run on an empty project, on a project that already has
+The four files in `migrations/` are safe to run on an empty project, on a project that already has
 the first version's `travels` table with trips in it, and more than once. Back up first all the same
 (Dashboard, Database, Backups).
 
@@ -27,8 +27,10 @@ What the migrations do:
   again afterwards if you had extra ones, knowing that policies add up.
 - `get_shared_travel(token)` is the only thing a signed-out visitor can call. It returns the copy that
   was prepared for sharing, for that exact token.
-- `profiles` holds one row per user: the traveler profile. If your project already has another table
-  with this name, the migration stops and says so.
+- `traveler_profiles` holds one row per user: the traveler profile.
+- One trip may take 5 MB, a profile 1 MB and a whole account 50 MB, so that nobody can fill the
+  database. Trips made in the app stay far below that: 30 days with 600 stops take 1 to 2 MB. The
+  numbers are at the top of the functions in the last file; the app says so when one is reached.
 
 ## 2. Configure sign-in
 

@@ -428,6 +428,29 @@ describe('signed in', () => {
     expect(await within(menu).findByText('All changes saved')).toBeInTheDocument();
   });
 
+  it('says why trips are only in this browser, and what helps', async () => {
+    cloud.room = 0;
+    addTrip();
+    const user = renderApp();
+    const menu = await openMenu(user);
+    expect(
+      await within(menu).findByText(/Your account is full\. 1 trip is only in this browser\. Delete trips/),
+    ).toBeInTheDocument();
+
+    cloud.room = Infinity;
+    cloud.refused.add('trip-florence');
+    await user.click(within(menu).getByRole('button', { name: 'Sync now' }));
+    expect(
+      await within(menu).findByText('The server did not accept 1 trip. It stays in this browser.'),
+    ).toBeInTheDocument();
+
+    cloud.refused.clear();
+    await user.click(within(menu).getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(cloud.live('user-a')).toHaveLength(1));
+    expect(await within(menu).findByText('All changes saved')).toBeInTheDocument();
+    expect(within(menu).queryByText(/in this browser\./)).not.toBeInTheDocument();
+  });
+
   it('deletes the cloud data only after the word is typed, keeping the trips here', async () => {
     addTrip();
     const user = renderApp();
