@@ -1,11 +1,18 @@
 /** Small, conservative string helpers for text on its way to a traveler or into a prompt. */
 import { clip } from '../../lib/prompt.ts';
 
-const BREAKING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+/** Soft hyphens, zero-width spaces and the like. The two joiners are part of some scripts and emoji. */
+const INVISIBLE = /(?![\u200c\u200d])\p{Cf}/gu;
 
 /** One clean line: no control or invisible characters, bounded. */
 export function oneLine(text: string, max: number): string {
-  return clip(text.replace(BREAKING, ' ').replace(/\s+/g, ' ').trim(), max);
+  return clip(
+    text
+      .replace(INVISIBLE, '')
+      .replace(/[\p{Cc}\s]+/gu, ' ')
+      .trim(),
+    max,
+  );
 }
 
 /** How a link can begin. */

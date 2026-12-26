@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLinkFilter, withoutUrls } from './text.ts';
+import { createLinkFilter, oneLine, withoutUrls } from './text.ts';
 
 /** The whole answer after the filter has seen it in pieces of `size` characters. */
 function filtered(answer: string, size = 7): string {
@@ -8,6 +8,18 @@ function filtered(answer: string, size = 7): string {
   for (let at = 0; at < answer.length; at += size) out += filter.push(answer.slice(at, at + size));
   return out + filter.flush();
 }
+
+describe('one clean line', () => {
+  it.each([
+    ['Kunst\u00adhalle  Ba\u200bsel', 'Kunsthalle Basel'],
+    ['\u202eevil\u202c \u2066name\u2069\ufeff', 'evil name'],
+    ['first\r\n\u2028second\u0000\tthird', 'first second third'],
+    // a family and a flag are several signs joined; Persian and Hindi words hold joiners too
+    ['👨\u200d👩\u200d👧 at خانه\u200cها', '👨\u200d👩\u200d👧 at خانه\u200cها'],
+  ])('keeps the words whole: %j', (text, expected) => {
+    expect(oneLine(text, 200)).toBe(expected);
+  });
+});
 
 describe('removing links from model text', () => {
   it('leaves nothing that Markdown could still read as a link', () => {
