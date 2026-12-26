@@ -41,7 +41,8 @@ export async function planTrip(
   }
   await page.getByRole('button', { name: 'Plan my trip' }).click();
   await page.waitForURL(/\/trip\/[^/]+$/);
-  await expect(stopList(page, 1)).toBeVisible();
+  // not day 1: of a trip that has begun, the days that are over stay empty
+  await expect(page.getByRole('list', { name: /^Day \d+ stops$/ }).first()).toBeVisible();
   return page.url();
 }
 

@@ -49,7 +49,8 @@ export interface SavedPin extends PinBase {
 
 export interface PreviewPin extends PinBase {
   kind: 'preview';
-  place: PlaceSummary;
+  /** Missing where nothing on the map was matched to it. */
+  place?: PlaceSummary;
   source: PreviewPlaces['source'];
   /** The one its source is pointing at. */
   active: boolean;
@@ -284,6 +285,23 @@ function previewPins(preview: PreviewPlaces | null, withholdGoogle: boolean) {
       place,
       source: preview!.source,
       active: preview!.activeId === place.id,
+    });
+  }
+  for (const { name, location } of preview?.unmatched ?? []) {
+    if (!isValidCoordinates(location)) continue;
+    const key = `preview:${name}@${location.lat},${location.lng}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const prefix = `${PREVIEW_PREFIX[preview!.source]}, not matched`;
+    const { source } = preview!;
+    pins.push({
+      key,
+      kind: 'preview',
+      at: location,
+      title: name,
+      name: `${prefix}: ${name}`,
+      source,
+      active: false,
     });
   }
   return { pins, hidden };

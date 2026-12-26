@@ -5,6 +5,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
+import { WorkspaceContext } from '../../app/trip/workspaceContext.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -161,6 +162,32 @@ describe('reviewing before saving', () => {
     expect(rows().at(-1)).toHaveAccessibleName('Ramen counter');
     expect(rows().at(-1)).not.toBeChecked();
     expect(card).toHaveTextContent('Far from this trip');
+  });
+
+  it('shows every ticked place that has a position on the map, matched or not', async () => {
+    act(() => useUiStore.getState().openPanel('inbox'));
+    const workspace = { mode: 'phone', mapVisible: false, activePanel: 'inbox' } as const;
+    const noop = () => undefined;
+    const doing = { openPanel: noop, closePanel: noop, showMap: noop, showPlan: noop };
+    show(
+      <WorkspaceContext value={{ ...workspace, ...doing }}>
+        <ImportInbox tripId="trip-florence" />
+      </WorkspaceContext>,
+    );
+    await readNotes();
+    const card = await review();
+    expect(card).toHaveTextContent('Pinned where your source puts it');
+    expect(screen.getByRole('button', { name: 'Show 2 places on the map' })).toBeVisible();
+    const preview = () => useUiStore.getState().previewPlaces;
+    expect(preview()).toMatchObject({
+      source: 'import',
+      places: [{ name: 'Da Enzo' }],
+      unmatched: [{ name: 'Boboli terrace' }],
+    });
+
+    await user().click(within(card).getByRole('checkbox', { name: 'Boboli terrace' }));
+    expect(screen.getByRole('button', { name: 'Show 1 place on the map' })).toBeVisible();
+    expect(preview()?.unmatched).toEqual([]);
   });
 
   it('lets an unmatched place be matched by hand', async () => {
