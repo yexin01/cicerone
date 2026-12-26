@@ -122,8 +122,6 @@ describe('the day shown', () => {
     ui().resetForTrip(tripId);
   };
 
-  beforeEach(() => sessionStorage.clear());
-
   it('is still shown when the page is loaded again', () => {
     ui().resetForTrip('a');
     ui().selectDay(3);
