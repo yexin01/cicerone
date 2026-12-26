@@ -350,7 +350,7 @@ function simulate(
   // whose time was still to come is set down before now, in a gap where it is in nobody's way.
   const now = roundUpMinutes(request.nowMin, ROUND);
   const taken = stops
-    .filter((s) => s.status !== 'done' && (s.fixed || s.start < now))
+    .filter((s) => s.start < now || (s.fixed && s.status !== 'done'))
     .map((s) => ({ from: s.start - DEFAULT_TRAVEL, to: s.end + DEFAULT_TRAVEL }));
   const setBack = new Map<string, number>();
   for (const stop of stops) {

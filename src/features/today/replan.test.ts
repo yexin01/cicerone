@@ -385,6 +385,33 @@ describe('awkward days', () => {
     expect(plan.itinerary.days[0]!.activities.find((a) => a.id === 's1')!.time).toBe('12:30');
   });
 
+  it('never sets a stop ticked off early on top of another that is over', () => {
+    const itinerary = dayOf(
+      's0 09:00 90 culture | s1 11:00 45 culture | s2 12:30 75 food | s3 14:00 60 culture | s4 16:00 120 culture | s5 20:00 90 food B',
+    );
+    const plan = planReplan(
+      request({ itinerary, nowMin: at(15, 10), startId: 's3', doneIds: new Set(['s0', 's1', 's2', 's4']) }),
+    )!;
+    expect(plan.blocker).toBeNull();
+    const times = timesOf(plan.itinerary);
+    for (const was of ['s0 09:00', 's1 11:00', 's2 12:30', 's5 20:00']) expect(times).toContain(was);
+
+    // Pushing what is over used to reach the booked dinner, with nothing left to choose.
+    const evening = planReplan(
+      request({
+        itinerary: dayOf(
+          's0 09:30 90 culture | s1 11:15 45 culture | s2 12:30 75 food | s3 14:00 120 culture | s4 16:30 60 nature | s5 19:00 75 food B | s6 20:45 120 leisure',
+        ),
+        nowMin: at(15, 23),
+        mode: { kind: 'late', delayMinutes: 10 },
+        startId: 's4',
+        doneIds: new Set(['s0', 's1', 's2', 's6']),
+      }),
+    )!;
+    expect(evening.blocker).toBeNull();
+    expect(fateOf(evening)).toEqual(['s4 16:40 moved', 's5 19:00 held']);
+  });
+
   it('can start from a stop left over from the morning without disturbing a booking', () => {
     const plan = planReplan(
       request({
