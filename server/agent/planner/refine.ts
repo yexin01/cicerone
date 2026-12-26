@@ -39,7 +39,7 @@ import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
-import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import { fileStop, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
 
@@ -415,26 +415,19 @@ function refineRules(
   { frozen, now, replan }: { frozen: ReadonlySet<string>; now?: Moment; replan: boolean },
 ): Rules {
   const base = dayWindow(preferences);
-  const last = original.days.at(-1)?.dayNumber;
-  const first = original.days[0]?.dayNumber;
+  const numbers = original.days.map((d) => d.dayNumber);
   const slots = new Map<string, Slot>();
   const holds = new Map<string, number>();
   for (const activity of checked.days.flatMap((d) => d.activities)) {
-    const time = tryParseTime(activity.time) ?? undefined;
-    const slot = slotOf(activity.type, time);
-    slots.set(activity.id, slot);
+    fileStop(activity, { slots, holds });
+    const time = tryParseTime(activity.time);
     // an edit keeps the rest of the plan where it was; replanning only holds meals and nights out
-    const late = time === undefined ? undefined : onTimeline(activity.type, time);
-    const hold = replan ? holdFor(slot, late) : time;
-    if (hold !== undefined) holds.set(activity.id, hold);
+    if (!replan && time !== null) holds.set(activity.id, time);
   }
   const pace = paceSettings(preferences.pace);
   return {
     windowFor: (day) => {
-      const window = travelDayWindow(base, original.logistics, {
-        isFirst: day.dayNumber === first,
-        isLast: day.dayNumber === last,
-      });
+      const window = travelDayWindow(base, original.logistics, day.dayNumber, numbers);
       if (day.date !== now?.date) {
         // the traveler may have planned earlier or later than the usual day
         const starts = timelineStarts(day.activities).flatMap((s) => s ?? []);

@@ -14,6 +14,7 @@ import {
   type RetimeResult,
   SMALL_HOURS_END,
   timelineStarts,
+  tryParseTime,
 } from '../../../shared/engine/index.ts';
 import type { Activity, ActivityType, DayPlan, OpeningHours } from '../../../shared/schemas.ts';
 import type { DayWindow } from './context.ts';
@@ -47,6 +48,19 @@ const HOLDS: Partial<Record<Slot, [earliest: number, latest: number]>> = {
 export function holdFor(slot: Slot, proposed: number | undefined): number | undefined {
   const range = HOLDS[slot];
   return range && Math.min(range[1], Math.max(range[0], proposed ?? range[0]));
+}
+
+/** Files a stop under the part of the day its own time puts it in, with the hold that goes with it. */
+export function fileStop(
+  { id, type, time }: Activity,
+  { slots, holds }: { slots: Map<string, Slot>; holds: Map<string, number> },
+): void {
+  const minutes = tryParseTime(time) ?? undefined;
+  const slot = slotOf(type, minutes);
+  const hold = holdFor(slot, minutes === undefined ? undefined : onTimeline(type, minutes));
+  slots.set(id, slot);
+  if (hold === undefined) holds.delete(id);
+  else holds.set(id, hold);
 }
 
 export interface ScheduleOptions {

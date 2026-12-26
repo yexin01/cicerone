@@ -105,6 +105,24 @@ describe('timing', () => {
     expect(result.byActivity.missed?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'error' });
     expect(result.byActivity.missed?.[0]?.message).toContain('17:00');
   });
+
+  it('counts a departure in the small hours as the end of the evening before', () => {
+    const logistics = {
+      arrival: { type: 'flight' as const, location: '', time: '' },
+      departure: { type: 'flight' as const, location: 'FLR', time: '01:30' },
+      accommodation: { name: '', address: '' },
+    };
+    const evening = [act('dinner', '20:00', verified), act('bar', '22:00', verified)];
+    const two = validateItinerary(trip([[act('first', '20:00', verified)], evening, []], { logistics }));
+    expect(two.byActivity.first).toBeUndefined();
+    expect(two.byActivity.dinner).toBeUndefined();
+    expect(two.byActivity.bar?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'warn' });
+    expect(two.byActivity.bar?.[0]?.message).toContain('your flight at 01:30');
+    // on a day trip, the night after it is meant
+    const one = validateItinerary(trip([evening], { logistics }));
+    expect(one.byActivity.dinner).toBeUndefined();
+    expect(one.byActivity.bar?.[0]?.code).toBe('outside_day_window');
+  });
 });
 
 describe('opening hours', () => {

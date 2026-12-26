@@ -46,10 +46,13 @@ describe('dayWindow', () => {
       accommodation: { name: '', address: '' },
     };
     const base = dayWindow({});
-    const first = travelDayWindow(base, logistics, { isFirst: true, isLast: false });
-    const last = travelDayWindow(base, logistics, { isFirst: false, isLast: true });
+    const first = travelDayWindow(base, logistics, 1, [1, 2, 3]);
+    const last = travelDayWindow(base, logistics, 3, [1, 2, 3]);
     expect(first.start).toBeGreaterThanOrEqual(first.end);
     expect(last.start).toBeGreaterThanOrEqual(last.end);
+    // the way to the airport starts at eleven the evening before
+    const evening = travelDayWindow({ start: 9 * 60, end: 24 * 60 }, logistics, 2, [1, 2, 3]);
+    expect(evening).toEqual({ start: 9 * 60, end: 23 * 60, cutoff: 23 * 60 });
   });
 });
 

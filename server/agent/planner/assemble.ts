@@ -289,13 +289,15 @@ export async function assembleDays(
     // a stop left out of one day may have found its place on another
     const names = [...all].filter((name) => !seenNames.has(nameKey(name)));
     if (names.length === 0) continue;
-    const more = names.length > NAMED_IN_A_NOTE ? ` and ${names.length - NAMED_IN_A_NOTE} more` : '';
-    notes.push(`Left out ${names.slice(0, NAMED_IN_A_NOTE).join(', ')}${more} (${why}).`);
+    notes.push(`Left out ${listed(names, NAMED_IN_A_NOTE)} (${why}).`);
   }
   return out;
 }
 
 const NAMED_IN_A_NOTE = 3;
+
+const listed = (names: readonly string[], most: number) =>
+  `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 
@@ -330,11 +332,9 @@ function visitsTown(out: Assembled, { name, resolution }: Wish): boolean {
 /** The day a missing must-visit fits best: with time to spare, close to what is planned. */
 function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefined): number | undefined {
   const { request } = ctx;
+  const numbers = out.days.map((d) => d.dayNumber);
   const days = out.days.map((day, i) => {
-    const window = travelDayWindow(request.window, request.input.logistics, {
-      isFirst: i === 0,
-      isLast: i === out.days.length - 1,
-    });
+    const window = travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers);
     const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
     const meters = point && middle ? haversineMeters(point, middle) : 3_000;
     const free = window.end - window.start - day.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
@@ -408,13 +408,16 @@ function addMissingWishes(
     }));
   }
 
-  const imported = request.wishlist.filter(
-    ({ name }) =>
-      !wishes.some((wish) => nameKey(wish.name) === nameKey(name)) &&
-      !plannedStop(out, { name, resolution: { status: 'not_found' } }, ignore),
-  );
+  const { overlooked } = request;
+  const missing = (name: string) =>
+    !wishes.some((wish) => nameKey(wish.name) === nameKey(name)) &&
+    !plannedStop(out, { name, resolution: { status: 'not_found' } }, ignore);
+  const moreToSee = overlooked.mustVisit.filter(missing);
+  if (moreToSee.length > 0) {
+    out.notes.push(`More places to see than this trip has room for. Not planned: ${listed(moreToSee, 8)}.`);
+  }
+  const imported = [...request.wishlist.map((place) => place.name), ...overlooked.wishlist].filter(missing);
   if (imported.length > 0) {
-    const names = imported.slice(0, 8).map((place) => place.name);
-    out.notes.push(`From your imports, not in this plan: ${names.join(', ')}.`);
+    out.notes.push(`From your imports, not in this plan: ${listed(imported, 8)}.`);
   }
 }

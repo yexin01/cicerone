@@ -49,6 +49,7 @@ import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
 import { createResolver, readStay, tripStopFinder, type Resolver } from './resolve.ts';
+import { fileStop } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
 
@@ -56,13 +57,10 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 
-export function planRules(request: TripRequest, plan: Assembled, days: number): Rules {
+export function planRules(request: TripRequest, plan: Assembled): Rules {
+  const numbers = plan.days.map((d) => d.dayNumber);
   return {
-    windowFor: (day) =>
-      travelDayWindow(request.window, request.input.logistics, {
-        isFirst: day.dayNumber === 1,
-        isLast: day.dayNumber === days,
-      }),
+    windowFor: (day) => travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers),
     hours: (activity) => (activity.place ? plan.hours[activity.place.id] : undefined),
     slots: plan.slots,
     holds: plan.holds,
@@ -229,7 +227,7 @@ export async function generateTrip(
     { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
   const route = createRouter(legs, signal);
-  const rules = planRules(request, plan, dates.length);
+  const rules = planRules(request, plan);
   const stay: LatLng | undefined = input.logistics.accommodation.coordinates;
   /** A day in another city starts and ends there, wherever the trip's one hotel is. */
   const inOrder = (day: DayPlan) => {
@@ -313,6 +311,8 @@ export async function generateTrip(
       });
       if (fix) {
         const before = penalty(current, rules, request.budget !== undefined, 0);
+        // a dinner it brought in is held for the evening like any other
+        for (const stop of allStops(fix.itinerary.days)) if (fix.added.has(stop.id)) fileStop(stop, plan);
         const said = new Map(repairs);
         const fixedDays = await tidy(fix.itinerary.days, said);
         const candidate = { ...current, days: fixedDays };
@@ -411,7 +411,7 @@ interface Finalize {
 function wishlistWithAdded(itinerary: Itinerary): Itinerary['wishlist'] {
   const stops = allStops(itinerary.days).map((a) => a.title);
   // matching takes a comparison per place and stop: only as many places as planning read are matched
-  let left = CAPS.wishlistPlaces * 10;
+  let left: number = CAPS.importsRead;
   return itinerary.wishlist.map((item) => {
     const read = item.places?.slice(0, Math.max(0, left)) ?? [];
     left -= read.length;
