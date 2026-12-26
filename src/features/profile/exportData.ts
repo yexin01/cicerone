@@ -121,7 +121,7 @@ export function toMarkdown(data: ProfileExport): string {
       ['Home airport', text(profile.homeAirport)],
       ['Home currency', text(profile.homeCurrency)],
       ['Language', prefs.language ? md(languageName(prefs.language)) : undefined],
-      ['Units', profile.units === 'imperial' ? 'Miles' : 'Kilometres'],
+      ['Units', profile.units === 'imperial' ? 'Miles' : 'Kilometers'],
     ]),
   );
   section(
