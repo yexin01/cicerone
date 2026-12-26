@@ -4,11 +4,13 @@ import { z } from 'zod';
 import type { LlmTier } from '../../types.ts';
 import {
   apiError,
+  createFakeGemini,
   errorInfo,
   notFound,
   reply,
   script,
   setup,
+  testContext,
   textReply,
   zeroQuota,
 } from './__fixtures__/fakeGemini.ts';
@@ -16,6 +18,7 @@ import { createGeminiProvider } from './gemini.ts';
 import {
   acceptsTemperature,
   apiVersionFor,
+  createModelSelector,
   rankModels,
   supportsStructuredGrounding,
   thinkingLevelFor,
@@ -196,12 +199,14 @@ describe('tier resolution and fallback', () => {
   it('tries a refused model again after an hour', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
-    const { llm, models } = setup(script(notFound('gemini-4-neon'), ok, ok, ok));
+    const { llm, models } = setup(script(zeroQuota(), ok, ok, ok));
     await llm.generateText(ask('smart'));
+    vi.setSystemTime(new Date('2027-01-01T00:59:00Z'));
+    await llm.generateText(ask('smart'));
+    // by now its owner may have switched billing on
     vi.setSystemTime(new Date('2027-01-01T01:01:00Z'));
-    await llm.generateText(ask('smart'));
-    // the model that answered stays first until it is refused itself
-    expect(models()).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-carbon']);
+    expect(await llm.generateText(ask('smart'))).toMatchObject({ model: 'gemini-4-neon' });
+    expect(models()).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-carbon', 'gemini-4-neon']);
   });
 
   it('does not blame a model for refusing something only this request asked for', async () => {
@@ -212,6 +217,77 @@ describe('tier resolution and fallback', () => {
     await llm.generateText(grounded);
     await llm.generateText(ask('smart'));
     expect(models()).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-carbon', 'gemini-4-neon']);
+  });
+});
+
+describe('whom to ask', () => {
+  const [HELIUM, HYDROGEN, LITE] = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+
+  function selection(listed: string[] = []) {
+    let seconds = 0;
+    const { ctx } = testContext();
+    const selector = createModelSelector({
+      ...ctx,
+      client: () => createFakeGemini(ok, listed).client,
+      now: () => new Date(Date.UTC(2027, 0, 1) + seconds * 1000),
+    });
+    return { selector, fast: () => selector.candidates('fast'), after: (s: number) => void (seconds += s) };
+  }
+
+  it('is first those that are well, then those that rest, and none that are shut', () => {
+    const { selector, fast, after } = selection();
+    selector.rest(HELIUM, 60_000);
+    expect(fast()).toEqual([HYDROGEN, LITE, HELIUM]);
+    after(1);
+    selector.rest(HYDROGEN, 30_000);
+    expect(fast()).toEqual([LITE, HYDROGEN, HELIUM]);
+    selector.shut(LITE, 10_000);
+    expect(fast()).toEqual([HYDROGEN, HELIUM]);
+    expect([HELIUM, LITE].map((model) => selector.isOpen(model))).toEqual([true, false]);
+    after(60);
+    expect(fast()).toEqual([HELIUM, HYDROGEN, LITE]);
+  });
+
+  it('does not change because of a shorter time than was noted before', () => {
+    const { selector, fast, after } = selection();
+    selector.rest(HELIUM, 60_000);
+    selector.rest(HELIUM, 5000);
+    selector.shut(HYDROGEN, 60_000);
+    selector.shut(HYDROGEN, 5000);
+    after(10);
+    expect(fast()).toEqual([LITE, HELIUM]);
+  });
+
+  it('is open to one again that has answered after all', () => {
+    const { selector, fast } = selection();
+    selector.rest(HELIUM, 60_000);
+    selector.shut(HYDROGEN, 60_000);
+    selector.confirm('fast', HELIUM);
+    selector.confirm('fast', HYDROGEN);
+    expect(fast()).toEqual([HELIUM, HYDROGEN, LITE]);
+  });
+
+  it('is as different for requests with extras as what they are refused for', () => {
+    const { selector, fast } = selection();
+    selector.markUnavailable(HELIUM, 'googleSearch');
+    expect(selector.candidates('fast', 'googleSearch')).toEqual([HYDROGEN, LITE]);
+    expect(fast()).toEqual([HELIUM, HYDROGEN, LITE]);
+    selector.markUnavailable(HYDROGEN);
+    expect(selector.candidates('fast', 'googleSearch')).toEqual([LITE]);
+  });
+
+  it('is up to three more from the list after those, the best and open ones', async () => {
+    const more = [
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-5-flash',
+    ];
+    const { selector } = selection([HELIUM, ...more]);
+    selector.shut('gemini-3.8-flash', 60_000);
+    selector.rest('gemini-3.6-flash', 60_000);
+    expect(await selector.others('fast')).toEqual(['gemini-5-flash', 'gemini-4-neon', 'gemini-3.6-flash']);
   });
 });
 

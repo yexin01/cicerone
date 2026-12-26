@@ -28,8 +28,6 @@ const MAX_STEPS = 8;
 export const TURN_BUDGET_MS = 180_000;
 /** Events that leave the traveler with something, whatever happens to the answer afterwards. */
 const CONTENT = new Set(['places', 'proposal', 'grounded', 'grounding', 'memory']);
-/** Tools a model calls once its answer is written. */
-const AFTERTHOUGHTS = new Set(['suggest_followups', 'remember']);
 const FALLBACK_LABEL = 'Working on it';
 const FAILED = 'That did not work.';
 /** "I've added the Colosseum to day 2.": changes are only ever drafted, for the traveler to apply. */
@@ -166,11 +164,10 @@ export async function runChat(
   const tools = createChatTools(turn);
   const history = buildHistory(req.messages);
   const { handle, say, flush, state } = narrator(tools, watched);
-  // silence after follow-ups is normal: the answer came with them
+  const afterwards = new Set(tools.filter((tool) => tool.afterAnswer).map((tool) => tool.name));
+  /** Whether everything called since the last words belongs after an answer, so that they were one. */
   const answered = () =>
-    state.shown.trim() !== '' &&
-    state.since.length > 0 &&
-    state.since.every((name) => AFTERTHOUGHTS.has(name));
+    state.shown.trim() !== '' && state.since.length > 0 && state.since.every((name) => afterwards.has(name));
 
   let ending: Ending = 'complete';
   const timer = setTimeout(() => budget.abort(), budgetMs);

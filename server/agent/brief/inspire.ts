@@ -192,6 +192,9 @@ export async function inspire(
   const { object } = await withDeadline(MODEL_MS, signal, (s) =>
     llm.generateObject({
       tier: 'smart',
+      // a short list: more thought only makes it slower
+      thinking: 'low',
+      budgetMs: MODEL_MS,
       purpose: 'brief.inspire',
       schema: IdeasSchema,
       system:

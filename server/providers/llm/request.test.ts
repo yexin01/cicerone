@@ -213,12 +213,40 @@ describe('grounding requests', () => {
 
   it('does not take a limit that will pass for a missing search', async () => {
     const perMinute = quotaFailure('10', 'GenerateRequestsPerMinutePerProjectPerModel');
+    // longer than the turn, so that nothing is waited for
     const { llm } = setup(({ config }) =>
-      config.tools ? apiError(429, 'You exceeded your current quota.', [perMinute, retryInfo('31s')]) : ok(),
+      config.tools ? apiError(429, 'You exceeded your current quota.', [perMinute, retryInfo('90s')]) : ok(),
     );
     await llm.generateText({ tier: 'fast', prompt: 'x' });
     await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'rate_limited', retryable: true });
     await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'rate_limited', retryable: true });
+  });
+
+  it('has another model search when only the daily quota of the first is used up', async () => {
+    const usedUp = quotaFailure('250', 'GenerateRequestsPerDayPerProjectPerModel');
+    const { llm, models } = setup(({ model, config }) =>
+      config.tools && model === 'gemini-helium' ? apiError(429, 'Quota exceeded.', [usedUp]) : ok(),
+    );
+    await llm.generateText({ tier: 'fast', prompt: 'x' });
+    for (let i = 0; i < 2; i++) {
+      expect(await llm.generateText(search)).toMatchObject({ text: 'ok', model: 'gemini-4-hydrogen' });
+    }
+    expect(models()).toEqual(['gemini-helium', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+  });
+
+  it('takes a used-up quota of the search for what it is, even if each model has its own', async () => {
+    const usedUp = quotaFailure('500', 'SearchGroundingRequestsPerDayPerProjectPerModel');
+    const { llm, requests } = setup(() => apiError(429, 'Quota exceeded.', [usedUp]));
+    await expect(llm.generateText(search)).rejects.toMatchObject({ code: 'grounding_unavailable' });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('knows an unexplained limit for one that will pass once a search has worked', async () => {
+    const outcomes = [ok, noSearchQuota, noSearchQuota, ok];
+    const { llm, models } = setup(() => outcomes.shift()!());
+    await llm.generateText(search);
+    expect(await llm.generateText(search)).toMatchObject({ text: 'ok', model: 'gemini-4-hydrogen' });
+    expect(models()).toEqual(['gemini-helium', 'gemini-helium', 'gemini-helium', 'gemini-4-hydrogen']);
   });
 
   it('keeps an unexplained limit on opening a page for what it is', async () => {

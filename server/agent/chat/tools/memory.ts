@@ -27,6 +27,7 @@ export function rememberTool(turn: Turn): ChatTool {
     parameters: Parameters,
     maxCalls: 2,
     lookup: false,
+    afterAnswer: 'optional',
     fallbackLabel: 'Noting a preference',
     run: async ({ items }, { emit }) => {
       const said = oneLine(turn.req.messages.at(-1)?.text ?? '', 200);

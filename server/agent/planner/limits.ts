@@ -52,8 +52,9 @@ export interface Limits {
 }
 
 /*
- * A model turn may take two minutes with a real provider. The calls a result depends on (outline,
- * refine) get more than that; the ones with a fallback (day details, repair) get tight deadlines.
+ * A model turn may take two minutes with a real provider, and up to three when its answer is still coming
+ * in by then. The calls a result depends on (outline, refine) get more than two; the ones with a fallback
+ * (day details, repair) get tight deadlines, with just enough time to turn from a silent model to others.
  * Together the stages could take far longer than a run may, so each of them also leaves the later
  * ones enough to finish with.
  */
@@ -77,7 +78,7 @@ export const LIMITS: Limits = {
   verifyStageMs: 90_000,
   routingMs: 12_000,
   routeStageMs: 75_000,
-  repairMs: 25_000,
+  repairMs: 35_000,
   editMs: 130_000,
   parseMs: 30_000,
 };

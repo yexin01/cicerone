@@ -341,17 +341,25 @@ describe('agent loop', () => {
   });
 });
 
-describe('a tool that closes the answer', () => {
+describe('a tool that belongs after the answer', () => {
   const next = (execute: Tool['execute'] = () => Promise.resolve({ shown: 1 })): Tool => ({
     name: 'suggest_next',
     description: 'What to ask next.',
     parameters: z.object({ prompts: z.array(z.string()) }),
     execute,
-    closing: true,
+    afterAnswer: 'end',
   });
+  const note: Tool = {
+    name: 'note',
+    description: 'Remember something.',
+    parameters: z.object({}),
+    execute: () => Promise.resolve({ noted: true }),
+    afterAnswer: 'optional',
+  };
   const answer = { text: 'It is sunny.' };
   const suggest = callPart('suggest_next', { prompts: ['And tomorrow?'] }, 's1');
-  const tools = () => [weather(), next()];
+  const noted = callPart('note', {}, 'n1');
+  const tools = () => [weather(), next(), note];
 
   it('is the end when it comes with the answer', async () => {
     const execute = vi.fn(() => Promise.resolve({ shown: 1 }));
@@ -385,6 +393,53 @@ describe('a tool that closes the answer', () => {
     const { llm, requests } = setup(script(turn, textReply('Take a hat.')));
     const events = await collect(llm.runAgent(run({ tools: tools() })));
     expect(requests).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'Take a hat.' });
+  });
+
+  it('may be the end of it when the model has nothing to add to what it learns', async () => {
+    const { llm, requests, logs } = setup(script(callTurn(answer, noted, suggest), reply([])));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    // silence is what was to be expected, so nobody else is asked
+    expect(requests).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: '', stopReason: 'complete', steps: 2 });
+    expect(logs().find((line) => line.msg === 'llm call')).toMatchObject({ outcome: 'ok' });
+  });
+
+  it.each([
+    ['adds something', textReply('Take a hat.'), { text: 'Take a hat.', steps: 2 }],
+    ['makes a suggestion', callTurn(suggest), { text: '', steps: 2 }],
+  ])('is over as well when the model %s', async (_name, turn, end) => {
+    const { llm, requests } = setup(script(callTurn(answer, noted), turn));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'complete', ...end });
+  });
+
+  it.each<[string, () => Outcome]>([
+    ['says nothing at all', () => 'hang'],
+    ['cannot be asked', () => apiError(503)],
+  ])('is over quietly when the model %s after the answer', async (_name, second) => {
+    vi.useFakeTimers();
+    const { llm, requests, logs } = setup(script(callTurn(answer, noted), second()));
+    const result = collect(llm.runAgent(run({ tools: tools() })));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect((await result).at(-1)).toMatchObject({
+      type: 'finish',
+      text: '',
+      stopReason: 'complete',
+      steps: 2,
+    });
+    expect(requests).toHaveLength(2);
+    expect(logs().find((line) => line.msg === 'llm call')).toMatchObject({ outcome: 'ok' });
+  });
+
+  it.each([
+    ['nothing has been said', [callTurn(noted)]],
+    ['it was looking something up since', [callTurn(answer, noted), rome()]],
+  ])('is no excuse to say nothing when %s', async (_name, turns) => {
+    const { llm, requests } = setup(script(...turns, reply([]), textReply('Take a hat.')));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(turns.length + 2);
     expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'Take a hat.' });
   });
 });
@@ -427,11 +482,20 @@ describe('step limit', () => {
     expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'max-steps', text: '' });
   });
 
-  it('ends quietly if the model insists on a tool when none is allowed', async () => {
+  it('lets another model answer if this one insists on a tool when none is allowed', async () => {
     const refused = reply([], { finishReason: FinishReason.UNEXPECTED_TOOL_CALL });
-    const { llm } = setup(script(rome(), refused, refused));
+    const { llm, models } = setup(script(rome(), refused, refused, textReply('Go early.')));
+    const events = await collect(llm.runAgent(run({ maxSteps: 2 })));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'max-steps', text: 'Go early.' });
+    expect(models()).toEqual([...Array.from({ length: 3 }, () => 'gemini-helium'), 'gemini-4-hydrogen']);
+  });
+
+  it('ends quietly if they all do', async () => {
+    const refused = reply([], { finishReason: FinishReason.UNEXPECTED_TOOL_CALL });
+    const { llm, requests } = setup((request) => (request.contents.length === 1 ? rome() : refused));
     const events = await collect(llm.runAgent(run({ maxSteps: 2 })));
     expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'max-steps', text: '' });
+    expect(requests).toHaveLength(5);
   });
 });
 
@@ -534,6 +598,25 @@ describe('failures and cancellation', () => {
     ]);
   });
 
+  it('leaves the first choice as it was for everything that comes after the conversation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T00:00:00Z') });
+    let isBusy = true;
+    const { llm, models } = setup(({ model, contents }) => {
+      if (model === 'gemini-helium' && isBusy) return apiError(503);
+      return contents.length === 1 ? rome() : textReply('ok');
+    });
+    const slow = weather(() => {
+      isBusy = false;
+      vi.setSystemTime(new Date('2027-01-01T00:02:00Z'));
+      return Promise.resolve({ sunny: true });
+    });
+    const events = await collect(llm.runAgent(run({ tools: [slow] })));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', model: 'gemini-4-hydrogen' });
+    const before = models().length;
+    await llm.generateText({ tier: 'fast', prompt: 'x' });
+    expect(models().slice(before)).toEqual(['gemini-helium']);
+  });
+
   it('gives each model only its own thought signatures', async () => {
     const theirs: Part[] = [
       { text: 'planning', thought: true, thoughtSignature: 'sig-thought' },
@@ -583,10 +666,17 @@ describe('failures and cancellation', () => {
     );
     const { error } = await outcome(llm, run());
     expect(error).toMatchObject({ code: 'overloaded', retryable: true });
-    // which is no reason to leave the others alone
-    expect(requests.map((r) => r.model).slice(4)).toEqual(['gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+    // which is no reason to leave the others alone; its own is then waited for, as nobody else is left
+    const own = 'gemini-helium';
+    expect(requests.map((r) => r.model).slice(4)).toEqual([
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
+      own,
+      own,
+      own,
+    ]);
     await outcome(llm, run());
-    expect(requests.map((r) => r.model).slice(6, 7)).toEqual(['gemini-4-hydrogen']);
+    expect(requests.map((r) => r.model).slice(9, 10)).toEqual(['gemini-4-hydrogen']);
   });
 
   it('asks a silent model a second time before another one goes on with its conversation', async () => {
@@ -635,14 +725,45 @@ describe('failures and cancellation', () => {
       expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', steps: 2, model: HELIUM });
     });
 
+    it('is not sat out when the caller will have stopped waiting by then', async () => {
+      vi.useFakeTimers();
+      const { llm, requests } = setup(afterRome({ ...others, [HELIUM]: limit('15s') }));
+      const result = outcome(llm, run({ budgetMs: 18_000 }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await result).error).toMatchObject({ code: 'rate_limited' });
+      expect(requests).toHaveLength(4);
+    });
+
     it.each([
-      ['is sat out only once', '20s', 5],
-      ['is not sat out when it lasts longer than the turn', '300s', 4],
-    ])('%s', async (_name, delay, attempts) => {
+      ['another model that is back much sooner', 50, 12, 'gemini-4-hydrogen', 12],
+      ['its own model if that is back about as soon', 15, 12, HELIUM, 15],
+    ])('is sat out by waiting for %s', async (_name, ownBack, otherBack, model, at) => {
+      vi.useFakeTimers();
+      const began = Date.now();
+      const until = (seconds: number) => () => {
+        const left = seconds - (Date.now() - began) / 1000;
+        return left > 0 ? limit(`${Math.ceil(left)}s`)() : textReply('ok');
+      };
+      const answers = { ...others, [HELIUM]: until(ownBack), 'gemini-4-hydrogen': until(otherBack) };
+      const { llm } = setup(afterRome(answers));
+      let isOver = false;
+      const result = collect(llm.runAgent(run())).finally(() => {
+        isOver = true;
+      });
+      await vi.advanceTimersByTimeAsync(at * 1000 - 100);
+      expect(isOver).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', model });
+    });
+
+    it.each([
+      ['is sat out as often as that leaves time for an answer', '20s', 6, 41_000],
+      ['is not sat out when it lasts longer than the turn', '300s', 4, 1000],
+    ])('%s', async (_name, delay, attempts, failsWithin) => {
       vi.useFakeTimers();
       const { llm, requests } = setup(afterRome({ ...others, [HELIUM]: limit(delay) }));
       const result = outcome(llm, run());
-      await vi.advanceTimersByTimeAsync(21_000);
+      await vi.advanceTimersByTimeAsync(failsWithin);
       expect((await result).error).toMatchObject({ code: 'rate_limited', retryable: true });
       expect(requests).toHaveLength(attempts);
     });

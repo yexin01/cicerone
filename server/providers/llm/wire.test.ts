@@ -234,6 +234,8 @@ describe('on the wire', () => {
     replies.push(
       ...Array.from({ length: 5 }, () => failure(503, 'overloaded')),
       respond(200, { models: [] }),
+      // the three waits for one of them to be free again
+      ...Array.from({ length: 3 }, () => failure(503, 'overloaded')),
     );
     const { llm } = provider();
     await expect(llm.generateText({ tier: 'fast', prompt: 'x' })).rejects.toMatchObject({
@@ -246,6 +248,7 @@ describe('on the wire', () => {
       '/v1/models/gemini-4-hydrogen:streamGenerateContent',
       '/v1/models/gemini-3.5-flash-lite:streamGenerateContent',
       '/v1/models',
+      ...Array.from({ length: 3 }, (): unknown => expect.stringMatching(/:streamGenerateContent$/)),
     ]);
   });
 

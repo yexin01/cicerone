@@ -1,10 +1,12 @@
 /** `generateObject`: JSON mode, parsing and the repair loop. */
 import { FinishReason } from '@google/genai';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { LlmObjectRequest } from '../../types.ts';
-import { apiError, script, setup, textReply } from './__fixtures__/fakeGemini.ts';
+import { apiError, retryInfo, script, setup, textReply } from './__fixtures__/fakeGemini.ts';
 import { toGeminiSchema } from './schema.ts';
+
+afterEach(() => vi.useRealTimers());
 
 const City = z.object({ city: z.string().min(1), days: z.number().int().min(1) });
 const valid = '{"city":"Rome","days":3}';
@@ -113,6 +115,52 @@ describe('generateObject', () => {
       expect(request.config.systemInstruction).toContain('"required":["city","days"]');
     }
     expect(requests[1]!.config.systemInstruction).toMatch(/^S\n\n/);
+  });
+
+  it('still sends the schema as such to a model that has not refused it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T00:00:00Z') });
+    let isBusy = true;
+    const { llm, requests } = setup(({ model, config }) => {
+      if (model === 'gemini-helium')
+        return isBusy ? apiError(429, 'x', [retryInfo('60s')]) : textReply(valid);
+      return config.responseJsonSchema ? apiError(400, 'The schema has too many states.') : textReply(valid);
+    });
+    const request = { tier: 'fast' as const, prompt: 'x', schema: City.describe('refused by one') };
+    await llm.generateObject(request);
+    await llm.generateObject(request);
+    isBusy = false;
+    vi.setSystemTime(new Date('2027-01-01T00:01:01Z'));
+    await llm.generateObject(request);
+    expect(requests.map((r) => [r.model, Boolean(r.config.responseJsonSchema)])).toEqual([
+      ['gemini-helium', true],
+      ['gemini-4-hydrogen', true],
+      ['gemini-4-hydrogen', false],
+      ['gemini-4-hydrogen', false],
+      ['gemini-helium', true],
+    ]);
+  });
+
+  it('knows who refused the schema when another one answers in the end', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-01T00:00:00Z') });
+    let isSilent = true;
+    const { llm, requests } = setup(({ model, config }) => {
+      if (model === 'gemini-helium') return isSilent && config.responseJsonSchema ? 'hang' : textReply(valid);
+      return apiError(400, 'The schema has too many states.');
+    });
+    const request = { tier: 'fast' as const, thinking: 'off' as const, prompt: 'x' };
+    const schema = City.describe('refused by the next');
+    const result = llm.generateObject({ ...request, schema });
+    await vi.advanceTimersByTimeAsync(12_100);
+    expect(await result).toMatchObject({ model: 'gemini-helium' });
+    isSilent = false;
+    await llm.generateObject({ ...request, schema });
+    expect(requests.map((r) => [r.model, Boolean(r.config.responseJsonSchema)])).toEqual([
+      ['gemini-helium', true],
+      ['gemini-helium', true],
+      ['gemini-4-hydrogen', true],
+      ['gemini-helium', false],
+      ['gemini-helium', true],
+    ]);
   });
 
   it('tries the schema as text on a bare 400, and remembers only if that helped', async () => {

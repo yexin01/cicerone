@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { random } from '../../../../shared/__fixtures__/builders.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 import { createClock, createDevice } from '../testing/device.ts';
 import type { Device } from '../testing/device.ts';
@@ -21,21 +22,10 @@ const short = {
   days: plan.days.slice(0, 1).map((d) => ({ ...d, activities: d.activities.slice(0, 1) })),
 };
 
-/** The same numbers for the same seed (mulberry32). */
-function randomFrom(seed: number) {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** Returns what is wrong once everybody is online again and nobody changes anything any more. */
 async function problemsAfter(seed: number, answersGetLost: boolean): Promise<string[]> {
-  const random = randomFrom(seed);
-  const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+  const next = random(seed);
+  const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
   const clock = createClock();
   const cloud = new FakeCloud();
   const laptop = createDevice(cloud, clock);
@@ -54,7 +44,7 @@ async function problemsAfter(seed: number, answersGetLost: boolean): Promise<str
     const store = device.trips.getState();
     const trips = device.saved();
     const word = `word-${++words}`;
-    const roll = random();
+    const roll = next();
     if (trips.length === 0 || roll < 0.15) {
       store.createTrip({ ...short, id: `trip-${words}`, interests: [word] });
       wanted.add(word);
@@ -67,7 +57,7 @@ async function problemsAfter(seed: number, answersGetLost: boolean): Promise<str
       deleted.push({ id, seen: interests });
       for (const seen of interests) wanted.delete(seen);
     } else if (roll < 0.35) {
-      store.setTripMeta(id, { archived: random() < 0.5 });
+      store.setTripMeta(id, { archived: next() < 0.5 });
     } else {
       store.replaceTrip(id, { ...trip, interests: [...interests, word] });
       wanted.add(word);
@@ -81,10 +71,9 @@ async function problemsAfter(seed: number, answersGetLost: boolean): Promise<str
     const meanwhile =
       <A extends unknown[], T>(request: (...args: A) => Promise<T>) =>
       async (...args: A): Promise<T> => {
-        if (busy && random() < 0.2) change(pick(devices));
+        if (busy && next() < 0.2) change(pick(devices));
         const answer = await request(...args);
-        if (busy && answersGetLost && random() < 0.1)
-          throw new RemoteError('offline', 'The answer was lost.');
+        if (busy && answersGetLost && next() < 0.1) throw new RemoteError('offline', 'The answer was lost.');
         return answer;
       };
     return {
@@ -114,7 +103,7 @@ async function problemsAfter(seed: number, answersGetLost: boolean): Promise<str
 
   for (let step = 0; step < STEPS; step++) {
     const device = pick(devices);
-    if (random() < 0.6) change(device);
+    if (next() < 0.6) change(device);
     else await sync(device);
   }
 

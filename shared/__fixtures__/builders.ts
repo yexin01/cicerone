@@ -54,11 +54,13 @@ export function trip(days: Activity[][], overrides: Partial<Itinerary> = {}): It
   });
 }
 
-/** A deterministic pseudo-random generator for property-style tests. */
+/** The same numbers between 0 and 1 for the same seed (mulberry32), for tests that try many cases. */
 export function random(seed: number): () => number {
-  let state = seed >>> 0;
+  let state = seed;
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x100000000;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 0x100000000;
   };
 }

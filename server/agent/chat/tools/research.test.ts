@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LlmError, type LlmProvider, type LlmTextResult, type WebSearchProvider } from '../../../types.ts';
+import {
+  LlmError,
+  type LlmBaseRequest,
+  type LlmProvider,
+  type LlmTextResult,
+  type WebSearchProvider,
+} from '../../../types.ts';
 import { systemPrompt } from '../prompt.ts';
 import { chatRequest, harness, romeTrip } from '../testkit.ts';
 import { createChatTools } from './index.ts';
@@ -18,7 +24,7 @@ const answer: LlmTextResult = {
 
 function setup(opts: {
   grounding?: boolean;
-  generate?: () => Promise<LlmTextResult>;
+  generate?: (req: LlmBaseRequest) => Promise<LlmTextResult>;
   search?: WebSearchProvider['search'] | null;
   mock?: boolean;
 }) {
@@ -103,6 +109,28 @@ describe('web_research with search grounding', () => {
     const result = await h.call('web_research', ask);
     expect(h.of('grounded')).toEqual([]);
     expect(result).toMatchObject({ shown: false, count: 1 });
+  });
+
+  it('leaves the other search time when the grounded answer does not come', async () => {
+    vi.useFakeTimers();
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('Too long.', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+    const h = setup({
+      generate: ({ signal }) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new LlmError('aborted', 'cancelled')));
+        }),
+      search: results,
+    });
+    const result = h.call('web_research', ask);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await result).toMatchObject({ shown: false, count: 1 });
+    expect(h.generateText).toHaveBeenCalledWith(expect.objectContaining({ budgetMs: 15_000 }));
+    limit.mockRestore();
+    vi.useRealTimers();
   });
 
   it('passes a model error back when there is no other way to search', async () => {

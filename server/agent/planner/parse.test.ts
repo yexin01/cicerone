@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ParseTripResponseSchema } from '../../../shared/api.ts';
-import { LlmError } from '../../types.ts';
+import { LlmError, type LlmObjectRequest, type LlmProvider } from '../../types.ts';
+import { LIMITS } from './limits.ts';
 import type { Parsed } from './llmSchemas.ts';
 import { parseTripText } from './parse.ts';
 import { live, scriptedModel, spyModel, testDeps } from './testkit.ts';
@@ -178,6 +179,35 @@ describe('parseTripText', () => {
     });
     await expect(parseTripText(testDeps({ llm: null }), { text: 'x' }, live())).rejects.toMatchObject({
       code: 'llm_not_configured',
+    });
+  });
+
+  it('tells the model layer how long it waits for the answer', async () => {
+    const asked: LlmObjectRequest<unknown>[] = [];
+    const inner = scriptedModel({ 'planner.parse': () => nothing });
+    const llm: LlmProvider = {
+      ...inner,
+      generateObject: (req) => {
+        asked.push(req);
+        return inner.generateObject(req);
+      },
+    };
+    await parseTripText(testDeps({ llm }), { text: 'x' }, live());
+    expect(asked[0]?.budgetMs).toBe(LIMITS.parseMs);
+  });
+
+  it.each([
+    ['could not handle the request', 'The AI service could not handle this request.'],
+    ['ran out of room', 'The answer got too long to finish. Try asking for less at once.'],
+  ])('says what the model layer says when the model %s', async (_name, message) => {
+    const llm = scriptedModel({
+      'planner.parse': () => {
+        throw new LlmError('upstream', message, { publicMessage: message, retryable: false });
+      },
+    });
+    await expect(parseTripText(testDeps({ llm }), { text: 'x' }, live())).rejects.toMatchObject({
+      code: 'upstream',
+      publicMessage: message,
     });
   });
 });

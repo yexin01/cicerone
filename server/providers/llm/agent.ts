@@ -129,10 +129,13 @@ export async function* agentLoop(
   }));
   const stop = new AbortController();
   const execute = createExecutor(req, logger, stop.signal);
-  const closing = new Set(req.tools.filter((tool) => tool.closing).map((tool) => tool.name));
+  const afterwards = new Map(req.tools.map((tool) => [tool.name, tool.afterAnswer]));
   let schemaAsText = false;
   let declarations = req.tools.map((tool) => declare(tool, schemaAsText));
   let model: string | undefined;
+  /** Whether the answer has been given, and the model only learns what came of calls that go with it. */
+  let isAnswered = false;
+  const dueAt = req.budgetMs === undefined ? undefined : Date.now() + req.budgetMs;
 
   const finish = (text: string, stopReason: 'complete' | 'max-steps'): LlmAgentEvent => ({
     type: 'finish',
@@ -155,7 +158,9 @@ export async function* agentLoop(
           signal: req.signal,
           streamed: true,
           patienceMs: patienceFor(req),
+          dueAt,
           model,
+          mayBeEmpty: isAnswered,
           traits: {
             grounding: [],
             media: Boolean(req.media?.length),
@@ -235,10 +240,12 @@ export async function* agentLoop(
       }
       said.push({ content: { role: 'user', parts: responses } });
 
-      const answered = turn.text.trim() !== '' && calls.every(({ call }) => closing.has(call.name ?? ''));
-      if (last || answered) {
+      const roles = calls.map(({ call }) => afterwards.get(call.name ?? ''));
+      isAnswered = (isAnswered || turn.text.trim() !== '') && roles.every((role) => role !== undefined);
+      const isOver = isAnswered && roles.every((role) => role === 'end');
+      if (last || isOver) {
         if (req.signal?.aborted) throw new Failure('aborted');
-        yield finish(turn.text, answered ? 'complete' : 'max-steps');
+        yield finish(turn.text, isOver ? 'complete' : 'max-steps');
         return;
       }
     }
