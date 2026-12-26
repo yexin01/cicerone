@@ -217,6 +217,16 @@ describe('readable text', () => {
     expect(text).toContain('Spot 11');
   });
 
+  it('reads a long list of things to do to its end', () => {
+    const entries = Array.from(
+      { length: 45 },
+      (_, i) => `<h2>Sight ${i + 1}</h2><p>${`${LOREM} `.repeat(4)}</p>`,
+    );
+    const result = extractPage(page(`<article>${entries.join('')}</article>`), URL_);
+    expect(result.text).toContain('Sight 45');
+    expect(result.truncated).toBe(false);
+  });
+
   it('truncates long pages and says so', () => {
     const result = extractPage(page(`<p>${'long text, '.repeat(5000)}</p>`), URL_);
     expect(result.text.length).toBeLessThanOrEqual(MAX_PAGE_TEXT);

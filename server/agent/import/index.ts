@@ -307,7 +307,8 @@ async function fromPage(run: Run, req: ImportUrlRequest, page: ScrapedPage): Pro
     return fromListing("Read from the page's own listing data: without the AI model the text was not read.");
   }
 
-  const unread = page.via !== 'preview_only' && !page.videoUrl && page.text.length < THIN_PAGE;
+  // a post is as short as its caption, and there is no more of it to open
+  const unread = ['html', 'reader'].includes(page.via) && page.text.length < THIN_PAGE;
   if (unread && listed.length === 0) {
     const read = await readByModel(run, llm, req, page.url, page);
     if (read) return read;
