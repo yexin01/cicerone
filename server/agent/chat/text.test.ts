@@ -21,10 +21,29 @@ describe('removing links from model text', () => {
     expect(filtered('[1]: a note')).toBe('[1]\\: a note');
   });
 
+  it.each([
+    ['See _https://www.example.com/menu_ first.', 'See  first.'],
+    ['Book on **https://www.example.com/a_b** early.', 'Book on  early.'],
+    ['**Book on https://www.example.com** early.', '**Book on ** early.'],
+    ['Call 1https://www.example.com now.', 'Call 1 now.'],
+    ['公式サイトはhttps://www.example.jpです。', '公式サイトはです。'],
+    ['Go to www.例え.jp soon.', 'Go to 例え.jp soon.'],
+    ['Opening data: see the door. The metadata:x is _not_ **a** link.', undefined],
+    ['snake_case_name, 2 * 3 ** 4, ~5 min', undefined],
+  ])('takes a link out however it is written: %s', (answer, expected = answer) => {
+    for (const size of [1, 3, 7, answer.length]) expect(filtered(answer, size), String(size)).toBe(expected);
+  });
+
   it('stays fast on text made to make a pattern backtrack', () => {
     const started = performance.now();
     for (const text of ['['.repeat(200_000), ']('.repeat(100_000), '[]('.repeat(66_000)]) {
       withoutUrls(text);
+    }
+    // one long word, whole and in pieces
+    for (const piece of ['a-', '<', '*', 'http:', 'x-y_z/']) {
+      const text = `https://${piece.repeat(200_000 / piece.length)})`;
+      filtered(text, text.length);
+      filtered(text, 50);
     }
     expect(performance.now() - started).toBeLessThan(3000);
   });
