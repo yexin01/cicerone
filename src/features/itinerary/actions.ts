@@ -236,10 +236,12 @@ export function createActions(tripId: string, host: ActionHost) {
 
     /** A fix offered next to a warning. */
     fix(activityId: string, { ops, label, alsoMoves }: Extract<CardFix, { kind: 'apply' }>) {
+      const day = find(activityId)?.day.dayNumber;
       const done = apply(ops, label, { taste: false });
       if (!done) return;
       host.announce(`${label}.`);
-      host.focus([`title:${activityId}`]);
+      // Taken out, or on a day that is not on screen, the stop is gone: stay on its day.
+      host.focus([`title:${activityId}`, `add:${day}`, `day:${day}`]);
       if (done !== 'changed') return;
       const description = alsoMoves.length > 0 ? `Also moved ${alsoMoves.join(', ')}.` : undefined;
       toastWithUndo(tripId, label, { description });

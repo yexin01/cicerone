@@ -673,6 +673,17 @@ describe('warnings', () => {
     expect(inStop('Uffizi').getByRole('button', { name: 'Move to day 2' })).toBeVisible();
   });
 
+  it('keep the keyboard on the day when the fix sends the stop to one that is not on screen', async () => {
+    const { user } = await open(crowded());
+    act(() => useUiStore.getState().selectDay(1));
+    await user.click(inStop('Duomo').getByRole('button', { name: 'Move to day 2' }));
+    expect(ids(2)).toContain('duomo');
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(screen.getByRole('region', { name: /Day 1/ })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
   it('show trip-wide notes once', async () => {
     await open();
     act(() =>
