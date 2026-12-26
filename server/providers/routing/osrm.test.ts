@@ -91,6 +91,19 @@ describe('OSRM', () => {
     expect(calls[0]?.url.href).toMatch(/^http:\/\/osrm\.internal:5000\/routed-foot\/route\/v1\/driving\//);
   });
 
+  it("does not make the owner's own server wait a second between requests", async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext({ osrmUrl: 'http://osrm.internal:5000' }));
+    const days = Array.from({ length: 30 }, async (_, i) =>
+      routing.computeChain?.(query({ points: spaced(i + 2).slice(i) })),
+    );
+    // more than the public server would let wait
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await Promise.all(days)).every((legs) => legs?.[0]?.length === 1)).toBe(true);
+    expect(calls).toHaveLength(30);
+  });
+
   it('caches every pair and only asks for what is new', async () => {
     vi.useFakeTimers();
     const calls = stubFetch(route);

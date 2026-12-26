@@ -120,6 +120,13 @@ describe('lookup_places', () => {
     expect(h.of('places')).toEqual([]);
   });
 
+  it('finds the one nearest pharmacy, which is no name to look up', async () => {
+    const h = setup({ search: () => [ramen, { ...ramen, id: 'mock:other' }] });
+    const result = await h.call('lookup_places', { queries: ['pharmacy near me'], limit: 1 });
+    expect(h.places.searches[0]).toMatchObject({ query: 'pharmacy near me', limit: 3 });
+    expect(result.results).toMatchObject([{ places: [{ handle: 'pl1' }] }]);
+  });
+
   it('tells the model how to recover when nothing is found', async () => {
     const h = setup({ search: () => [] });
     const result = await h.call('lookup_places', { queries: ['Nowhere Bar'] });

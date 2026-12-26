@@ -110,7 +110,8 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
               near: anchor.point,
               type,
               openNow,
-              limit,
+              // asked for one or two, a provider looks for a place of that name: no "pharmacy nearby"
+              limit: Math.max(3, limit),
               signal,
             });
             return { query, results: results.slice(0, limit) };

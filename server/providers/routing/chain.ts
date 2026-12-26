@@ -15,7 +15,8 @@ import type {
   RoutePoint,
   RoutingProvider,
 } from '../../types.ts';
-import { isOutage, type ChainedProvider } from './common.ts';
+import { isOutage } from '../upstream.ts';
+import type { ChainedProvider } from './common.ts';
 
 const COOL_DOWN_MS = 60_000;
 

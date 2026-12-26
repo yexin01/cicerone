@@ -29,13 +29,6 @@ export function isAbortError(err: unknown): boolean {
   return (err instanceof AppError && err.code === 'aborted') || (err as Error)?.name === 'AbortError';
 }
 
-/** The status a data service answered with, when that is why the request failed. */
-export function upstreamStatus(err: unknown): number | undefined {
-  if (!(err instanceof AppError)) return undefined;
-  const details = err.details as { upstreamStatus?: unknown } | undefined;
-  return typeof details?.upstreamStatus === 'number' ? details.upstreamStatus : undefined;
-}
-
 /** A BCP 47 tag that is safe to forward to a provider, or nothing. */
 export function languageTag(value: string | undefined): string | undefined {
   return value && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(value) ? value : undefined;

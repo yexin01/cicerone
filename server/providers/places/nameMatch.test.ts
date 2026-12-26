@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { bestSimilarity, nameSimilarity, normalizeName, SAME_PLACE } from './nameMatch.ts';
+import { closestName, isCalled, nameSimilarity, normalizeName, SAME_NAME, SAME_PLACE } from './nameMatch.ts';
 
 describe('normalizeName', () => {
   it('drops accents, case and punctuation', () => {
     expect(normalizeName("  L'Antica Pizzería — da MICHELE's! ")).toBe('l antica pizzeria da micheles');
     expect(normalizeName('Straße ŁÓDŹ Ærø')).toBe('strasse lodz aero');
+  });
+
+  it('keeps what tells words apart in other scripts', () => {
+    // two palaces of Seoul, a department store and a word of the same signs without their marks
+    expect(normalizeName('창덕궁')).not.toBe(normalizeName('창경궁'));
+    expect(normalizeName('ガスト')).not.toBe(normalizeName('カスト'));
+    expect(normalizeName('วัดโพธิ์')).toBe('วัดโพธิ์'.normalize('NFC'));
+    expect(normalizeName('Ａｓａｋｕｓａ')).toBe('asakusa');
   });
 });
 
@@ -25,8 +33,11 @@ describe('nameSimilarity', () => {
     ['Roman Forum', 'Forum Romanum'],
     ['Da Michele', "L'Antica Pizzeria da Michele"],
     ['Roscioli', 'Antico Forno Roscioli'],
-    ['Time Out Market', 'Time Out Market Lisboa'],
     ['浅草寺', '浅草寺'],
+    ['Church of San Lorenzo', 'Basilica di San Lorenzo'],
+    ['Pitti Palace', 'Palazzo Pitti'],
+    ['Vatican Museums', 'Musei Vaticani'],
+    ['Charles Bridge', 'Charles Bridge'],
   ])('accepts %s ~ %s', (a, b) => {
     expect(nameSimilarity(a, b)).toBeGreaterThanOrEqual(SAME_PLACE);
     expect(nameSimilarity(b, a)).toBeGreaterThanOrEqual(SAME_PLACE);
@@ -45,13 +56,64 @@ describe('nameSimilarity', () => {
     ['Roma', 'Rosa Bar'],
     ['Colosseum', ''],
     ['', ''],
+    ['British Museum', 'British Library'],
+    ['Kinkaku-ji', 'Ginkaku-ji'],
+    ['Colosseum', 'Hotel Colosseum'],
+    ['Old Town Hall', 'New Town Hall'],
+    ['Central Park', 'Central Park Zoo'],
+    ['Lunet I', 'Lunet IV'],
+    ['Pier 39', 'Pier 7'],
+    ['창덕궁', '창경궁'],
   ])('rejects %s ~ %s', (a, b) => {
     expect(nameSimilarity(a, b)).toBeLessThan(SAME_PLACE);
     expect(nameSimilarity(b, a)).toBeLessThan(SAME_PLACE);
   });
 
-  it('takes the best of several names', () => {
-    expect(bestSimilarity('Sensoji', ['浅草寺', undefined, 'Sensō-ji'])).toBe(1);
-    expect(bestSimilarity('Sensoji', [])).toBe(0);
+  it('forgives a slip in the kind of place', () => {
+    expect(nameSimilarity('Vatican Musuem', 'Vatican Museums')).toBeGreaterThanOrEqual(SAME_PLACE);
   });
+
+  it('lets an official name say more, but not less than was asked for', () => {
+    expect(nameSimilarity('Time Out Market', 'Time Out Market Lisboa')).toBeGreaterThanOrEqual(SAME_PLACE);
+    expect(nameSimilarity('Key West', 'West')).toBeLessThan(SAME_PLACE);
+    expect(nameSimilarity('Bakery of the Three Brothers', 'Three')).toBeLessThan(SAME_PLACE);
+  });
+
+  it('does not take the town for a part of the name', () => {
+    const areas = ['Milan', 'Lombardy', 'Italy'];
+    expect(nameSimilarity('Milan Cathedral', 'Duomo di Milano', { areas })).toBeGreaterThanOrEqual(SAME_NAME);
+    expect(
+      nameSimilarity('Time Out Market Lisbon', 'Time Out Market', { areas: ['Lisbon'] }),
+    ).toBeGreaterThan(SAME_NAME);
+    expect(nameSimilarity('Florence Cathedral', 'Duomo di Firenze', { areas: ['Florence'] })).toBeGreaterThan(
+      SAME_NAME,
+    );
+    expect(nameSimilarity('Museum of Rome', 'Museo di Roma')).toBeGreaterThan(SAME_NAME);
+    // "the cathedral" is not any church that has a name of its own
+    expect(nameSimilarity('Milan Cathedral', 'Duomo di Prato', { areas })).toBeLessThan(SAME_PLACE);
+  });
+
+  it('listens to what the map says a place is', () => {
+    const score = (wanted: string, found: string, ...types: string[]) =>
+      nameSimilarity(wanted, found, { types });
+    expect(score('Pantheon Church', 'Pantheon', 'church')).toBeGreaterThanOrEqual(SAME_PLACE);
+    expect(score('Senso-ji Temple', 'Sensō-ji', 'church')).toBeGreaterThanOrEqual(SAME_PLACE);
+    expect(score('Chora Church', 'Chora', 'museum')).toBeGreaterThanOrEqual(SAME_PLACE);
+    expect(score('Hotel Artemide', 'Artemide', 'restaurant')).toBeLessThan(SAME_PLACE);
+    expect(score('Ristorante Colosseo', 'Colosseo', 'attraction')).toBeLessThan(SAME_PLACE);
+    // called after the square it stands on, without saying that it is a hotel
+    expect(score('Navona', 'Navona', 'hotel')).toBe(1);
+    expect(score('Navona', 'Relais Navona', 'hotel')).toBeLessThan(SAME_PLACE);
+  });
+
+  it('tells which of several names comes closest', () => {
+    const names = ['Miffy Museum', undefined, 'Nijntjemuseum'];
+    expect(closestName('Nijntjemuseum', names)).toEqual({ name: 'Nijntjemuseum', score: 1 });
+    expect(closestName('Sensoji', [])).toEqual({ score: 0 });
+  });
+});
+
+it('hears what a place is called', () => {
+  expect(isCalled('Gare du Nord', 'station')).toBe(true);
+  expect(isCalled('Santa Maria Novella', 'station')).toBe(false);
 });

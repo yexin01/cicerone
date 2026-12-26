@@ -13,7 +13,11 @@ export interface Limits {
   /** One day draft, and the whole drafting stage. */
   dayMs: number;
   draftStageMs: number;
-  /** One place search, and one fetch of details (opening hours can queue behind a slow service). */
+  /**
+   * One place search, and one fetch of details. Both include the wait for a turn: the free services
+   * take one request a second from the whole server, whoever else is planning. A service that does not
+   * answer is given up much sooner, by its own provider.
+   */
   lookupMs: number;
   detailsMs: number;
   /**
@@ -41,7 +45,7 @@ export const LIMITS: Limits = {
   outlinePerDayMs: 2_000,
   dayMs: 45_000,
   draftStageMs: 60_000,
-  lookupMs: 8_000,
+  lookupMs: 20_000,
   detailsMs: 15_000,
   verifyStageMs: 45_000,
   routingMs: 12_000,

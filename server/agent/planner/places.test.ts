@@ -2,14 +2,21 @@
  * The pipeline against the ways a real places service behaves: Google without names (reference
  * mode), outages, a full request queue and slow answers.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
+import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
+import { photonAnswer, photonFeature } from '../../providers/places/__fixtures__/open.ts';
+import { createOsmPlaces } from '../../providers/places/osm.ts';
+import { fakeClock, settle, testContext } from '../../providers/places/testkit.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import { CAPS, LIMITS } from './limits.ts';
 import { verifyTrip } from './recheck.ts';
+import { createResolver } from './resolve.ts';
 import {
   drafts,
   fakePlaces,
+  live,
   near,
   plan,
   romePlaces,
@@ -245,6 +252,36 @@ describe('the time budget of the lookups', () => {
     const messages = events.flatMap((e) => (e.type === 'progress' ? [e.message] : []));
     expect(messages).toContain('Checked 2 of 6 places');
     expect(messages).toContain('Confirmed 6 of 6 stops');
+  });
+});
+
+describe('several trips planned at once on one server', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('take turns with the free services, and each gets its places confirmed', async () => {
+    fakeClock();
+    let id = 0;
+    const { ctx } = testContext({}, ({ url }) => {
+      const name = url.searchParams.get('q')?.split(',')[0] ?? '';
+      const place = { osm_key: 'tourism', osm_value: 'museum', city: 'Rome', countrycode: 'IT' };
+      return url.host === 'photon.komoot.io'
+        ? photonAnswer(photonFeature(12.48, 41.9, { osm_type: 'N', osm_id: ++id, name, ...place }))
+        : [];
+    });
+    const deps = testDeps({ places: createOsmPlaces(ctx) });
+    const area = { center: near(0), radiusMeters: 75_000 };
+    const checkTrip = async (trip: string) => {
+      const resolver = createResolver(deps, { limits: LIMITS, signal: live() });
+      const names = 'Aurora Borealis Celeste Diamante Eterna Fontana Gloriosa Harmonia'.split(' ');
+      const found = await mapLimit(names, CAPS.lookupConcurrency, (name) =>
+        resolver.resolve({ name: `${name} ${trip}`, query: `${name} ${trip}, Rome`, area }),
+      );
+      return found.filter((r) => r.status === 'matched').length;
+    };
+    const confirmed = await settle(Promise.all(['Alta', 'Bassa', 'Chiara', 'Dolce'].map(checkTrip)));
+    expect(confirmed).toEqual([8, 8, 8, 8]);
   });
 });
 

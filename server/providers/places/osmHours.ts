@@ -6,7 +6,7 @@ import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { LatLng, OpeningHours } from '../../../shared/schemas.ts';
 import type { ProviderContext } from '../context.ts';
-import { bestSimilarity, SAME_PLACE } from './nameMatch.ts';
+import { closestName, SAME_PLACE } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData } from './openServices.ts';
 import { splitQuery } from './proximity.ts';
@@ -40,7 +40,7 @@ export async function lookupOsmHours(
     const matches = features
       .map((feature) => ({
         feature,
-        score: bestSimilarity(name, feature.names),
+        score: closestName(name, feature.names).score,
         distance: haversineMeters(location, feature.location),
       }))
       .filter((m) => m.score >= SAME_PLACE)
