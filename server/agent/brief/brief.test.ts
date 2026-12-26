@@ -540,6 +540,22 @@ describe('live updates', () => {
     expect(JSON.stringify(stored)).not.toContain('Pantheon');
   });
 
+  it.each([
+    ['Rome', 'IT', 'Rome, Italy'],
+    ['Rome, Italy', 'IT', 'Rome, Italy'],
+    ['Panama City', 'PA', 'Panama City, Panama'],
+    ['Mexico City', 'MX', 'Mexico City, Mexico'],
+    ['Vatican City', 'VA', 'Vatican City'],
+    ['Hong Kong', 'HK', 'Hong Kong'],
+    ['Georgia', 'GE', 'Georgia, the country'],
+    ['Tbilisi, Georgia', 'GE', 'Tbilisi, Georgia'],
+    ['Georgia', 'US', 'Georgia, United States'],
+  ])('ask about %s in %s as "%s"', async (destination, countryCode, asked) => {
+    const { deps, texts } = setup();
+    await brief(deps, { ...rome, destination, countryCode, location: { lat: 1, lng: 1 } });
+    expect(texts[0]?.prompt).toContain(`What should a visitor to ${asked} know between`);
+  });
+
   it('do not search elsewhere when grounding works', async () => {
     const { search, queries } = recordingSearch();
     const { deps } = setup({ search });
