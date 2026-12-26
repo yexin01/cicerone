@@ -1,6 +1,6 @@
 /** Demo weather: seasonal values that follow from latitude and date. */
+import { addDays, diffDays } from '../../../shared/engine/time.ts';
 import type { DailyWeather, LatLng, WeatherCondition } from '../../../shared/schemas.ts';
-import { addDays, daysBetween } from '../../lib/dates.ts';
 import { hashString } from '../../lib/hash.ts';
 import type { WeatherProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
@@ -14,7 +14,7 @@ const clock = (hours: number) => {
 
 function demoDay(location: LatLng, date: string, today: string, hourly: boolean): DailyWeather {
   const latitude = Math.abs(location.lat);
-  const dayOfYear = daysBetween(`${date.slice(0, 4)}-01-01`, date);
+  const dayOfYear = diffDays(`${date.slice(0, 4)}-01-01`, date);
   // +1 at the height of summer, -1 in mid winter
   const season = Math.cos((2 * Math.PI * (dayOfYear - 200)) / 365) * (location.lat < 0 ? -1 : 1);
   const hash = hashString(`${date}:${location.lat.toFixed(1)}:${location.lng.toFixed(1)}`);
@@ -26,7 +26,7 @@ function demoDay(location: LatLng, date: string, today: string, hourly: boolean)
   else if (precipProbability >= 40) condition = 'cloudy';
   else if (precipProbability >= 20) condition = 'partly_cloudy';
   const daylight = 12 + (latitude / 90) * 8 * season;
-  const ahead = daysBetween(today, date);
+  const ahead = diffDays(today, date);
 
   return {
     date,
@@ -63,7 +63,7 @@ export function createMockWeather(ctx?: ProviderContext): WeatherProvider {
     id: 'mock',
     getDaily({ location, start, end, hourly = false }) {
       const today = (ctx?.now() ?? new Date()).toISOString().slice(0, 10);
-      const count = Math.max(0, daysBetween(start, end) + 1);
+      const count = Math.max(0, diffDays(start, end) + 1);
       return Promise.resolve(
         Array.from({ length: count }, (_, i) => demoDay(location, addDays(start, i), today, hourly)),
       );

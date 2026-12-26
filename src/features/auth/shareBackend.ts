@@ -8,7 +8,7 @@ import { migrateItinerary } from '../../../shared/migrate.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { sanitizeForSharing } from '../../../shared/storage.ts';
-import type { ShareBackend } from '../share/index.ts';
+import type { ShareBackend } from '../share/shareBackend.ts';
 import type { SupabaseClient } from './client.ts';
 import { storable } from './sync/content.ts';
 import { remoteError } from './sync/supabaseRemote.ts';
