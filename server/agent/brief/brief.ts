@@ -203,7 +203,7 @@ export async function buildBrief(
         )
       : undefined;
 
-  const { location } = place;
+  const { location, area } = place;
   const [facts, guide, weather] = await Promise.all([
     gatherFacts(deps, destination, place, window, req.homeCurrency ?? req.profile?.homeCurrency, signal),
     titlesPromise.then((titles) => findGuide(deps, titles, signal)),
@@ -211,7 +211,7 @@ export async function buildBrief(
       ? attempt(logger, 'weather', BUDGET_MS.weather, signal, (s) => {
           const last = addDays(window.start, WEATHER_DAYS - 1);
           const end = diffDays(window.end, last) > 0 ? window.end : last;
-          return deps.weather.getDaily({ location, start: window.start, end, signal: s });
+          return deps.weather.getDaily({ location, area, start: window.start, end, signal: s });
         })
       : undefined,
   ]);

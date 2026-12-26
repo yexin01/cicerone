@@ -46,15 +46,6 @@ export function travelModes(preferences: TravelPreferences): TravelMode[] {
   return reduced ? modes.filter((m) => m !== 'bicycle') : modes;
 }
 
-/**
- * What to offer first when a walk is too long. A traveler who named no modes has probably not got a
- * car, unless they arrive in one.
- */
-export function legPreferences(preferences: TravelPreferences, arrivalType?: string): TravelPreferences {
-  if (preferences.transportModes?.length) return preferences;
-  return { ...preferences, transportModes: [arrivalType === 'car' ? 'drive' : 'transit'] };
-}
-
 export function languageCode(preferences: TravelPreferences): string | undefined {
   const tag = preferences.language?.trim();
   return tag && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(tag) ? tag : undefined;

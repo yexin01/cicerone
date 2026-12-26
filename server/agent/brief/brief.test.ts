@@ -229,6 +229,31 @@ describe('the facts', () => {
     expect(getDaily).not.toHaveBeenCalled();
   });
 
+  it('ask for the weather of an island where people stay, not on the mountain in its middle', async () => {
+    const getDaily = vi.fn(() => Promise.resolve([]));
+    const base = createTestDeps();
+    const tenerife = {
+      name: 'Tenerife',
+      displayName: 'Tenerife, Spain',
+      location: { lat: 28.29, lng: -16.62 },
+      countryCode: 'ES',
+      kind: 'region',
+      boundingBox: { south: 28, north: 28.6, west: -16.95, east: -16.1 },
+    };
+    const { deps } = setup({
+      geocoding: { ...base.geocoding, geocode: () => Promise.resolve([tenerife]) },
+      weather: { id: 'x', getDaily, attribution: () => undefined },
+    });
+    await brief(deps, { ...rome, destination: 'Tenerife' });
+    expect(getDaily).toHaveBeenLastCalledWith(
+      expect.objectContaining({ location: tenerife.location, area: tenerife.boundingBox }),
+    );
+    // a plan goes by where its days are spent
+    const coast = { lat: 28.41, lng: -16.55 };
+    await brief(deps, { ...rome, destination: 'Tenerife', location: coast });
+    expect(getDaily).toHaveBeenLastCalledWith(expect.objectContaining({ location: coast, area: undefined }));
+  });
+
   it('drop records that are wrong or outside the trip', async () => {
     const base = createTestDeps();
     const { deps } = setup({

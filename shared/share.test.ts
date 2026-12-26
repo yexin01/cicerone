@@ -326,6 +326,71 @@ describe('toShareable redaction judgement', () => {
     });
   });
 
+  it.each(['123 Main St, Springfield', 'Hauptstr. 5, München', 'C/ Mayor 5, Madrid', 'Elm Road, Leeds'])(
+    'blanks %j where a drive begins or ends',
+    (home) => {
+      expect(toShareable(trip([], { logistics: stay({}, home) })).logistics.arrival.location).toBe('');
+      const byTrain = { ...stay({}), arrival: { type: 'train' as const, location: 'Gate 2', time: '' } };
+      expect(toShareable(trip([], { logistics: byTrain })).logistics.arrival.location).toBe('Gate 2');
+    },
+  );
+
+  it.each([
+    'Via Nazionale 22, Rome',
+    'Via Nazionale, 22, 00184 Roma RM, Italy',
+    '22, Via Nazionale, Monti, Roma',
+    'Casa Bella, Via Nazionale, 22, 00184 Roma',
+    'Casa Bella, 22, Via Nazionale, Monti, Roma',
+  ])('finds the house in %j, and leaves a sight in the same street its place', (address) => {
+    const logistics = stay({ address });
+    expect(shareStop({ description: 'Rest at Via Nazionale 22.' }, logistics).description).toBe(
+      'Rest at the accommodation.',
+    );
+    expect(shareStop({ title: 'Lunch', location: 'Via Nazionale, 22' }, logistics).location).toBe('Rome');
+    const sight = { title: 'Palazzo delle Esposizioni', location: 'Via Nazionale 194', coordinates: hotel };
+    expect(shareStop({ ...sight, description: 'A walk down Via Nazionale.' }, logistics)).toMatchObject({
+      ...sight,
+      description: 'A walk down Via Nazionale.',
+    });
+  });
+
+  it.each(['Via Nazionale 22, 00184 Rome', 'Via Nazionale, 00184 Rome'])(
+    'hides the street of %j where the text is about the stay',
+    (address) => {
+      const logistics = stay({ name: 'Artemide', address });
+      const say = (description: string) => shareStop({ description }, logistics).description;
+      expect(say('Leave your hotel on Via Nazionale.')).toBe('Leave your hotel on a nearby street.');
+      expect(say('Artemide is close. Via Nazionale is loud.')).toBe(
+        'The accommodation is close. A nearby street is loud.',
+      );
+      const rest = shareStop(
+        { title: 'Rest at the hotel', type: 'leisure', location: 'Via Nazionale, Rome', coordinates: hotel },
+        logistics,
+      );
+      expect(rest).toMatchObject({ location: 'Rome' });
+      expect(rest.coordinates).toBeUndefined();
+    },
+  );
+
+  it.each([
+    'Hotel Artemide, Rome',
+    'Hotel Artemide (Rome)',
+    'Hotel Artemide - Roma centro',
+    'Hotel Artemide, Via Nazionale 22',
+  ])('finds the stay typed as %j by its name', (name) => {
+    expect(shareStop({ description: 'Leave the bags at Hotel Artemide.' }, stay({ name })).description).toBe(
+      'Leave the bags at the accommodation.',
+    );
+  });
+
+  it('does not take the town in the name of the stay for the stay', () => {
+    const plan = trip([[act('a', '09:00', { title: 'Walk through Rome', location: 'Rome' })]], {
+      destination: 'Rome, Italy',
+      logistics: stay({ name: 'Rome, near the station' }),
+    });
+    expect(stops(toShareable(plan))[0]).toMatchObject({ title: 'Walk through Rome', location: 'Rome' });
+  });
+
   it('does not invent an address for a trip without a stay', () => {
     expect(toShareable(trip([])).logistics.accommodation).toEqual({ name: '', address: '' });
   });

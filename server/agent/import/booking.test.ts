@@ -188,6 +188,13 @@ describe('importBooking', () => {
       expect(result.cautions?.some((line) => line.includes('which day you arrive'))).toBe(open);
     });
 
+    it('is the marked day when it lands at the time of day it left', async () => {
+      const text = 'AZ611 JFK - FCO 5 April 2027 08:10, arrives 08:10 (+1)';
+      const flight = { ...OUT, toName: undefined, departTime: '08:10', arriveDate: '2027-04-05' };
+      const { result } = await book({ segments: [flight] }, text);
+      expect(result).toMatchObject({ startDate: '2027-04-06', cautions: [] });
+    });
+
     it('is the day it leaves when it lands later that day', async () => {
       const text = 'AZ608 FCO - JFK 12 April 2027 10:15, arrives 14:05';
       const { result } = await book({ segments: [{ ...BACK, arriveDate: undefined }] }, text);

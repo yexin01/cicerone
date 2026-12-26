@@ -395,6 +395,29 @@ describe('the chosen travel mode', () => {
     expect(chosen(id, 'lunch')).toBe('walk');
   });
 
+  it('is public transport where a walk is too long, or the car the traveler comes in', async () => {
+    watch(async (body) =>
+      HttpResponse.json({
+        legs: body.legs.map((l) => ({
+          id: l.id,
+          options: transportOptions().map((o) => (o.mode === 'walk' ? { ...o, durationMinutes: 45 } : o)),
+        })),
+        provider: 'osrm',
+      }),
+    );
+    const id = create();
+    await syncLegs(id);
+    expect(chosen(id, 'duomo')).toBe('transit');
+
+    const { logistics, ...rest } = sampleItinerary();
+    const road = create({
+      ...rest,
+      logistics: { ...logistics, arrival: { ...logistics.arrival, type: 'car' } },
+    });
+    await syncLegs(road);
+    expect(chosen(road, 'duomo')).toBe('drive');
+  });
+
   it('survives a reload of a trip with provider routes', async () => {
     watch(async (body) =>
       HttpResponse.json({

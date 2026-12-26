@@ -4,7 +4,7 @@
  */
 
 import { estimateLegOptions, haversineMeters } from '../../../shared/engine/geo.ts';
-import { getSelectedOption, pickDefaultOption } from '../../../shared/engine/transport.ts';
+import { getSelectedOption, legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Itinerary,
   LatLng,
@@ -40,11 +40,15 @@ interface TravelRequest {
   preferences?: TravelPreferences | undefined;
 }
 
-/** A journey by one of the traveler's own ways of getting around, from the straight-line distance. */
-export function estimate(from: LatLng, to: LatLng, preferences: TravelPreferences | undefined) {
-  const modes: TravelMode[] = preferences?.transportModes?.length
-    ? [...new Set<TravelMode>([...preferences.transportModes, 'walk'])]
-    : ['walk', 'transit', 'drive'];
+/** A journey the way this traveler gets around, from the straight-line distance. */
+export function estimate(
+  from: LatLng,
+  to: LatLng,
+  { logistics }: Itinerary,
+  own: TravelPreferences | undefined,
+) {
+  const preferences = legPreferences(own ?? {}, logistics.arrival.type);
+  const modes: TravelMode[] = ['walk', ...(preferences.transportModes ?? [])];
   const option = pickDefaultOption(estimateLegOptions(from, to, { modes }), preferences);
   return option
     ? {
@@ -63,7 +67,7 @@ export function travelTo({ stops, next, itinerary, here, preferences }: TravelRe
     return { from: 'here', mode: 'walk', minutes: 0, distanceMeters: 0, estimated: true };
   }
   if (here && to && away <= FAR_METERS) {
-    const found = estimate(here, to, preferences);
+    const found = estimate(here, to, itinerary, preferences);
     if (found) return { from: 'here', ...found };
   }
 
@@ -82,7 +86,7 @@ export function travelTo({ stops, next, itinerary, here, preferences }: TravelRe
       };
     }
     if (previous.coordinates && to) {
-      const found = estimate(previous.coordinates, to, preferences);
+      const found = estimate(previous.coordinates, to, itinerary, preferences);
       return found ? { from: 'previous', fromTitle, ...found } : null;
     }
     return null;
@@ -90,7 +94,7 @@ export function travelTo({ stops, next, itinerary, here, preferences }: TravelRe
 
   const stay = itinerary.logistics.accommodation.coordinates;
   if (stay && to) {
-    const found = estimate(stay, to, preferences);
+    const found = estimate(stay, to, itinerary, preferences);
     return found ? { from: 'stay', ...found } : null;
   }
   return null;

@@ -15,7 +15,8 @@ import {
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import { inNorthernCyprus, NORTHERN_CYPRUS, ownCountryCode } from '../../providers/facts/territories.ts';
-import type { AppDeps, CountryFacts, FxRate, PublicHoliday } from '../../types.ts';
+import type { AppDeps, CountryFacts, FxRate, GeocodeResult, PublicHoliday } from '../../types.ts';
+import { bordersOf } from '../shared/area.ts';
 import { byQualifiers, firstPlace, isCitable, matchKey, pickGeocode, qualifiersOf } from './common.ts';
 import { attempt } from './deadline.ts';
 
@@ -54,6 +55,8 @@ export interface Destination {
   name: string;
   countryCode?: string;
   location?: LatLng;
+  /** Its borders when the location is only the middle of an island or a region. */
+  area?: GeocodeResult['boundingBox'];
 }
 
 export async function locate(deps: AppDeps, req: BriefRequest, signal: AbortSignal): Promise<Destination> {
@@ -87,6 +90,7 @@ export async function locate(deps: AppDeps, req: BriefRequest, signal: AbortSign
     name: found?.name || first,
     countryCode: code && /^[A-Z]{2}$/.test(code) ? code : undefined,
     location,
+    area: req.location ? undefined : bordersOf(found),
   };
 }
 

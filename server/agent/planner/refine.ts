@@ -4,6 +4,7 @@
  */
 import type { RefineRequest } from '../../../shared/api.ts';
 import {
+  legPreferences,
   nowTimeInTimeZone,
   parseTime,
   roundUpMinutes,
@@ -32,7 +33,6 @@ import {
   dayWindow,
   freeTimeIn,
   languageCode,
-  legPreferences,
   requireRealDates,
   travelDayWindow,
   travelModes,
