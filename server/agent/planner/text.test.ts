@@ -4,7 +4,7 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
-  includesTownName,
+  includesTown,
   isPlaceholderName,
   matchNames,
   namedForChange,
@@ -102,13 +102,13 @@ describe('place names', () => {
   });
 
   it('knows a town from what is named after it', () => {
-    expect(includesTownName('Florence', 'Firenze')).toBe(true);
-    expect(includesTownName('New York', 'New York City')).toBe(true);
-    expect(includesTownName('Kyoto & Nara', 'Nara')).toBe(true);
-    expect(includesTownName('Piazza della Signoria, Florence, Italy', 'Florence')).toBe(true);
-    expect(includesTownName('Prague', 'Prague Castle')).toBe(false);
-    expect(includesTownName('Tokyo', 'Tokyo Tower')).toBe(false);
-    expect(includesTownName('York', 'New York')).toBe(false);
+    expect(includesTown('Florence', 'Firenze')).toBe(true);
+    expect(includesTown('New York', 'New York City')).toBe(true);
+    expect(includesTown('Kyoto & Nara', 'Nara')).toBe(true);
+    expect(includesTown('Piazza della Signoria, Florence, Italy', 'Florence')).toBe(true);
+    expect(includesTown('Prague', 'Prague Castle')).toBe(false);
+    expect(includesTown('Tokyo', 'Tokyo Tower')).toBe(false);
+    expect(includesTown('York', 'New York')).toBe(false);
   });
 });
 
