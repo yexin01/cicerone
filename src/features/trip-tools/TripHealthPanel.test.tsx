@@ -1,11 +1,12 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, VerifyRequestSchema, type ActivityCheck } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { tripWarningsOf, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
+import { EDIT_CHECK_DEBOUNCE_MS, useTripHydration } from '../../lib/trip/hydrate.ts';
 import { revalidate } from '../../lib/trip/itinerary.ts';
 import { warningCounts } from '../../lib/trip/labels.ts';
 import {
@@ -20,6 +21,7 @@ import { TripHealthPanel } from './index.ts';
 
 const server = setupMswServer();
 beforeEach(() => resetDataLayer());
+afterEach(() => vi.useRealTimers());
 
 /** With the warnings on each stop that a planned or edited trip carries. */
 function createTrip(patches: Record<string, Partial<Activity>> = {}, overrides: Partial<Itinerary> = {}) {
@@ -166,6 +168,43 @@ describe('TripHealthPanel', () => {
     const verification = screen.getByRole('region', { name: 'Verification' });
     expect(within(verification).getByText(/your planned time for 5 of 5 stops/)).toBeVisible();
     expect(within(verification).queryByText(/changed since the check/)).not.toBeInTheDocument();
+  });
+
+  it('says which stops have changed since the check, until they have been asked about', async () => {
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    verifying()((activity) => ({ openAtScheduledTime: true, place: activity.place! }));
+    const known = (id: string): Partial<Activity> => ({
+      place: { provider: 'osm', id: `osm:node/${id}`, name: id },
+      verification: 'verified',
+    });
+    const ids = ['duomo', 'lunch', 'uffizi', 'boboli', 'gelato'];
+    const id = createTrip(Object.fromEntries(ids.map((stop) => [stop, known(stop)])), {
+      verifiedAt: '2026-04-29T12:00:00Z',
+      updatedAt: '2026-04-29T12:00:00Z',
+    });
+    const OpenTrip = () => {
+      useTripHydration(id);
+      return <TripHealthPanel tripId={id} />;
+    };
+    render(<OpenTrip />, { wrapper: createQueryWrapper() });
+    const verification = screen.getByRole('region', { name: 'Verification' });
+    expect(verification).toHaveTextContent(/Checked on (29 Apr|Apr 29)/);
+
+    const move = [{ op: 'move_activity' as const, activityId: 'uffizi', toDayNumber: 2 }];
+    act(() => void useTripsStore.getState().applyOps(id, move, { source: 'user' }));
+    expect(verification).toHaveTextContent('1 stop changed since the check.');
+    const soon = { timeout: EDIT_CHECK_DEBOUNCE_MS + 2000 };
+    await waitFor(() => expect(verification).not.toHaveTextContent(/changed since the check/), soon);
+  });
+
+  it('does not call the travel checked while nobody knows where the stops are', async () => {
+    const nowhere = Object.fromEntries(
+      ['duomo', 'lunch', 'uffizi', 'boboli', 'gelato'].map((id) => [id, { coordinates: undefined }]),
+    );
+    createTrip(nowhere);
+    panel();
+    expect(screen.queryByText('There is nothing to travel between.')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Your stops have not been located yet.')).not.toHaveLength(0);
   });
 
   it('says why the places could not be checked', async () => {
