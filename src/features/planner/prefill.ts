@@ -7,6 +7,7 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { isMonth, monthOf } from './dates.ts';
 import { loadDraft, saveDraft, storableDraft } from './draft.ts';
 import {
+  chooseTravelers,
   emptyDraft,
   INTAKE_FIELDS,
   isBlank,
@@ -87,6 +88,7 @@ export function startFromDescription({ draft, missing, questions }: ParseTripRes
   for (const field of ['pace', 'budgetStyle', 'companions', 'mobility'] as const) {
     if (said[field] !== undefined) next.overrides = withOverride(next, profile, field, said[field]);
   }
+  if (next.travelers !== undefined) Object.assign(next, chooseTravelers(next, next.travelers));
   // Something said once never removes what the profile already asks for: an allergy stays.
   for (const field of ['dietary', 'avoid'] as const) {
     if (!said[field]?.length) continue;

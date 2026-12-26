@@ -173,21 +173,39 @@ export interface Effective {
   dayEnd: string;
 }
 
-export function effective(draft: PlannerDraft, profile: TravelerProfile, today: string): Effective {
-  const { overrides } = draft;
-  const preferences: Record<string, unknown> = { ...profile.preferences };
+/** Whether that many travelers can be a couple, a family with these children and so on. */
+function fits({ companions, kidsAges }: TravelPreferences, travelers: number): boolean {
+  if (companions === 'solo') return travelers === 1;
+  if (companions === 'couple') return travelers === 2;
+  return !companions || travelers > Math.max(1, companions === 'family' ? (kidsAges?.length ?? 0) : 1);
+}
+
+/** The profile's preferences with this trip's changes applied. */
+function preferencesFor({ overrides, travelers }: PlannerDraft, profile: TravelerProfile): TravelPreferences {
+  const applied: Record<string, unknown> = { ...profile.preferences };
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined || key === 'interests') continue;
-    if (value === '') delete preferences[key];
-    else preferences[key] = key === 'kidsAges' ? (parseAges(value as string) ?? []) : value;
+    if (value === '') delete applied[key];
+    else applied[key] = key === 'kidsAges' ? (parseAges(value as string) ?? []) : value;
   }
-  if (preferences.companions !== undefined && preferences.companions !== 'family')
-    delete preferences.kidsAges;
-  const merged = preferences as TravelPreferences;
-  const pace = paceSettings(merged.pace);
-  const children = merged.kidsAges?.length ?? 0;
+  const preferences = applied as TravelPreferences;
+  if (overrides.companions === undefined) {
+    // Children on the profile come along unless the trip says who is going.
+    if (preferences.kidsAges?.length) preferences.companions ??= 'family';
+    // How someone usually travels does not hold for a trip with another number of people.
+    const usual = overrides.kidsAges === undefined;
+    if (usual && travelers !== undefined && !fits(preferences, travelers)) delete preferences.companions;
+  }
+  if (preferences.companions !== 'family') delete preferences.kidsAges;
+  return preferences;
+}
+
+export function effective(draft: PlannerDraft, profile: TravelerProfile, today: string): Effective {
+  const preferences = preferencesFor(draft, profile);
+  const pace = paceSettings(preferences.pace);
+  const children = preferences.kidsAges?.length ?? 0;
   // The head count nobody set yet: two adults, and the children whose ages were given.
-  const party = merged.companions === 'solo' ? 1 : Math.min(50, 2 + children);
+  const party = preferences.companions === 'solo' ? 1 : Math.min(50, 2 + children);
 
   return {
     startDate:
@@ -196,10 +214,10 @@ export function effective(draft: PlannerDraft, profile: TravelerProfile, today: 
         : draft.startDate || addDays(today, 14),
     travelers: draft.travelers ?? party,
     currency: draft.currency ?? homeCurrencyOf(profile),
-    interests: overrides.interests ?? profile.interests,
-    preferences: merged,
-    dayStart: merged.dayStart ?? pace.dayStart,
-    dayEnd: merged.dayEnd ?? pace.dayEnd,
+    interests: draft.overrides.interests ?? profile.interests,
+    preferences,
+    dayStart: preferences.dayStart ?? pace.dayStart,
+    dayEnd: preferences.dayEnd ?? pace.dayEnd,
   };
 }
 
@@ -239,6 +257,26 @@ export function withOverride<K extends ProfileField>(
   if (value === undefined || sameValue(value, profileValue(profile, field))) delete overrides[field];
   else overrides[field] = value;
   return overrides;
+}
+
+/** Sets the head count. "Just me" or "a couple" chosen earlier gives way when it cannot hold any more. */
+export function chooseTravelers(draft: PlannerDraft, travelers: number): Partial<PlannerDraft> {
+  const { companions, ...others } = draft.overrides;
+  // children typed for this trip are not dropped: the form says that they do not add up
+  const holds = !companions || companions === 'family' || fits({ companions }, travelers);
+  return { travelers, ...(holds ? {} : { overrides: others }) };
+}
+
+/** Sets who is going. A head count given earlier that cannot be theirs goes back to the usual one. */
+export function chooseCompanions(
+  draft: PlannerDraft,
+  profile: TravelerProfile,
+  companions: Overrides['companions'],
+): Partial<PlannerDraft> {
+  const overrides = withOverride(draft, profile, 'companions', companions);
+  const chosen = preferencesFor({ ...draft, overrides, travelers: undefined }, profile);
+  const holds = draft.travelers === undefined || fits(chosen, draft.travelers);
+  return { overrides, ...(holds ? {} : { travelers: undefined }) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -302,7 +340,8 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
     if (ages !== undefined && parseAges(ages) === null) {
       errors.kidsAges = 'Enter ages from 0 to 17, separated by commas.';
     } else if ((value.preferences.kidsAges?.length ?? 0) >= value.travelers) {
-      errors.kidsAges = 'Travelers counts everyone, children included. Raise it or remove an age.';
+      errors.kidsAges =
+        'Travelers counts everyone, children included. Raise it, remove an age or change who is going.';
     }
   }
   if (!endsAfterStart(value)) errors.dayEnd = 'The day should end after it starts.';

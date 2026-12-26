@@ -155,6 +155,33 @@ describe('the planner form', () => {
     expect(useProfileStore.getState().profile).toEqual(before);
   });
 
+  it('never sends a head count next to company it cannot be', async () => {
+    useProfileStore.getState().updateProfile({ preferences: { companions: 'solo' } });
+    const sent = planning();
+    const { user } = open();
+    const company = screen.getByRole('combobox', { name: 'Who is going' });
+    const travelers = screen.getByRole('spinbutton', { name: 'Travelers' });
+    expect(company).toHaveDisplayValue('Just me');
+    expect(screen.getByText('From your profile')).toBeInTheDocument();
+    expect(travelers).toHaveValue('1');
+
+    await user.click(screen.getByRole('button', { name: 'Increase travelers' }));
+    expect(company).toHaveDisplayValue('No preference');
+    expect(screen.queryByText('From your profile')).not.toBeInTheDocument();
+    await user.selectOptions(company, 'Family with children');
+    expect(travelers).toHaveValue('2');
+    await user.type(screen.getByRole('textbox', { name: 'Children’s ages' }), '4, 9');
+    await ask(user);
+    // the traveler said two, and the ages say otherwise: theirs to sort out
+    expect(screen.getByText(/Raise it, remove an age or change who is going/)).toBeInTheDocument();
+    await user.selectOptions(company, 'A couple');
+    await user.click(submit());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input).toMatchObject({ travelers: 2, preferences: { companions: 'couple' } });
+    expect(sent[0]!.input.preferences).not.toHaveProperty('kidsAges');
+    expect(sent[0]!.profile?.preferences).toMatchObject({ companions: 'couple' });
+  });
+
   it('says so at once when a pasted text is too long, and sends no part of it', async () => {
     const sent = planning();
     const { user } = open();

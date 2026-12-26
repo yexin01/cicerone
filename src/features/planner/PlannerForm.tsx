@@ -27,6 +27,7 @@ import { Travel } from './form/Travel.tsx';
 import { WhereWhen } from './form/WhereWhen.tsx';
 import { WhoBudget } from './form/WhoBudget.tsx';
 import {
+  chooseCompanions,
   DraftSchema,
   effective,
   overLimit,
@@ -34,6 +35,7 @@ import {
   withOverride,
   type FieldName,
   type IntakeField,
+  type Overrides,
   type PlannerDraft,
 } from './model.ts';
 import { startPlanning } from './planning.ts';
@@ -122,7 +124,12 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
     today,
     errors,
     change,
-    override: (field, next) => change({ overrides: withOverride(latest.current, profile, field, next) }),
+    override: (field, next) =>
+      change(
+        field === 'companions'
+          ? chooseCompanions(latest.current, profile, next as Overrides['companions'])
+          : { overrides: withOverride(latest.current, profile, field, next) },
+      ),
   };
 
   const submit = (event: FormEvent) => {

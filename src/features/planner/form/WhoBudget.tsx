@@ -1,4 +1,5 @@
 import { Field, Input, Select, Stepper } from '../../../components/ui/index.ts';
+import { chooseTravelers, type Overrides } from '../model.ts';
 import { COMPANION_OPTIONS, STYLE_OPTIONS } from '../options.ts';
 import type { FormApi } from './formApi.ts';
 import { ProfileMarker } from './ProfileMarker.tsx';
@@ -20,16 +21,14 @@ export function WhoBudget({ form }: { form: FormApi }) {
             min={1}
             max={50}
             value={value.travelers}
-            onValueChange={(travelers) => change({ travelers })}
+            onValueChange={(travelers) => change(chooseTravelers(draft, travelers))}
           />
         </div>
         <div className="flex min-w-44 flex-1 flex-col gap-1.5">
           <Field label="Who is going">
             <Select
               value={preferences.companions ?? ''}
-              onValueChange={(companions) =>
-                override('companions', companions as (typeof COMPANION_OPTIONS)[number]['value'])
-              }
+              onValueChange={(companions) => override('companions', companions as Overrides['companions'])}
               options={COMPANION_OPTIONS}
             />
           </Field>
@@ -44,11 +43,8 @@ export function WhoBudget({ form }: { form: FormApi }) {
             hint="Separated by commas, e.g. 4, 9."
             error={errors.kidsAges}
           >
-            <Input
-              inputMode="numeric"
-              value={ages}
-              onChange={(event) => override('kidsAges', event.target.value)}
-            />
+            {/* no number keyboard: the one of an iPhone has no comma and no space */}
+            <Input value={ages} onChange={(event) => override('kidsAges', event.target.value)} />
           </Field>
           <ProfileMarker form={form} field="kidsAges" name="children’s ages" />
         </div>

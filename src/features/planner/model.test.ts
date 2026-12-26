@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TripInputSchema } from '../../../shared/schemas.ts';
+import { TripInputSchema, type TravelPreferences } from '../../../shared/schemas.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { resetDataLayer } from '../../test/msw/server.ts';
@@ -9,6 +9,8 @@ import { flexibleStart, formatStay, upcomingMonths } from './dates.ts';
 import { loadDraft, saveDraft } from './draft.ts';
 import { bookingFill } from './form/booking.ts';
 import {
+  chooseCompanions,
+  chooseTravelers,
   effective,
   emptyDraft,
   MAX_MUST_SEES,
@@ -53,6 +55,86 @@ describe('parseAmount', () => {
 
   it.each(['', '0', '-5', '€500', '500 euros', '1,20,0', '1e9', '9999999999'])('refuses "%s"', (text) => {
     expect(parseAmount(text)).toBeNull();
+  });
+});
+
+describe('who is going and how many', () => {
+  const usually = (preferences: TravelPreferences) => ({ ...profile, preferences });
+  const read = (patch: Partial<PlannerDraft>, usual: TravelPreferences = {}) => {
+    const who = usually(usual);
+    const { travelers, preferences } = effective(draftOf(patch), who, TODAY);
+    const { companions, kidsAges } = preferences;
+    return { travelers, companions, kidsAges };
+  };
+
+  it('starts from how the traveler usually travels', () => {
+    expect(read({}, { companions: 'solo' })).toMatchObject({ travelers: 1, companions: 'solo' });
+    expect(read({}, { companions: 'couple' })).toMatchObject({ travelers: 2, companions: 'couple' });
+    expect(read({}, { companions: 'family', kidsAges: [4, 9] })).toEqual({
+      travelers: 4,
+      companions: 'family',
+      kidsAges: [4, 9],
+    });
+    // children on the profile are said, not only counted
+    expect(read({}, { kidsAges: [4] })).toEqual({ travelers: 3, companions: 'family', kidsAges: [4] });
+  });
+
+  it.each<[TravelPreferences, number]>([
+    [{ companions: 'solo' }, 3],
+    [{ companions: 'couple' }, 1],
+    [{ companions: 'couple' }, 4],
+    [{ companions: 'friends' }, 1],
+    [{ companions: 'group' }, 1],
+    [{ companions: 'family', kidsAges: [4, 9] }, 1],
+    [{ companions: 'family', kidsAges: [4, 9] }, 2],
+    [{ kidsAges: [4, 9] }, 2],
+  ])('does not say %o of a trip for %i', (usual, travelers) => {
+    expect(read({ travelers }, usual)).toEqual({ travelers });
+    expect(
+      validate(draftOf({ travelers }), effective(draftOf({ travelers }), usually(usual), TODAY), TODAY),
+    ).toEqual({});
+  });
+
+  it('lets the count follow who is going, and the other way round, whichever was said last', () => {
+    const choose = (draft: PlannerDraft, patch: Partial<PlannerDraft>) => ({ ...draft, ...patch });
+    const usual = usually({ companions: 'couple' });
+    const said = (draft: PlannerDraft) => {
+      const { travelers, preferences } = effective(draft, usual, TODAY);
+      return [travelers, preferences.companions];
+    };
+    let draft = choose(draftOf({}), chooseTravelers(draftOf({}), 3));
+    expect(said(draft)).toEqual([3, undefined]);
+    draft = choose(draft, chooseCompanions(draft, usual, 'solo'));
+    expect(said(draft)).toEqual([1, 'solo']);
+    draft = choose(draft, chooseTravelers(draft, 2));
+    expect(said(draft)).toEqual([2, 'couple']);
+    draft = choose(draft, chooseTravelers(draft, 5));
+    draft = choose(draft, chooseCompanions(draft, usual, 'friends'));
+    expect(said(draft)).toEqual([5, 'friends']);
+    // back to the profile, which says two
+    draft = choose(draft, chooseCompanions(draft, usual, undefined));
+    expect(said(draft)).toEqual([2, 'couple']);
+  });
+
+  it('never drops children typed for this trip in silence', () => {
+    const draft = draftOf({ travelers: 2, overrides: { companions: 'family', kidsAges: '4, 9' } });
+    expect(Object.keys(problems(draft))).toEqual(['kidsAges']);
+    expect(chooseTravelers(draft, 1)).toEqual({ travelers: 1 });
+  });
+
+  it('keeps a description from contradicting itself or the profile', () => {
+    useProfileStore.getState().updateProfile({ preferences: { companions: 'solo' } });
+    const described = (travelers: number, companions?: 'couple') => {
+      startFromDescription(
+        { draft: { travelers, preferences: { companions } }, missing: [], questions: [] },
+        'x',
+      );
+      const { preferences, ...value } = effective(loadDraft(), useProfileStore.getState().profile, TODAY);
+      return [value.travelers, preferences.companions];
+    };
+    expect(described(3)).toEqual([3, undefined]);
+    expect(described(3, 'couple')).toEqual([3, undefined]);
+    expect(described(2, 'couple')).toEqual([2, 'couple']);
   });
 });
 
