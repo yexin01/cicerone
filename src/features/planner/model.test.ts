@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TripInputSchema, type TravelPreferences } from '../../../shared/schemas.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
+import { addDays } from '../../../shared/engine/time.ts';
 import { resetDataLayer } from '../../test/msw/server.ts';
 import { timeOptions } from '../profile/options.ts';
 import { parseAmount } from './amount.ts';
@@ -22,7 +23,7 @@ import {
 } from './model.ts';
 import { CAPS } from '../../../server/agent/planner/limits.ts';
 import { mustVisitNames } from '../../../server/agent/planner/context.ts';
-import { startFromDescription, startFromIdea } from './prefill.ts';
+import { namesOnlyAMonth, startFromDescription, startFromIdea } from './prefill.ts';
 import { MAX_PLACES_PER_PLAN } from './savedPlaces.ts';
 
 beforeEach(resetDataLayer);
@@ -168,6 +169,45 @@ describe('calendar', () => {
     expect(flexibleStart('2026-05', '2026-05-05')).toBe('2026-05-16');
     expect(flexibleStart('2026-05', '2026-05-30')).toBe('2026-05-31');
     expect(flexibleStart('2026-04', TODAY)).toBeNull();
+  });
+
+  it.each([
+    // the second Saturday would end in June: the first one does not
+    ['2027-05', TODAY, 25, '2027-05-01'],
+    // no Saturday leaves room for a whole month: from its first day
+    ['2027-06', TODAY, 30, '2027-06-01'],
+    // this month: what is left of it from a week on
+    ['2026-05', '2026-05-10', 10, '2026-05-17'],
+    // longer than what is left, so as much of it as can be had
+    ['2026-05', '2026-05-20', 14, '2026-05-27'],
+    ['2027-02', TODAY, 30, '2027-02-01'],
+  ])('keeps a trip inside %s when it fits, seen from %s for %i days', (month, today, days, start) => {
+    expect(flexibleStart(month, today, days)).toBe(start);
+    expect(effective(draftOf({ dateMode: 'month', month, days }), profile, today).startDate).toBe(start);
+  });
+
+  it.each(['', '2027-13', '0020-05', '9999-12'])('has no first day for the month "%s"', (month) => {
+    expect(flexibleStart(month, TODAY, 3)).toBeNull();
+  });
+
+  it('finds a start for any month, length and day it is asked on', () => {
+    for (let today = '2027-01-28'; today < '2028-03-02'; today = addDays(today, 5)) {
+      for (const month of upcomingMonths(today)) {
+        const last = addDays(`${upcomingMonths(`${month}-01`)[1]}-01`, -1);
+        for (const days of [1, 3, 7, 14, 28, 30]) {
+          const start = flexibleStart(month, today, days);
+          if (start === null) {
+            expect(last <= today).toBe(true);
+            continue;
+          }
+          expect(start.slice(0, 7)).toBe(month);
+          expect(start > today).toBe(true);
+          const first = `${month}-01` > addDays(today, 7) ? `${month}-01` : addDays(today, 7);
+          const fits = addDays(first, days - 1) <= last;
+          if (fits) expect(addDays(start, days - 1) <= last).toBe(true);
+        }
+      }
+    }
   });
 
   it('does not shift a day in any time zone', () => {
@@ -335,6 +375,42 @@ describe('from a description', () => {
       overrides: { companions: 'family', interests: ['food'], avoid: ['queues'] },
       intake: { source: 'describe', open: [{ field: 'travelers', question: 'How many of you are going?' }] },
     });
+  });
+
+  it.each([
+    'Rome in May, budget 1.200 euros',
+    'Rome in May, 12.50 a meal at most',
+    'Rome in May, a 4.5 star hotel',
+    'Rome in May, near places open 24/7',
+    'Rome in May 4 friends',
+    'Rome in May 2 children and us',
+    'Rome in May 2027',
+    'Rome in May 1,500 euros',
+    'Rome in May 3-5 days',
+    'Rome in Oct for 5 days',
+    'Rome for a long weekend in May',
+    'Rome in May for our 10th anniversary',
+    'Rome in May, a 12th century church and the 5th district',
+  ])('takes no day out of "%s"', (text) => {
+    expect(namesOnlyAMonth(text)).toBe(true);
+  });
+
+  it.each([
+    'Rome in May, from the 3rd',
+    'Rome in May, 3/5 to 8/5',
+    'Rome in May, 3.5. to 8.5.',
+    'Rome this summer, 12.07.2027',
+    'Rome in May (2027-05-03)',
+    'Rome in early May, 3 May if possible',
+    'Rome in May 3-8',
+    'Rome in May 3 to 8',
+    'Rome in May, the last weekend',
+    'Rome in Oct, from Oct 5',
+    // the parser's day is nearer to this than any day of the month
+    'Rome in late May',
+    'Rome at the end of May',
+  ])('finds the day in "%s"', (text) => {
+    expect(namesOnlyAMonth(text)).toBe(false);
   });
 
   it.each(['Lisbon on May 10 for 5 days', 'Lisbon from 10/05', 'Lisbon next weekend'])(

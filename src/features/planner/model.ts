@@ -210,7 +210,7 @@ export function effective(draft: PlannerDraft, profile: TravelerProfile, today: 
   return {
     startDate:
       draft.dateMode === 'month'
-        ? (flexibleStart(draft.month, today) ?? '')
+        ? (flexibleStart(draft.month, today, draft.days) ?? '')
         : draft.startDate || addDays(today, 14),
     travelers: draft.travelers ?? party,
     currency: draft.currency ?? homeCurrencyOf(profile),

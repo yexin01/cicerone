@@ -35,25 +35,34 @@ function replaceDraft(
   });
 }
 
-const MONTHS = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
-/** A number that counts something else: "in May 5 days". */
-const NOT_A_COUNT = '(?!\\s*-?\\s*(?:days?|nights?|weeks?|people|adults|kids|travell?ers))';
+const { raw } = String;
+const MONTHS =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const DAY_NUMBER = '(?:0?[1-9]|[12]\\d|3[01])';
+/** A number that counts something else: "in May 5 days", "in May 1,500 euros". */
+const NOT_A_COUNT = raw`(?![.,]?\d|(?:\s*(?:-|–|to|or)\s*\d{1,2})?[\s-]*(?:[€$£]|(?:days?|nights?|weeks?|people|persons?|adults?|kids?|child(?:ren)?|friends?|couples?|families|of us|travell?ers?|stars?|euros?|dollars?|pounds?|eur|usd|gbp)\b))`;
 
 /** Words that name a day, not just a part of the year. */
 const DAY = new RegExp(
   [
-    '\\d{4}-\\d{2}-\\d{2}',
-    '\\d{1,2}[/.]\\d{1,2}',
-    '\\b\\d{1,2}(?:st|nd|rd|th)\\b',
-    '\\b(?:today|tonight|tomorrow|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b',
-    '\\b(?:next week|in \\w+ (?:days?|weeks?))\\b',
-    `\\b\\d{1,2}\\s+(?:of\\s+)?${MONTHS}\\b`,
-    `\\b${MONTHS}\\.?\\s+\\d{1,2}\\b${NOT_A_COUNT}`,
+    raw`\b\d{4}-\d{2}-\d{2}\b`,
+    // "10/05", but not "24/7"; "3.5." and "12.07.2027", but not "12.50" or "1.200"
+    raw`(?<![\d.,/])(?!24/7\b)${DAY_NUMBER}/${DAY_NUMBER}(?!\d)`,
+    raw`(?<![\d.,/])${DAY_NUMBER}\.\s?${DAY_NUMBER}\.(?!\d{3}\b)`,
+    // "the 3rd", but not "our 10th anniversary"
+    raw`\b${DAY_NUMBER}(?:st|nd|rd|th)\b(?!\s+(?:birthday|anniversary|century|time|visit|trip|arrondissement|district|floor))`,
+    raw`\b(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`,
+    // "next weekend", but not "a long weekend"
+    raw`(?<!\b(?:an?|long)\s+)\bweekend\b`,
+    raw`\b(?:next week|in \w+ (?:days?|weeks?))\b`,
+    raw`\b${DAY_NUMBER}\s+(?:of\s+)?${MONTHS}\b`,
+    raw`\b${MONTHS}\.?\s+${DAY_NUMBER}\b${NOT_A_COUNT}`,
   ].join('|'),
   'i',
 );
+/** "Late May" is not among these: the day the parser picked for it says more than the month does. */
 const LOOSE = new RegExp(
-  `\\b(?:in|during|around|this|next|early|late|mid)[\\s-]+(?:${MONTHS}|spring|summer|autumn|fall|winter)\\b`,
+  raw`\b(?:in|during|around|this|next)\s+(?:${MONTHS}|spring|summer|autumn|fall|winter)\b`,
   'i',
 );
 

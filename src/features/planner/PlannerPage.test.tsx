@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, GenerateRequestSchema, type GenerateRequest } from '../../../shared/api.ts';
+import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useGenerationStore } from '../../lib/stores/generation.ts';
@@ -24,6 +25,7 @@ import {
 import type { Session } from '../auth/index.ts';
 import { leaveForSetup, takeForSetup } from '../import/handoff.ts';
 import { useInboxStore } from '../import/inbox.ts';
+import { flexibleStart } from './dates.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
 
 const account = vi.hoisted((): { session: Session } => ({
@@ -153,6 +155,30 @@ describe('the planner form', () => {
     expect(input.currency).toBe('GBP');
     expect(profile).toMatchObject({ preferences: { pace: 'packed' }, interests: ['food'] });
     expect(useProfileStore.getState().profile).toEqual(before);
+  });
+
+  it('turns the rough month into exact dates in that month, and back', async () => {
+    const { user } = open();
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    const month = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Month' });
+    const later = month.options[5]!.value;
+    await user.selectOptions(month, later);
+    await user.click(screen.getByRole('radio', { name: 'Exact dates' }));
+    const start = screen.getByLabelText<HTMLInputElement>('Start date');
+    expect(start.value).toBe(flexibleStart(later, todayInTimeZone(), 3));
+
+    // a day of their own in that month is not moved
+    fireEvent.change(start, { target: { value: `${later}-20` } });
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue(later);
+    await user.click(screen.getByRole('radio', { name: 'Exact dates' }));
+    expect(screen.getByLabelText('Start date')).toHaveValue(`${later}-20`);
+
+    // and the month follows the day
+    const other = month.options[8]!.value;
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: `${other}-02` } });
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue(other);
   });
 
   it('never sends a head count next to company it cannot be', async () => {
