@@ -66,7 +66,7 @@ The one key that matters is `GEMINI_API_KEY`. What else you set decides where th
 | Set                                                | Places, routes, weather                                                                                                                      | Map                 |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | `CICERONE_MOCK=1`                                  | made up (demo)                                                                                                                               | OpenStreetMap tiles |
-| Gemini key only                                    | OpenStreetMap (Photon, Nominatim, Overpass), OSRM or Valhalla, Open-Meteo                                                                    | OpenStreetMap       |
+| Gemini key only                                    | OpenStreetMap (Nominatim, Photon), OSRM or Valhalla, Open-Meteo                                                                              | OpenStreetMap       |
 | + both Google Maps keys (EEA billing, the default) | Google under the European terms; opening hours and destination suggestions still from OpenStreetMap; Open-Meteo where Google has no forecast | Google              |
 | + both Google Maps keys and `GOOGLE_MAPS_EEA=0`    | Google, with full place details                                                                                                              | Google              |
 
@@ -191,8 +191,8 @@ These come from the providers' terms; this is a description, not legal advice.
 - In global mode the assistant's place search sends result names and categories to Gemini, and a
   chat reply written from such a search is not saved in the browser.
 - OpenStreetMap's public services are for light use. For real traffic point `PHOTON_URL`,
-  `NOMINATIM_URL`, `OVERPASS_URL`, `OSRM_URL`, `VALHALLA_URL` and `TILE_URL` at your own or a paid
-  service, and set `CICERONE_CONTACT`.
+  `NOMINATIM_URL`, `OSRM_URL`, `VALHALLA_URL` and `TILE_URL` at your own or a paid service, and set
+  `CICERONE_CONTACT`.
 - Open-Meteo's free service is for non-commercial use.
 - Data credits are shown in the app; keep them.
 

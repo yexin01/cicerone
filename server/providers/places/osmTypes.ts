@@ -5,8 +5,10 @@ export interface PlaceCategory {
   label: string;
   /** `key=value`; a feature with any of them belongs to the category. */
   tags: readonly string[];
-  /** A further Overpass condition, such as the cuisine. */
-  filter?: string;
+  /** What else is worth finding under it: the best-known sights of a city are churches, squares and parks. */
+  also?: readonly string[];
+  /** What it has to serve, in the words of `cuisine` and `diet:*`: "ramen", "vegan". */
+  serves?: readonly string[];
   /** How far a nearby search reaches when the caller gives no radius. */
   radiusMeters: number;
   /** Worth a walk: a nearby search puts the notable ones before the closest ones. */
@@ -28,6 +30,10 @@ const category = (
 const CITY = 6000;
 const sight = { sight: true };
 const notable = { sight: true, notableOnly: true };
+const WELL_KNOWN =
+  'amenity=place_of_worship amenity=fountain amenity=theatre amenity=arts_centre amenity=marketplace amenity=townhall ' +
+  'tourism=gallery tourism=viewpoint tourism=zoo tourism=aquarium tourism=artwork historic=fort historic=memorial ' +
+  'historic=temple place=square leisure=park leisure=garden leisure=stadium man_made=tower man_made=bridge';
 const unnamed = { unnamed: true };
 
 export const CATEGORIES: readonly PlaceCategory[] = [
@@ -44,9 +50,9 @@ export const CATEGORIES: readonly PlaceCategory[] = [
   category(
     'attraction',
     'Attraction',
-    'tourism=attraction tourism=museum historic=monument historic=castle historic=ruins historic=archaeological_site',
+    'tourism=attraction tourism=museum historic=castle historic=monument historic=ruins historic=archaeological_site',
     CITY,
-    notable,
+    { ...notable, also: WELL_KNOWN.split(' ') },
   ),
   category('church', 'Place of worship', 'amenity=place_of_worship', CITY, notable),
   category('castle', 'Castle', 'historic=castle', CITY, sight),
@@ -62,7 +68,7 @@ export const CATEGORIES: readonly PlaceCategory[] = [
   category('pharmacy', 'Pharmacy', 'amenity=pharmacy', 1500),
   category('atm', 'ATM', 'amenity=atm', 1000, unnamed),
   category('toilets', 'Toilets', 'amenity=toilets', 1000, unnamed),
-  category('station', 'Station', 'railway=station public_transport=station amenity=bus_station', 3000),
+  category('station', 'Station', 'railway=station amenity=bus_station public_transport=station', 3000),
   category('airport', 'Airport', 'aeroway=aerodrome', 50_000),
 ];
 
@@ -140,11 +146,18 @@ const CUISINES = new Set(
 );
 const DIETS = new Set('vegetarian vegan halal kosher'.split(' '));
 
-/** How OpenStreetMap says that a restaurant serves what the word names. */
-function servedAs(word: string): string | undefined {
-  if (DIETS.has(word)) return `["diet:${word}"~"^(yes|only)$"]`;
-  const cuisine = [word, word.replace(/s$/, ''), word.replace(/es$/, '')].find((form) => CUISINES.has(form));
-  return cuisine && `["cuisine"~"${cuisine}"]`;
+/** What the word names that a restaurant can serve, as OpenStreetMap writes it. */
+const servedAs = (word: string): string | undefined =>
+  DIETS.has(word)
+    ? word
+    : [word, word.replace(/s$/, ''), word.replace(/es$/, '')].find((form) => CUISINES.has(form));
+
+/** Whether a restaurant says that it serves all of this. */
+export function doesServe(tags: Record<string, string>, wanted: readonly string[]): boolean {
+  const cuisine = tags.cuisine ?? '';
+  return wanted.every(
+    (word) => cuisine.includes(word) || (DIETS.has(word) && /^(yes|only)$/.test(tags[`diet:${word}`] ?? '')),
+  );
 }
 
 const FILLER = new Set(
@@ -195,21 +208,21 @@ export function whereInQuery(query: string): { place: string; whole: boolean } |
 export function categoryForQuery(query: string): PlaceCategory | undefined {
   const words = wordsOf(splitWhere(query)[0]);
   const types = new Set<string>();
-  const filters = new Set<string>();
+  const serves = new Set<string>();
   for (const word of words) {
     const type = QUERY_WORDS.get(word);
     const served = servedAs(word);
     if (type) types.add(type);
-    else if (served) filters.add(served);
+    else if (served) serves.add(served);
     else if (!FILLER.has(word)) return undefined;
   }
   if (types.size > 1) return undefined;
   const sights = words.includes('things') || words.includes('see');
-  const [type = filters.size > 0 ? 'restaurant' : sights ? 'attraction' : ''] = types;
+  const [type = serves.size > 0 ? 'restaurant' : sights ? 'attraction' : ''] = types;
   const category = categoryForType(type);
-  if (!category || filters.size === 0) return category;
+  if (!category || serves.size === 0) return category;
   const tags = type === 'restaurant' ? [...category.tags, 'amenity=fast_food'] : category.tags;
-  return { ...category, tags, filter: [...filters].join('') };
+  return { ...category, tags, serves: [...serves] };
 }
 
 /** Keys that say what a feature is, most telling first. */
@@ -225,23 +238,50 @@ const PRIMARY_KEYS = [
   'public_transport',
   'place',
   'man_made',
+  'landuse',
   'building',
+  'boundary',
   'highway',
 ];
 
-export function primaryTag(tags: Record<string, string>): [string, string] | undefined {
-  for (const key of PRIMARY_KEYS) {
-    const value = tags[key];
-    if (value) return [key, value];
-  }
-  return undefined;
+/**
+ * True of what people come for, but not the reason: the Statue of Liberty is a building, the Ancient
+ * Agora a heath, and the main hall of a shrine the place where its neighbors meet in an emergency.
+ */
+const SAYS_LITTLE =
+  /^((building|office|emergency|information|highway|junction|boundary|landuse|barrier|power|healthcare)=|tourism=(information|yes)$|historic=(yes|building)$|natural=(heath|scrub|wood|grassland|grass|tree)|railway=(abandoned|disused|razed|adjacent)|\w+=no$)/;
+
+const ATTRACTION = 'tourism=attraction';
+
+/**
+ * The tag that says what a feature is to a traveler. `main` is the one a map service lists it under,
+ * which with several to choose from is any of them.
+ */
+export function tellingTag(
+  tags: Record<string, string>,
+  main?: readonly [string, string],
+): readonly [string, string] | undefined {
+  const all = PRIMARY_KEYS.flatMap((key) => (tags[key] ? [[key, tags[key]] as const] : []));
+  const telling = [...(main ? [main] : []), ...all].filter((tag) => !SAYS_LITTLE.test(tag.join('=')));
+  if (main && telling[0] === main) return main;
+  if (telling.length > 0) return telling.find((tag) => tag.join('=') !== ATTRACTION) ?? telling[0];
+  if (tags.religion && (tags.building || tags.landuse)) return ['amenity', 'place_of_worship'];
+  return all[0] ?? main;
 }
 
 const BUSINESS =
-  /^(shop|office|craft|healthcare)=|^building=yes$|^tourism=(hotel|hostel|motel|guest_house|apartment|chalet)$|^amenity=(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|pharmacy|bank|clinic|doctors|dentist|veterinary|school|kindergarten|driving_school|post_office)$/;
+  /^(shop|office|craft|healthcare)=|^building=yes$|^tourism=(hotel|hostel|motel|guest_house|apartment|chalet)$|^amenity=(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|pharmacy|bank|bureau_de_change|money_transfer|car_rental|clinic|doctors|dentist|veterinary|school|kindergarten|driving_school|post_office)$/;
 
 /** What there are many of, chains among them, rather than a sight that has its name to itself. */
 export const isBusinessTag = (keyAndValue: string) => BUSINESS.test(keyAndValue);
+
+/** What people go to for its own sake, and not a part of town, a way to get about or just a house. */
+export const isSightTag = (keyAndValue: string) =>
+  !BUSINESS.test(keyAndValue) &&
+  !SAYS_LITTLE.test(keyAndValue) &&
+  !/^(place=(?!square$)|railway=|public_transport=|aeroway=|amenity=(bus_station|ferry_terminal)$)/.test(
+    keyAndValue,
+  );
 
 const WORSHIP: Record<string, string> = {
   christian: 'Church',
@@ -265,9 +305,17 @@ export function describeTag(
   const tag = `${key}=${value}`;
   // the more specific category wins: a museum is a museum before it is an attraction
   const found = CATEGORIES.find((c) => c.tags.includes(tag));
-  const primaryType = found?.type ?? (value === 'yes' ? key : value);
+  const isOldHouse = key === 'historic' && (value === 'yes' || value === 'building');
+  const primaryType = found?.type ?? (isOldHouse ? 'historic_building' : value === 'yes' ? key : value);
   let label = found?.label ?? titleCase(primaryType);
   if (tag === 'amenity=place_of_worship') label = WORSHIP[tags.religion ?? ''] ?? label;
-  const types = [primaryType, ...(FOOD.has(primaryType) ? ['food'] : []), tag];
+  // a town hall that people come to see is both
+  const also = CATEGORIES.find((c) => tags.tourism && c.tags.includes(`tourism=${tags.tourism}`));
+  const types = [
+    primaryType,
+    ...(FOOD.has(primaryType) ? ['food'] : []),
+    tag,
+    ...(also ? [also.type, `tourism=${tags.tourism}`] : []),
+  ];
   return { primaryType, label, types: [...new Set(types)] };
 }

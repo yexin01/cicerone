@@ -9,7 +9,7 @@ import {
 } from './google.ts';
 import { fakeClock, settle, testContext, type Responder, type Sent } from './testkit.ts';
 import * as fx from './__fixtures__/google.ts';
-import { overpassElements, overpassNode } from './__fixtures__/open.ts';
+import { askMap } from './__fixtures__/openMap.ts';
 
 const KEY = 'maps-server-key';
 const ID = fx.COLOSSEUM_ID;
@@ -21,14 +21,10 @@ const google =
   (over: { search?: unknown; place?: (id: string, request: Sent) => unknown } = {}): Responder =>
   (request) => {
     const { pathname, host } = request.url;
-    if (host === 'overpass-api.de') {
-      return overpassElements(
-        overpassNode(5, 41.8902, 12.4922, {
-          name: 'Colosseo',
-          'name:en': 'Colosseum',
-          opening_hours: 'Mo-Su 08:30-19:00',
-        }),
-      );
+    if (host === 'nominatim.openstreetmap.org') {
+      const names = { name: 'Colosseo', 'name:en': 'Colosseum' };
+      const tags = { tourism: 'attraction', ...names, opening_hours: 'Mo-Su 08:30-19:00' };
+      return askMap([{ ref: 'node/5', at: { lat: 41.8902, lng: 12.4922 }, tags }], request.url);
     }
     if (pathname === '/v1/places:searchText') return over.search ?? fx.searchIds;
     if (pathname === '/v1/places:autocomplete') return fx.autocompleteAnswer;
@@ -201,7 +197,7 @@ describe('reference mode (EEA)', () => {
     const place = await settle(
       places.getDetails(ID, { level: 'planning', nameHint: 'Colosseum', forDate: '2027-03-03' }),
     );
-    expect(sent.map((r) => r.url.host)).toEqual(['places.googleapis.com', 'overpass-api.de']);
+    expect(sent.map((r) => r.url.host)).toEqual(['places.googleapis.com', 'nominatim.openstreetmap.org']);
     expect(place?.openingHours?.weekdayDescriptions?.[0]).toBe('Monday: 08:30 – 19:00');
     expect(place?.attributions).toEqual(['Opening hours from OpenStreetMap (© OpenStreetMap contributors)']);
     // without our own name there is nothing to match OpenStreetMap on

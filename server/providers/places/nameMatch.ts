@@ -39,29 +39,42 @@ const KINDS = {
     'museum museums musee musees museo musei museu museet muzeum gallery galleries galleria gallerie galerie ' +
     'galeria pinacoteca pinakothek',
   church:
-    'church chiesa iglesia eglise igreja kirche kerk basilica basilique basilika chapel cappella capilla ' +
-    'chapelle kapelle',
-  cathedral: 'cathedral cathedrale cattedrale catedral kathedrale duomo',
-  abbey: 'abbey abbaye abbazia abadia abtei monastery monastero monasterio mosteiro kloster',
+    'church chiesa iglesia eglise igreja kirche kerk kirke kyrka kostel kosciol crkva basilica basilique basilika ' +
+    'chapel chapels cappella cappelle capilla capillas chapelle chapelles kapelle',
+  cathedral: 'cathedral cathedrale cattedrale catedral kathedrale katedrala duomo dom',
+  baptistery: 'baptistery battistero baptisterium baptistere baptisterio',
+  abbey:
+    'abbey abbaye abbazia abadia abtei monastery monastero monasterio mosteiro monastere monestir kloster klaster ' +
+    'convent convento couvent',
   temple: 'temple temples tempio templo tempel shrine shrines jinja jingu taisha',
   mosque: 'mosque mosquee moschea mezquita moschee camii cami masjid',
   synagogue: 'synagogue synagoge sinagoga',
   castle:
-    'castle castello castel castillo castelo chateau schloss kasteel palace palazzo palacio palais paleis palau',
-  park: 'park parco parque parc garden gardens giardino giardini jardin jardins jardim garten villa',
-  market: 'market mercato mercado mercat marche markt',
-  square: 'square piazza plaza place praca platz plein',
-  street: 'street road avenue boulevard lane quai via viale corso rua rue calle strasse straat highway',
-  bridge: 'bridge ponte puente pont brucke brug',
+    'castle castello castel castillo castelo castell chateau schloss kasteel palace palazzo palacio palais paleis ' +
+    'palau palac sarayi hrad zamek dvorac slott fort fortress fortezza fortaleza forteresse festung kalesi citadel ' +
+    'cittadella ciudadela',
+  park: 'park parco parque parc parki garden gardens giardino giardini jardin jardins jardim garten bahcesi villa',
+  market: 'market mercato mercado mercat marche markt bazaar bazar carsisi pazari',
+  square: 'square piazza plaza place praca platz plein namesti rynek trg meydani plateia platia',
+  street:
+    'street road avenue boulevard lane quai via viale corso rua rue calle carrer strasse straat gata gatan gade ' +
+    'ulica ulice utca caddesi sokagi dori passeig paseo promenade allee alley path way highway',
+  bridge: 'bridge ponte puente pont brucke brug most koprusu',
   tower: 'tower torre tour turm toren campanile kulesi',
-  fountain: 'fountain fontana fuente fontaine brunnen fonte',
+  gate: 'gate porta puerta porte kapisi',
+  fountain: 'fountain fontana fuente fontaine font brunnen fonte',
   forum: 'forum foro',
+  baths: 'baths terme therme thermes termas onsen hamami hammam',
+  catacombs: 'catacomb catacombs catacombe catacombes catacumbas katakomben',
   hall: 'hall',
   house: 'house casa maison haus huis',
   theatre: 'theatre theater teatro teatre teatr opera oper',
   library: 'library biblioteca bibliotheque bibliothek bibliotheek',
-  beach: 'beach playa spiaggia plage strand praia',
+  beach: 'beach playa platja spiaggia plage strand praia plaji',
+  hill: 'hill mount mountain monte mont montagna colle collina colline colina cerro peak pico vrch kopec tepesi',
+  lake: 'lake lago lac',
   island: 'island isola isla ile insel ilha',
+  cemetery: 'cemetery cimitero cimetiere cementerio cemiterio friedhof',
   district: 'district quarter neighborhood neighbourhood area suburb quartier quartiere barrio bairro rione',
   zoo: 'zoo',
   stadium: 'stadium stadion stadio estadio',
@@ -75,7 +88,7 @@ type Kind = keyof typeof KINDS;
 const KIND_OF = new Map(
   Object.entries(KINDS).flatMap(([kind, words]) => words.split(' ').map((word) => [word, kind as Kind])),
 );
-const WORSHIP: Kind[] = ['church', 'cathedral', 'abbey', 'temple', 'mosque', 'synagogue'];
+const WORSHIP: Kind[] = ['church', 'cathedral', 'baptistery', 'abbey', 'temple', 'mosque', 'synagogue'];
 /** The map tells all places of worship by one tag, and that something is a museum rather than what it was. */
 const TAGGED_AS: Partial<Record<Kind, Kind[]>> = {
   church: WORSHIP,
@@ -177,8 +190,14 @@ const isNearlyKind = (word: string) =>
 
 const length = (list: readonly string[]) => list.reduce((sum, word) => sum + word.length, 0);
 
-/** The part before "(...)", " - ..." or " / ...", which add a remark, a branch or a second language. */
-const mainPart = (name: string) => name.split(/\s+[-–—/|]\s+|\s*[([]/)[0]?.trim() || name;
+/** Both sides of "La Pedrera - Casa Milà": a name and a second one, or a branch. "(...)" is a remark. */
+const partsOf = (name: string) =>
+  name
+    .replace(/\s*[([][^)\]]*(?:[)\]]|$)/g, ' ')
+    .split(/\s+[-–—/|]\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+const mainPart = (name: string) => partsOf(name)[0] ?? name;
 
 /** How alike the words are that tell a place from others. `areas` are the words of where it is. */
 function compareWords(wanted: string[], found: string[], areas: string[]): number {
@@ -214,9 +233,24 @@ interface Known {
   types?: readonly string[];
   /** Names of the areas it lies in. */
   areas?: readonly (string | undefined)[];
+  /** A shop or the like, where the second part of a name says which branch it is or what it is next to. */
+  isBusiness?: boolean;
 }
 
 const kindsIn = (list: readonly string[]) => new Set(list.flatMap((word) => KIND_OF.get(word) ?? []));
+
+/**
+ * The words of a name that a map in another language has as well: "Pitti" of "Pitti Palace". Nothing
+ * when all of them are, or none.
+ */
+export function tellingWords(name: string, areas: readonly (string | undefined)[] = []): string | undefined {
+  const known = new Set(areas.flatMap((area) => (area ? wordsOf(area) : [])));
+  const all = normalizeName(name).split(' ');
+  const telling = all.filter(
+    (word) => !FILLERS.has(word) && !KIND_OF.has(word) && !known.has(SAME_WORDS.get(word) ?? word),
+  );
+  return telling.length > 0 && telling.length < all.length ? telling.join(' ') : undefined;
+}
 
 /** Whether a name says that it is one of these: "Shibuya Station", "Gare du Nord". */
 export const isCalled = (name: string, ...kinds: Kind[]) =>
@@ -253,13 +287,18 @@ export function nameSimilarity(wanted: string, found: string, known: Known = {})
 
   const distinctive = (list: string[]) => told(list).filter((word) => !KIND_OF.has(word));
   const areas = (known.areas ?? []).flatMap((area) => (area ? told(wordsOf(area)) : []));
-  const main = [mainPart(wanted), mainPart(found)];
-  const isWhole = main[0] === wanted && main[1] === found;
-  const names = [[a, b], ...(isWhole ? [] : [main.map(wordsOf)])].map(([mine = [], theirs = []]) =>
+  const tagged = known.types && kindsIn(known.types.flatMap((type) => type.split('=')));
+  const parts = partsOf(found);
+  const kinds = new Set([...kindsIn(b), ...(tagged ?? [])]);
+  const isBusiness = known.isBusiness ?? (kinds.has('lodging') || kinds.has('food'));
+  const main = wordsOf(mainPart(wanted));
+  // a sight can have two names
+  const theirs = isBusiness ? parts.slice(0, 1) : parts;
+  const pairs = [[a, b], ...theirs.map((part) => [main, wordsOf(part)])];
+  const names = pairs.map(([mine = [], theirs = []]) =>
     compareWords(distinctive(mine), distinctive(theirs), areas),
   );
 
-  const tagged = known.types && kindsIn(known.types.flatMap((type) => type.split('=')));
   let score = Math.min(0.95, Math.max(...names)) * compareKinds(kindsIn(a), kindsIn(b), tagged);
   const extra = (from: string[], other: string[]) =>
     from.some((word) => ANCILLARY.has(word) && !other.includes(word));

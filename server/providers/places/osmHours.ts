@@ -6,15 +6,15 @@ import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { LatLng, OpeningHours } from '../../../shared/schemas.ts';
 import type { ProviderContext } from '../context.ts';
-import { closestName, SAME_NAME, SAME_PLACE } from './nameMatch.ts';
+import { closestName, SAME_NAME, SAME_PLACE, tellingWords } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData } from './openServices.ts';
-import { isBusinessTag, primaryTag } from './osmTypes.ts';
+import { tagOf, viewbox } from './osmFeature.ts';
+import { isBusinessTag } from './osmTypes.ts';
 import { splitQuery } from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 
-const RADIUS_METERS = 80;
-/** From the middle of a palace or a park, its outline is farther away than that. */
+/** The middle of a palace or a park can be this far from the pin at its entrance. */
 const SITE_RADIUS_METERS = 250;
 /** Farther than this from the pin only a site of that very name is meant, no other branch of a shop. */
 const NEAR_METERS = 120;
@@ -36,13 +36,15 @@ export async function lookupOsmHours(
   const timeZone = timeZoneAt(location);
   if (!name.trim() || !timeZone) return null;
   try {
-    const near = (meters: number) =>
-      `["opening_hours"]["name"](around:${meters},${location.lat.toFixed(5)},${location.lng.toFixed(5)});`;
-    const sites = near(SITE_RADIUS_METERS);
-    const features = await openData(ctx).overpass(
-      `[out:json][timeout:10];(nwr${near(RADIUS_METERS)}way${sites}rel${sites});out center tags 300;`,
-      signal,
-    );
+    const called = (words: string) =>
+      openData(ctx).nominatimSearch(
+        { q: words, viewbox: viewbox(location, SITE_RADIUS_METERS), bounded: '1', limit: '20' },
+        'en',
+        signal,
+      );
+    let features = await called(name);
+    const telling = features.length === 0 ? tellingWords(name) : undefined;
+    if (telling) features = await called(telling);
     const date = forDate ?? todayInTimeZone(timeZone, ctx.now());
     const matches = features
       .map((feature) => ({
@@ -53,7 +55,7 @@ export async function lookupOsmHours(
       .filter(({ feature, score, distance }) =>
         distance <= NEAR_METERS
           ? score >= SAME_PLACE
-          : score >= SAME_NAME && !isBusinessTag(primaryTag(feature.tags)?.join('=') ?? ''),
+          : score >= SAME_NAME && !isBusinessTag(tagOf(feature)?.join('=') ?? ''),
       )
       .sort((a, b) => b.score - a.score || a.distance - b.distance);
     for (const { feature } of matches) {

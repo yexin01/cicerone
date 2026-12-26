@@ -83,7 +83,6 @@ export interface Env {
   /** Overridable open-data endpoints (self-hosted or commercial instances). */
   photonUrl?: string;
   nominatimUrl?: string;
-  overpassUrl?: string;
   osrmUrl?: string;
   valhallaUrl?: string;
   /** Requests per minute per client for expensive endpoints. `RATE_LIMIT_PER_MINUTE`. */
@@ -287,6 +286,8 @@ export interface LlmProvider {
 export interface PlaceTextSearch {
   /** Free text; include the city for best results ("Uffizi Gallery, Florence"). */
   query: string;
+  /** What signs there call the place ("Galleria degli Uffizi"): maps do not know every translation. */
+  localName?: string;
   near?: LatLng;
   /** Meters; with `near` restricts/biases the search area. */
   radiusMeters?: number;
@@ -481,7 +482,9 @@ export interface WikiSummary {
   extract: string;
   url: string;
   lang: string;
+  /** Of `summary` only: its freely licensed picture, small. */
   thumbnailUrl?: string;
+  /** The same picture as wide as a cover. */
   imageUrl?: string;
   location?: LatLng;
 }

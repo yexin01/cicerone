@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as fx from '../places/__fixtures__/open.ts';
-import { fakeClock, settle, testContext, type Responder } from '../places/testkit.ts';
+import { byHost, down, fakeClock, settle, testContext, type Responder } from '../places/testkit.ts';
 import { createOpenGeocoding } from './open.ts';
 
 function setup(respond: Responder) {
@@ -8,13 +8,6 @@ function setup(respond: Responder) {
   return { sent, geocoding: createOpenGeocoding(ctx) };
 }
 
-const byHost =
-  (answers: Record<string, unknown>): Responder =>
-  ({ url }) => {
-    const answer = answers[url.host.split('.')[0] ?? ''];
-    return typeof answer === 'function' ? (answer as () => Response)() : answer;
-  };
-const down = () => new Response('down', { status: 500 });
 const usRome = fx.openMeteoRome.results[1];
 
 beforeEach(fakeClock);

@@ -7,6 +7,7 @@ import {
   normalizeName,
   SAME_NAME,
   SAME_PLACE,
+  tellingWords,
 } from './nameMatch.ts';
 
 describe('normalizeName', () => {
@@ -114,6 +115,30 @@ describe('nameSimilarity', () => {
     expect(score('Navona', 'Relais Navona', 'hotel')).toBeLessThan(SAME_PLACE);
   });
 
+  it('knows a sight by either of its two names', () => {
+    for (const name of ['Casa Milà', 'La Pedrera']) {
+      expect(nameSimilarity(name, 'La Pedrera - Casa Milà')).toBeGreaterThanOrEqual(SAME_NAME);
+    }
+    // of a business the second part says where it is, and what stands in brackets is a remark
+    const business = { isBusiness: true };
+    expect(nameSimilarity('Grand Bazaar', 'Adonis Exchange – Grand Bazaar', business)).toBeLessThan(
+      SAME_PLACE,
+    );
+    expect(nameSimilarity('Grand Bazaar', 'Hotel Adonis - Grand Bazaar')).toBeLessThan(SAME_PLACE);
+    expect(nameSimilarity('Kapalıçarşı', 'Rubi Hanı (Kapalıçarşı)')).toBeLessThan(SAME_NAME);
+    expect(nameSimilarity('Rubi Hanı', 'Rubi Hanı (Kapalıçarşı)')).toBeGreaterThanOrEqual(SAME_NAME);
+  });
+
+  it.each([
+    ['Lycabettus Hill', 'Mount Lycabettus'],
+    ['Catacombs of San Callisto', 'Catacombe di San Callisto'],
+    ['Baptistery of San Giovanni', 'Battistero di San Giovanni'],
+    ['Istiklal Street', 'İstiklal Caddesi'],
+    ['Barceloneta Beach', 'Platja de la Barceloneta'],
+  ])('compares kinds across languages: %s ~ %s', (a, b) => {
+    expect(nameSimilarity(a, b)).toBeGreaterThanOrEqual(SAME_NAME);
+  });
+
   it('tells which of several names comes closest', () => {
     const names = ['Miffy Museum', undefined, 'Nijntjemuseum'];
     expect(closestName('Nijntjemuseum', names)).toEqual({ name: 'Nijntjemuseum', score: 1 });
@@ -124,6 +149,20 @@ describe('nameSimilarity', () => {
 it('hears what a place is called', () => {
   expect(isCalled('Gare du Nord', 'station')).toBe(true);
   expect(isCalled('Santa Maria Novella', 'station')).toBe(false);
+});
+
+describe('tellingWords', () => {
+  it.each([
+    ['Pitti Palace', 'pitti'],
+    ['Mount Lycabettus', 'lycabettus'],
+    ['Church of San Miniato al Monte', 'san miniato'],
+    // nothing is left that a map in another language would have as well
+    ['Pantheon', undefined],
+    ['The Royal Palace', undefined],
+    ['Florence Cathedral', undefined],
+  ])('are what is left of "%s" without its kind and its town', (name, telling) => {
+    expect(tellingWords(name, ['Florence', undefined])).toBe(telling);
+  });
 });
 
 describe('isNamedIn', () => {
