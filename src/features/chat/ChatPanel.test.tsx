@@ -1191,13 +1191,13 @@ describe('states', () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     open();
     await user.type(box(), 'Add gelato{Enter}');
-    expect(await screen.findByRole('button', { name: /^Try again in (20|19) s$/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /^Try again in (20|19) seconds$/ })).toBeDisabled();
     expect(sendButton()).toBeDisabled();
     expect(box()).toHaveValue('Add gelato');
     // once is enough, while the refused reply is on screen
     expect(screen.queryByText(/You can send the next one/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear conversation' }));
-    expect(screen.getByText(/You can send the next one in \d+ s/)).toBeVisible();
+    expect(screen.getByText(/You can send the next one in \d+ seconds/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Undo' }));
 
     await act(() => vi.advanceTimersByTimeAsync(21_000));
@@ -1205,6 +1205,20 @@ describe('states', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await card()).toBeVisible();
     vi.useRealTimers();
+  });
+
+  it('gives a wait of minutes in minutes', async () => {
+    server.use(
+      http.post(url(API_PATHS.chat), () =>
+        HttpResponse.json(
+          { error: { code: 'rate_limited', message: 'Too many requests.', retryable: true } },
+          { status: 429, headers: { 'retry-after': '500' } },
+        ),
+      ),
+    );
+    open();
+    await userEvent.type(box(), 'Add gelato{Enter}');
+    expect(await screen.findByRole('button', { name: 'Try again in 9 minutes' })).toBeDisabled();
   });
 
   it('starts with questions about this trip, sent on a tap', async () => {

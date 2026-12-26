@@ -1,6 +1,7 @@
 import { Compass, RotateCcw } from 'lucide-react';
 import { memo } from 'react';
 import { Button, Callout, MarkdownText, SandboxedHtml, Spinner } from '../../components/ui/index.ts';
+import { waitLabel } from '../../lib/trip/labels.ts';
 import { GroundedBlock } from './GroundedBlock.tsx';
 import { MemoryChips } from './MemoryChips.tsx';
 import { PlaceResults } from './PlaceResults.tsx';
@@ -72,7 +73,7 @@ function Retry({ onRetry, wait, label }: { onRetry: () => void; wait: number; la
   return (
     <Button size="sm" variant="outline" className="w-fit" disabled={wait > 0} onClick={onRetry}>
       <RotateCcw aria-hidden="true" />
-      {wait > 0 ? `${label} in ${wait} s` : label}
+      {wait > 0 ? `${label} in ${waitLabel(wait)}` : label}
     </Button>
   );
 }
