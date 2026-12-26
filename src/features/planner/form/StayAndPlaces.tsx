@@ -1,50 +1,20 @@
-import { Checkbox, Field, Input, Textarea } from '../../../components/ui/index.ts';
-import { PlaceAutocomplete } from '../../places/index.ts';
-import type { DraftStay } from '../model.ts';
+import { Checkbox, Field, Textarea } from '../../../components/ui/index.ts';
 import { MAX_PLACES_PER_PLAN, sortForDestination, type SavedPlace } from '../savedPlaces.ts';
 import type { FormApi } from './formApi.ts';
+import { StayFields } from './StayFields.tsx';
 
 export function Stay({ form }: { form: FormApi }) {
   const { draft, change } = form;
   const { stay, destination } = draft;
-  const set = (patch: Partial<DraftStay>) => change({ stay: { ...stay, ...patch } });
   return (
     <div className="flex flex-col gap-3">
       <Checkbox
         label="Not booked yet"
         checked={!stay.booked}
-        onCheckedChange={(on) => set({ booked: !on })}
+        onCheckedChange={(on) => change({ stay: { ...stay, booked: !on } })}
       />
       {stay.booked ? (
-        <>
-          <PlaceAutocomplete
-            kind="place"
-            keepsName
-            label="Hotel or place you are staying"
-            {...(destination.location ? { near: destination.location } : {})}
-            value={stay.name}
-            onSelect={({ name, location, ref }) =>
-              // A new name is a new place: the old position no longer applies. The address is the
-              // traveler's own text and stays for them to see and change.
-              change({
-                stay: {
-                  booked: true,
-                  name,
-                  address: stay.address,
-                  ...(location ? { coordinates: location } : {}),
-                  ...(ref ? { place: ref } : {}),
-                },
-              })
-            }
-          />
-          <Field label="Address" optional>
-            <Input
-              maxLength={300}
-              value={stay.address}
-              onChange={(event) => set({ address: event.target.value })}
-            />
-          </Field>
-        </>
+        <StayFields stay={stay} near={destination.location} onChange={(next) => change({ stay: next })} />
       ) : (
         <p className="text-caption text-muted-foreground">You can add it to the trip once you have booked.</p>
       )}

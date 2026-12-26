@@ -16,6 +16,34 @@ test('a new budget shows in the header', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Budget:/ })).toContainText('98,765');
 });
 
+test('dates, length, travel and stay of a planned trip can be changed', async ({ page }) => {
+  await planTrip(page, FAR);
+  const details = page.getByRole('button', { name: /^Trip details:/ });
+  const stops = await stopTitles(page);
+  await details.click();
+  const form = page.getByRole('dialog', { name: 'Trip details' });
+  await form.getByRole('button', { name: 'Increase days' }).click();
+  await form.getByLabel('Start date').fill('2027-05-17');
+  await form.getByLabel(/^Arrival time/).fill('23:10');
+  await form.getByRole('combobox', { name: /^Hotel/ }).fill('Pantheon');
+  await page
+    .getByRole('option', { name: /^Pantheon/ })
+    .first()
+    .click();
+  await expect(form.getByText('Day 4 will be added at the end, empty.')).toBeVisible();
+  await form.getByRole('button', { name: 'Save details' }).click();
+
+  await expect(details).toHaveText(/May 17 – May 20, 2027/);
+  await expect(stopList(page, 1)).toBeVisible();
+  expect(await stopTitles(page)).toEqual(stops);
+  await expect(page.getByRole('heading', { name: 'Thursday, May 20' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Your stay: Pantheon/ })).toBeVisible();
+  await expect(page.getByText(/you arrive by flight at 23:10/).first()).toBeVisible();
+
+  await toastUndo(page).click();
+  await expect(details).toHaveText(/May 10 – May 12, 2027/);
+});
+
 test('what was paid takes the place of the estimate', async ({ page }) => {
   await planTrip(page);
   await openView(page, 'Budget');

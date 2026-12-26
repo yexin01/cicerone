@@ -12,6 +12,7 @@ import {
   BudgetStyleSchema,
   CompanionsSchema,
   LatLngSchema,
+  MAX_TRIP_DAYS,
   MobilitySchema,
   PaceSchema,
   PlaceRefSchema,
@@ -100,7 +101,7 @@ export const DraftSchema = z.object({
   /** `''` until the traveler picks one: two weeks from the day it is read. */
   startDate: z.string().catch(''),
   month: z.string().catch(''),
-  days: z.number().int().min(1).max(30).catch(3),
+  days: z.number().int().min(1).max(MAX_TRIP_DAYS).catch(3),
   travelers: z.number().int().min(1).max(50).optional().catch(undefined),
   /** As typed; empty = let Cicerone suggest one. */
   budget: z.string().catch(''),
@@ -274,7 +275,8 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
   return errors;
 }
 
-function transfer({ type, location, time, address, reference, coordinates }: DraftTransfer) {
+/** As it is saved with a trip. */
+export function transfer({ type, location, time, address, reference, coordinates }: DraftTransfer) {
   return {
     type,
     location: location.trim().slice(0, 200),
@@ -285,7 +287,8 @@ function transfer({ type, location, time, address, reference, coordinates }: Dra
   };
 }
 
-function accommodation(stay: DraftStay) {
+/** As it is saved with a trip. */
+export function accommodation(stay: DraftStay) {
   if (!stay.booked || !stay.name.trim()) {
     return { name: '', address: stay.booked ? stay.address.trim().slice(0, 300) : '' };
   }
