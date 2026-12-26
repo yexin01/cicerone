@@ -237,6 +237,12 @@ export function primaryTag(tags: Record<string, string>): [string, string] | und
   return undefined;
 }
 
+const BUSINESS =
+  /^(shop|office|craft|healthcare)=|^building=yes$|^tourism=(hotel|hostel|motel|guest_house|apartment|chalet)$|^amenity=(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|pharmacy|bank|clinic|doctors|dentist|veterinary|school|kindergarten|driving_school|post_office)$/;
+
+/** What there are many of, chains among them, rather than a sight that has its name to itself. */
+export const isBusinessTag = (keyAndValue: string) => BUSINESS.test(keyAndValue);
+
 const WORSHIP: Record<string, string> = {
   christian: 'Church',
   buddhist: 'Temple',

@@ -20,6 +20,7 @@ import {
   categoryForQuery,
   categoryForType,
   describeTag,
+  isBusinessTag,
   isPhrase,
   primaryTag,
   whereInQuery,
@@ -71,9 +72,7 @@ const STATIONS =
   /^(railway=(station|halt)|public_transport=station|amenity=(bus_station|ferry_terminal)|aerialway=|aeroway=)/;
 /** Ways that people walk for their own sake. */
 const WALKED = /^highway=(pedestrian|footway|path|steps|living_street|cycleway)$/;
-/** So many of these share half their name with something else that it is mere chance. */
-const BUSINESS =
-  /^(shop|office|craft|healthcare)=|^building=yes$|^tourism=(hotel|hostel|motel|guest_house|apartment|chalet)$|^amenity=(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|pharmacy|bank|clinic|doctors|dentist|veterinary|school|kindergarten|driving_school|post_office)$/;
+/** So many businesses share half their name with something else that it is mere chance. */
 const SAME_BUSINESS = 0.75;
 
 const tagOf = ({ tagKey, tagValue }: OsmFeature) => `${tagKey}=${tagValue}`;
@@ -274,7 +273,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       const known = { types: describe(feature)?.types, areas: [area, region, ...town] };
       const closest = byType ? { score: 0 } : closestName(name, feature.names, known);
       if (AREA_KEYS.has(feature.tagKey ?? '') && closest.score < SAME_NAME) return [];
-      const isBusiness = BUSINESS.test(tagOf(feature));
+      const isBusiness = isBusinessTag(tagOf(feature));
       const isIt =
         closest.score >= (isBusiness ? SAME_BUSINESS : SAME_PLACE) && isMeant(feature, name, closest.score);
       return [{ feature, closest, score: isIt ? closest.score : 0, distance, isBusiness, isThere }];
