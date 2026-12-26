@@ -9,6 +9,7 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
+import { slotOnDay } from '../../lib/trip/placing.ts';
 import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
@@ -85,11 +86,16 @@ export function createActions(tripId: string, host: ActionHost) {
       host.focus(from === 'menu' ? [`menu:${activityId}`] : keys);
     },
 
-    /** True when the stop is somewhere else now. */
+    /** To a position, or to where it fits best on another day. True when it is somewhere else now. */
     moveTo(activityId: string, toDayNumber: number, toIndex?: number) {
+      const trip = tripOf(tripId);
       const found = find(activityId);
-      if (!found) return false;
+      if (!trip || !found) return false;
       const { day, activity } = found;
+      const target = trip.days.find((d) => d.dayNumber === toDayNumber);
+      if (toIndex === undefined && target && target !== day) {
+        toIndex = slotOnDay(target, activity, preferencesOf(trip));
+      }
       const label =
         day.dayNumber === toDayNumber
           ? `Reorder ${activity.title}`

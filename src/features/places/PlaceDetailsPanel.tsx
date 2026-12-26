@@ -7,6 +7,7 @@ import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
 import { useActivityCheck } from '../../lib/trip/hydrate.ts';
+import { slotOnDay } from '../../lib/trip/placing.ts';
 import { allStops, findStop, type Stop } from '../../lib/trip/selectors.ts';
 import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import { activityMapPoint, type MapPoint } from '../../../shared/links.ts';
@@ -141,7 +142,10 @@ function Details({
           days: days.filter((day) => day.dayNumber !== stop.dayNumber),
           onPick: (toDayNumber: number) => {
             const label = `Move ${stop.activity.title} to day ${toDayNumber}`;
-            editWithUndo(tripId, [{ op: 'move_activity', activityId: stop.activity.id, toDayNumber }], {
+            const target = days.find((day) => day.dayNumber === toDayNumber);
+            const toIndex = target && slotOnDay(target, stop.activity, trip?.preferences);
+            const op = { op: 'move_activity' as const, activityId: stop.activity.id, toDayNumber };
+            editWithUndo(tripId, [{ ...op, ...(toIndex === undefined ? {} : { toIndex }) }], {
               label,
               done: `Moved to day ${toDayNumber}`,
             });

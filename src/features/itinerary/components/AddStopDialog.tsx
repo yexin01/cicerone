@@ -101,9 +101,9 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
       }}
       title="Add a stop"
       description={
-        after
+        after && !time
           ? `Right after ${after.title} on day ${day}.`
-          : `Day ${day}${plan ? `, ${formatDate(plan.date)}` : ''}. It goes where it fits best unless you set a time.`
+          : `Day ${day}${plan ? `, ${formatDate(plan.date)}` : ''}. ${time ? 'It goes where its time belongs.' : 'It goes where it fits best unless you set a time.'}`
       }
       footer={
         <>

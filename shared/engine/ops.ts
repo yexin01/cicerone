@@ -68,7 +68,7 @@ const HARMLESS_ON_LOCKED: ReadonlySet<string> = new Set([
 ]);
 
 /** Types whose time of day is part of what they are. */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
+export const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
   'food',
   'nightlife',
   'transport',
