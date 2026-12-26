@@ -3,7 +3,7 @@
  * here asks again; each call gets a deadline, and a failure is worded so the traveler can act on it.
  */
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
-import { LlmError, type LlmObjectRequest, type LlmProvider } from '../../types.ts';
+import { LlmError, type LlmObjectRequest, type LlmObjectResult, type LlmProvider } from '../../types.ts';
 import { withDeadline } from './async.ts';
 
 /** The shared error mapping covers the rest; these two are not worth trying again in a moment. */
@@ -36,10 +36,9 @@ export async function askModel<T>(
   request: Omit<LlmObjectRequest<T>, 'signal'>,
   ms: number,
   signal: AbortSignal,
-): Promise<T> {
+): Promise<LlmObjectResult<T>> {
   try {
-    const answer = await withDeadline((s) => llm.generateObject({ ...request, signal: s }), ms, signal);
-    return answer.object;
+    return await withDeadline((s) => llm.generateObject({ ...request, signal: s }), ms, signal);
   } catch (err) {
     // whatever the provider threw on a cancelled request, it is a cancellation
     throwIfAborted(signal);

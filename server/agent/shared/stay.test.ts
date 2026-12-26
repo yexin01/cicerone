@@ -6,12 +6,23 @@ import { stubPlaces } from '../import/__fixtures__/stubs.ts';
 import { findStay, type StayWords } from './stay.ts';
 
 const at = (lat: number, lng = 12.49) => ({ lat, lng });
-const spot = (displayName: string, lat: number, kind = 'address', lng = 12.49): GeocodeResult => ({
+const spot = (
+  displayName: string,
+  lat: number,
+  kind = 'address',
+  lng = 12.49,
+  postcode?: string,
+): GeocodeResult => ({
   name: displayName.split(',')[0] ?? '',
   displayName,
   location: at(lat, lng),
   kind,
+  postcode,
 });
+/** One of the many main streets of Berlin. */
+const mainStreet = (lat: number, lng: number, postcode?: string) =>
+  spot('Hauptstraße 5, Berlin, Germany', lat, 'address', lng, postcode);
+const [SCHÖNEBERG, ROSENTHAL] = [mainStreet(52.489, 13.36, '10827'), mainStreet(52.6, 13.38, '13158')];
 
 const ROME = spot('Rome, Lazio, Italy', 41.9, 'city');
 const MAP: Record<string, GeocodeResult[]> = {
@@ -34,6 +45,24 @@ const MAP: Record<string, GeocodeResult[]> = {
   'Calle Mayor 5, Madrid': [spot('Calle Mayor 5, Madrid, Spain', 40.416, 'address', -3.7)],
   'Calle Alta 5, Madrid': [spot('Calle Mayor 5, Madrid, Spain', 40.416, 'address', -3.7)],
   'Calle Madrid 5, Madrid': [spot('Calle Mayor 5, Madrid, Spain', 40.416, 'address', -3.7)],
+  Berlin: [spot('Berlin, Germany', 52.517, 'city', 13.389)],
+  'Hauptstraße 5, Berlin': [SCHÖNEBERG, ROSENTHAL],
+  'Hauptstraße 5 10999, Berlin': [SCHÖNEBERG],
+  'Hauptstraße 7, Berlin': [mainStreet(52.489, 13.36), mainStreet(52.4895, 13.3605)].map((door) => ({
+    ...door,
+    displayName: 'Hauptstraße 7, Berlin, Germany',
+  })),
+  Tuscany: [spot('Tuscany, Italy', 43.45, 'region', 11.2)],
+  'Via Roma 5, Tuscany': [
+    spot('Via Roma 5, Siena, Tuscany, Italy', 43.31, 'address', 11.33),
+    spot('Via Roma 5, Lucca, Tuscany, Italy', 43.84, 'address', 10.5),
+  ],
+  'Via del Pozzo 7, Tuscany': [spot('Via del Pozzo 7, Lucca, Tuscany, Italy', 43.84, 'address', 10.5)],
+  'New York': [spot('New York, United States', 40.75, 'city', -73.98)],
+  '350 5th Ave 10118, New York': [
+    spot('350 Park Avenue, New York, United States', 40.758, 'address', -73.973),
+    spot('350 5th Avenue, New York, United States', 40.748, 'address', -73.985),
+  ],
 };
 
 async function find(
@@ -48,7 +77,8 @@ async function find(
   const asked: string[] = [];
   const geocode: GeocodingProvider['geocode'] = ({ query }) => {
     asked.push(query);
-    return Promise.resolve(MAP[query] ?? []);
+    // a postcode the map does not have changes nothing for it
+    return Promise.resolve(MAP[query] ?? MAP[query.replace(/ \d{5}(?=,)/, '')] ?? []);
   };
   const base = createTestDeps({ places });
   const deps = { ...base, geocoding: { ...base.geocoding, geocode } };
@@ -90,12 +120,57 @@ describe('findStay', () => {
     },
   );
 
+  it('tells streets of one name apart by the postcode, and takes none of them without it', async () => {
+    const inBerlin = async (address: string, found: Partial<PlaceSummary>[] = []) =>
+      (await find({ name: 'Hotel Klee', address }, found, { destination: 'Berlin' })).stay?.location;
+    expect(await inBerlin('Hauptstraße 5, 13158 Berlin')).toEqual(ROSENTHAL.location);
+    expect(await inBerlin('Hauptstraße 5')).toBeUndefined();
+    // the hotel itself is looked for around the right door only
+    const hotel = { name: 'Hotel Klee', location: at(52.6001, 13.3801) };
+    expect(await inBerlin('Hauptstraße 5, 13158 Berlin', [hotel])).toEqual(hotel.location);
+    // on the map twice, as a shop and as the building
+    expect(await inBerlin('Hauptstraße 7')).toEqual(at(52.489, 13.36));
+    // the map has that street elsewhere in town only
+    expect(await inBerlin('Hauptstraße 5, 10999 Berlin')).toBeUndefined();
+  });
+
+  it('knows an avenue by its number', async () => {
+    const { stay } = await find({ address: '350 5th Ave, New York, NY 10118' }, [], {
+      destination: 'New York',
+    });
+    expect(stay?.location.lat).toBe(40.748);
+  });
+
+  it('takes a street of a whole region only when a single town has it', async () => {
+    const inTuscany = async (name: string) =>
+      (await find({ name }, [], { destination: 'Tuscany' })).stay?.location;
+    expect(await inTuscany('Casa Bella, Via Roma 5')).toBeUndefined();
+    expect(await inTuscany('Casa Bella, Via del Pozzo 7')).toEqual(at(43.84, 10.5));
+  });
+
   it('asks the map for the name and the town, which is all it understands', async () => {
     const { stay, queries } = await find({ name: 'Hotel Aurora', address: 'Via Sistina 4, 00187 Roma' }, [
       AURORA,
     ]);
     expect(queries).toEqual(['Hotel Aurora, Rome']);
     expect(stay).toMatchObject({ location: at(41.9052), place: { id: 'p0' } });
+  });
+
+  it('says that a bed is meant when the name does not', async () => {
+    const types = ['hotel', 'tourism=hotel'];
+    const { stay, queries } = await find({ name: 'The Hoxton' }, [
+      { name: 'The Hoxton, Rome', location: at(41.917), types },
+    ]);
+    expect(queries).toEqual(['The Hoxton hotel, Rome']);
+    expect(stay?.location).toEqual(at(41.917));
+
+    const houses = ['ibis Roma Fiera', 'ibis Styles Roma Eur'].map((name, i) => ({
+      name,
+      location: at(41.82 + i / 20),
+      types,
+    }));
+    expect((await find({ name: 'Ibis' }, houses)).stay).toBeUndefined();
+    expect((await find({ name: 'Ibis Roma Fiera' }, houses)).stay?.location).toEqual(at(41.82));
   });
 
   it('looks in the trip when what follows the name is no town', async () => {
@@ -131,12 +206,13 @@ describe('findStay', () => {
     for (const place of wrong) expect((await find({ name }, [place])).stay).toBeUndefined();
   });
 
-  it('trusts the first answer of a map that may not tell the name', async () => {
-    const { stay } = await find({ name: 'Hotel Aurora' }, [{ name: '', location: at(41.91) }], {
-      id: 'google',
-      content: 'reference',
-    });
-    expect(stay?.location).toEqual(at(41.91));
+  it('trusts a map that may not tell names with a hotel or an address only', async () => {
+    const google = { id: 'google', content: 'reference' } as const;
+    const lookUp = async (words: StayWords) =>
+      (await find(words, [{ name: '', location: at(41.9052) }], google)).stay?.location;
+    expect(await lookUp({ name: 'Hotel Aurora' })).toEqual(at(41.9052));
+    expect(await lookUp({ name: 'The Hoxton, Via Sistina 4' })).toEqual(at(41.9052));
+    expect(await lookUp({ name: "my sister's flat" })).toBeUndefined();
   });
 
   it('never throws: what fails is not found, and a town that may be meant is not replaced', async () => {

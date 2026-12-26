@@ -13,7 +13,7 @@ import {
   Wind,
   type LucideIcon,
 } from 'lucide-react';
-import { Card, ExternalLink, Skeleton } from '../../components/ui/index.ts';
+import { Button, Card, ExternalLink, Skeleton } from '../../components/ui/index.ts';
 import { useWeather } from '../../lib/api/queries.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useDistanceUnits } from '../../lib/stores/ui.ts';
@@ -69,12 +69,24 @@ export function WeatherNow({
   const [current, ...coming] = ahead;
   const wet = ahead.find((h) => WET.has(h.condition) || (h.precipProbability ?? 0) >= RAIN_LIKELY);
   const dailyWet = ahead.length === 0 && today && (today.precipProbability ?? 0) >= RAIN_LIKELY;
+  const snow = (wet ?? today)?.condition === 'snow';
+  const advice = snow ? 'dress warmly' : 'take an umbrella';
+  const AdviceIcon = snow ? CloudSnow : Umbrella;
 
   let content;
   if (!online) {
     content = <p className="text-sm text-muted-foreground">The forecast needs a connection.</p>;
   } else if (query.isPending) {
     content = <Skeleton className="h-16 w-full" aria-label="Loading weather" />;
+  } else if (query.isError && !query.data) {
+    content = (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <p>The forecast could not be loaded.</p>
+        <Button size="sm" variant="outline" loading={query.isFetching} onClick={() => void query.refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
   } else if (!today) {
     content = <p className="text-sm text-muted-foreground">No forecast is available for today.</p>;
   } else {
@@ -107,15 +119,15 @@ export function WeatherNow({
         </div>
         {forecast && wet ? (
           <p className="flex items-center gap-2 text-sm font-semibold text-info">
-            <Umbrella aria-hidden="true" className="size-4 shrink-0" />
+            <AdviceIcon aria-hidden="true" className="size-4 shrink-0" />
             {wet === current
-              ? 'Wet now: take an umbrella.'
-              : `Rain likely from ${wet.time}: take an umbrella.`}
+              ? `${snow ? 'Snowing' : 'Wet'} now: ${advice}.`
+              : `${snow ? 'Snow' : 'Rain'} likely from ${wet.time}: ${advice}.`}
           </p>
         ) : forecast && dailyWet ? (
           <p className="flex items-center gap-2 text-sm font-semibold text-info">
-            <Umbrella aria-hidden="true" className="size-4 shrink-0" />
-            Rain likely today: take an umbrella.
+            <AdviceIcon aria-hidden="true" className="size-4 shrink-0" />
+            {snow ? 'Snow' : 'Rain'} likely today: {advice}.
           </p>
         ) : null}
         {coming.length > 0 ? (

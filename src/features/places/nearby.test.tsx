@@ -169,6 +169,37 @@ describe('nearby search', () => {
     expect(screen.getByRole('button', { name: /^Add to day 2:/ })).toBeVisible();
   });
 
+  it('keeps its results while they are added, though the middle of the day moves', async () => {
+    const asked = searches();
+    open();
+    useUiStore.getState().select(null);
+    await userEvent.click(chip('Coffee'));
+    const button = await screen.findByRole('button', { name: /^Add to day 1:/ });
+    await userEvent.click(button);
+    expect(activities()).toContain('Mercato Centrale');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toHaveLength(1);
+    expect(button).toHaveFocus();
+
+    // The next search starts from where the day is now.
+    await userEvent.click(chip('Park'));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]!.lat).not.toBe(asked[0]!.lat);
+  });
+
+  it('stays between two stops after something was added between them', async () => {
+    const asked = searches();
+    open();
+    const around = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Search around' });
+    await userEvent.selectOptions(around(), 'Between Trattoria Mario and Uffizi');
+    await userEvent.click(chip('Coffee'));
+    await userEvent.click(await screen.findByRole('button', { name: /^Add to day 1:/ }));
+    expect(activities()?.indexOf('Mercato Centrale')).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toHaveLength(1);
+    expect(around().selectedOptions[0]).toHaveTextContent('Between Trattoria Mario and Uffizi');
+  });
+
   it('opens the details of a result', async () => {
     searches();
     open();

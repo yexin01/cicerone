@@ -65,7 +65,7 @@ export async function suggestAlternatives(
     profile: req.profile,
     preferences,
   });
-  const answer = await askModel(
+  const { object: answer } = await askModel(
     llm,
     {
       tier: 'smart',

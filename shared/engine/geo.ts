@@ -127,6 +127,44 @@ export function encodePolyline(points: ReadonlyArray<LatLng>, precision = 5): st
   return out;
 }
 
+/**
+ * The same way with fewer points, none of the left-out ones further than `toleranceMeters` from it
+ * (Ramer-Douglas-Peucker, without recursion). Both ends stay.
+ */
+export function simplifyPath(points: readonly LatLng[], toleranceMeters: number): LatLng[] {
+  const origin = points[0];
+  if (!origin || points.length < 3) return [...points];
+  // flat metres around the start: exact enough for the few metres that decide here
+  const east = Math.cos(toRadians(origin.lat));
+  const flat = points.map((p) => ({
+    x: toRadians(p.lng - origin.lng) * east * EARTH_RADIUS_METERS,
+    y: toRadians(p.lat - origin.lat) * EARTH_RADIUS_METERS,
+  }));
+  type Flat = (typeof flat)[number];
+  const at = (i: number) => flat[i] as Flat;
+  const kept = new Set([0, points.length - 1]);
+  const todo: [number, number][] = [[0, points.length - 1]];
+  for (let span = todo.pop(); span; span = todo.pop()) {
+    const [first, last] = span;
+    const a = at(first);
+    const along = { x: at(last).x - a.x, y: at(last).y - a.y };
+    const square = along.x ** 2 + along.y ** 2;
+    let worst = toleranceMeters ** 2;
+    let bend = -1;
+    for (let i = first + 1; i < last; i++) {
+      const p = { x: at(i).x - a.x, y: at(i).y - a.y };
+      // the nearest point of the stretch, which is its start when the way returns to it
+      const t = square === 0 ? 0 : Math.min(1, Math.max(0, (p.x * along.x + p.y * along.y) / square));
+      const off = (p.x - t * along.x) ** 2 + (p.y - t * along.y) ** 2;
+      if (off > worst) [worst, bend] = [off, i];
+    }
+    if (bend < 0) continue;
+    kept.add(bend);
+    todo.push([first, bend], [bend, last]);
+  }
+  return points.filter((_, i) => kept.has(i));
+}
+
 /* ------------------------------------------------------------------ */
 /* Travel estimates                                                    */
 /* ------------------------------------------------------------------ */

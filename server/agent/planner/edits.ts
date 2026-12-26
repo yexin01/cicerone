@@ -205,7 +205,7 @@ export async function applyEdits(
     const target = itinerary.days.find((d) => d.dayNumber === edit.dayNumber);
 
     if (edit.action !== 'add') {
-      if (!found) return undefined;
+      if (!found) return 'One of the changes was for a stop that is not in the trip.';
       const { activity, day } = found;
       const reason = against(found, edit.action);
       if (reason) return reason;
@@ -232,6 +232,7 @@ export async function applyEdits(
         };
       }
       if (edit.action === 'move') {
+        if (!target && (edit.dayNumber ?? 0) > 0) return `This trip has no day ${edit.dayNumber}.`;
         const to = target ?? day;
         if (!inScope(to)) return `Only day ${guards.dayNumber} was open to changes.`;
         if (past(to)) return `Day ${to.dayNumber} is over.`;
@@ -259,7 +260,9 @@ export async function applyEdits(
       edit.action === 'add'
         ? (target ?? itinerary.days.find((d) => d.dayNumber === guards.dayNumber))
         : found?.day;
-    if (!day || !edit.stop) return undefined;
+    const name = cleanName(edit.stop?.name);
+    if (!edit.stop || !name) return undefined;
+    if (!day) return `It is not clear which day ${name} should go on.`;
     if (!inScope(day)) return `Only day ${guards.dayNumber} was open to changes.`;
     if (past(day)) return `Day ${day.dayNumber} is over.`;
     const city = day.city ?? itinerary.destination;

@@ -6,7 +6,8 @@ import { normalizeHtml } from './html.ts';
 import { cleanText, oneLine } from './text.ts';
 import { publicHttpUrl } from './urlGuard.ts';
 
-export const MAX_PAGE_TEXT = 20_000;
+/** A "50 things to see" article runs to about twice this; its first places are what matters most. */
+export const MAX_PAGE_TEXT = 40_000;
 
 export interface ExtractedPage {
   title?: string;

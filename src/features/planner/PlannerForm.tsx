@@ -366,7 +366,10 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
           <p className="text-sm font-medium text-danger">Check the highlighted fields above.</p>
         ) : null}
 
-        <div className="max-md:sticky max-md:bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] max-md:z-10 max-md:-mx-4 max-md:border-t max-md:border-border max-md:bg-background/95 max-md:px-4 max-md:py-3 max-md:backdrop-blur-md">
+        <div
+          data-pinned-button=""
+          className="max-md:sticky max-md:bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] max-md:z-10 max-md:-mx-4 max-md:border-t max-md:border-border max-md:bg-background/95 max-md:px-4 max-md:py-3 max-md:backdrop-blur-md"
+        >
           <Button
             type="submit"
             size="lg"

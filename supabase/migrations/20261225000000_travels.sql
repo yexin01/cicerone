@@ -227,3 +227,6 @@ create policy travels_delete_own on public.travels
 -- Row-level security decides which rows; grants decide who may touch the table at all.
 revoke all on table public.travels from public, anon, authenticated;
 grant select, insert, update, delete on table public.travels to authenticated, service_role;
+
+-- The API goes on with what it knew of the database until it is told. Most projects do that by themselves.
+notify pgrst, 'reload schema';

@@ -1,4 +1,7 @@
+import { WandSparkles } from 'lucide-react';
 import { Fragment, memo, type ReactNode } from 'react';
+import { Button } from '../../../components/ui/index.ts';
+import { useCapabilities } from '../../../lib/config.ts';
 import { getSelectedOption } from '../../../../shared/engine/transport.ts';
 import type { Activity, DayPlan } from '../../../../shared/schemas.ts';
 import { useTimeline, type EditField } from '../context.ts';
@@ -13,6 +16,10 @@ export interface DaySectionProps {
   currency: string;
   /** Where the day is, for map and booking links. */
   city: string;
+  /** The day is in the past, seen from the destination. */
+  over: boolean;
+  /** Why an empty day is not there to be planned, if so. */
+  leftFree: string | null;
   checked: string | null;
   /** The stop of this day being edited, if any. */
   editingId: string | null;
@@ -28,6 +35,8 @@ export const DaySection = memo(function DaySection({
   day,
   currency,
   city,
+  over,
+  leftFree,
   checked,
   editingId,
   editingField,
@@ -61,13 +70,10 @@ export const DaySection = memo(function DaySection({
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2" data-day={n}>
-      <DayHeader day={day} currency={currency} headingId={headingId} />
+      <DayHeader day={day} currency={currency} headingId={headingId} over={over} />
       {empty ? (
         <kit.Slot dayNumber={n} index={0}>
-          <p className="rounded-xl border border-dashed border-border-strong p-4 text-sm text-muted-foreground">
-            Nothing planned yet.
-            {editable ? ' Add a stop, drag one here, or ask Cicerone.' : ''}
-          </p>
+          <EmptyDay dayNumber={n} leftFree={leftFree} />
         </kit.Slot>
       ) : (
         <ol aria-label={`Day ${n} stops`} className="flex flex-col">
@@ -114,6 +120,33 @@ export const DaySection = memo(function DaySection({
     </section>
   );
 });
+
+function EmptyDay({ dayNumber, leftFree }: { dayNumber: number; leftFree: string | null }) {
+  const { editable, open } = useTimeline();
+  const { canPlan } = useCapabilities();
+  const inviting = editable && leftFree === null;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-border-strong p-4">
+      <p className="min-w-48 flex-1 text-sm text-muted-foreground">
+        {leftFree ?? 'Nothing planned yet.'}
+        {!inviting
+          ? ''
+          : canPlan
+            ? ' Add a stop, drag one here, or let Cicerone plan the day.'
+            : ' Add a stop or drag one here.'}
+      </p>
+      {inviting && canPlan ? (
+        <Button
+          leadingIcon={<WandSparkles aria-hidden="true" />}
+          data-focus={`plan:${dayNumber}`}
+          onClick={() => open({ kind: 'refine', dayNumber })}
+        >
+          Plan day {dayNumber}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 function StopItem({ activityId, children }: { activityId: string; children: ReactNode }) {
   return (

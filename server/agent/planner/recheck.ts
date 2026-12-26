@@ -17,7 +17,8 @@ import { dayWindow, languageCode, requireRealDates } from './context.ts';
 import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
-import { createResolver, createStopFinder, placeRef, readStay, type Resolver } from './resolve.ts';
+import { createResolver, createStopFinder, placeRef, type Resolver } from './resolve.ts';
+import { locateStay, townOfStay } from './stay.ts';
 
 /** Entries of the traveler's own that name no place, unless a place was picked for them. */
 const NOT_A_PLACE = new Set<Activity['type']>(['logistics', 'blocked', 'transport', 'custom']);
@@ -140,15 +141,25 @@ export async function verifyTrip(
       .slice(0, CAPS.verifyActivities)
       .flatMap(({ activity: { place } }) => (place?.provider === deps.places.id ? [place.id] : [])),
   );
-  const looked = await mapLimit(
-    stops,
-    CAPS.lookupConcurrency,
-    ({ day, activity }, i) =>
-      i < CAPS.verifyActivities
-        ? lookAt(deps, resolver, areas, itinerary, day, activity)
-        : Promise.resolve<Looked>({ activity, details: null, checked: false }),
-    signal,
-  );
+  const { accommodation } = itinerary.logistics;
+  const [looked, stay] = await Promise.all([
+    mapLimit(
+      stops,
+      CAPS.lookupConcurrency,
+      ({ day, activity }, i) =>
+        i < CAPS.verifyActivities
+          ? lookAt(deps, resolver, areas, itinerary, day, activity)
+          : Promise.resolve<Looked>({ activity, details: null, checked: false }),
+      signal,
+    ),
+    asked && !req.stay
+      ? accommodation
+      : locateStay(deps, resolver, accommodation, {
+          destination: townOfStay(itinerary),
+          near: itinerary.center,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(lookups.left())]),
+        }),
+  ]);
   if (resolver.failures() > 0 && !looked.some((l) => l.checked)) {
     throw new AppError('provider_unavailable', 'Places could not be checked right now. Please try again.', {
       retryable: true,
@@ -225,13 +236,12 @@ export async function verifyTrip(
 
   // only a run that looked up every place may date the trip's stored place data
   const placed = looked.filter((l) => l.activity.place);
-  const stay = itinerary.logistics.accommodation;
-  const stayCoordinates = asked ? undefined : await readStay(deps, resolver, stay);
+  const stayCoordinates = stay === accommodation ? undefined : stay.coordinates;
   const complete =
     !asked &&
     placed.length > 0 &&
     placed.every((l) => l.checked) &&
-    (stay.place?.provider !== 'google' || stayCoordinates !== undefined);
+    (accommodation.place?.provider !== 'google' || stayCoordinates !== undefined);
   const checkedAt = deps.now().toISOString();
   return {
     checks,
@@ -246,6 +256,7 @@ export async function verifyTrip(
     checkedAt,
     ...(complete ? { verifiedAt: checkedAt } : {}),
     ...(stayCoordinates ? { stayCoordinates } : {}),
+    ...(stay.place && stay.place !== accommodation.place ? { stayPlace: stay.place } : {}),
     provider: deps.places.id,
   };
 }

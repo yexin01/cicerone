@@ -182,6 +182,7 @@ function osmResult(f: OsmFeature): GeocodeResult[] {
       displayName: [...new Set(parts.filter(Boolean))].join(', '),
       location: f.location,
       countryCode: address.countryCode,
+      postcode: address.postcode,
       kind: kindOf(f),
       placeRef: { provider: 'osm', id: `osm:${f.ref}` },
       boundingBox: f.boundingBox,

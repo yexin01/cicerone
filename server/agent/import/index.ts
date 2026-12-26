@@ -9,6 +9,7 @@ import type {
   ImportTextRequest,
   ImportUrlRequest,
 } from '../../../shared/api.ts';
+import { countLabel } from '../../../shared/format.ts';
 import { newId } from '../../../shared/id.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
@@ -52,6 +53,8 @@ const MAX_SHORT_LINKS = 25;
 const MAX_LISTED = 300;
 /** A page with less text than this was probably not readable by us. */
 const THIN_PAGE = 200;
+/** A video is billed by its length, and hours of it would not be watched in time anyway. */
+const WATCHED_MINUTES = 30;
 
 interface Draft {
   type: WishlistItem['type'];
@@ -64,15 +67,13 @@ interface Draft {
   notices?: string[];
 }
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** How many of the places have a spot on the map, and whose word that is. */
 function tally({ places, matched }: MatchResult): string {
   const total = places.length;
   const pinned = places.filter(({ place, location }) => !place && location).length;
   const rest = matched + pinned < total ? ' The rest are kept in your list by name.' : '';
   if (total === 0) return 'No places were found in this.';
-  if (pinned === 0 && rest) return `Found ${matched} of ${count(total, 'place')} on the map.${rest}`;
+  if (pinned === 0 && rest) return `Found ${matched} of ${countLabel(total, 'place')} on the map.${rest}`;
   if (pinned === 0)
     return total === 1 ? 'Found the place on the map.' : `Found all ${total} places on the map.`;
   if (total === 1) return 'This place is pinned where your source puts it.';
@@ -99,7 +100,7 @@ async function finish(run: Run, context: MatchContext, draft: Draft): Promise<Im
       content: draft.content,
       analysis: {
         possibleName: draft.possibleName,
-        summary: draft.summary ?? (total > 0 ? `${count(total, 'place')} found.` : ''),
+        summary: draft.summary ?? (total > 0 ? `${countLabel(total, 'place')} found.` : ''),
         tags: draft.tags ?? [],
       },
       places,
@@ -166,7 +167,9 @@ function fromMaps(run: Run, req: ImportUrlRequest, page: ScrapedPage): Promise<I
     content: req.url,
     seeds,
     possibleName: route ? 'Google Maps route' : (seeds[0]?.name ?? 'Google Maps link'),
-    summary: route ? `${count(seeds.length, 'stop')} from a Google Maps route.` : 'Saved from Google Maps.',
+    summary: route
+      ? `${countLabel(seeds.length, 'stop')} from a Google Maps route.`
+      : 'Saved from Google Maps.',
     source: sourceOf(page),
     notices,
   });
@@ -240,23 +243,27 @@ const nothing: CheckedExtraction = { tags: [], seeds: [], full: false };
 
 /** Watches a video, within its own time budget. `undefined` falls back to the title and description. */
 async function watch(run: Run, llm: LlmProvider, page: ScrapedPage): Promise<Reading | undefined> {
-  if (!page.videoUrl) return undefined;
+  const { videoUrl } = page;
+  if (!videoUrl) return undefined;
   checkRun(run);
   const patience = AbortSignal.timeout(run.limits.videoMs);
-  try {
-    const answer = await askForPlaces(llm, {
+  const ask = (minutes?: number) =>
+    askForPlaces(llm, {
       purpose: 'import.extract',
       label: 'video details',
       text: materialOf(page),
-      videoUrl: page.videoUrl,
+      video: { fileUri: videoUrl, ...(minutes ? { seconds: minutes * 60 } : {}) },
       signal: AbortSignal.any([run.signal, patience]),
     });
+  try {
+    const answer = await ask(WATCHED_MINUTES).catch((err: unknown) => {
+      // a video that ends earlier may be refused for the part asked for, and is not long
+      if (err instanceof LlmError && err.status === 400) return ask();
+      throw err;
+    });
     const found = checkExtraction(answer.object);
-    return {
-      found,
-      notices:
-        found.seeds.length > 0 ? ['Places were picked up from the video itself: check the names.'] : [],
-    };
+    const seen = `Places were picked up from the video itself (its first ${WATCHED_MINUTES} minutes at most): check the names.`;
+    return { found, notices: found.seeds.length > 0 ? [seen] : [] };
   } catch (err) {
     const outOfPatience = patience.aborted && !run.signal.aborted;
     if (outOfPatience || canDoWithout(err)) return undefined;
@@ -307,7 +314,8 @@ async function fromPage(run: Run, req: ImportUrlRequest, page: ScrapedPage): Pro
     return fromListing("Read from the page's own listing data: without the AI model the text was not read.");
   }
 
-  const unread = page.via !== 'preview_only' && !page.videoUrl && page.text.length < THIN_PAGE;
+  // a post is as short as its caption, and there is no more of it to open
+  const unread = ['html', 'reader'].includes(page.via) && page.text.length < THIN_PAGE;
   if (unread && listed.length === 0) {
     const read = await readByModel(run, llm, req, page.url, page);
     if (read) return read;
@@ -467,7 +475,7 @@ async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Pro
   const lost = file.skipped + followed.lost;
   if (lost > 0) {
     notices.push(
-      `${count(lost, 'entry', 'entries')} had no name or spot that could be read and ${lost === 1 ? 'was' : 'were'} left out.`,
+      `${countLabel(lost, 'entry', 'entries')} had no name or spot that could be read and ${lost === 1 ? 'was' : 'were'} left out.`,
     );
   }
   if (file.truncated) notices.push(`Only the first ${MAX_ENTRIES} entries were read.`);
@@ -484,7 +492,7 @@ async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Pro
     content: storedText(req.text, file),
     seeds,
     possibleName: file.title ?? `Places from your ${file.format}`,
-    summary: seeds.length > 0 ? `${count(seeds.length, 'place')} from your ${file.format}.` : undefined,
+    summary: seeds.length > 0 ? `${countLabel(seeds.length, 'place')} from your ${file.format}.` : undefined,
     notices,
   });
 }
@@ -527,7 +535,7 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
   }
   const found = checkExtraction(answer.object, text);
   const notices = [...followed.notices];
-  if (followed.lost > 0) notices.push(`${count(followed.lost, 'map link')} could not be read.`);
+  if (followed.lost > 0) notices.push(`${countLabel(followed.lost, 'map link')} could not be read.`);
   if (text.length > MAX_SOURCE_CHARS) {
     notices.push('This text is long, so only its first part was read. Paste the rest separately.');
   } else notices.push(...cut(found));

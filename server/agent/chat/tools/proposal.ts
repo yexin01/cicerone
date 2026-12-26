@@ -42,13 +42,15 @@ import { isNamedIn } from '../../../providers/places/nameMatch.ts';
 import { LIMITS, type Limits } from '../../planner/limits.ts';
 import { CITY_RADIUS_METERS } from '../../planner/areas.ts';
 import { createResolver, type Resolver } from '../../planner/resolve.ts';
+import { townOfStay } from '../../planner/stay.ts';
 import { fold, isPlaceholderName, words as placeWords } from '../../planner/text.ts';
+import { findStay } from '../../shared/stay.ts';
 import { effectivePreferences, today } from '../prompt.ts';
 import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
 import { findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
 import type { KnownPlace } from './handles.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
-import { placeInView, placeOfDay } from './where.ts';
+import { placeOfDay } from './where.ts';
 
 /* What the model may write ------------------------------------------------------------------- */
 
@@ -562,18 +564,23 @@ async function attachPlaces(
     return search({ name, type, date: day?.date }, location || city, await placeOfDay(turn, day, signal));
   };
 
-  const findStay = async (stay: TripLogistics['accommodation']) => {
-    const center = await placeInView(turn, signal);
-    const found = await search({ name: stay.name }, stay.address || itinerary.destination, center);
+  const attachStay = async (stay: TripLogistics['accommodation']) => {
+    const found = await findStay(turn.deps, stay, {
+      destination: townOfStay(itinerary),
+      near: itinerary.center,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(LOOKUPS.verifyStageMs)]),
+    });
     // the object is shared with the logistics of the operation
-    if (found && found !== 'closed')
-      Object.assign(stay, { place: found.place, coordinates: found.coordinates });
+    if (found) {
+      const place = found.place && placeRef(found.place);
+      Object.assign(stay, { coordinates: found.location, ...(place ? { place } : {}) });
+    }
   };
 
   await resolver.prefetch(draft.placements.flatMap(({ known }) => known?.id ?? []));
   const [matches] = await Promise.all([
     mapLimit(draft.placements, 3, find, signal),
-    draft.stay?.name ? findStay(draft.stay) : undefined,
+    draft.stay ? attachStay(draft.stay) : undefined,
   ]);
 
   const attached: Attached = { unverified: [], hours: {}, problems: [] };

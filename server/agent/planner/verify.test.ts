@@ -125,6 +125,62 @@ describe('verifyTrip', () => {
     expect(gone.verifiedAt).toBeUndefined();
   });
 
+  describe('a stay that was only typed in', () => {
+    const aurora = { name: 'Hotel Aurora', location: near(0.004), types: ['lodging'], address: 'Via Uno 1' };
+    const staying = (changes: Partial<Itinerary['logistics']['accommodation']> = {}): Itinerary => ({
+      ...expired,
+      logistics: {
+        ...expired.logistics,
+        accommodation: { name: 'Hotel Aurora', address: '', ...changes },
+      },
+    });
+    const ask = async (
+      itinerary: Itinerary,
+      request: { activityIds?: string[]; stay?: boolean } = {},
+      provider: 'google' | 'osm' = 'google',
+    ) => {
+      const places = fakePlaces([...romePlaces(), aurora], { provider });
+      const deps = testDeps({ places, llm: null });
+      const response = await verifyTrip(deps, { itinerary, ...request }, live());
+      return { ...VerifyResponseSchema.parse(response), log: places.log };
+    };
+
+    it('is looked for with the rest of the trip, or when an edit asks for it', async () => {
+      const place = { provider: 'google', id: 'id-hotel-aurora', name: 'Hotel Aurora' };
+      expect(await ask(staying())).toMatchObject({ stayCoordinates: aurora.location, stayPlace: place });
+
+      const alone = await ask(staying(), { activityIds: [], stay: true });
+      expect(alone).toMatchObject({ checks: [], stayCoordinates: aurora.location, stayPlace: place });
+      expect(alone.verifiedAt).toBeUndefined();
+      expect(alone.log).toHaveLength(1);
+
+      const stops = await ask(staying(), { activityIds: [] });
+      expect(stops.log).toEqual([]);
+      expect(stops.stayCoordinates).toBeUndefined();
+    });
+
+    it('is not looked for when it has a position, or no name to look for', async () => {
+      for (const stay of [{ coordinates: near(0.2) }, { name: '' }, { name: 'Hotel Boreale' }]) {
+        const { stayCoordinates, stayPlace, verifiedAt } = await ask(staying(stay));
+        expect(stayCoordinates).toBeUndefined();
+        expect(stayPlace).toBeUndefined();
+        expect(verifiedAt).toBeDefined();
+      }
+    });
+
+    it('is found by its name where the Google place it was picked as cannot be read', async () => {
+      const picked = staying({ coordinates: near(0.3), place: { provider: 'google', id: 'ChIJold' } });
+      const { stayCoordinates, stayPlace } = await ask(picked, {}, 'osm');
+      expect(stayCoordinates).toEqual(aurora.location);
+      expect(stayPlace).toEqual({
+        provider: 'osm',
+        id: 'id-hotel-aurora',
+        name: 'Hotel Aurora',
+        address: 'Via Uno 1',
+      });
+    });
+  });
+
   it('looks up only the stops it is asked about, and does not date the trip for them', async () => {
     const places = fakePlaces(romePlaces(), { provider: 'google' });
     const late = changed((a) => (a.title === 'Colosseum' ? { ...a, time: '22:00' } : a));

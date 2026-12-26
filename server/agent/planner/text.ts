@@ -219,7 +219,12 @@ export function samePlaceName(a: string, b: string, ignore?: ReadonlySet<string>
   return likeness(a, b, [...(ignore ?? [])]) >= SAME_PLACE;
 }
 
-/** A title and, where it names several places, each of them. */
+/** Whether two names are of one town: "Florence" and "Firenze", but not "Florence" and its cathedral. */
+function sameTownName(a: string, b: string): boolean {
+  const [left = '', right = ''] = [a, b].map((name) => name.replace(/\b(?:city|town)\b/gi, ' '));
+  return nameSimilarity(left, right) >= SAME_NAME && nameSimilarity(right, left) >= SAME_NAME;
+}
+
 const partsOf = (title: string) =>
   [title, ...title.split(/\s+(?:and|&|\+)\s+|\s*[,(–—]\s*/i)].filter((part) => part !== '');
 
@@ -227,15 +232,12 @@ const partsOf = (title: string) =>
  * Whether a stop titled `title` is, or includes, the place: "Colosseum and Roman Forum". A shared word
  * is not enough, or "Armando al Pantheon" would count as the Pantheon.
  */
-export function includesPlaceName(title: string, wanted: string, ignore?: ReadonlySet<string>): boolean {
-  return partsOf(asName(title)).some((part) => samePlaceName(part, wanted, ignore));
-}
+export const includesPlaceName = (title: string, wanted: string, ignore?: ReadonlySet<string>): boolean =>
+  partsOf(asName(title)).some((part) => samePlaceName(part, wanted, ignore));
 
-/** Whether a text such as "Kyoto & Nara" or an address names the town: Prague is not Prague Castle. */
-export function includesTownName(text: string, town: string): boolean {
-  const bare = (name: string) => asName(name).replace(/\b(?:city|town)\b/gi, ' ');
-  return partsOf(bare(text)).some((part) => likeness(part, bare(town)) >= SAME_NAME);
-}
+/** Whether an address or the places of a day include the town: "Via dei Neri 1, Florence". */
+export const includesTown = (text: string, town: string): boolean =>
+  partsOf(asName(text)).some((part) => sameTownName(part, asName(town)));
 
 const KEEPING =
   /\b(?:keep|leave|except|besides|other than|don'?t|do not|never|without (?:changing|moving|touching))\b/i;

@@ -3,7 +3,7 @@
 // syncing and signing out are run for real, under the real security headers.
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page, Route } from '@playwright/test';
-import { planTrip } from './support/app.ts';
+import { ask, planTrip } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 const PROJECT = 'https://cicerone-e2e.supabase.co';
@@ -12,7 +12,7 @@ const CODE = '123456';
 
 type Row = Record<string, unknown>;
 
-/** Just enough of Supabase's auth and data APIs for one account. */
+/** Just enough of Supabase's auth and data APIs for one account, in every tab. */
 async function fakeProject(page: Page) {
   const travels: Row[] = [];
   const profiles: Row[] = [];
@@ -84,7 +84,7 @@ async function fakeProject(page: Page) {
     }
   };
 
-  await page.route(`${PROJECT}/**`, (route) => {
+  await page.context().route(`${PROJECT}/**`, (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (request.method() === 'OPTIONS') return answer(route, {});
@@ -118,9 +118,9 @@ async function fakeProject(page: Page) {
   return { travels, emails, signOuts };
 }
 
-/** The demo server's own answer, plus a Supabase project. */
+/** The demo server's own answer, plus a Supabase project, in every tab. */
 const withAccounts = (page: Page, { authRequired = false } = {}) =>
-  page.route('**/api/config', async (route) => {
+  page.context().route('**/api/config', async (route) => {
     const response = await route.fetch();
     const config = (await response.json()) as { features: Record<string, unknown> };
     await route.fulfill({
@@ -211,6 +211,34 @@ test('signing out can leave nothing of the traveler in the browser', async ({ pa
   await signIn(page);
   await expect(page.getByText('Added a trip from your account')).toBeVisible();
   await expect(page.getByText(/is back/)).toHaveCount(0);
+});
+
+test('clearing the browser reaches a trip and a conversation open in another tab', async ({ page }) => {
+  const project = await fakeProject(page);
+  await withAccounts(page);
+  const tripUrl = await planTrip(page);
+  await signIn(page);
+  await expect.poll(() => project.travels.length).toBe(1);
+
+  const other = await page.context().newPage();
+  await other.goto(tripUrl);
+  await ask(other, 'Tell me about Trastevere');
+  await expect(other.getByRole('button', { name: 'Stop reply' })).toHaveCount(0);
+  const stored = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
+  await expect.poll(stored).toMatch(/Trastevere/);
+
+  const menu = await accountMenu(page);
+  await menu.getByRole('button', { name: 'Sign out and clear this browser…' }).click();
+  await page.getByRole('button', { name: 'Sign out and clear', exact: true }).click();
+  await page.waitForURL('/');
+  await expect(other.getByRole('heading', { name: 'We could not find that trip' })).toBeVisible();
+  await other.goto('/trips');
+  // Offered once a tab knows that the server has accounts, so both have finished loading, too.
+  for (const tab of [page, other]) {
+    await expect((await accountMenu(tab)).getByRole('button', { name: 'Sign in' })).toBeVisible();
+  }
+  expect(await stored()).not.toMatch(/Rome|Trastevere|ann@example/);
+  expect(project.travels).toMatchObject([{ destination: 'Rome', deleted_at: null }]);
 });
 
 test('the emailed link signs in on whatever page it opens, leaving no code behind', async ({ page }) => {

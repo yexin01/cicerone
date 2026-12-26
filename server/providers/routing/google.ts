@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { estimateTravel, haversineMeters } from '../../../shared/engine/geo.ts';
 import { addDays, dayOfWeek } from '../../../shared/engine/time.ts';
+import { countLabel } from '../../../shared/format.ts';
 import type { LatLng, TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
@@ -244,8 +245,6 @@ function lineName(line: z.infer<typeof Line> | undefined): string {
   return kind ? `${kind} ${name}` : name;
 }
 
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
-
 /** Label and details of a transit route from its steps. */
 function describeRide(steps: z.infer<typeof Step>[]) {
   const rides = steps.flatMap((step) => (step.transitDetails ? [step.transitDetails] : []));
@@ -262,8 +261,8 @@ function describeRide(steps: z.infer<typeof Step>[]) {
     label: lines.length > 2 ? `${lines[0]} + ${lines.length - 1} more` : lines.join(' + '),
     details: [
       lines.join(' → '),
-      ...(stops > 0 ? [count(stops, 'stop')] : []),
-      ...(lines.length > 1 ? [count(lines.length - 1, 'change')] : []),
+      ...(stops > 0 ? [countLabel(stops, 'stop')] : []),
+      ...(lines.length > 1 ? [countLabel(lines.length - 1, 'change')] : []),
       // transit operators have to be named with their timetable data
       ...(agencies.size > 0 ? [[...agencies].join(', ')] : []),
     ],

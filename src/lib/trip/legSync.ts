@@ -54,6 +54,8 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const unroutable = new Map<string, Set<string>>();
 /** Journeys of a failed request. They wait for a retry, not for the next unrelated change. */
 const failed = new Map<string, Set<string>>();
+/** Trips on a page that promises to move nothing by itself. */
+const keepingTimes = new Set<string>();
 
 const tripOf = (tripId: string): Itinerary | undefined => {
   const { trips } = useTripsStore.getState();
@@ -149,6 +151,7 @@ function apply(tripId: string, facts: Map<string, LegFact>, dayNumbers: number[]
       choices: context.hints.modes,
       pinned: context.hints.pinned,
       force,
+      keepTimes: keepingTimes.has(tripId),
       ...(context.current ? { editedDays: edited } : {}),
     });
     // Snapshots are revalidated when they are restored.
@@ -310,8 +313,12 @@ export interface LegSync extends LegSyncState {
 /**
  * Mount once in the trip workspace: syncs on open and after every edit that creates a new journey.
  * After a failure it waits for the next such edit, the connection coming back, or `retry`.
+ * With `keepTimes` the journeys are only filled in: no stop gets another time because of them.
  */
-export function useLegSync(tripId: string | null | undefined): LegSync {
+export function useLegSync(
+  tripId: string | null | undefined,
+  { keepTimes = false }: { keepTimes?: boolean } = {},
+): LegSync {
   const signature = useTripsStore((s) =>
     tripId && Object.hasOwn(s.trips, tripId) ? missingLegSignature(tripId, s.trips[tripId]) : '',
   );
@@ -319,6 +326,11 @@ export function useLegSync(tripId: string | null | undefined): LegSync {
   const state = useLegSyncStore((s) => (tripId ? s.byTrip[tripId] : undefined)) ?? IDLE;
 
   useEffect(() => (tripId ? retain(tripId) : undefined), [tripId]);
+  useEffect(() => {
+    if (!tripId || !keepTimes) return;
+    keepingTimes.add(tripId);
+    return () => void keepingTimes.delete(tripId);
+  }, [tripId, keepTimes]);
   useEffect(() => {
     if (!tripId) return;
     // Coming back online is a reason to try failed journeys again.

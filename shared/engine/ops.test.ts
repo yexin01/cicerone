@@ -455,6 +455,17 @@ describe('update_trip and update_day', () => {
     expect(stops(result.itinerary, 0)).toEqual(stops(base(), 0));
   });
 
+  it('takes an emptied title away, and nothing when there was none', () => {
+    const titled = apply([{ op: 'update_day', dayNumber: 2, patch: { title: 'Oltrarno' } }]).itinerary;
+    const emptied = applyOps(titled, [{ op: 'update_day', dayNumber: 2, patch: { title: '', summary: '' } }]);
+    expect(emptied.itinerary.days[1]).not.toHaveProperty('title');
+    expect(emptied.changedDayNumbers).toEqual([2]);
+    const again = applyOps(emptied.itinerary, [
+      { op: 'update_day', dayNumber: 2, patch: { title: '', summary: '' } },
+    ]);
+    expect(again.changedDayNumbers).toEqual([]);
+  });
+
   it('will not move a locked booking to another date for the agent', () => {
     const op: ItineraryOp = { op: 'update_trip', patch: { startDate: '2026-06-01' } };
     expect(apply([op], { respectLocks: true }).errors).toHaveLength(1);

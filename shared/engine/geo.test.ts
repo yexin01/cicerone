@@ -8,6 +8,7 @@ import {
   estimateLegOptions,
   estimateTravel,
   haversineMeters,
+  simplifyPath,
 } from './geo.ts';
 
 const GOOGLE_EXAMPLE = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
@@ -72,6 +73,46 @@ describe('polylines', () => {
     expect(decodePolyline('')).toEqual([]);
     expect(decodePolyline(GOOGLE_EXAMPLE.slice(0, -2))).toEqual(GOOGLE_POINTS.slice(0, 2));
     expect(decodePolyline(`${GOOGLE_EXAMPLE.slice(0, 10)} junk`)).toEqual(GOOGLE_POINTS.slice(0, 1));
+  });
+});
+
+describe('simplifyPath', () => {
+  /** Meters from a point to the nearest place on a line, by looking at many places on it. */
+  const offLine = (p: { lat: number; lng: number }, line: { lat: number; lng: number }[]) =>
+    Math.min(
+      ...line.slice(1).flatMap((b, i) => {
+        const a = line[i]!;
+        return Array.from({ length: 121 }, (_, step) =>
+          haversineMeters(p, {
+            lat: a.lat + ((b.lat - a.lat) * step) / 120,
+            lng: a.lng + ((b.lng - a.lng) * step) / 120,
+          }),
+        );
+      }),
+    );
+
+  it('keeps both ends and every bend that shows, with a fraction of the points', () => {
+    const next = random(3);
+    // a road through the hills at 65 degrees north: a bend every few hundred meters, a point every 10
+    const road = Array.from({ length: 3000 }, (_, i) => ({
+      lat: 65 + i * 0.00004 + Math.sin(i / 25) * 0.0006 + next() * 0.00001,
+      lng: 25 + i * 0.00018 + Math.sin(i / 40) * 0.0012,
+    }));
+    const line = simplifyPath(road, 10);
+    expect(line.length).toBeLessThan(road.length / 8);
+    expect([line[0], line.at(-1)]).toEqual([road[0], road.at(-1)]);
+    for (let i = 0; i < road.length; i += 37) expect(offLine(road[i]!, line)).toBeLessThan(11);
+    expect(simplifyPath(line, 10)).toEqual(line);
+  });
+
+  it('keeps the far side of a round trip, and leaves short lines alone', () => {
+    const there = { lat: 45.01, lng: 9 };
+    const home = { lat: 45, lng: 9 };
+    const loop = [home, { lat: 45.005, lng: 9.00001 }, there, { lat: 45.005, lng: 8.99999 }, home];
+    expect(simplifyPath(loop, 5)).toEqual([home, there, home]);
+    expect(simplifyPath([home, there], 5000)).toEqual([home, there]);
+    expect(simplifyPath([home], 5)).toEqual([home]);
+    expect(simplifyPath([], 5)).toEqual([]);
   });
 });
 

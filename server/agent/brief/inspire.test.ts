@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InspireResponseSchema, type InspireRequest } from '../../../shared/api.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
 import { createMockGeocoding } from '../../providers/geocoding/mock.ts';
-import { createTestDeps, type TestDepsOverrides } from '../../testing.ts';
+import { cpuTimer, createTestDeps, type TestDepsOverrides } from '../../testing.ts';
 import { LlmError, type AppDeps, type GeocodeResult, type GeocodingProvider } from '../../types.ts';
 import { stubLlm } from './__fixtures__/stubs.ts';
 import { inspire, monthOf } from './inspire.ts';
@@ -296,9 +296,9 @@ describe('the month of a request', () => {
 describe('the size of a request', () => {
   it('does not decide how long the prompt is or how long matching takes', async () => {
     const { deps, objects } = setup([idea('Porto', 'Portugal')]);
-    const started = performance.now();
+    const spent = cpuTimer();
     await run(deps, { exclude: ['('.repeat(1_000_000)], interests: ['x'.repeat(1_000_000)] });
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
     expect(objects[0]?.prompt?.length).toBeLessThan(5_000);
   });
 });

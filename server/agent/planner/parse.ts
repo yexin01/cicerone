@@ -146,7 +146,7 @@ export async function parseTripText(
   const llm = requireLlm(deps);
   const today = req.today && isValidDate(req.today) ? req.today : deps.now().toISOString().slice(0, 10);
   const { system, prompt } = parsePrompt({ text: req.text, today, profile: req.profile });
-  const answer = await askModel(
+  const { object: answer } = await askModel(
     llm,
     { tier: 'fast', purpose: 'planner.parse', schema: ParsedSchema, system, prompt },
     limits.parseMs,

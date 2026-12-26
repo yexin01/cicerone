@@ -24,8 +24,10 @@ import {
   useReducedMotion,
 } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { whyLeftFree } from '../../lib/trip/leftFree.ts';
 import { syncLegs, useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { acceptProposalWithSignals } from '../../lib/trip/signals.ts';
+import { destinationNow } from '../../lib/trip/selectors.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import { useProposals, useTrip, useTripHistory, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
@@ -253,6 +255,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
 
   const shownDay = shown.days.some((d) => d.dayNumber === selectedDay) ? selectedDay : null;
   const days = shownDay === null ? shown.days : shown.days.filter((d) => d.dayNumber === shownDay);
+  const now = destinationNow(shown);
   const checked = relativeTime(trip.verifiedAt);
   const stopCount = shown.days.reduce((sum, d) => sum + d.activities.length, 0);
   // On a desktop or tablet workspace the trip header already has undo and redo.
@@ -411,6 +414,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
               day={day}
               currency={shown.currency}
               city={day.city ?? shown.destination}
+              over={day.date < now.date}
+              leftFree={day.activities.length === 0 ? whyLeftFree(shown, day, now) : null}
               checked={checked}
               editingId={here?.activityId ?? null}
               editingField={here?.field ?? null}

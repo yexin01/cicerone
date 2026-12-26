@@ -103,7 +103,8 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
 export const hasFreeTime = (ctx: DraftContext) =>
   ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
 
-export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
+/** The outline, and which model wrote it. */
+export async function draftOutline(ctx: DraftContext): Promise<TripOutline & { model: string }> {
   const { llm, request, currency, dates, limits, within, signal } = ctx;
   const { system, prompt } = outlinePrompt({
     request,
@@ -111,17 +112,17 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
     days: dates.map((_, i) => dayFacts(ctx, i + 1)),
     research: researchNotes(ctx.research),
   });
-  const answer = await askModel(
+  const { object, model } = await askModel(
     llm,
     { tier: 'smart', purpose: 'planner.outline', schema: OutlineSchema, system, prompt },
     within(limits.outlineMs, limits.afterDraftMs),
     signal,
   );
-  const outline = normaliseOutline(answer, request, dates);
+  const outline = normaliseOutline(object, request, dates);
   if (outline.days.every((day) => day.stops.length === 0) && hasFreeTime(ctx)) {
     throw new AppError('invalid_model_output', 'The planner could not draft this trip. Please try again.');
   }
-  return outline;
+  return { ...outline, model };
 }
 
 /** The detailed stops keep what the outline said about them when the second pass left it out. */
@@ -184,7 +185,7 @@ export async function draftDays(
       const ms = clock.left(limits.dayMs);
       if (!unavailable && ms >= limits.leastModelMs) {
         try {
-          answer = await askModel(
+          const { object } = await askModel(
             llm,
             {
               tier: 'smart',
@@ -197,6 +198,7 @@ export async function draftDays(
             ms,
             signal,
           );
+          answer = object;
         } catch (err) {
           throwIfAborted(signal);
           // a quota or key problem will not go away for the next day

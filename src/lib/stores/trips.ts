@@ -81,6 +81,8 @@ export interface ApplyOptions {
   /** Undo label. Default: the first change, described. */
   label?: string;
   respectLocks?: boolean;
+  /** `false`: every time stays as the operations have it, for a day worked out by the caller. */
+  retime?: false;
 }
 
 export interface ProposalPreview {
@@ -631,7 +633,10 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const result = reduceOps(trip, prepared, {
           respectLocks: options.source === 'assistant' || options.respectLocks === true,
           preferences,
+          retime: options.retime,
         });
+        // Travel times that arrive later re-time an edited day, which this one asked not to be.
+        const edited = options.retime === false ? [] : result.changedDayNumbers;
         if (sameContent(result.itinerary, trip)) {
           outcome = { ...result, itinerary: trip, changedDayNumbers: [] };
           return null;
@@ -661,7 +666,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           },
           editedDays: {
             ...s.editedDays,
-            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...result.changedDayNumbers])],
+            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...edited])],
           },
           serverWarnings: {
             ...s.serverWarnings,
@@ -1247,6 +1252,12 @@ export interface TripWarnings {
 
 const NO_WARNINGS: TripWarnings = { trip: [], byActivity: {}, score: 100, count: 0 };
 
+/**
+ * Worked out here from the trip as it is now. The server's copy is from when it answered: with new
+ * fares since, the plan would be over its budget twice, by two amounts.
+ */
+const WORKED_OUT_HERE: ReadonlySet<string> = new Set(['over_budget', 'outside_day_window']);
+
 export function tripWarningsOf(
   trip: Itinerary | undefined,
   server: ActivityWarning[] = [],
@@ -1255,7 +1266,8 @@ export function tripWarningsOf(
   if (!trip) return NO_WARNINGS;
   const result = validateItinerary(trip, { preferences: effectivePreferences(trip, profile) });
   const seen = new Set<string>();
-  const overall = [...result.trip, ...server].filter((w) => {
+  const told = server.filter((w) => !WORKED_OUT_HERE.has(w.code));
+  const overall = [...result.trip, ...told].filter((w) => {
     const key = `${w.code}|${w.message}`;
     return seen.has(key) ? false : Boolean(seen.add(key));
   });

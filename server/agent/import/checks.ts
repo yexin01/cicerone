@@ -57,8 +57,8 @@ export function keyWords(name: string): string[] {
   return own.length > 0 ? own : words;
 }
 
-// scripts written without spaces between words
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+// scripts written without spaces between words, or, as in Korean, with endings joined to a name
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u;
 
 export interface Haystack {
   words: string;

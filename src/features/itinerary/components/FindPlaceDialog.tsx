@@ -12,11 +12,11 @@ import {
 } from '../../../components/ui/index.ts';
 import { usePlaceSearch } from '../../../lib/api/queries.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
+import { searchCentre } from '../../../lib/trip/selectors.ts';
 import type { ActivityPatch } from '../../../../shared/ops.ts';
 import type { PlaceSummary } from '../../../../shared/schemas.ts';
 import { PlaceCard } from '../../places/index.ts';
 import { locate } from '../model/drag.ts';
-import { searchCentre } from '../model/newStop.ts';
 
 export interface FindPlaceDialogProps {
   tripId: string;
@@ -31,7 +31,7 @@ export default function FindPlaceDialog({ tripId, activityId, onChoose, onClose 
   const city = found?.day.city ?? trip?.destination ?? '';
   const [text, setText] = useState(found?.activity.title ?? '');
   const [query, setQuery] = useState(found?.activity.title ?? '');
-  const centre = trip ? searchCentre(trip, found?.day) : undefined;
+  const centre = trip ? searchCentre(trip, found?.day.dayNumber) : undefined;
   const search = usePlaceSearch(
     trip && query.trim().length >= 2
       ? {

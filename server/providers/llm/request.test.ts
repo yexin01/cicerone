@@ -38,7 +38,7 @@ describe('request building', () => {
       system: 'Be brief.',
       prompt: 'What is this?',
       images: [photo],
-      media: [video, { fileUri: 'files/abc', mimeType: 'video/mp4' }],
+      media: [video, { fileUri: 'files/abc', mimeType: 'video/mp4', seconds: 600 }],
       maxOutputTokens: 4000,
     });
     expect(request.config.systemInstruction).toBe('Be brief.');
@@ -49,7 +49,7 @@ describe('request building', () => {
         parts: [
           photoPart,
           { fileData: { fileUri: video.fileUri } },
-          { fileData: { fileUri: 'files/abc', mimeType: 'video/mp4' } },
+          { fileData: { fileUri: 'files/abc', mimeType: 'video/mp4' }, videoMetadata: { endOffset: '600s' } },
           { text: 'What is this?' },
         ],
       },

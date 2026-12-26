@@ -22,7 +22,7 @@ import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 import { applyChange, type Change } from './actions.ts';
 import { followingDay, type DayStop } from './dayModel.ts';
-import { clockText, shiftText } from './format.ts';
+import { clockText, heldText, shiftText } from './format.ts';
 import { planReplan, type Choice, type ReplanIssue, type ReplanRow } from './replan.ts';
 import { MINUTES_PER_DAY } from '../../../shared/engine/time.ts';
 import { useOpeningHours } from './useOpeningHours.ts';
@@ -50,12 +50,12 @@ function defaultStart(
   return (first ?? open[0])?.activity.id;
 }
 
-function choiceLabel(choice: Choice, issue: ReplanIssue, lastDay: boolean): string {
+function choiceLabel(choice: Choice, issue: ReplanIssue): string {
   switch (choice) {
     case 'after':
       return 'Do it after the booked stop';
     case 'tomorrow':
-      return lastDay ? 'Move to another day' : 'Move to the next day';
+      return 'Move to the next day';
     case 'skip':
       return 'Take it off the plan';
     case 'shorten':
@@ -66,13 +66,7 @@ function choiceLabel(choice: Choice, issue: ReplanIssue, lastDay: boolean): stri
 }
 
 function rowNote(row: ReplanRow) {
-  if (row.fate === 'held') {
-    return (
-      <Badge>
-        {row.held === 'locked' ? 'Locked' : row.held === 'blocked' ? 'Blocked' : 'Booked'} · stays
-      </Badge>
-    );
-  }
+  if (row.fate === 'held') return <Badge>{heldText(row.held)}</Badge>;
   if (row.fate === 'undecided') return <Badge tone="warning">Your choice, below</Badge>;
   if (row.fate === 'tomorrow') return <Badge tone="info">Next day</Badge>;
   if (row.fate === 'skipped') return <Badge tone="warning">Taken off</Badge>;
@@ -159,7 +153,6 @@ export function RetimeSheet({
   const startStop = open.find((s) => s.activity.id === startId);
   const { hours, loading, unknown } = useOpeningHours(open, date);
   const next = followingDay(trip, dayNumber);
-  const lastDay = !next;
 
   const plan = useMemo(
     () =>
@@ -292,7 +285,7 @@ export function RetimeSheet({
               onValueChange={(choice) => setChoices((now) => ({ ...now, [issue.activityId]: choice }))}
               options={issue.options.map((option) => ({
                 value: option,
-                label: choiceLabel(option, issue, lastDay),
+                label: choiceLabel(option, issue),
               }))}
             />
           </div>

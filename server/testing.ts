@@ -49,3 +49,15 @@ export function postJson(body: unknown, headers: Record<string, string> = {}): R
     body: typeof body === 'string' ? body : JSON.stringify(body),
   };
 }
+
+/**
+ * Milliseconds of processor time since it was called. A limit on this holds on a busy machine too,
+ * where the clock also counts what other programs do.
+ */
+export function cpuTimer(): () => number {
+  const before = process.cpuUsage();
+  return () => {
+    const { user, system } = process.cpuUsage(before);
+    return (user + system) / 1000;
+  };
+}

@@ -6,15 +6,15 @@ import { formatDate } from '../../../shared/engine/time.ts';
 import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 import { applyChange, type Change } from './actions.ts';
 import { followingDay, type DayStop } from './dayModel.ts';
-import { clockText, shiftText } from './format.ts';
+import { clockText, heldText, shiftText } from './format.ts';
 import { planWrapUp } from './replan.ts';
+import { useOpeningHours } from './useOpeningHours.ts';
 
 export function WrapUpDialog({
   tripId,
   trip,
   dayNumber,
   stops,
-  done,
   booked,
   preferences,
   onClose,
@@ -24,7 +24,6 @@ export function WrapUpDialog({
   trip: Itinerary;
   dayNumber: number;
   stops: readonly DayStop[];
-  done: ReadonlySet<string>;
   booked: ReadonlySet<string>;
   preferences: TravelPreferences;
   onClose: () => void;
@@ -36,25 +35,27 @@ export function WrapUpDialog({
     () => new Set(open.filter((s) => !s.fixed && s.status !== 'earlier').map((s) => s.activity.id)),
   );
   const next = followingDay(trip, dayNumber);
+  const { hours } = useOpeningHours(next ? open : [], next?.date ?? '');
   const plan = useMemo(
-    () =>
-      planWrapUp({
-        itinerary: trip,
-        dayNumber,
-        ids: chosen,
-        doneIds: done,
-        bookedIds: booked,
-        preferences,
-      }),
-    [trip, dayNumber, chosen, done, booked, preferences],
+    () => planWrapUp({ itinerary: trip, dayNumber, ids: chosen, bookedIds: booked, hours, preferences }),
+    [trip, dayNumber, chosen, booked, hours, preferences],
   );
 
-  const count = [...chosen].filter((id) => open.some((s) => s.activity.id === id && !s.fixed)).length;
+  const asked = open.filter((s) => !s.fixed && chosen.has(s.activity.id));
+  const count = next ? Object.keys(plan?.arrivals ?? {}).length : asked.length;
   const noun = count === 1 ? 'stop' : 'stops';
   const label = next ? `Move ${count} ${noun} to the next day` : `Take ${count} ${noun} off today`;
 
+  const goesTo = (stop: DayStop): string | undefined => {
+    if (!next || !asked.includes(stop)) return undefined;
+    const arrival = plan?.arrivals[stop.activity.id];
+    const date = formatDate(next.date);
+    if (!arrival) return `No room on ${date}, so it stays on today's plan.`;
+    return `Goes to ${arrival.time} on ${date}${arrival.closed ? ', when it is closed' : ''}.`;
+  };
+
   const apply = () => {
-    if (!plan || plan.blocker) return;
+    if (!plan || count === 0) return;
     const change = applyChange(
       tripId,
       plan.ops,
@@ -85,7 +86,7 @@ export function WrapUpDialog({
           <Button
             variant={next ? 'primary' : 'danger'}
             onClick={apply}
-            aria-disabled={!plan || plan.blocker !== null || undefined}
+            aria-disabled={count === 0 || undefined}
           >
             {label}
           </Button>
@@ -99,13 +100,7 @@ export function WrapUpDialog({
             <li key={stop.activity.id}>
               <Checkbox
                 label={`${clockText(stop.start)} ${stop.activity.title}`}
-                description={
-                  stop.fixed
-                    ? 'Stays: it is booked or locked.'
-                    : next && plan?.arrivals[stop.activity.id]
-                      ? `Goes to ${plan.arrivals[stop.activity.id]} on ${formatDate(next.date)}.`
-                      : undefined
-                }
+                description={stop.fixed ? heldText(stop.fixed) : goesTo(stop)}
                 disabled={Boolean(stop.fixed)}
                 checked={!stop.fixed && chosen.has(stop.activity.id)}
                 onCheckedChange={(on) =>
@@ -122,9 +117,6 @@ export function WrapUpDialog({
         </ul>
         <p aria-live="polite" className="text-sm empty:sr-only">
           {next && plan && plan.nextDayShifts.length > 0 ? shiftText(next.date, plan.nextDayShifts) : null}
-        </p>
-        <p aria-live="polite" className="text-sm font-semibold text-danger">
-          {plan?.blocker}
         </p>
       </div>
     </Dialog>

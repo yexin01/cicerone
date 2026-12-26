@@ -60,6 +60,11 @@ function sortFiles(files: readonly File[], booking: boolean): { sources: JobSour
           `${file.name}: KMZ is a zipped map. Export it as KML instead (in Google My Maps, tick “Export as KML”).`,
         );
         break;
+      case 'zip':
+        rejected.push(
+          `${file.name}: unzip it first, then add the files inside. Google Takeout keeps your lists in the folder “Saved”.`,
+        );
+        break;
       default:
         rejected.push(`${file.name}: not a picture or a map file, so there is nothing to read.`);
     }
