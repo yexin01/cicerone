@@ -1,5 +1,5 @@
 import lzString from 'lz-string';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ItinerarySchema } from './schemas.ts';
 import type { Activity, Itinerary, TripLogistics } from './schemas.ts';
 import { act, leg, option, random, trip } from './__fixtures__/builders.ts';
@@ -8,8 +8,10 @@ import {
   MAX_SHARE_PAYLOAD_LENGTH,
   decodeSharePayload,
   encodeSharePayload,
-  estimateShareUrlLength,
+  isSharePayload,
+  packSharePayload,
   toShareable,
+  unpackSharePayload,
 } from './share.ts';
 
 const hotel = { lat: 41.9009, lng: 12.4943 };
@@ -629,11 +631,83 @@ describe('share payloads', () => {
     expect(byId(decoded, 'museum')).not.toHaveProperty('coordinates');
     expect(byId(decoded, 'museum')).not.toHaveProperty('leg');
   });
+});
 
-  it('estimates the length of the final URL', () => {
-    const length = payload.length;
-    expect(estimateShareUrlLength(shared, 'https://c.example/s')).toBe(19 + 1 + length);
-    expect(estimateShareUrlLength(shared, 'https://c.example/s#')).toBe(20 + length);
-    expect(estimateShareUrlLength(shared, 'https://c.example/?t=')).toBe(21 + length);
+describe('payloads compressed by the browser', () => {
+  const shared = toShareable(privateTrip());
+  const valid = JSON.parse(JSON.stringify(trip([[act('a', '09:00')]]))) as Itinerary;
+
+  it('carry any trip there and back, in less than half the length for a real one', async () => {
+    expect(await unpackSharePayload(await packSharePayload(shared))).toEqual(shared);
+    const next = random(5);
+    for (let run = 0; run < 40; run++) {
+      const stop = act('a', '09:00', { title: randomText(next), description: randomText(next).repeat(run) });
+      const itinerary = trip([[stop]], { destination: randomText(next) });
+      expect(await unpackSharePayload(await packSharePayload(itinerary))).toEqual(itinerary);
+    }
+    const week = trip(
+      Array.from({ length: 7 }, (_, d) =>
+        Array.from({ length: 6 }, (_, i) =>
+          act(`d${d}a${i}`, `${9 + i}:00`.padStart(5, '0'), {
+            title: `Museum ${Math.floor(next() * 1e6)}`,
+            location: `Via ${Math.floor(next() * 1e6)}, Rome`,
+            coordinates: { lat: 41 + next(), lng: 12 + next() },
+            leg: leg(
+              option('walk', 9, { distanceMeters: 632 }),
+              option('transit', 7),
+              option('taxi', 4, { cost: 12 }),
+            ),
+          }),
+        ),
+      ),
+    );
+    expect((await packSharePayload(week)).length).toBeLessThan(encodeSharePayload(week).length / 2);
+  });
+
+  it('are safe in an address and never end in a hyphen', async () => {
+    for (let n = 0; n < 60; n++) {
+      expect(await packSharePayload({ ...valid, title: 'x'.repeat(n) })).toMatch(/^d1\.[\w-]+[a-z]$/);
+    }
+  });
+
+  it('survive what apps do to links', async () => {
+    const payload = await packSharePayload(shared);
+    for (const mangled of [
+      `  ${payload}\n`,
+      payload.replace(/(.{60})/g, '$1\r\n'),
+      encodeURIComponent(payload),
+      ...['.', ')', '>', '*', '_', '-', '_)', ' and more', '?utm_source=chat'].map((tail) => payload + tail),
+    ]) {
+      expect(await unpackSharePayload(mangled), mangled.slice(-12)).toEqual(shared);
+    }
+  });
+
+  it('are refused when anything in them was lost or changed', async () => {
+    const payload = await packSharePayload(shared);
+    for (const cut of [3, 4, 40, Math.floor(payload.length / 2), payload.length - 2]) {
+      expect(await unpackSharePayload(payload.slice(0, cut))).toBeNull();
+    }
+    const next = random(9);
+    for (let run = 0; run < 200; run++) {
+      const at = 3 + Math.floor(next() * (payload.length - 6));
+      const other = payload[at] === 'A' ? 'B' : 'A';
+      expect(await unpackSharePayload(payload.slice(0, at) + other + payload.slice(at + 1))).toBeNull();
+    }
+  });
+
+  it('cannot be made to fill the memory', async () => {
+    const summary = 'a'.repeat(20 * MAX_SHARE_JSON_LENGTH);
+    const bomb = await packSharePayload({ ...valid, summary });
+    expect(bomb.length).toBeLessThan(20_000);
+    expect(await unpackSharePayload(bomb)).toBeNull();
+    expect(await unpackSharePayload(`d1.${'A'.repeat(MAX_SHARE_PAYLOAD_LENGTH)}x`)).toBeNull();
+  });
+
+  it('do not lock out old links, nor browsers that cannot compress', async () => {
+    const old = encodeSharePayload(shared);
+    expect(await unpackSharePayload(old)).toEqual(shared);
+    vi.stubGlobal('CompressionStream', undefined);
+    expect(await packSharePayload(shared)).toBe(old);
+    expect([old, 'd1.x', 'main', ''].map(isSharePayload)).toEqual([true, true, false, false]);
   });
 });

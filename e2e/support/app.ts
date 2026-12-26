@@ -87,7 +87,9 @@ export const proposal = (page: Page): Locator => page.getByRole('article', { nam
 export async function shareLink(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Share', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Share this trip' });
-  const link = await dialog.getByRole('textbox', { name: 'Share link' }).inputValue();
+  const field = dialog.getByRole('textbox', { name: 'Share link' });
+  await expect(field).toHaveValue(/#/);
+  const link = await field.inputValue();
   await dialog.getByRole('button', { name: 'Close' }).click();
   return link;
 }

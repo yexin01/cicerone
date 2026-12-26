@@ -421,8 +421,13 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
 /* Link payloads                                                       */
 /* ------------------------------------------------------------------ */
 
+/** The first format, compressed by lz-string. */
 const PREFIX = 'c1.';
-/** Longest payload `decodeSharePayload` reads. */
+/** Compressed by what browsers have built in: less than half as long, and with a checksum. */
+const DEFLATED = 'd1.';
+/** Apps that make a link clickable tend to leave out a hyphen at its end, so none ends in one. */
+const LAST = 'x';
+/** Longest payload that is read. */
 export const MAX_SHARE_PAYLOAD_LENGTH = 200_000;
 /** Largest trip, as JSON characters, a payload may expand to. */
 export const MAX_SHARE_JSON_LENGTH = 600_000;
@@ -513,13 +518,67 @@ function compact(itinerary: Itinerary): unknown {
   };
 }
 
+const linkJson = (itinerary: Itinerary) => JSON.stringify(compact(sanitizeForSharing(itinerary)));
+
 /**
- * URL-safe, versioned encoding of a trip for a link. Pass the result of `toShareable`: this removes
- * Google content, but it does not redact private details.
+ * The first encoding of a trip for a link, and still the one of browsers that cannot compress. Pass
+ * the result of `toShareable`: this removes Google content, but does not redact private details.
  */
 export function encodeSharePayload(itinerary: Itinerary): string {
-  const json = JSON.stringify(compact(sanitizeForSharing(itinerary)));
-  return PREFIX + lzString.compressToEncodedURIComponent(json);
+  return PREFIX + lzString.compressToEncodedURIComponent(linkJson(itinerary));
+}
+
+/** Everything that comes out of a (de)compression stream, or `null` if it is more than `maxBytes`. */
+async function pipe(
+  input: Uint8Array<ArrayBuffer>,
+  stream: CompressionStream | DecompressionStream,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const writer = stream.writable.getWriter();
+  const feed = async () => {
+    // Little by little: a kilobyte can expand to a megabyte, and the reader decides when it is enough.
+    for (let at = 0; at < input.length; at += 1024) await writer.write(input.subarray(at, at + 1024));
+    await writer.close();
+  };
+  // Broken input fails the reading side too, which is where it is dealt with.
+  feed().catch(() => undefined);
+  const readable: ReadableStream<Uint8Array> = stream.readable;
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    size += next.value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(next.value);
+  }
+  const output = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, at);
+    at += chunk.length;
+  }
+  return output;
+}
+
+/**
+ * URL-safe, versioned encoding of a trip for a link. As with `encodeSharePayload`, pass the result of
+ * `toShareable`.
+ */
+export async function packSharePayload(itinerary: Itinerary): Promise<string> {
+  try {
+    const json = new TextEncoder().encode(linkJson(itinerary));
+    const packed = (await pipe(json, new CompressionStream('deflate'), Infinity)) ?? new Uint8Array();
+    let binary = '';
+    for (let at = 0; at < packed.length; at += 8192) {
+      binary += String.fromCharCode(...packed.subarray(at, at + 8192));
+    }
+    return DEFLATED + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') + LAST;
+  } catch {
+    return encodeSharePayload(itinerary);
+  }
 }
 
 const safeImage = (url: string | undefined) =>
@@ -552,35 +611,60 @@ function dropUnsafeUrls(itinerary: Itinerary): Itinerary {
   return itinerary;
 }
 
-/** The trip in a link payload, or `null` if it is not one, is damaged or is too large. */
-export function decodeSharePayload(payload: string): Itinerary | null {
-  if (typeof payload !== 'string' || payload.length > 3 * MAX_SHARE_PAYLOAD_LENGTH) return null;
-  let text = payload.replace(/[\r\n\t]/g, '').trimStart();
-  // Some apps percent-encode "+" and "$" when they pass a link on.
-  if (text.includes('%')) {
-    try {
-      text = decodeURIComponent(text);
-    } catch {
-      return null;
-    }
-  }
-  if (!text.startsWith(PREFIX) || text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
-  // Query string parsing turns "+" into a space. Anything after the end marker is ignored.
-  const json = inflate(text.slice(PREFIX.length).replace(/ /g, '+'), MAX_SHARE_JSON_LENGTH);
-  if (json === null) return null;
-  let raw: unknown;
+/** A payload as it was written: some apps wrap long links or percent-encode them when passing them on. */
+function cleanPayload(payload: string): string | null {
+  if (payload.length > 3 * MAX_SHARE_PAYLOAD_LENGTH) return null;
+  const text = payload.replace(/[\r\n\t]/g, '').trimStart();
+  if (!text.includes('%')) return text;
   try {
-    raw = JSON.parse(json);
+    return decodeURIComponent(text);
   } catch {
     return null;
   }
+}
+
+/** A trip from outside, checked and without addresses that could run code. `null` if it is none. */
+export function readSharedTrip(raw: unknown): Itinerary | null {
   const itinerary = ItinerarySchema.safeParse(raw).data;
   if (!itinerary) return null;
   const dates = [...itinerary.days.map((d) => d.date), itinerary.startDate ?? '2000-01-01'];
   return dates.every(isValidDate) ? dropUnsafeUrls(itinerary) : null;
 }
 
-/** Characters in `baseUrl` + one separator (such as `#`) + the payload. */
-export function estimateShareUrlLength(itinerary: Itinerary, baseUrl: string): number {
-  return baseUrl.length + (/[#=]$/.test(baseUrl) ? 0 : 1) + encodeSharePayload(itinerary).length;
+function readJson(json: string | null): Itinerary | null {
+  if (json === null || json.length > MAX_SHARE_JSON_LENGTH) return null;
+  try {
+    return readSharedTrip(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a link's fragment holds a trip, rather than a place on the page to jump to. */
+export const isSharePayload = (fragment: string) =>
+  fragment.startsWith(PREFIX) || fragment.startsWith(DEFLATED);
+
+/** The trip in a payload of the first format, or `null` if it is damaged or too large. */
+export function decodeSharePayload(payload: string): Itinerary | null {
+  const text = cleanPayload(payload);
+  if (!text?.startsWith(PREFIX) || text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
+  // Query string parsing turns "+" into a space. Anything after the end marker is ignored.
+  return readJson(inflate(text.slice(PREFIX.length).replace(/ /g, '+'), MAX_SHARE_JSON_LENGTH));
+}
+
+/** The trip in a payload of any format, or `null` if it is not one, is damaged or is too large. */
+export async function unpackSharePayload(payload: string): Promise<Itinerary | null> {
+  const text = cleanPayload(payload);
+  if (!text?.startsWith(DEFLATED)) return decodeSharePayload(payload);
+  if (text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
+  // Whatever stands behind the last letter came along by mistake: a bracket, a full stop, "_".
+  const data = /^([\w-]+)x[-_]*(?![\w-])/.exec(text.slice(DEFLATED.length))?.[1];
+  if (!data) return null;
+  try {
+    const packed = Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const bytes = await pipe(packed, new DecompressionStream('deflate'), 3 * MAX_SHARE_JSON_LENGTH);
+    return readJson(bytes && new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
 }
