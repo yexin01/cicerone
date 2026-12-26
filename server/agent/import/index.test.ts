@@ -148,7 +148,7 @@ describe('quarantined extraction', () => {
         ],
         {
           possibleName: '**Rome** http://evil.example',
-          summary: `Visit evil.example.com today. ${'x'.repeat(2000)}. Third.`,
+          summary: `Visit evil.example.com or evil-tickets.it/a today. ${'x'.repeat(2000)}. Third.`,
           tags: ['food', 'FOOD', 'see http://a.example', ...Array.from({ length: 40 }, (_, i) => `t${i}`)],
         },
       ),

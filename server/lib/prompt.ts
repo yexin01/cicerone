@@ -11,6 +11,12 @@ const FENCE_OPENER = /<(?=[\s/]*src-)/gi;
 /** Removing a tag can join the pieces around it into a new one ("</sr<src-1>c-2>"). */
 const REMOVAL_PASSES = 3;
 
+/**
+ * The address of a site without its scheme: "best-tours.com", "rome-tickets.it/skip". A text for the
+ * traveler names none that came from a model or from someone's page.
+ */
+export const BARE_SITE = String.raw`(?<![\p{L}\p{N}@.-])(?:[a-z0-9-]+\.)*[a-z0-9-]{3,}\.(?:com|net|org|info|biz|xyz|top|shop|site|online|app|link|travel|tours|tickets|club|store|[a-z]{2})(?![\p{L}\p{N}-]|\.\p{L})(?:/[^\s<>"']*)?`;
+
 /** Truncates to at most `max` characters, never splitting a surrogate pair. */
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;

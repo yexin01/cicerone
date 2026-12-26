@@ -143,6 +143,8 @@ describe('model text', () => {
 
   it.each([
     'Book your guide at best-tours.com.',
+    'Skip the line with rome-tickets.it.',
+    'Tickets: www2.colosseo.tours/fast',
     'Write to help@rome-help.example for tickets.',
     'Call our partner on +39 06 1234 5678.',
     'Ring 555-010-2030 to reserve.',
