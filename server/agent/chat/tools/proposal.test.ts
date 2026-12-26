@@ -478,19 +478,49 @@ describe('propose_changes', () => {
     );
   });
 
-  it('shows the card without waiting for the opening hours of the day', async () => {
-    let answer = () => {};
-    const slow = {
-      ...stubPlaces().provider,
-      getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
+  describe('opening hours of the edited days', () => {
+    /** Day 2 has a museum at 10:00, and the trip is still ahead. */
+    const asked = (places: ReturnType<typeof stubPlaces>['provider']) => {
+      const itinerary = romeTrip();
+      Object.assign(itinerary.days[1]!.activities[0]!, {
+        title: 'Shut Museum',
+        type: 'culture',
+        place: { provider: 'mock', id: 'mock:shut' },
+      });
+      const context = { today: '2026-05-01' };
+      return harness(chatRequest('change day 2', { itinerary, context }), { places });
     };
-    const h = setup(slow);
-    const called = h.call('propose_changes', {
-      summary: 'No lunch',
-      ops: [{ op: 'remove_activity', activityId: 'lunch' }],
+    const noDinner = { summary: 'No dinner', ops: [{ op: 'remove_activity', activityId: 'dinner' }] };
+    const later = {
+      summary: 'Later',
+      ops: [{ op: 'update_activity', activityId: 'walk', patch: { time: '11:00' } }],
+    };
+
+    it('are read only for the stops that are new or at another time', async () => {
+      const { provider, detailCalls } = stubPlaces();
+      const unknown = expect.objectContaining({ code: 'hours_unknown', stop: 'Shut Museum' }) as object;
+
+      const removed = await asked(provider).call('propose_changes', noDinner);
+      expect(detailCalls).toEqual([]);
+      // nobody looked, so nobody may say that they are not known
+      expect(removed.warningsAfter).not.toContainEqual(unknown);
+
+      const moved = await asked(provider).call('propose_changes', later);
+      expect(detailCalls).toEqual(['mock:shut']);
+      expect(moved.warningsAfter).toContainEqual(unknown);
     });
-    await vi.waitFor(() => expect(h.of('proposal')).toHaveLength(1));
-    answer();
-    expect(await called).toMatchObject({ proposed: true });
+
+    it('do not keep the card waiting', async () => {
+      let answer: (() => void) | undefined;
+      const h = asked({
+        ...stubPlaces().provider,
+        getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
+      });
+      const called = h.call('propose_changes', later);
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      expect(h.of('proposal')).toHaveLength(1);
+      answer?.();
+      expect(await called).toMatchObject({ proposed: true });
+    });
   });
 });

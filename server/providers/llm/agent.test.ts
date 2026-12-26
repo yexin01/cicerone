@@ -313,6 +313,54 @@ describe('agent loop', () => {
   });
 });
 
+describe('a tool that closes the answer', () => {
+  const next = (execute: Tool['execute'] = () => Promise.resolve({ shown: 1 })): Tool => ({
+    name: 'suggest_next',
+    description: 'What to ask next.',
+    parameters: z.object({ prompts: z.array(z.string()) }),
+    execute,
+    closing: true,
+  });
+  const answer = { text: 'It is sunny.' };
+  const suggest = callPart('suggest_next', { prompts: ['And tomorrow?'] }, 's1');
+  const tools = () => [weather(), next()];
+
+  it('is the end when it comes with the answer', async () => {
+    const execute = vi.fn(() => Promise.resolve({ shown: 1 }));
+    const { llm, requests } = setup(script(callTurn(answer, suggest)));
+    const events = await collect(llm.runAgent(run({ tools: [weather(), next(execute)] })));
+    expect(requests).toHaveLength(1);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(ofType(events, 'tool-result')).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      type: 'finish',
+      text: 'It is sunny.',
+      stopReason: 'complete',
+      steps: 1,
+    });
+  });
+
+  it('is the end even when the call was no good', async () => {
+    const { llm, requests } = setup(script(callTurn(answer, callPart('suggest_next', {}, 's1'))));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'complete' });
+  });
+
+  it.each([
+    ['nothing has been said yet', callTurn(suggest)],
+    [
+      'another tool still has to answer',
+      callTurn(answer, callPart('get_weather', { city: 'Rome' }), suggest),
+    ],
+  ])('is not the end when %s', async (_name, turn) => {
+    const { llm, requests } = setup(script(turn, textReply('Take a hat.')));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'Take a hat.' });
+  });
+});
+
 describe('step limit', () => {
   it.each([
     [undefined, 8],
