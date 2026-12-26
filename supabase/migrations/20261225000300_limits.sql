@@ -28,7 +28,8 @@ begin
     stored := coalesce(pg_column_size(old.destination), 0) + coalesce(pg_column_size(old.trip_data), 0)
       + coalesce(pg_column_size(old.share_data), 0);
   end if;
-  if trip + shared <= stored then
+  -- A new row counts even when there is nothing in it, which a hand-made table may allow.
+  if tg_op = 'UPDATE' and trip + shared <= stored then
     return new;
   end if;
 

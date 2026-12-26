@@ -70,12 +70,19 @@ declare
   one_megabyte constant text := repeat('0123456789abcdef', 65536);
   largest constant jsonb := jsonb_build_object('text', repeat(one_megabyte, 4));
 begin
-  insert into public.travels (id, trip_data) values ('policy-test-large', largest);
+  insert into public.travels (id, destination, trip_data) values ('policy-test-large', '', largest);
   begin
-    insert into public.travels (id, trip_data)
-    values ('policy-test-too-large', jsonb_build_object('text', repeat(one_megabyte, 6)));
+    insert into public.travels (id, destination, trip_data)
+    values ('policy-test-too-large', '', jsonb_build_object('text', repeat(one_megabyte, 6)));
     raise exception 'FAILED: a trip may be of any size';
   exception when sqlstate 'PT413' then null;
+  end;
+  begin
+    -- A table made by hand may take rows with nothing in them.
+    insert into public.travels (id, destination, trip_data)
+    select 'policy-test-' || n, null, null from generate_series(1, 10500) as n;
+    raise exception 'FAILED: an account may have any number of trips';
+  exception when sqlstate 'PT403' or not_null_violation then null;
   end;
   begin
     update public.traveler_profiles set data = jsonb_build_object('text', repeat(one_megabyte, 2));
