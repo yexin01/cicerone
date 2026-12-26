@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
-import type { Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
 import {
   drafts,
   failingPlaces,
   fakePlaces,
+  hours,
   MONDAY,
   near,
   plan,
@@ -344,6 +345,47 @@ describe('refineTrip: scope and checks', () => {
     expect(result.itinerary.days[1]?.title).toBe(others[0]?.title);
   });
 
+  it('takes along what is written about two days when they are swapped', async () => {
+    const [first, second] = trip.days as [DayPlan, DayPlan];
+    const old = { ...first, title: 'The old center', summary: 'Squares and fountains.', city: 'Rome' };
+    const ruins = { ...second, title: 'Ruins', summary: 'From the Colosseum on.', city: 'Ostia' };
+    const to = (dayNumber: number) => (a: Activity) => edit('move', a.id, { dayNumber, startTime: a.time });
+    const { deps } = editing([...first.activities.map(to(2)), ...second.activities.map(to(1))]);
+    const itinerary = { ...trip, days: [old, ruins] };
+    const { days } = (await refine({ itinerary, instruction: 'Swap days 1 and 2' }, { deps })).itinerary;
+    expect(days[0]).toMatchObject({ date: MONDAY, title: 'Ruins', city: 'Ostia', summary: ruins.summary });
+    expect(days[1]).toMatchObject({ date: TUESDAY, title: 'The old center', summary: old.summary });
+    // one stop does not make a day the other one
+    const { deps: one } = editing([edit('move', second.activities[0]!.id, { dayNumber: 1 })]);
+    const moved = await refine({ itinerary, instruction: 'See the Colosseum on day 1' }, { deps: one });
+    expect(moved.itinerary.days.map((d) => d.title)).toEqual(['The old center', 'Ruins']);
+  });
+
+  it('has lunch ahead of a sight when a long visit would push it into the afternoon', async () => {
+    const itinerary: Itinerary = {
+      ...trip,
+      days: trip.days.map((d) => ({
+        ...d,
+        activities: d.activities.flatMap((a) => {
+          if (a.title === 'Trevi Fountain') return [];
+          if (a.title === 'Colosseum') return [{ ...a, durationMinutes: 150 }];
+          if (a.title !== 'Pantheon') return [a];
+          return [a, { ...stopNamed(trip, 'Trevi Fountain'), time: '11:15' }];
+        }),
+      })),
+    };
+    const { deps } = editing([edit('move', idOf('Colosseum'), { dayNumber: 1, startTime: '10:30' })]);
+    const result = await refine({ itinerary, instruction: 'See the Colosseum on day 1' }, { deps });
+    expect(titlesOf(result.itinerary)[0]).toEqual([
+      'Pantheon',
+      'Colosseum',
+      'Osteria Corvo',
+      'Trevi Fountain',
+      'Spanish Steps',
+    ]);
+    expect(stopNamed(result.itinerary, 'Osteria Corvo').time < '15:00').toBe(true);
+  });
+
   it('puts a stop where its time belongs, counting only what is still on the day', async () => {
     const startTime = addMinutesToTime(stopNamed(trip, 'Trevi Fountain').time, -5);
     const { deps } = editing([
@@ -617,6 +659,24 @@ describe('refineTrip: an hour in the request', () => {
     expect(await afterwards(true, change)).toContain('18:30');
     // one that the model picked gives way like any other
     expect(await afterwards(false, change)).not.toContain('18:30');
+  });
+
+  it('is kept, with a warning, also when the place is closed then', async () => {
+    const evenings = romePlaces().map((p) =>
+      p.name === 'Osteria Corvo' ? { ...p, hours: hours('16:00', '23:00') } : p,
+    );
+    const at = async (hourAsked: boolean) => {
+      const { llm } = editing([edit('retime', idOf('Osteria Corvo'), { startTime: '13:30', hourAsked })]);
+      const deps = testDeps({ llm, places: fakePlaces(evenings) });
+      return stopNamed(
+        (await refine({ itinerary: trip, instruction: 'Lunch at half past one' }, { deps })).itinerary,
+        'Osteria Corvo',
+      );
+    };
+    const asked = await at(true);
+    expect(asked.time).toBe('13:30');
+    expect(asked.warnings?.map((w) => w.code)).toContain('closed');
+    expect((await at(false)).time).toBe('16:00');
   });
 });
 
