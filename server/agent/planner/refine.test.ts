@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addMinutesToTime } from '../../../shared/engine/index.ts';
+import { addMinutesToTime, parseTime } from '../../../shared/engine/index.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
@@ -323,6 +323,92 @@ describe('refineTrip: scope and checks', () => {
       { deps: testDeps({ llm, places: failingPlaces(), now: () => new Date('2027-03-10T10:00:00Z') }) },
     );
     expect(result.itinerary.verifiedAt).toBe(trip.verifiedAt);
+  });
+});
+
+describe('refineTrip: a day with nothing on it', () => {
+  const without = (itinerary: Itinerary, ...dayNumbers: number[]): Itinerary => ({
+    ...itinerary,
+    days: itinerary.days.map((d) => (dayNumbers.includes(d.dayNumber) ? { ...d, activities: [] } : d)),
+  });
+  const emptyDaysIn = (prompt: string | undefined) =>
+    /"emptyDays":(\[[^\]]*\])/.exec(prompt ?? '')?.[1] ?? 'not said';
+
+  it('tells the model how much time and how many stops it has', async () => {
+    const { deps, prompts } = editing([edit('add', null, { dayNumber: 2, stop: stop('Galleria Nuova') })]);
+    const itinerary = without(trip, 2);
+    const { itinerary: changed } = await refine(
+      { itinerary, dayNumber: 2, instruction: 'Plan this day' },
+      { deps },
+    );
+    expect(JSON.parse(emptyDaysIn(prompts[0]))).toEqual([
+      { dayNumber: 2, date: TUESDAY, weekday: 'Tuesday', freeTime: '09:00-22:00', maxStops: 6 },
+    ]);
+    expect(prompts[0]).toContain('plan all of it with "add"');
+    expect(titlesOf(changed)[1]).toEqual(['Galleria Nuova']);
+  });
+
+  it('leaves the time of the journey home out', async () => {
+    const { deps, prompts } = editing([]);
+    const itinerary = without(trip, 2);
+    itinerary.logistics = {
+      ...itinerary.logistics,
+      departure: { type: 'flight', location: 'FCO', time: '18:00' },
+    };
+    await refine({ itinerary, instruction: 'Plan the free day' }, { deps });
+    expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"09:00-15:00"');
+  });
+
+  it.each([
+    ['nothing is empty', () => trip, {}],
+    ['another day is meant', () => without(trip, 2), { dayNumber: 1 }],
+    ['the day is over', () => without(trip, 1), { now: { date: TUESDAY, time: '09:00' } }],
+  ])('says nothing of it when %s', async (_name, itinerary, request) => {
+    const { deps, prompts } = editing([]);
+    await refine({ itinerary: itinerary(), instruction: 'more gardens', ...request }, { deps });
+    expect(emptyDaysIn(prompts[0])).toBe('not said');
+    expect(prompts[0]).not.toContain('emptyDays');
+  });
+
+  it('counts only what is left of today', async () => {
+    const { deps, prompts } = editing([]);
+    await refine(
+      { itinerary: without(trip, 1), instruction: 'Plan today', now: { date: MONDAY, time: '16:20' } },
+      { deps },
+    );
+    expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"16:20-22:00"');
+  });
+
+  it('is filled in demo mode, with nothing that another day has', async () => {
+    const deps = testDeps();
+    const { itinerary: planned } = await plan({ durationDays: 3 }, { deps });
+    const { itinerary } = await refine(
+      { itinerary: without(planned, 2), dayNumber: 2, instruction: 'Plan this day' },
+      { deps },
+    );
+    const day = itinerary.days[1];
+    const types = day?.activities.map((a) => a.type) ?? [];
+    expect(types.filter((type) => type === 'food')).toHaveLength(2);
+    expect(types.length).toBeGreaterThanOrEqual(4);
+    const times = day?.activities.map((a) => parseTime(a.time)) ?? [];
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(day?.activities.flatMap((a) => a.warnings ?? []).filter((w) => w.severity !== 'info')).toEqual([]);
+    const titles = titlesOf(itinerary).flat();
+    expect(new Set(titles).size).toBe(titles.length);
+    expect(titlesOf(itinerary)[0]).toEqual(titlesOf(planned)[0]);
+    expect(titlesOf(itinerary)[2]).toEqual(titlesOf(planned)[2]);
+  });
+
+  it('is filled with less when a calm day is asked for', async () => {
+    const deps = testDeps();
+    const { itinerary: planned } = await plan({ durationDays: 2 }, { deps });
+    const fill = async (instruction: string) => {
+      const request = { itinerary: without(planned, 2), dayNumber: 2, instruction };
+      return (await refine(request, { deps })).itinerary.days[1]?.activities.length ?? 0;
+    };
+    const calm = await fill('Plan this day, and keep it relaxed');
+    expect(calm).toBeGreaterThan(1);
+    expect(calm).toBeLessThan(await fill('Plan this day'));
   });
 });
 

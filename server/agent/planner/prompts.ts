@@ -227,12 +227,15 @@ export function refinePrompt(args: {
   now?: { date: string; time: string };
   /** Plan the rest of today anew instead of answering one request. */
   replan: boolean;
+  /** Days in scope that have no stops yet. */
+  emptyDays?: DayFacts[];
   /** Why the edits of a first answer could not be applied. */
   refused?: string[];
   profile?: TravelerProfile;
   preferences: TravelPreferences;
 }): Prompt {
   const scope = args.dayNumber ? `Change only day ${args.dayNumber}.` : 'Change only what the request needs.';
+  const { emptyDays = [] } = args;
   const underWay = args.now
     ? `The traveler is on the trip: it is ${args.now.time} on ${args.now.date}. Stops marked frozen are over or under way and stay as they are.`
     : '';
@@ -244,6 +247,9 @@ export function refinePrompt(args: {
       scope,
       underWay,
       args.replan ? 'Reshuffle, shorten or drop the remaining stops to fit the time left.' : '',
+      emptyDays.length > 0
+        ? 'Nothing is planned yet on the days in "emptyDays". When the request is about one of them, plan all of it with "add": real places close to each other, in a sensible order within its free time, lunch and dinner included, and no more stops than its limit.'
+        : '',
       'Never move, replace or remove a locked stop unless the request names it.',
       'Never remove or replace a mustKeep stop; you may move it.',
       args.refused?.length
@@ -258,6 +264,7 @@ export function refinePrompt(args: {
       request: clip(args.instruction, 2000),
       dayNumber: args.dayNumber ?? null,
       now: args.now ?? null,
+      ...(emptyDays.length > 0 ? { emptyDays: dayFacts(emptyDays) } : {}),
     },
     language: languageCode(args.preferences),
   });

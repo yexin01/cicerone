@@ -1,11 +1,10 @@
 /** The model's two passes: an outline of the whole trip, then each day in detail. */
-import { formatTime } from '../../../shared/engine/index.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
 import { stageClock, type Within } from './async.ts';
-import { travelDayWindow, type TripRequest } from './context.ts';
+import { freeTimeIn, NO_FREE_TIME, travelDayWindow, type TripRequest } from './context.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
 import { askModel, modelUnavailable } from './model.ts';
@@ -44,8 +43,6 @@ export interface DraftContext {
 /** More than the pace allows, so that unconfirmed or closed places can go and leave a full day. */
 const spareStops = (request: TripRequest) => request.pace.maxActivitiesPerDay + 3;
 
-const NO_FREE_TIME = 'no free time';
-
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
@@ -61,10 +58,7 @@ export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   return {
     dayNumber,
     date,
-    freeTime:
-      window.end - window.start >= 60
-        ? `${formatTime(window.start)}-${formatTime(window.end % 1440)}`
-        : NO_FREE_TIME,
+    freeTime: freeTimeIn(window),
     maxStops: request.pace.maxActivitiesPerDay,
     weather: weather
       ? `${weather.kind === 'climate' ? 'typically ' : ''}${weather.condition.replace('_', ' ')}, ${Math.round(weather.tempMaxC)} C${rain === undefined ? '' : `, rain ${Math.round(rain)}%`}`

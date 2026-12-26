@@ -68,6 +68,12 @@ export function travelDayWindow(
   return { start, end, cutoff };
 }
 
+export const NO_FREE_TIME = 'no free time';
+
+/** The window as a prompt says it: "09:00-22:00". */
+export const freeTimeIn = ({ start, end }: DayWindow): string =>
+  end - start >= 60 ? `${formatTime(start)}-${formatTime(end % MINUTES_PER_DAY)}` : NO_FREE_TIME;
+
 /** The window as preferences, so the validator judges a day by the same hours the scheduler used. */
 export function windowPreferences(window: DayWindow): Pick<TravelPreferences, 'dayStart' | 'dayEnd'> {
   return { dayStart: formatTime(window.start), dayEnd: formatTime(window.end % MINUTES_PER_DAY) };
