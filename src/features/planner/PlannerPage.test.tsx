@@ -613,12 +613,15 @@ describe('planning', () => {
   describe('with a second tab', () => {
     /** The locks that the tabs of a browser share. jsdom has none. */
     const held: Array<{ name: string }> = [];
+    let granted: Promise<void>;
     beforeEach(() => {
       held.length = 0;
+      granted = Promise.resolve();
       Object.defineProperty(navigator, 'locks', {
         configurable: true,
         value: {
           request: async (name: string, _: LockOptions, task: () => Promise<void>) => {
+            await granted;
             const lock = { name };
             held.push(lock);
             await task();
@@ -638,8 +641,8 @@ describe('planning', () => {
       const first = open();
       await ask(first.user);
       await requested(stream);
+      await waitFor(() => expect(held).toHaveLength(1));
       const [lock] = held;
-      expect(lock).toBeDefined();
       first.unmount();
       useGenerationStore.getState().cancel();
       await waitFor(() => expect(held).toEqual([]));
@@ -655,6 +658,18 @@ describe('planning', () => {
       held.length = 0;
       open();
       expect(await screen.findByText('Your last plan did not finish')).toBeInTheDocument();
+    });
+
+    it('does not keep the lock of a plan that was over before it was granted', async () => {
+      let grant = () => {};
+      granted = new Promise((resolve) => (grant = resolve));
+      failing();
+      const { user } = open();
+      await ask(user);
+      await screen.findByRole('button', { name: 'Try again' });
+      grant();
+      await act(async () => {});
+      expect(held).toEqual([]);
     });
 
     it('keeps what is typed here when the plan of the other tab is done', async () => {

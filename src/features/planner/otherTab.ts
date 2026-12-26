@@ -13,11 +13,14 @@ const lockManager = (): LockManager | undefined => navigator.locks;
 export function holdWhilePlanning(): void {
   const done = () =>
     new Promise<void>((resolve) => {
-      const stop = useGenerationStore.subscribe(({ generation }) => {
-        if (generation?.status === 'running') return;
+      const check = () => {
+        if (useGenerationStore.getState().generation?.status === 'running') return;
         stop();
         resolve();
-      });
+      };
+      const stop = useGenerationStore.subscribe(check);
+      // the lock can come after a run that failed at once
+      check();
     });
   // shared: each tab may have a plan of its own
   lockManager()
