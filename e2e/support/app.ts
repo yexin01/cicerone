@@ -1,6 +1,26 @@
 /** The steps most tests share, by role and accessible name only. */
 
 import { expect, type Locator, type Page } from '@playwright/test';
+import { addDays, dayOfWeek } from '../../shared/engine/index.ts';
+
+/**
+ * The first such weekday (0 is Sunday) at least so many days from today. A fixed date would be over
+ * one day, and the default one falls on another weekday each time, with other places closed.
+ */
+export function comingDay(weekday: number, daysAway: number): string {
+  const from = addDays(new Date().toISOString().slice(0, 10), daysAway);
+  return addDays(from, (weekday - dayOfWeek(from) + 7) % 7);
+}
+
+/** A date in words: "April 5, 2027", or with other parts of it. */
+export const inWords = (
+  date: string,
+  parts: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'long', day: 'numeric' },
+): string => new Intl.DateTimeFormat('en-US', { ...parts, timeZone: 'UTC' }).format(new Date(date));
+
+/** A confirmation of a night flight that lands in Rome at 08:05 on `date`. */
+export const flightTo = (date: string): string =>
+  `Flight AZ 611 JFK - FCO departs ${inWords(addDays(date, -1))} 18:00, arrives ${inWords(date)} 08:05.`;
 
 /** Plans a trip through the form and waits for it to be on screen. */
 export async function planTrip(

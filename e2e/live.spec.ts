@@ -5,7 +5,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { MODEL_CHAINS } from '../server/providers/llm/models.ts';
 import { faultsFile } from './live/faults.ts';
-import { ask, planTrip, proposal, stopList, stopTitles } from './support/app.ts';
+import { ask, comingDay, planTrip, proposal, stopList, stopTitles } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 // one server, whose faults are switched on and off
@@ -18,7 +18,8 @@ test.beforeEach(repairEverything);
 test.afterAll(repairEverything);
 
 test('plans a trip of real places and changes it in the chat', async ({ page }) => {
-  await planTrip(page, { destination: 'Lisbon', days: 2 });
+  // a Wednesday: with more closed than this, the stand-in model makes places up that no map has
+  await planTrip(page, { destination: 'Lisbon', days: 2, startDate: comingDay(3, 14) });
   await expect(page.getByRole('button', { name: 'Demo mode' })).toBeHidden();
   await expect(page.getByText(/^(\d+) of \1 stops matched to real places\.$/)).toBeVisible();
   await expect(

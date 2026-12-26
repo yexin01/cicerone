@@ -1,4 +1,4 @@
-import { openView, stopList } from './support/app.ts';
+import { comingDay, flightTo, openView, stopList } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
 test('asks for a destination before planning', async ({ page }) => {
@@ -49,19 +49,20 @@ test('keeps what was typed through a reload', async ({ page }) => {
 });
 
 test('a start date can be typed', async ({ page }) => {
+  const year = new Date().getFullYear() + 1;
   await page.goto('/plan');
   const date = page.getByLabel('Start date');
   await date.focus();
   // month, day, year: with a leading zero each part is briefly no date at all
-  await page.keyboard.type('06022027', { delay: 20 });
-  await expect(date).toHaveValue('2027-06-02');
-  await expect(page.getByText(/Jun 2 – .*Jun 4, 2027/).first()).toBeVisible();
+  await page.keyboard.type(`0602${year}`, { delay: 20 });
+  await expect(date).toHaveValue(`${year}-06-02`);
+  await expect(page.getByText(new RegExp(`Jun 2 – .*Jun 4, ${year}`)).first()).toBeVisible();
 
   // changing only the month leaves the rest as it was
   await date.blur();
   await date.focus();
   await page.keyboard.type('09', { delay: 20 });
-  await expect(date).toHaveValue('2027-09-02');
+  await expect(date).toHaveValue(`${year}-09-02`);
 });
 
 test('a time that is only half typed is not left out in silence', async ({ page }) => {
@@ -147,9 +148,7 @@ test('a booking fills in the journey before there is a trip', async ({ page }) =
   await page.goto('/plan');
   await page.getByRole('button', { name: /Getting there and away/ }).click();
   await page.getByRole('button', { name: 'Import a booking' }).click();
-  await page
-    .getByRole('textbox', { name: 'Confirmation text' })
-    .fill('Flight AZ 611 JFK - FCO departs 5 April 2027 18:00, arrives 6 April 2027 08:05.');
+  await page.getByRole('textbox', { name: 'Confirmation text' }).fill(flightTo(comingDay(2, 100)));
   await page.getByRole('button', { name: 'Read booking' }).click();
   const review = page.getByRole('dialog', { name: 'Check what was found' });
   await review.getByRole('button', { name: 'Use these details' }).click();
