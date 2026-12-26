@@ -6,6 +6,7 @@ import type { RefineRequest } from '../../../shared/api.ts';
 import {
   nowTimeInTimeZone,
   parseTime,
+  roundUpMinutes,
   todayInTimeZone,
   tryParseTime,
   timelineStarts,
@@ -38,7 +39,7 @@ import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
-import { holdFor, slotOf, type Slot } from './schedule.ts';
+import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
 
@@ -47,12 +48,17 @@ interface Moment {
   time: string;
 }
 
-/** The moment to replan from: the client's, else the clock in the destination's time zone. */
+/**
+ * For a trip that is under way: the client's moment, else the clock at the destination. Whatever is
+ * asked for, what is already over stays as it was.
+ */
 function momentOf(deps: AppDeps, req: RefineRequest): Moment | undefined {
-  if (req.mode !== 'replan_from_now') return undefined;
   if (req.now) return { date: req.now.date, time: req.now.time };
   const zone = knownTimeZone(req.itinerary.timeZone);
-  return { date: todayInTimeZone(zone, deps.now()), time: nowTimeInTimeZone(zone, deps.now()) };
+  const now = { date: todayInTimeZone(zone, deps.now()), time: nowTimeInTimeZone(zone, deps.now()) };
+  if (req.mode === 'replan_from_now') return now;
+  const dates = req.itinerary.days.map((d) => d.date);
+  return zone && dates.some((d) => d <= now.date) && dates.some((d) => d >= now.date) ? now : undefined;
 }
 
 /** Stops that are over or under way. */
@@ -214,8 +220,10 @@ export async function refineTrip(
   const preferences = mergePreferences(req.profile?.preferences, original.preferences);
   const lang = languageCode(preferences);
   const now = momentOf(deps, req);
-  const today = original.days.find((d) => d.date === now?.date);
-  const dayNumber = req.dayNumber ?? (now ? today?.dayNumber : undefined);
+  const replan = req.mode === 'replan_from_now';
+  /** The day whose remaining hours are planned anew. */
+  const today = replan ? original.days.find((d) => d.date === now?.date) : undefined;
+  const dayNumber = req.dayNumber ?? today?.dayNumber;
   const frozen = now ? frozenStops(original, now) : new Set<string>();
   const nowIso = deps.now().toISOString();
   const lookups = {
@@ -240,6 +248,7 @@ export async function refineTrip(
       instruction: req.instruction,
       dayNumber,
       now,
+      replan,
       refused,
       profile: req.profile,
       preferences,
@@ -257,7 +266,7 @@ export async function refineTrip(
 
   const notes: string[] = [];
   const edits: Edit[] = await stage('draft', 'Working out what to change', async () => {
-    if (!now) return ask();
+    if (!replan) return ask();
     // replanning can still fit the day into the time left without a model
     try {
       return await ask();
@@ -301,7 +310,7 @@ export async function refineTrip(
 
   const changed = new Set(applied.changedDays);
   // replanning re-times today even when the model proposed nothing
-  if (now && today) changed.add(today.dayNumber);
+  if (today) changed.add(today.dayNumber);
 
   if (changed.size === 0) {
     await skip('routes', 'Nothing to route again');
@@ -329,12 +338,12 @@ export async function refineTrip(
   const checked = await stage('research', 'Checking opening hours for the changed days', () =>
     refreshPlaces(deps, resolver, applied.itinerary, changed),
   );
-  const rules = refineRules(original, checked, applied, preferences, frozen, now);
+  const rules = refineRules(original, checked, applied, preferences, { frozen, now, replan });
 
   const days = await stage('schedule', 'Re-timing the changed days', () =>
     checked.days.map((day) => {
       if (!changed.has(day.dayNumber)) return day;
-      if (now && day.date === now.date) {
+      if (day.dayNumber === today?.dayNumber) {
         const short = shorten(settle(day, rules, legs), rules, legs);
         const fitted = repairDays([short.day], rules, legs);
         const kept = new Set(fitted.days[0]?.activities.map((a) => a.title));
@@ -405,8 +414,7 @@ function refineRules(
   checked: Checked,
   applied: AppliedEdits,
   preferences: ReturnType<typeof mergePreferences>,
-  frozen: ReadonlySet<string>,
-  now: Moment | undefined,
+  { frozen, now, replan }: { frozen: ReadonlySet<string>; now?: Moment; replan: boolean },
 ): Rules {
   const base = dayWindow(preferences);
   const last = original.days.at(-1)?.dayNumber;
@@ -418,7 +426,8 @@ function refineRules(
     const slot = slotOf(activity.type, time);
     slots.set(activity.id, slot);
     // an edit keeps the rest of the plan where it was; replanning only holds meals and nights out
-    const hold = now ? holdFor(slot, time) : time;
+    const late = time === undefined ? undefined : onTimeline(activity.type, time);
+    const hold = replan ? holdFor(slot, late) : time;
     if (hold !== undefined) holds.set(activity.id, hold);
   }
   const pace = paceSettings(preferences.pace);
@@ -433,12 +442,12 @@ function refineRules(
         const starts = timelineStarts(day.activities).flatMap((s) => s ?? []);
         return { ...window, start: Math.min(window.start, ...starts) };
       }
-      return { ...window, start: Math.max(window.start, parseTime(now.time)) };
+      return { ...window, start: Math.max(window.start, roundUpMinutes(parseTime(now.time), 5)) };
     },
     hours: (activity) => (activity.place ? checked.hours[activity.place.id] : undefined),
     slots,
     holds,
-    buffer: now ? 0 : pace.bufferMinutes,
+    buffer: replan ? 0 : pace.bufferMinutes,
     maxStops: Number.MAX_SAFE_INTEGER,
     frozen: new Set(frozen),
     keep: new Set(applied.added),
