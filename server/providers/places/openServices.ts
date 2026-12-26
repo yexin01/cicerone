@@ -24,8 +24,16 @@ const REST_MS = 5_000;
 const LONGEST_REST_MS = 60_000;
 
 export interface OpenService {
-  /** The cached answer for `key`, or the result of `task`, run in this service's queue. */
-  cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
+  /**
+   * The cached answer for `key`, or the result of `task`, run in this service's queue. What somebody
+   * is looking at the screen for goes `first`: the many lookups of a plan can wait for it.
+   */
+  cached<T>(
+    key: string,
+    signal: AbortSignal | undefined,
+    task: () => Promise<T>,
+    first?: boolean,
+  ): Promise<T>;
   /** Files what came along with another answer, so that it need not be asked for again. */
   remember(key: string, value: unknown): Promise<void>;
   /** Those of the keys that have no answer on file. */
@@ -36,8 +44,8 @@ export interface OpenService {
 
 function createService(ctx: ProviderContext, name: string, pace: Pace): OpenService {
   const queue = createQueue(pace);
-  /** Requests whose turn has not come. */
-  const waiting = new Set<AbortController>();
+  /** Requests whose turn has not come, and whether they go first. */
+  const waiting = new Map<AbortController, boolean>();
   let restUntil = 0;
   /** Outages in a row. After one, a single request at a time finds out whether it is over. */
   let outages = 0;
@@ -62,16 +70,21 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
     outages++;
     restUntil = Date.now() + ms;
     // whoever still waits is better served by the next service than at the end of the rest
-    for (const turn of waiting) turn.abort();
+    for (const turn of waiting.keys()) turn.abort();
     ctx.logger.warn('open data service left alone', { service: name, status, ms });
   }
 
-  async function enqueue<T>(task: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    if (waiting.size >= pace.maxWaiting || Date.now() < restUntil || trying) throw notAsked();
+  async function enqueue<T>(
+    task: () => Promise<T>,
+    signal: AbortSignal | undefined,
+    first = false,
+  ): Promise<T> {
+    const inFront = first ? [...waiting.values()].filter(Boolean).length : waiting.size;
+    if (inFront >= pace.maxWaiting || Date.now() < restUntil || trying) throw notAsked();
     const trial = outages > 0;
     trying = trial;
     const turn = new AbortController();
-    waiting.add(turn);
+    waiting.set(turn, first);
     try {
       return await queue.run(
         async () => {
@@ -86,6 +99,7 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
           }
         },
         signal ? AbortSignal.any([signal, turn.signal]) : turn.signal,
+        first,
       );
     } catch (err) {
       throw turn.signal.aborted && !signal?.aborted ? notAsked() : err;
@@ -102,7 +116,12 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
       return keys.filter((_, i) => filed[i] === undefined);
     },
     request: (signal, task) => abortable(enqueue(task, signal), signal),
-    async cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
+    async cached<T>(
+      key: string,
+      signal: AbortSignal | undefined,
+      task: () => Promise<T>,
+      first?: boolean,
+    ): Promise<T> {
       throwIfAborted(signal);
       const cacheKey = `open:${name}:${key}`;
       // under its own key: the cache never stores what throws, and this one lives shorter
@@ -111,7 +130,7 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
       if (refused) throw refused;
       const work = ctx.cache.wrap<T>(cacheKey, DAY_SECONDS, async () => {
         try {
-          return await enqueue(task, signal);
+          return await enqueue(task, signal, first);
         } catch (err) {
           // a refused request would be refused again; an outage says nothing about the request
           if (upstreamStatus(err) !== undefined && !isOutage(err)) {
@@ -390,7 +409,8 @@ const CityAnswer = z.object({ results: z.array(z.unknown()).optional() });
 type JsonRequest = HttpInit & { timeoutMs: number };
 
 export interface OpenData {
-  photonSearch(params: URLSearchParams, signal?: AbortSignal): Promise<OsmFeature[]>;
+  /** `first`: ahead of all who wait, see `OpenService.cached`. */
+  photonSearch(params: URLSearchParams, signal?: AbortSignal, first?: boolean): Promise<OsmFeature[]>;
   photonReverse(params: URLSearchParams, signal?: AbortSignal): Promise<OsmFeature[]>;
   nominatimSearch(
     query: Record<string, string>,
@@ -398,7 +418,12 @@ export interface OpenData {
     signal?: AbortSignal,
   ): Promise<OsmFeature[]>;
   /** One object by its `ref`, or `null` when Nominatim does not list it. */
-  nominatimLookup(ref: string, language: string, signal?: AbortSignal): Promise<OsmFeature | null>;
+  nominatimLookup(
+    ref: string,
+    language: string,
+    signal?: AbortSignal,
+    first?: boolean,
+  ): Promise<OsmFeature | null>;
   /** Files the answers to many such lookups with one request for each fifty of them. */
   nominatimPrefetch(refs: readonly string[], language: string, signal?: AbortSignal): Promise<void>;
   overpass(query: string, signal?: AbortSignal): Promise<OsmFeature[]>;
@@ -447,13 +472,14 @@ function createOpenData(ctx: ProviderContext): OpenData {
   const getJson = (url: string, init: JsonRequest) =>
     ctx.http.fetchJson<unknown>(url, { retries: 0, ...init });
 
-  const photonCall = (path: string, params: URLSearchParams, signal?: AbortSignal) => {
+  const photonCall = (path: string, params: URLSearchParams, signal?: AbortSignal, first?: boolean) => {
     const url = `${photonUrl}/${path}?${params.toString()}`;
-    return photon.cached(url, signal, async () => {
+    const call = async () => {
       const data = await getJson(url, { signal, label: `photon.${path}`, timeoutMs: TIMEOUTS.photon });
       const { features } = parseAnswer(PhotonAnswer, data, 'photon');
       return parseEach(PhotonFeature, features).map(fromPhoton);
-    });
+    };
+    return photon.cached(url, signal, call, first);
   };
 
   const nominatimCall = async (
@@ -490,7 +516,7 @@ function createOpenData(ctx: ProviderContext): OpenData {
   };
 
   return {
-    photonSearch: (params, signal) => photonCall('api', params, signal),
+    photonSearch: (params, signal, first) => photonCall('api', params, signal, first),
     photonReverse: (params, signal) => photonCall('reverse', params, signal),
     nominatimSearch: (query, language, signal) =>
       nominatim.cached(`search ${language} ${JSON.stringify(query)}`, signal, async () => {
@@ -499,11 +525,13 @@ function createOpenData(ctx: ProviderContext): OpenData {
         await Promise.all(found.map((f) => nominatim.remember(`${language} ${f.ref}`, f)));
         return found;
       }),
-    nominatimLookup: (ref, language, signal) =>
-      nominatim.cached(`${language} ${ref}`, signal, async () => {
+    nominatimLookup(ref, language, signal, first) {
+      const call = async () => {
         const [found] = await nominatimCall('lookup', { osm_ids: osmId(ref) }, language, signal);
         return found ?? null;
-      }),
+      };
+      return nominatim.cached(`${language} ${ref}`, signal, call, first);
+    },
     async nominatimPrefetch(refs, language, signal) {
       const keyOf = (ref: string) => `${language} ${ref}`;
       const wanted = new Map([...new Set(refs)].map((ref) => [keyOf(ref), ref]));

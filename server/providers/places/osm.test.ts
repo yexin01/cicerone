@@ -497,6 +497,26 @@ describe('open service etiquette', () => {
     expect(await settle(Promise.all(searches))).toHaveLength(20);
   });
 
+  it('lets a person go ahead of the many lookups of the plans', async () => {
+    const { places, sent } = setup(({ url }) =>
+      url.host === 'photon.komoot.io' ? fx.photonAnswer(fx.colosseum) : [fx.nominatimPantheon],
+    );
+    const plans = Array.from({ length: 12 }, (_, i) => [
+      places.searchText({ query: `Colosseum ${i}`, limit: 2 }),
+      places.getDetails(`osm:way/${i + 1}`, { level: 'planning' }),
+    ]).flat();
+    const answered: number[] = [];
+    const start = Date.now();
+    const person = [
+      places.autocomplete({ input: 'Hotel Artemide', kind: 'lodging' }),
+      places.searchText({ query: 'Colosseum tickets', limit: 10 }),
+      places.getDetails('osm:way/99', { level: 'full' }),
+    ].map((answer) => answer.then(() => answered.push(Math.round((Date.now() - start) / 1000))));
+    await settle(Promise.all([...plans, ...person]));
+    expect(Math.max(...answered)).toBeLessThanOrEqual(2);
+    expect(sent.at(-1)?.url.href).not.toContain('Artemide');
+  });
+
   it('shares queue and cache between providers built from one context', async () => {
     const { ctx, sent } = testContext({}, () => fx.photonAnswer(fx.colosseum));
     await settle(createOsmPlaces(ctx).searchText({ query: 'Colosseum' }));

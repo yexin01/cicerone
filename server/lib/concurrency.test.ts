@@ -53,6 +53,22 @@ describe('createQueue', () => {
     expect(starts).toEqual([0, 1000, 2000]);
   });
 
+  it('lets what is urgent go ahead of all that waits, in its own order', async () => {
+    vi.useFakeTimers({ now: 0 });
+    const queue = createQueue({ concurrency: 1, minIntervalMs: 1000 });
+    const order: string[] = [];
+    const add = (name: string, first?: boolean, signal?: AbortSignal) =>
+      queue.run(() => Promise.resolve(order.push(name)), signal, first).catch(() => null);
+    const left = new AbortController();
+    const all = [add('a'), add('b'), add('c'), add('left', true, left.signal), add('now', true)];
+    left.abort();
+    await vi.advanceTimersByTimeAsync(500);
+    all.push(add('and now', true));
+    await vi.advanceTimersByTimeAsync(4000);
+    await Promise.all(all);
+    expect(order).toEqual(['a', 'now', 'and now', 'b', 'c']);
+  });
+
   it('limits concurrency, survives failures and drops cancelled tasks', async () => {
     const queue = createQueue({ concurrency: 1, minIntervalMs: 0 });
     const controller = new AbortController();
