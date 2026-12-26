@@ -418,6 +418,7 @@ describe('around the routes', () => {
   it.each([
     ['chat messages', API_PATHS.chat, 60],
     ['imports', API_PATHS.importUrl, 30],
+    ['briefings', API_PATHS.destinationBrief, 30],
   ])('bounds how many %s one visitor may send in ten minutes', async (_, path, allowed) => {
     const start = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);

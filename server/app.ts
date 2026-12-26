@@ -37,6 +37,8 @@ const COSTLY = [
   { keyPrefix: 'chat', paths: ['/chat'], share: 2 },
   // The model watches videos and reads files and pages, and nobody knows beforehand how long they are.
   { keyPrefix: 'import', paths: ['/import/*'], share: 1 },
+  // Every briefing pays for a web search.
+  { keyPrefix: 'brief', paths: ['/destination/*'], share: 1 },
 ];
 const COSTLY_WINDOW_MS = 10 * 60_000;
 const DATA_PATHS = ['/places/*', '/routes/*', '/weather', '/fx'];
