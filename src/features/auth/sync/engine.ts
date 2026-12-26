@@ -451,7 +451,8 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   function applyCloud(id: string, row: TripRow, saved: Saved, cloud: Cloud, link: TripLink | null): void {
     if (compareTrips(saved.trip, cloud.trip) !== 'same') {
       // Positions and journeys already looked up for unchanged stops are kept.
-      trips.getState().replaceTrip(id, carryViewData(cloud.trip, saved.trip), { history: false });
+      const next = carryViewData(cloud.trip, saved.trip);
+      trips.getState().replaceTrip(id, next, { history: false, editedAt: cloud.editedAt || undefined });
       report.updated.push(id);
     }
     linkUp(id, row, cloud, link);

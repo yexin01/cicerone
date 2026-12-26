@@ -320,6 +320,20 @@ describe('edits', () => {
     expect(laptop.trips.getState().meta[id]?.archived).toBeFalsy();
   });
 
+  it('keep the time they were made at on the other device', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    const editedAt = (device: Device) => [
+      device.trips.getState().meta[id]!.updatedAt,
+      device.trip(id).updatedAt,
+    ];
+    expect(editedAt(phone)).toEqual(editedAt(laptop));
+    laptop.rename(id, 'Changed on the laptop');
+    clock.advance(3_600_000);
+    await laptop.sync();
+    await phone.sync();
+    expect(editedAt(phone)).toEqual(editedAt(laptop));
+  });
+
   it('made while the upload is on its way are sent afterwards', async () => {
     const { laptop, id } = await twoDevices();
     laptop.rename(id, 'First');
