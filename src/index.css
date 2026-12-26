@@ -588,6 +588,13 @@
   :root:has([data-pinned-button]) {
     --toast-offset: calc(var(--tabbar-height) + 4.25rem);
   }
+  /* and for the buttons that end a sheet: one, or two on top of each other */
+  dialog:has([data-modal-footer]) {
+    --toast-offset: 4.5rem;
+  }
+  dialog:has([data-modal-footer] > div > :nth-child(2)) {
+    --toast-offset: 7.75rem;
+  }
 }
 
 /* Full-height screens scroll inside themselves; on paper they must flow. */

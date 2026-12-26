@@ -76,6 +76,27 @@ test('what is ticked off is still ticked after a reload, and the day reads offli
   await expect(todaysPlan(page).getByText(titles[1]!).first()).toBeVisible();
 });
 
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('a message leaves the buttons of a sheet free', async ({ page }) => {
+    await tripStartingThisMorning(page);
+    await todaysPlan(page)
+      .getByRole('button', { name: /^Skip / })
+      .last()
+      .click();
+    await page.getByRole('button', { name: "I'm done for today" }).click();
+    const move = page.getByRole('dialog').getByRole('button', { name: /^Move/ });
+    const message = page.getByRole('listitem').filter({ hasText: 'Skipped' });
+    await expect
+      .poll(async () => {
+        const [box, button] = [await message.boundingBox(), await move.boundingBox()];
+        return box !== null && button !== null && box.y + box.height <= button.y;
+      })
+      .toBe(true);
+  });
+});
+
 test.describe('installed', () => {
   test.use({ serviceWorkers: 'allow' });
 
