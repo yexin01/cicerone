@@ -191,10 +191,22 @@ export function stampVerification(
 }
 
 /**
+ * How many places are tried in one run, each counted by the square of the stops on its day, as that is
+ * how long it takes to time the day: a third of a second, and more than a real trip needs.
+ */
+const SEATING_WORK = 120_000;
+
+/**
  * Tries the other places in the day, the nearest first, for a new stop that is closed where it landed,
  * and for a meal that the changes pushed out of its hours: it goes ahead of what they did not name.
  */
-function seatStops(day: DayPlan, { added, notes }: AppliedEdits, rules: Rules, legs: LegBook): DayPlan {
+function seatStops(
+  day: DayPlan,
+  { added, notes }: AppliedEdits,
+  rules: Rules,
+  legs: LegBook,
+  work: { left: number },
+): DayPlan {
   const weight = (d: DayPlan) => issuesOf(d, rules).reduce((sum, i) => sum + i.weight, 0);
   let best = settle(day, rules, legs);
   for (const stop of day.activities) {
@@ -208,6 +220,8 @@ function seatStops(day: DayPlan, { added, notes }: AppliedEdits, rules: Rules, l
       .filter((i) => i >= first && i !== at)
       .sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
     for (const place of places) {
+      work.left -= day.activities.length ** 2;
+      if (work.left < 0) return best;
       const activities = [...rest.slice(0, place), stop, ...rest.slice(place)];
       const candidate = settle({ ...best, activities }, rules, legs);
       if (weight(candidate) < weight(best)) best = candidate;
@@ -381,8 +395,11 @@ export async function refineTrip(
   );
   const rules = refineRules(original, checked, applied, preferences, { frozen, now });
 
+  const seating = { left: SEATING_WORK };
   const days = await stage('schedule', 'Re-timing the changed days', () =>
-    checked.days.map((day) => (changed.has(day.dayNumber) ? seatStops(day, applied, rules, legs) : day)),
+    checked.days.map((day) =>
+      changed.has(day.dayNumber) ? seatStops(day, applied, rules, legs, seating) : day,
+    ),
   );
 
   const routed = await stage('routes', 'Updating travel times', () =>

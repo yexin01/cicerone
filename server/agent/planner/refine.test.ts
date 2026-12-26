@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
 import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import { cpuTimer } from '../../testing.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
 import {
@@ -117,6 +118,25 @@ describe('refineTrip: more stops than a trip can have', () => {
     expect(result.changeSummary).toMatch(
       /Mary from day 1\. And \d+ more changes\. Only the first 30 changes were made\. Ask again for the rest\.$/,
     );
+  });
+
+  it('does not try every place for every meal of a day that is full of them', async () => {
+    const lunch = { ...stopNamed(trip, 'Osteria Corvo'), time: '13:00', leg: undefined };
+    const itinerary: Itinerary = {
+      ...trip,
+      days: [
+        {
+          ...trip.days[0]!,
+          activities: Array.from({ length: 40 }, (_, i) => ({ ...lunch, id: `m${i}`, title: `Lunch ${i}` })),
+        },
+      ],
+    };
+    const { deps } = editing([edit('retime', 'm0', { startTime: '12:00' })]);
+    const spent = cpuTimer();
+    const result = await refine({ itinerary, instruction: 'The first lunch at noon' }, { deps });
+    // every place for each of them takes seven seconds, and minutes with a hundred meals
+    expect(spent()).toBeLessThan(2_000);
+    expect(result.itinerary.days[0]?.activities).toHaveLength(40);
   });
 
   it('still changes a very full day', async () => {
