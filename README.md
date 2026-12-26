@@ -207,7 +207,8 @@ These come from the providers' terms; this is a description, not legal advice.
   cut it. Send a file, or use a short link.
 - Demo answers are scripted and understand only simple requests.
 - Booking and map links are built from documented URL formats and may change.
-- Opening hours from OpenStreetMap are weekly patterns; holidays may differ.
+- Opening hours from OpenStreetMap are weekly patterns; holidays may differ. Many sights have none
+  there: a new plan has those indoors before 18:00 where it can, and says that nobody knows their hours.
 - The rate limit and caches live in one server instance.
 - An attached PDF is limited by size (3 MB), not by page count, so a long one costs more model tokens.
 - Inside the assistant, place names from OpenStreetMap and your own profile text reach the model
