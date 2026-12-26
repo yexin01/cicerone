@@ -515,10 +515,10 @@ describe('warnings', () => {
     act(() =>
       useTripsStore
         .getState()
-        .setServerWarnings(ID, [{ code: 'over_budget', severity: 'warn', message: 'Over budget.' }]),
+        .setServerWarnings(ID, [{ code: 'weather', severity: 'warn', message: 'Rain all week.' }]),
     );
     await userEvent.click(screen.getByRole('button', { name: /notes? about this trip/ }));
-    expect(screen.getAllByText('Over budget.')).toHaveLength(1);
+    expect(screen.getAllByText('Rain all week.')).toHaveLength(1);
   });
 });
 
