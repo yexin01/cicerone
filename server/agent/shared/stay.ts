@@ -144,7 +144,9 @@ export async function findStay(
     }
   }
 
-  const { name, streets, postcode, town: said } = read(stay);
+  const { name: given, streets, postcode, town: said } = read(stay);
+  // "Airbnb" or "our apartment" is no name to look for
+  const name = GENERIC_STAY.test(given) ? '' : given;
   if (!name && streets.length === 0) return undefined;
 
   const look = (query: string) => attempt(() => findArea({ geocoding }, query, { near, signal }));
@@ -171,7 +173,7 @@ export async function findStay(
     if (door) break;
   }
   const atDoor = door && { location: door };
-  if (!name || GENERIC_STAY.test(name) || (door && streets.includes(name))) return atDoor;
+  if (!name || (door && streets.includes(name))) return atDoor;
   const compared = places.content === 'full';
   const isHotel = isCalled(name, 'lodging');
   // for "my sister's flat" a map that may not tell names answers with any hotel in town

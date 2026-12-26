@@ -189,9 +189,9 @@ describe('findStay', () => {
   });
 
   it.each(['Hotel', 'our apartment', 'Airbnb'])('does not look for a place called "%s"', async (name) => {
-    const { stay, queries } = await find({ name }, [{ name, location: at(41.95) }]);
+    const { stay, queries, asked } = await find({ name }, [{ name, location: at(41.95) }]);
     expect(stay).toBeUndefined();
-    expect(queries).toEqual([]);
+    expect([...queries, ...asked]).toEqual([]);
   });
 
   it('is neither a church, a street nor another hotel, nor in another town', async () => {
