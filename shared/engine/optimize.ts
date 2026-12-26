@@ -1,4 +1,4 @@
-/** Reorders the flexible stops of a day to cut travel, and groups stops into days by proximity. */
+/** Reorders the flexible stops of a day to cut travel. */
 
 import type { Activity, DayPlan, LatLng } from '../schemas.ts';
 import { haversineMeters, TRAVEL_PROFILES } from './geo.ts';
@@ -190,69 +190,4 @@ export function optimizeDayOrder(day: DayPlan, opts: OptimizeOptions = {}): Opti
     afterMinutes: round(changed ? after : before),
     changed,
   };
-}
-
-/* ------------------------------------------------------------------ */
-/* Clustering                                                          */
-/* ------------------------------------------------------------------ */
-
-interface ClusterPoint {
-  id: string;
-  location: LatLng;
-}
-
-const MAX_ITERATIONS = 50;
-
-/**
- * Deterministic k-medoids. The result does not depend on input order; each group lists ids in input
- * order, and groups are ordered by their first member. Returns fewer than `k` groups only when there
- * are fewer than `k` points.
- */
-export function clusterByProximity(points: ReadonlyArray<ClusterPoint>, k: number): string[][] {
-  const count = Math.min(Math.floor(k), points.length);
-  if (!(count >= 1)) return [];
-
-  // Code-unit order: `localeCompare` would group differently on a server and in a browser.
-  const sorted = [...points].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const distance = (a: number, b: number) => haversineMeters(sorted[a]!.location, sorted[b]!.location);
-  const indexes = sorted.map((_, i) => i);
-  const spread = (center: number, members: number[]) =>
-    members.reduce((sum, m) => sum + distance(center, m), 0);
-  const argMin = (values: number[], score: (v: number) => number) =>
-    values.reduce((best, v) => (score(v) < score(best) ? v : best));
-
-  // Farthest-point seeding, starting from the most central point.
-  const medoids = [argMin(indexes, (i) => spread(i, indexes))];
-  while (medoids.length < count) {
-    const free = indexes.filter((i) => !medoids.includes(i));
-    medoids.push(argMin(free, (i) => -Math.min(...medoids.map((m) => distance(i, m)))));
-  }
-
-  let groups: number[][] = [];
-  for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
-    groups = medoids.map((m) => [m]);
-    for (const i of indexes) {
-      if (medoids.includes(i)) continue;
-      const nearest = argMin(
-        medoids.map((_, c) => c),
-        (c) => distance(i, medoids[c]!),
-      );
-      groups[nearest]!.push(i);
-    }
-    let moved = false;
-    groups.forEach((members, c) => {
-      const better = argMin([medoids[c]!, ...members], (m) => spread(m, members));
-      if (better !== medoids[c]) {
-        medoids[c] = better;
-        moved = true;
-      }
-    });
-    if (!moved) break;
-  }
-
-  const inputIndex = new Map(points.map((p, i) => [p.id, i]));
-  const position = (id: string) => inputIndex.get(id) ?? 0;
-  return groups
-    .map((members) => members.map((i) => sorted[i]!.id).sort((a, b) => position(a) - position(b)))
-    .sort((a, b) => position(a[0]!) - position(b[0]!));
 }

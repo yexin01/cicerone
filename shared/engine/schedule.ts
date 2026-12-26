@@ -188,15 +188,6 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
   return second.day === first.day ? first : second;
 }
 
-/** Orders a day by start time (stable). Legs whose next stop changes are dropped. */
-export function sortDayByTime(day: DayPlan): DayPlan {
-  const timeline = timelineStarts(day.activities);
-  const keys = new Map(day.activities.map((a, i) => [a, timeline[i] ?? Number.MAX_SAFE_INTEGER]));
-  const sorted = [...day.activities].sort((a, b) => keys.get(a)! - keys.get(b)!);
-  if (sorted.every((activity, i) => activity === day.activities[i])) return day;
-  return { ...day, activities: clearStaleLegs(nextActivityIds([day.activities]), sorted) };
-}
-
 /** Latest end on the day's timeline, over the stops that start before `startsBefore`. */
 function latestEnd(day: DayPlan, startsBefore = Number.POSITIVE_INFINITY): number | null {
   let latest: number | null = null;
@@ -207,12 +198,6 @@ function latestEnd(day: DayPlan, startsBefore = Number.POSITIVE_INFINITY): numbe
     latest = Math.max(latest ?? 0, start + activity.durationMinutes);
   });
   return latest;
-}
-
-/** When the last thing on the day finishes (capped at 23:59), or `null` for an empty day. */
-export function dayEndTime(day: DayPlan): string | null {
-  const latest = latestEnd(day);
-  return latest === null ? null : formatTime(latest);
 }
 
 /** Unbooked stretches inside the day window, with known travel time already taken out. */

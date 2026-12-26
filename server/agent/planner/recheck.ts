@@ -13,7 +13,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, storedAreas } from './areas.ts';
 import { runClock, tolerate } from './async.ts';
-import { dayWindow, languageCode, requireRealDates } from './context.ts';
+import { languageCode, requireRealDates } from './context.ts';
 import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
@@ -186,7 +186,6 @@ export async function verifyTrip(
   const judged = judge(refreshed, {
     hours,
     preferences,
-    window: dayWindow(preferences),
     unconfirmed,
     weather: await tolerate(
       (s) => forecast(deps, refreshed, limits.researchMs, s),

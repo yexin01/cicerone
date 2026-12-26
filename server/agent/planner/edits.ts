@@ -45,16 +45,18 @@ export interface AppliedEdits {
   unconfirmed: Map<string, Unconfirmed>;
   /** Ids of new or replaced stops. */
   added: Set<string>;
-  /** What happened, in our own words. */
-  notes: string[];
+  /** What happened to each stop, by its id, in our own words. */
+  notes: Map<string, string>;
   rejected: string[];
 }
 
 interface Planned {
+  /** The stop it is about. */
+  id: string;
   /** For the trip as the edits before this one left it: a position counts the stops that are there. */
   ops: (trip: Itinerary) => ItineraryOp[];
   /** Verified data to attach once the operation has been applied. */
-  attach?: { id: string; proposal: Proposal; resolution: Resolution };
+  attach?: { proposal: Proposal; resolution: Resolution };
   note: string;
 }
 
@@ -215,6 +217,7 @@ export async function applyEdits(
 
       if (edit.action === 'remove') {
         return {
+          id: activity.id,
           ops: () => [{ op: 'remove_activity', activityId: activity.id }],
           note: `Removed ${activity.title} from day ${day.dayNumber}.`,
         };
@@ -228,6 +231,7 @@ export async function applyEdits(
             : activity.durationMinutes;
         if (time === activity.time && durationMinutes === activity.durationMinutes) return undefined;
         return {
+          id: activity.id,
           ops: () => [{ op: 'update_activity', activityId: activity.id, patch: { time, durationMinutes } }],
           note: `Changed the timing of ${activity.title} on day ${day.dayNumber}.`,
         };
@@ -240,6 +244,7 @@ export async function applyEdits(
         const time = timeOn(to, activity.type, edit.startTime, activity.time);
         if (to === day && time === activity.time) return undefined;
         return {
+          id: activity.id,
           ops: (trip) => [
             {
               op: 'move_activity',
@@ -296,11 +301,13 @@ export async function applyEdits(
     const activity = newActivity(proposal, time, city, itinerary);
     return replaced
       ? {
+          id,
           ops: () => [{ op: 'replace_activity', activityId: id, activity }],
-          attach: { id, proposal, resolution },
+          attach: { proposal, resolution },
           note: `Swapped ${replaced.title} for ${proposal.name} on day ${day.dayNumber}.`,
         }
       : {
+          id,
           ops: (trip) => [
             {
               op: 'add_activity',
@@ -310,7 +317,7 @@ export async function applyEdits(
               activity,
             },
           ],
-          attach: { id, proposal, resolution },
+          attach: { proposal, resolution },
           note: `Added ${proposal.name} to day ${day.dayNumber}.`,
         };
   }
@@ -331,7 +338,7 @@ export async function applyEdits(
   const changedDays = new Set<number>();
   const unconfirmed = new Map<string, Unconfirmed>();
   const added = new Set<string>();
-  const notes: string[] = [];
+  const notes = new Map<string, string>();
 
   for (const item of planned) {
     if (item === undefined) continue;
@@ -346,9 +353,10 @@ export async function applyEdits(
     }
     next = result.itinerary;
     result.changedDayNumbers.forEach((n) => changedDays.add(n));
-    notes.push(item.note);
+    notes.set(item.id, item.note);
     if (item.attach) {
-      const { id, proposal, resolution } = item.attach;
+      const { id } = item;
+      const { proposal, resolution } = item.attach;
       added.add(id);
       if (resolution.status !== 'matched') {
         unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');

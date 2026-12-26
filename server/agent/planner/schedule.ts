@@ -60,6 +60,23 @@ export function holdFor(slot: Slot, proposed: number | undefined): number | unde
   return range && Math.min(range[1], Math.max(range[0], proposed ?? range[0]));
 }
 
+/**
+ * A hold that would keep a stop from being over before the day is, or the place closes, gives way
+ * within its part of the day: dinner at nine is dinner at half past eight where the day ends at ten.
+ */
+export function easedHold(
+  hold: number,
+  slot: Slot,
+  activity: Activity,
+  { date, window, hours }: { date: string; window: DayWindow; hours: OpeningHours | undefined },
+): number {
+  const { durationMinutes: minutes } = activity;
+  const { status, closesAtMin = Infinity } = checkOpen(hours, date, hold, minutes);
+  const over = Math.min(latestEnd(activity, window), status === 'open' ? Infinity : closesAtMin);
+  const last = Math.floor((over - minutes) / 5) * 5;
+  return last < hold ? (holdFor(slot, last) ?? hold) : hold;
+}
+
 /** Files a stop under the part of the day its own time puts it in, with the hold that goes with it. */
 export function fileStop(
   activity: Activity,
@@ -170,27 +187,37 @@ export interface Issue {
   id: string;
   kind: IssueKind;
   weight: number;
-  /** How far a stop is too late, or runs into another one. */
+  /** How far a stop is too late, runs into another one, or goes on after closing time. */
   minutes: number;
 }
 
 export const ISSUE_WEIGHTS: Record<IssueKind, number> = {
   closed: 100,
   overlap: 80,
-  late: 50,
   early: 40,
+  late: 30,
   partial: 30,
   mealtime: 20,
 };
+
+/** From its usual weight for next to nothing up to that of a stop that cannot be made at all. */
+const graded = (kind: IssueKind, part: number) =>
+  ISSUE_WEIGHTS[kind] + Math.min(1, part) * (ISSUE_WEIGHTS.closed - ISSUE_WEIGHTS[kind]);
+
+/** From then on a lunch is a second dinner: no more use than one that is closed. */
+const NO_LUNCH_FROM = 16 * 60 + 30;
 
 /** Closed all day: no amount of reordering within the date helps. */
 export const closedAllDay = (hours: OpeningHours, date: string) =>
   openIntervalsForDate(hours, date).length === 0;
 
-/** A night out may run past the usual end of the day, but never past a departure. */
-function latestEnd(activity: Activity, window: DayWindow): number {
-  if (window.cutoff !== undefined && window.cutoff <= window.end) return window.cutoff;
-  return activity.type === 'nightlife' ? (window.cutoff ?? Math.max(26 * 60, window.end)) : window.end;
+/**
+ * When a stop has to be over. A night out may run past the usual end of the day, and a dinner a
+ * little, but nothing past a departure.
+ */
+export function latestEnd(activity: Activity, { end, evening = end, cutoff = Infinity }: DayWindow): number {
+  if (activity.type === 'nightlife') return Math.min(Math.max(26 * 60, end), cutoff);
+  return Math.min(activity.type === 'food' || isForTheEvening(activity) ? evening : end, cutoff);
 }
 
 export function dayIssues(
@@ -199,8 +226,8 @@ export function dayIssues(
 ): Issue[] {
   const fixed = new Set(o.fixedIds ?? []);
   const issues: Issue[] = [];
-  const add = (id: string, kind: IssueKind, minutes = 0) =>
-    issues.push({ id, kind, weight: ISSUE_WEIGHTS[kind], minutes });
+  const add = (id: string, kind: IssueKind, minutes = 0, weight = ISSUE_WEIGHTS[kind]) =>
+    issues.push({ id, kind, weight, minutes });
   const isFixed = (activity: Activity) => isFixedActivity(activity) || fixed.has(activity.id);
   const timeline = timelineStarts(day.activities);
   const spans = day.activities.map((activity, i) => {
@@ -219,16 +246,21 @@ export function dayIssues(
 
     if (overlap > 0) add(activity.id, 'overlap', overlap);
     const over = end - latestEnd(activity, o.window);
-    if (over > 0) add(activity.id, 'late', over);
+    if (over > 0) add(activity.id, 'late', over, graded('late', over / 120));
     if (start < o.window.start) add(activity.id, 'early');
     const slot = o.slot?.(activity);
-    if ((slot === 'lunch' && start > 15 * 60) || (slot === 'dinner' && start < 17 * 60 + 30)) {
-      add(activity.id, 'mealtime');
+    if (slot === 'lunch' && start > 15 * 60) {
+      add(activity.id, 'mealtime', 0, start >= NO_LUNCH_FROM ? ISSUE_WEIGHTS.closed : undefined);
     }
     const hours = o.hours(activity);
     if (!hours) continue;
-    const { status } = checkOpen(hours, day.date, start, activity.durationMinutes);
-    if (status === 'closed' || status === 'partial') add(activity.id, status);
+    const { status, closesAtMin = end } = checkOpen(hours, day.date, start, activity.durationMinutes);
+    if (status === 'closed') add(activity.id, status);
+    // the less there is left of a visit when the doors close, the closer it is to finding them closed
+    if (status === 'partial') {
+      const lost = end - closesAtMin;
+      add(activity.id, status, lost, graded(status, lost / activity.durationMinutes));
+    }
   }
   return issues;
 }

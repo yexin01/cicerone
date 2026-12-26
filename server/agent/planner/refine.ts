@@ -28,7 +28,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas } from './areas.ts';
 import { runClock, tolerate } from './async.ts';
-import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
+import { createLegBook, issuesOf, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
   freeTimeIn,
@@ -63,15 +63,13 @@ interface Moment {
 }
 
 /**
- * For a trip that is under way: the client's moment, else the clock at the destination. Whatever is
- * asked for, what is already over stays as it was.
+ * For a trip that is under way: the clock at the destination. Whatever is asked for, what is already
+ * over stays as it was.
  */
-function momentOf(deps: AppDeps, req: RefineRequest): Moment | undefined {
-  if (req.now) return { date: req.now.date, time: req.now.time };
-  const zone = knownTimeZone(req.itinerary.timeZone);
+function momentOf(deps: AppDeps, { timeZone, days }: Itinerary): Moment | undefined {
+  const zone = knownTimeZone(timeZone);
   const now = { date: todayInTimeZone(zone, deps.now()), time: nowTimeInTimeZone(zone, deps.now()) };
-  if (req.mode === 'replan_from_now') return now;
-  const dates = req.itinerary.days.map((d) => d.date);
+  const dates = days.map((d) => d.date);
   return zone && dates.some((d) => d <= now.date) && dates.some((d) => d >= now.date) ? now : undefined;
 }
 
@@ -211,20 +209,6 @@ function seatNewStops(day: DayPlan, added: ReadonlySet<string>, rules: Rules, le
   return best;
 }
 
-/** When time runs short, visits get shorter before any of them is dropped. */
-function shorten(day: DayPlan, rules: Rules, legs: LegBook): { day: DayPlan; shortened: string[] } {
-  if (!issuesOf(day, rules).some((i) => i.kind === 'late')) return { day, shortened: [] };
-  const shortened: string[] = [];
-  const activities = day.activities.map((a) => {
-    const free = !rules.frozen.has(a.id) && !a.isLocked && a.type !== 'blocked' && a.type !== 'food';
-    const durationMinutes = Math.max(30, Math.round((a.durationMinutes * 0.75) / 5) * 5);
-    if (!free || durationMinutes >= a.durationMinutes) return a;
-    shortened.push(a.title);
-    return { ...a, durationMinutes };
-  });
-  return { day: settle({ ...day, activities }, rules, legs), shortened };
-}
-
 export async function refineTrip(
   deps: AppDeps,
   req: RefineRequest,
@@ -235,7 +219,7 @@ export async function refineTrip(
   const llm = requireLlm(deps);
   const within = runClock(limits.runMs);
   const original = req.itinerary;
-  requireRealDates([...original.days.map((d) => d.date), ...(req.now ? [req.now.date] : [])]);
+  requireRealDates(original.days.map((d) => d.date));
   // re-timing a day takes time by the square of its stops, and each leg of it is billed
   const stops = original.days.map((d) => d.activities.length);
   if (stops.some((n) => n > CAPS.dayStops) || stops.reduce((a, b) => a + b, 0) > CAPS.tripStops) {
@@ -250,11 +234,8 @@ export async function refineTrip(
   const { stage, skip, progress, waiting } = stageEvents(emit, signal);
   const preferences = mergePreferences(req.profile?.preferences, original.preferences);
   const lang = languageCode(preferences);
-  const now = momentOf(deps, req);
-  const replan = req.mode === 'replan_from_now';
-  /** The day whose remaining hours are planned anew. */
-  const today = replan ? original.days.find((d) => d.date === now?.date) : undefined;
-  const dayNumber = req.dayNumber ?? today?.dayNumber;
+  const now = momentOf(deps, original);
+  const { dayNumber } = req;
   const frozen = now ? frozenStops(original, now) : new Set<string>();
   const nowIso = deps.now().toISOString();
   const lookups = {
@@ -279,7 +260,6 @@ export async function refineTrip(
       instruction: req.instruction,
       dayNumber,
       now,
-      replan,
       emptyDays: emptyDaysOf(original, preferences, { dayNumber, now }),
       refused,
       profile: req.profile,
@@ -296,18 +276,7 @@ export async function refineTrip(
     });
   };
 
-  const notes: string[] = [];
-  const edits: Edit[] = await stage('draft', 'Working out what to change', async () => {
-    if (!replan) return ask();
-    // replanning can still fit the day into the time left without a model
-    try {
-      return await ask();
-    } catch {
-      throwIfAborted(signal);
-      notes.push('The assistant did not answer, so the day was only re-timed.');
-      return [];
-    }
-  });
+  const edits: Edit[] = await stage('draft', 'Working out what to change', () => ask());
 
   const areas = storedAreas(createAreaFinder(deps, lookups), original);
   const finders = new Map<number, Promise<FindStop>>();
@@ -340,10 +309,7 @@ export async function refineTrip(
     return second.changedDays.size > 0 ? second : first;
   });
 
-  const changed = new Set(applied.changedDays);
-  // replanning re-times today even when the model proposed nothing
-  if (today) changed.add(today.dayNumber);
-
+  const changed = applied.changedDays;
   if (changed.size === 0) {
     await skip('routes', 'Nothing to route again');
     await emit({
@@ -370,22 +336,12 @@ export async function refineTrip(
   const checked = await stage('research', 'Checking opening hours for the changed days', () =>
     refreshPlaces(deps, resolver, applied.itinerary, changed),
   );
-  const rules = refineRules(original, checked, applied, preferences, { frozen, now, replan });
+  const rules = refineRules(original, checked, applied, preferences, { frozen, now });
 
   const days = await stage('schedule', 'Re-timing the changed days', () =>
-    checked.days.map((day) => {
-      if (!changed.has(day.dayNumber)) return day;
-      if (day.dayNumber === today?.dayNumber) {
-        const short = shorten(settle(day, rules, legs), rules, legs);
-        const fitted = repairDays([short.day], rules, legs);
-        const kept = new Set(fitted.days[0]?.activities.map((a) => a.title));
-        const still = short.shortened.filter((title) => kept.has(title));
-        if (still.length > 0) notes.push(`Shortened ${still.join(', ')} to fit the time left.`);
-        notes.push(...fitted.notes.values());
-        return fitted.days[0] ?? day;
-      }
-      return seatNewStops(day, applied.added, rules, legs);
-    }),
+    checked.days.map((day) =>
+      changed.has(day.dayNumber) ? seatNewStops(day, applied.added, rules, legs) : day,
+    ),
   );
 
   const routed = await stage('routes', 'Updating travel times', () =>
@@ -412,7 +368,6 @@ export async function refineTrip(
       {
         hours: checked.hours,
         preferences,
-        window: dayWindow(preferences),
         unconfirmed,
         weather: await tolerate(
           (s) => forecast(deps, { days: routed, center: original.center }, limits.researchMs, s, changed),
@@ -430,14 +385,10 @@ export async function refineTrip(
     };
   });
 
-  const summary = [...applied.notes, ...notes, ...applied.rejected];
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: clip(
-      (summary.length > 0 ? [...new Set(summary)] : ['Re-timed the rest of the day.']).join(' '),
-      1200,
-    ),
+    changeSummary: clip([...new Set([...applied.notes.values(), ...applied.rejected])].join(' '), 1200),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(
@@ -454,7 +405,7 @@ function refineRules(
   checked: Checked,
   applied: AppliedEdits,
   preferences: ReturnType<typeof mergePreferences>,
-  { frozen, now, replan }: { frozen: ReadonlySet<string>; now?: Moment; replan: boolean },
+  { frozen, now }: { frozen: ReadonlySet<string>; now?: Moment },
 ): Rules {
   const base = dayWindow(preferences);
   const numbers = original.days.map((d) => d.dayNumber);
@@ -463,8 +414,8 @@ function refineRules(
   for (const activity of checked.days.flatMap((d) => d.activities)) {
     fileStop(activity, { slots, holds });
     const time = tryParseTime(activity.time);
-    // an edit keeps the rest of the plan where it was; replanning only holds meals and nights out
-    if (!replan && time !== null) holds.set(activity.id, time);
+    // an edit keeps the rest of the plan where it was
+    if (time !== null) holds.set(activity.id, time);
   }
   const pace = paceSettings(preferences.pace);
   return {
@@ -480,7 +431,8 @@ function refineRules(
     hours: (activity) => (activity.place ? checked.hours[activity.place.id] : undefined),
     slots,
     holds,
-    buffer: replan ? 0 : pace.bufferMinutes,
+    strict: true,
+    buffer: pace.bufferMinutes,
     maxStops: Number.MAX_SAFE_INTEGER,
     frozen: new Set(frozen),
     keep: new Set(applied.added),

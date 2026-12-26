@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { ActivitySchema, type Activity, type OpeningHours } from '../../../shared/schemas.ts';
+import {
+  ActivitySchema,
+  type Activity,
+  type OpeningHours,
+  type TravelPreferences,
+} from '../../../shared/schemas.ts';
 import { dayWindow, travelDayWindow, windowPreferences } from './context.ts';
-import { dayIssues, fileStop, scheduleDay, type ScheduleOptions, type Slot } from './schedule.ts';
+import {
+  dayIssues,
+  fileStop,
+  ISSUE_WEIGHTS,
+  scheduleDay,
+  type ScheduleOptions,
+  type Slot,
+} from './schedule.ts';
 import { hours, MONDAY } from './testkit.ts';
 
 const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =>
@@ -36,6 +48,21 @@ describe('dayWindow', () => {
 
   it('does not take an end before the start for one on the next day', () => {
     expect(dayWindow({ dayStart: '10:00', dayEnd: '08:00' }).end).toBe(1440);
+  });
+
+  it('has dinner end after the day does, unless the traveler said when it ends', () => {
+    const dinner = at('dinner', '21:00', { type: 'food' });
+    const museum = at('museum', '21:00');
+    const holds = new Map([
+      ['dinner', 21 * 60],
+      ['museum', 21 * 60],
+    ]);
+    const issues = (stop: Activity, preferences: TravelPreferences) =>
+      schedule([stop], {}, { window: dayWindow(preferences), holds }).issues;
+    expect(issues(dinner, {})).toEqual([]);
+    expect(issues(museum, {})).toEqual(['late']);
+    expect(issues(dinner, { dayEnd: '22:00' })).toEqual(['late']);
+    expect(issues(dinner, { avoid: ['late_nights'] })).toEqual(['late']);
   });
 
   it('leaves no time on a day of a late arrival or a night departure', () => {
@@ -98,5 +125,27 @@ describe('scheduleDay', () => {
     const holds = new Map([['bar', 21 * 60]]);
     const result = schedule([bar], { bar: hours('22:00', '23:59') }, { holds });
     expect(result).toEqual({ times: ['22:00'], issues: [] });
+  });
+});
+
+describe('dayIssues', () => {
+  const weight = (stop: Activity, slot: Slot, opening?: OpeningHours) =>
+    dayIssues(
+      { date: MONDAY, dayNumber: 1, activities: [stop] },
+      { window: dayWindow({}), hours: () => opening, slot: () => slot },
+    ).reduce((sum, i) => sum + i.weight, 0);
+
+  it('counts a visit that is hardly begun when the doors close like one that finds them closed', () => {
+    const until = (time: string) => weight(at('museum', '15:00'), 'any', hours('09:00', time));
+    expect(until('16:30')).toBe(0);
+    expect(until('16:25')).toBeLessThan(ISSUE_WEIGHTS.closed / 2);
+    expect(until('15:05')).toBeGreaterThan(ISSUE_WEIGHTS.closed * 0.9);
+  });
+
+  it('counts a lunch in the evening like no lunch', () => {
+    const lunch = (time: string) => weight(at('lunch', time, { type: 'food' }), 'lunch');
+    expect(lunch('14:30')).toBe(0);
+    expect(lunch('15:30')).toBe(ISSUE_WEIGHTS.mealtime);
+    expect(lunch('19:00')).toBe(ISSUE_WEIGHTS.closed);
   });
 });

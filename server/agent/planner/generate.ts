@@ -22,7 +22,16 @@ import {
   type AssembleContext,
 } from './assemble.ts';
 import { runClock, tolerate } from './async.ts';
-import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
+import {
+  createLegBook,
+  issuesOf,
+  orderDay,
+  repairDays,
+  repairNotes,
+  settle,
+  type LegBook,
+  type Rules,
+} from './board.ts';
 import {
   languageCode,
   readRequest,
@@ -279,7 +288,7 @@ async function planTrip(
     return orderDay(day, rules, legs, from);
   };
 
-  let days = await stage('routes', 'Working out how to get between stops', () =>
+  const days = await stage('routes', 'Working out how to get between stops', () =>
     route(plan.days.map(inOrder)),
   );
 
@@ -310,18 +319,17 @@ async function planTrip(
   if (!destination.sure && !destination.center && confirmed === 0) {
     notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
   }
-  /** What the repairs did, by stop: of several notes about the same one, the last is true. */
+  /** What the repairs did to each stop and day. */
   let repairs = new Map<string, string>();
 
   /** Code first: move, swap and drop. Changed days are routed again, which may need one more pass. */
-  async function tidy(current: DayPlan[], said: Map<string, string>): Promise<DayPlan[]> {
-    let next = current;
+  async function tidy(drafted: DayPlan[]): Promise<DayPlan[]> {
+    let next = drafted;
     for (let round = 0; round < 2; round++) {
-      const repaired = repairDays(next, rules, legs);
-      for (const [about, note] of repaired.notes) said.set(about, note);
+      const repaired = repairDays(next, rules, legs, drafted);
       // a day that gained or lost a stop may now have a shorter way round
       const had = new Set(next.map(stopSet));
-      const ordered = repaired.days.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
+      const ordered = repaired.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
       next = (await route(ordered)).map((day) => settle(day, rules, legs));
       if (next.every((day) => issuesOf(day, rules).every((i) => i.kind !== 'late'))) break;
     }
@@ -329,8 +337,8 @@ async function planTrip(
   }
 
   const itinerary = await stage('schedule', 'Fitting each day around opening hours', async () => {
-    days = await tidy(days, repairs);
-    let current: Itinerary = { ...shell, days };
+    let current: Itinerary = { ...shell, days: await tidy(days) };
+    repairs = repairNotes(days, current.days, rules);
 
     const problems = findProblems(current, rules, request.budget !== undefined);
     const ms = within(limits.repairMs, limits.afterVerifyMs);
@@ -359,8 +367,7 @@ async function planTrip(
         const before = penalty(current, rules, request.budget !== undefined, 0);
         // a dinner it brought in is held for the evening like any other
         for (const stop of allStops(fix.itinerary.days)) if (fix.added.has(stop.id)) fileStop(stop, plan);
-        const said = new Map(repairs);
-        const fixedDays = await tidy(fix.itinerary.days, said);
+        const fixedDays = await tidy(fix.itinerary.days);
         const candidate = { ...current, days: fixedDays };
         const fewer = Math.max(0, allStops(current.days).length - allStops(fixedDays).length);
         const lost = fewer + fix.unconfirmed.size;
@@ -368,9 +375,17 @@ async function planTrip(
         const kept = [...rules.keep].every((id) => allStops(fixedDays).some((a) => a.id === id));
         if (after < before && kept) {
           current = candidate;
-          repairs = said;
           for (const [id, reason] of fix.unconfirmed) plan.unconfirmed.set(id, reason);
-          notes.push(...fix.notes);
+          const about = (list: DayPlan[], edited: boolean) =>
+            list.map((day) => ({
+              ...day,
+              activities: day.activities.filter((a) => fix.notes.has(a.id) === edited),
+            }));
+          repairs = new Map([
+            ...repairNotes(about(days, false), fixedDays, rules),
+            ...fix.notes,
+            ...repairNotes(about(fix.itinerary.days, true), fixedDays, rules),
+          ]);
         }
       }
     }
@@ -483,7 +498,6 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
     {
       hours: plan.hours,
       preferences: request.preferences,
-      window: request.window,
       unconfirmed: plan.unconfirmed,
       weather,
     },

@@ -227,8 +227,6 @@ export function refinePrompt(args: {
   dayNumber?: number;
   /** For a trip that is under way. */
   now?: { date: string; time: string };
-  /** Plan the rest of today anew instead of answering one request. */
-  replan: boolean;
   /** Days in scope that have no stops yet. */
   emptyDays?: DayFacts[];
   /** Why the edits of a first answer could not be applied. */
@@ -248,7 +246,6 @@ export function refinePrompt(args: {
       "Apply the traveler's request as edits.",
       scope,
       underWay,
-      args.replan ? 'Reshuffle, shorten or drop the remaining stops to fit the time left.' : '',
       emptyDays.length > 0
         ? 'Nothing is planned yet on the days in "emptyDays". When the request is about one of them, plan all of it with "add": real places close to each other, in a sensible order within its free time, lunch and dinner included, and no more stops than its limit.'
         : '',

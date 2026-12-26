@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, day, leg, option, random } from '../__fixtures__/builders.ts';
 import type { Activity, DayPlan } from '../schemas.ts';
-import {
-  dayEndTime,
-  findFreeSlots,
-  insertActivityAtBestSlot,
-  isFixedActivity,
-  retimeDay,
-  sortDayByTime,
-} from './schedule.ts';
+import { findFreeSlots, insertActivityAtBestSlot, isFixedActivity, retimeDay } from './schedule.ts';
 import { parseTime } from './time.ts';
 
 const times = (plan: DayPlan) => plan.activities.map((a) => a.time);
@@ -156,25 +149,6 @@ describe('retimeDay', () => {
 });
 
 describe('day helpers', () => {
-  it('sorts by time and drops legs that no longer lead anywhere right', () => {
-    const plan = day([
-      act('b', '12:00', { leg: leg(option('walk', 5)) }),
-      act('a', '09:00', { leg: leg(option('walk', 7)) }),
-      act('c', '15:00'),
-    ]);
-    const sorted = sortDayByTime(plan);
-    expect(ids(sorted)).toEqual(['a', 'b', 'c']);
-    expect(sorted.activities[0]?.leg).toBeUndefined();
-    expect(sorted.activities[1]?.leg).toBeUndefined();
-    expect(sortDayByTime(sorted)).toBe(sorted);
-  });
-
-  it('finds when the day ends', () => {
-    expect(dayEndTime(day([]))).toBeNull();
-    expect(dayEndTime(day([act('a', '09:00', { durationMinutes: 500 }), act('b', '10:00')]))).toBe('17:20');
-    expect(dayEndTime(day([act('a', '23:30')]))).toBe('23:59');
-  });
-
   it('finds free slots, leaving room for known travel', () => {
     const plan = day([act('a', '10:00', { leg: leg(option('walk', 20)) }), act('b', '14:00')]);
     expect(findFreeSlots(plan, { dayStart: '09:00', dayEnd: '18:00', minMinutes: 30 })).toEqual([
@@ -360,10 +334,7 @@ describe('stops after midnight', () => {
     expect(retimeDay(once).day).toBe(once);
   });
 
-  it('sorts, inserts and measures past-midnight stops at the end of the day', () => {
-    const plan = day(night());
-    expect(sortDayByTime(plan)).toBe(plan);
-    expect(dayEndTime(plan)).toBe('23:59');
+  it('inserts past-midnight stops at the end of the day', () => {
     const added = insertActivityAtBestSlot(
       day(night().slice(0, 2)),
       act('bar', '00:30', { type: 'nightlife' }),

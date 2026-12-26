@@ -213,11 +213,6 @@ export const RefineRequestSchema = z.object({
   profile: TravelerProfileSchema.optional(),
   /** Restrict changes to one day. */
   dayNumber: z.number().int().min(1).optional(),
-  /**
-   * `replan_from_now`: keep everything before `now` untouched and reshuffle the rest of that day.
-   */
-  mode: z.enum(['refine', 'replan_from_now']).default('refine'),
-  now: z.object({ date: DateSchema, time: TimeSchema, location: LatLngSchema.optional() }).optional(),
 });
 export type RefineRequest = z.infer<typeof RefineRequestSchema>;
 
