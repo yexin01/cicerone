@@ -49,6 +49,7 @@ import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
 import { createResolver, readStay, tripStopFinder, type Resolver } from './resolve.ts';
+import { fileStop } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
 
@@ -310,6 +311,8 @@ export async function generateTrip(
       });
       if (fix) {
         const before = penalty(current, rules, request.budget !== undefined, 0);
+        // a dinner it brought in is held for the evening like any other
+        for (const stop of allStops(fix.itinerary.days)) if (fix.added.has(stop.id)) fileStop(stop, plan);
         const said = new Map(repairs);
         const fixedDays = await tidy(fix.itinerary.days, said);
         const candidate = { ...current, days: fixedDays };

@@ -294,6 +294,16 @@ describe('generateTrip: scheduling', () => {
     );
   });
 
+  it('keeps a dinner that a repair brings in for the evening', async () => {
+    const dinner = stop('Osteria Corvo', { type: 'food', startTime: '19:30', durationMinutes: 75 });
+    const deps = repairedWith(
+      [[stop('Pantheon'), stop('Borghese Gallery')]],
+      [edit('replace', { activityId: 'act-2', stop: dinner })],
+    );
+    const { itinerary } = await plan({}, { deps });
+    expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('19:30');
+  });
+
   it('says nothing about a repair that was not kept', async () => {
     const long = { durationMinutes: 300 };
     const deps = repairedWith(

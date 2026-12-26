@@ -39,7 +39,7 @@ import { askModel } from './model.ts';
 import { refinePrompt } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
-import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import { fileStop, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
 
@@ -421,13 +421,10 @@ function refineRules(
   const slots = new Map<string, Slot>();
   const holds = new Map<string, number>();
   for (const activity of checked.days.flatMap((d) => d.activities)) {
-    const time = tryParseTime(activity.time) ?? undefined;
-    const slot = slotOf(activity.type, time);
-    slots.set(activity.id, slot);
+    fileStop(activity, { slots, holds });
+    const time = tryParseTime(activity.time);
     // an edit keeps the rest of the plan where it was; replanning only holds meals and nights out
-    const late = time === undefined ? undefined : onTimeline(activity.type, time);
-    const hold = replan ? holdFor(slot, late) : time;
-    if (hold !== undefined) holds.set(activity.id, hold);
+    if (!replan && time !== null) holds.set(activity.id, time);
   }
   const pace = paceSettings(preferences.pace);
   return {
