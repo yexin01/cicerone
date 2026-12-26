@@ -34,6 +34,16 @@ test('plans a trip of real places and changes it in the chat', async ({ page }) 
     .getByRole('button', { name: /^Apply/ })
     .click();
   await expect.poll(async () => (await stopTitles(page)).length).toBeLessThan(before.length);
+
+  // a picture of the city, with the credit it may be shown under
+  await page.goto('/trips');
+  await expect(page.getByRole('link', { name: /^Wikimedia Commons/ })).toHaveAttribute(
+    'href',
+    'https://commons.wikimedia.org/wiki/File:Lisbon.jpg',
+  );
+  const loaded = page.locator('li img[src*="/960px-Lisbon.jpg"]');
+  await expect(loaded).toBeVisible();
+  await expect(loaded).toHaveJSProperty('complete', true);
 });
 
 test('turns to another model when the best one is overloaded', async ({ page }) => {
@@ -49,7 +59,6 @@ test('hands over a plan that says it is unchecked when no map service answers', 
   breakThings({
     'photon.komoot.io': 'down',
     'nominatim.openstreetmap.org': 'busy',
-    'overpass-api.de': 'down',
     'routing.openstreetmap.de': 'down',
   });
   await planTrip(page, { destination: 'Rome', days: 2 });

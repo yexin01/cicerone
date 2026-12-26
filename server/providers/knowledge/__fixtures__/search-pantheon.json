@@ -34,16 +34,6 @@
         "title": "Pantheon, Rome",
         "index": 1,
         "extract": "The Pantheon is a former Roman temple and, since AD 609, a Catholic church in Rome.",
-        "thumbnail": {
-          "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Pantheon_Rom_1_cropped.jpg/500px-Pantheon_Rom_1_cropped.jpg",
-          "width": 500,
-          "height": 333
-        },
-        "original": {
-          "source": "https://upload.wikimedia.org/wikipedia/commons/f/fd/Pantheon_Rom_1_cropped.jpg",
-          "width": 3000,
-          "height": 2000
-        },
         "coordinates": [{ "lat": 41.8986, "lon": 12.4768, "primary": true, "globe": "earth" }],
         "contentmodel": "wikitext",
         "fullurl": "https://en.wikipedia.org/wiki/Pantheon,_Rome",
@@ -52,14 +42,10 @@
       {
         "pageid": 5,
         "ns": 0,
-        "title": "Fair use logo",
+        "title": "Pantheon Books",
         "index": 5,
-        "extract": "A page whose only picture is not free.",
-        "thumbnail": {
-          "source": "https://upload.wikimedia.org/wikipedia/en/thumb/a/a1/Logo.png/500px-Logo.png"
-        },
-        "original": { "source": "javascript:alert(1)" },
-        "canonicalurl": "http://evil.example.com/wiki/Fair_use_logo"
+        "extract": "Pantheon Books is an American publisher.",
+        "canonicalurl": "http://evil.example.com/wiki/Pantheon_Books"
       }
     ]
   }

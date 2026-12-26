@@ -1,12 +1,12 @@
 /**
- * Wikipedia and Wikivoyage (and, through them, freely licensed Commons images).
+ * Wikipedia and Wikivoyage, and the freely licensed picture of an article.
  *
  * Etiquette: the shared HTTP client sends our identifying User-Agent, requests are queued (at most
  * three at a time and about 200 a minute), and answers are cached for a week. Everything returned is
  * third-party text under CC BY-SA: plain, bounded, and to be shown with its source link.
  */
 import { z } from 'zod';
-import { isValidCoordinates } from '../../../shared/links.ts';
+import { commonsImage, isValidCoordinates } from '../../../shared/links.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
 import { createQueue } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -29,6 +29,8 @@ import { cachedLookup } from './upstream.ts';
 const WEEK = 7 * 86_400;
 const FAILURE_TTL = 600;
 const EXTRACT_CHARS = 600;
+/** Wikimedia serves other sites a few widths only; this one is enough for a cover. */
+const COVER_WIDTH = 960;
 const SEARCH_MAX = 20;
 /** How far from `near` a geotagged search hit may be. */
 const NEAR_METERS = 50_000;
@@ -72,10 +74,18 @@ function pageTitle(input: string): string | undefined {
   return /[#<>[\]{}|]/.test(title) ? undefined : title;
 }
 
-/** Images from Wikimedia Commons only: files hosted by one wiki are often "fair use", not free. */
-function commonsImage(source: string | undefined): string | undefined {
-  const url = httpUrl(source);
-  return url?.startsWith('https://upload.wikimedia.org/wikipedia/commons/') ? url : undefined;
+/**
+ * The free picture of an article, small and as wide as a cover. The article itself links the largest
+ * copy there is, which can be tens of megabytes.
+ */
+function picturesOf({ thumbnail, originalimage: original }: z.infer<typeof RestSummary>) {
+  const small = commonsImage(thumbnail?.source);
+  if (!small || !original?.width) return { thumbnailUrl: small, imageUrl: small };
+  const large =
+    original.width > COVER_WIDTH
+      ? small.replace(/\/\d+px-(?=[^/?]+(?:\?|$))/, `/${COVER_WIDTH}px-`)
+      : commonsImage(original.source);
+  return { thumbnailUrl: small, imageUrl: large };
 }
 
 function articleUrl(listed: string | undefined, host: string, title: string): string {
@@ -93,7 +103,7 @@ const location = (point: { lat: number; lon: number } | undefined): LatLng | und
 /* Response shapes (only what is read)                                 */
 /* ------------------------------------------------------------------ */
 
-const Image = z.object({ source: z.string() }).optional();
+const Image = z.object({ source: z.string(), width: z.number().optional() }).optional();
 
 const RestSummary = z.object({
   type: z.string().optional(),
@@ -112,8 +122,6 @@ const Page = z.object({
   invalid: z.boolean().optional(),
   extract: z.string().optional(),
   canonicalurl: z.string().optional(),
-  thumbnail: Image,
-  original: Image,
   coordinates: z
     .array(z.object({ lat: z.number(), lon: z.number(), globe: z.string().optional() }))
     .optional(),
@@ -222,8 +230,7 @@ export function createWikimediaKnowledge(
         extract,
         url: articleUrl(page.content_urls?.desktop?.page, host, page.title),
         lang: wiki,
-        thumbnailUrl: commonsImage(page.thumbnail?.source),
-        imageUrl: commonsImage(page.originalimage?.source),
+        ...picturesOf(page),
         location: location(page.coordinates),
       };
     });
@@ -261,15 +268,11 @@ export function createWikimediaKnowledge(
         host,
         {
           ...generator,
-          prop: 'extracts|pageimages|coordinates|pageprops|info',
+          prop: 'extracts|coordinates|pageprops|info',
           exintro: 1,
           explaintext: 1,
           exsentences: 3,
           exlimit: 'max',
-          piprop: 'thumbnail|original',
-          pithumbsize: 500,
-          pilimit: 'max',
-          pilicense: 'free',
           colimit: 'max',
           ppprop: 'disambiguation',
           inprop: 'url',
@@ -289,8 +292,6 @@ export function createWikimediaKnowledge(
           extract,
           url: articleUrl(page.canonicalurl, host, page.title),
           lang: wiki,
-          thumbnailUrl: commonsImage(page.thumbnail?.source),
-          imageUrl: commonsImage(page.original?.source),
           location: point,
         };
         return [{ hit, rank: nearby ? (meters ?? Infinity) : (page.index ?? Infinity) }];
