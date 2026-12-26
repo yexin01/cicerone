@@ -40,15 +40,11 @@ export function directionsUrl(activity: Activity, trip: Itinerary): string | nul
   return destination ? (googleMapsDirectionsUrl({ destination })?.url ?? null) : null;
 }
 
-/**
- * A place that is not a stop, opened in Google Maps. A Google place is found by its id; elsewhere
- * exact coordinates beat a name that may match something else.
- */
+/** A place that is not a stop, opened in Google Maps. */
 export function placeMapsUrl(place: { name: string; at?: LatLng | undefined; ref?: PlaceRef | undefined }) {
-  const google = place.ref?.provider === 'google';
   return googleMapsPlaceUrl({
-    name: google || !place.at ? place.name : '',
-    ...(google ? { placeId: place.ref!.id } : {}),
+    name: place.name,
+    ...(place.ref?.provider === 'google' ? { placeId: place.ref.id } : {}),
     ...(place.at ? { coordinates: place.at } : {}),
   });
 }
