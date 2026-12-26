@@ -6,6 +6,8 @@
 import { estimateLegOptions } from '../../../../shared/engine/geo.ts';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { isOrderAnchor, optimizeDayOrder } from '../../../../shared/engine/optimize.ts';
+import { timelineStarts } from '../../../../shared/engine/schedule.ts';
+import { tryParseTime } from '../../../../shared/engine/time.ts';
 import { getSelectedOption } from '../../../../shared/engine/transport.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ItineraryOp } from '../../../../shared/ops.ts';
@@ -13,6 +15,18 @@ import type { DayPlan, Itinerary, TravelMode, TravelPreferences } from '../../..
 import { hopKey, needsLeg } from '../../../lib/trip/itinerary.ts';
 import { applyLegFacts, type LegFact } from '../../../lib/trip/viewData.ts';
 import { staysPut, withEstimatedLegs } from '../../../lib/trip/safeChange.ts';
+import type { LocalMoment } from '../../../lib/trip/selectors.ts';
+
+/** On the day itself, what has begun keeps its place: nobody goes back to visit it later. */
+export function holdStarted(day: DayPlan, now: LocalMoment): DayPlan {
+  const minute = tryParseTime(now.time);
+  if (day.date !== now.date || minute === null) return day;
+  const starts = timelineStarts(day.activities);
+  const activities = day.activities.map((a, i) =>
+    (starts[i] ?? Infinity) <= minute ? { ...a, isLocked: true } : a,
+  );
+  return { ...day, activities };
+}
 
 /** Two stops next to each other that may trade places: without them there is nothing to reorder. */
 export function canReorder(day: DayPlan): boolean {
