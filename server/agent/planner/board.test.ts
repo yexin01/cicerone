@@ -24,6 +24,10 @@ const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =
     ...extra,
   });
 
+/** Nobody could say where this is. */
+const lost = (id: string, time: string, extra: Partial<Activity> = {}) =>
+  at(id, time, { coordinates: undefined, place: undefined, verification: 'unverified', ...extra });
+
 const days = (...lists: Activity[][]): DayPlan[] =>
   lists.map((activities, i) => ({ date: DATES[i] as string, dayNumber: i + 1, activities }));
 
@@ -129,6 +133,17 @@ describe('repairDays', () => {
     );
     expect(result.issues).toEqual([]);
     expect(result.days[0]?.activities.map((a) => a.durationMinutes)).toEqual([60, 180, 60, 180]);
+  });
+
+  it.each([
+    ['the other city', ['Rome', 'Florence'], [4, 1]],
+    ['the same city', ['Rome', 'Rome'], [4, 2]],
+  ])('moves nothing it cannot place to a day in %s, or else it does', (_name, cities, stops) => {
+    const full = ['a', 'b', 'c', 'd', 'e'].map((id, i) => lost(id, `${9 + 2 * i}:00`.padStart(5, '0')));
+    const plan = days(full, [lost('garden', '09:00')]).map((day, i) => ({ ...day, city: cities[i] }));
+    const result = repair(plan, rules());
+    expect(result.issues).toEqual([]);
+    expect(result.ids.map((ids) => ids.length)).toEqual(stops);
   });
 
   it('leaves nothing out while another day has room for it', () => {

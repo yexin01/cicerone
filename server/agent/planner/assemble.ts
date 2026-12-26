@@ -421,15 +421,16 @@ function addMissingWishes(
       }
       const day = out.days[at] as DayPlan;
       const list = [...day.activities];
+      const type = kindOfPlace(place);
       stop = add(
         list,
         drafted[at] as DraftDay,
         {
           name: wish.name,
           query: wish.name,
-          type: kindOfPlace(place),
+          type,
           durationMinutes: 90,
-          indoor: true,
+          indoor: type !== 'nature',
           mustBook: false,
           why: 'You asked to see it.',
           description: '',

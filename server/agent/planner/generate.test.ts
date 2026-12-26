@@ -107,16 +107,19 @@ describe('generateTrip: what the model proposes is checked', () => {
       { name: 'Terme di Roma', location: near(0.003), types: ['public_bath', 'amenity=public_bath'] },
       { name: 'Campo Mercato', location: near(0.004), types: ['market', 'food', 'amenity=marketplace'] },
       { name: 'Gran Museo', location: near(0.005), types: ['tourist_attraction', 'cafe', 'museum'] },
+      { name: 'Bosco Reale', location: near(0.006), types: ['park'] },
     ];
     const deps = testDeps({
       llm: scriptedModel(drafts([[stop('Pantheon')]])),
       places: fakePlaces([...romePlaces(), ...places]),
     });
-    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo';
+    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo, Bosco Reale';
     const { itinerary } = await plan({ durationDays: 1, mustVisit }, { deps });
     expect(stopNamed(itinerary, 'Terme di Roma').type).toBe('leisure');
     expect(stopNamed(itinerary, 'Campo Mercato').type).toBe('shopping');
-    expect(stopNamed(itinerary, 'Gran Museo').type).toBe('culture');
+    expect(stopNamed(itinerary, 'Gran Museo')).toMatchObject({ type: 'culture', tags: ['indoor'] });
+    // where rain matters
+    expect(stopNamed(itinerary, 'Bosco Reale')).toMatchObject({ type: 'nature', tags: ['outdoor'] });
     // nothing of it is an evening out
     expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
   });

@@ -482,6 +482,31 @@ describe('refineTrip: a day with nothing on it', () => {
     expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"16:20-22:00"');
   });
 
+  it('says which of many days are still to be planned', async () => {
+    const days = Array.from({ length: 9 }, (_, i) => ({
+      dayNumber: i + 1,
+      date: `2027-04-0${i + 1}`,
+      title: `Day ${i + 1}`,
+      activities: [],
+    }));
+    const itinerary: Itinerary = {
+      ...trip,
+      startDate: '2027-04-01',
+      durationDays: 9,
+      days,
+      logistics: { ...trip.logistics, arrival: { type: 'flight', location: 'FCO', time: '23:30' } },
+    };
+    const names = romePlaces().map((place) => place.name);
+    const { deps, prompts } = editing(
+      [2, 3, 4, 5, 6].map((day) => edit('add', null, { dayNumber: day, stop: stop(names[day] ?? '') })),
+    );
+    const { changeSummary } = await refine({ itinerary, instruction: 'Plan the empty days' }, { deps });
+    // nobody plans the evening of a landing at half past eleven
+    expect(emptyDaysIn(prompts[0])).toMatch(/"dayNumber":2.*"dayNumber":6/);
+    expect(emptyDaysIn(prompts[0])).not.toMatch(/"dayNumber":[17]/);
+    expect(changeSummary).toMatch(/^Not planned yet: day 7, day 8, day 9\. Ask again for the rest\. Added /);
+  });
+
   it('is filled in demo mode, with nothing that another day has', async () => {
     const deps = testDeps();
     const { itinerary: planned } = await plan({ durationDays: 3 }, { deps });
