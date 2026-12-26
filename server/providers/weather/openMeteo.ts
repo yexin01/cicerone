@@ -112,34 +112,36 @@ interface Sample {
 
 function samples({ daily, utc_offset_seconds: offset }: Response): Sample[] {
   const at = (values: (number | null)[] | undefined, i: number) => values?.[i] ?? undefined;
-  return daily.time.map((time, i) => ({
-    // a day starts at local midnight; reading it at noon survives a change of clocks
-    date: new Date((time + offset + DAY_SECONDS / 2) * 1000).toISOString().slice(0, 10),
-    code: at(daily.weather_code, i),
-    max: at(daily.temperature_2m_max, i),
-    min: at(daily.temperature_2m_min, i),
-    precipMm: at(daily.precipitation_sum, i),
-    precipProbability: at(daily.precipitation_probability_max, i),
-    windKph: at(daily.wind_speed_10m_max, i),
-    uvIndex: at(daily.uv_index_max, i),
-    sunrise: at(daily.sunrise, i),
-    sunset: at(daily.sunset, i),
-  }));
+  return daily.time.map((time, i) => {
+    const [sunrise, sunset] = [at(daily.sunrise, i), at(daily.sunset, i)];
+    // a polar night comes as a day without length, and the midnight sun as one of 24 hours
+    const daylight = (sunset ?? 0) - (sunrise ?? 0);
+    const hasSun = daylight > 0 && daylight < DAY_SECONDS;
+    return {
+      // a day starts at local midnight; reading it at noon survives a change of clocks
+      date: new Date((time + offset + DAY_SECONDS / 2) * 1000).toISOString().slice(0, 10),
+      code: at(daily.weather_code, i),
+      max: at(daily.temperature_2m_max, i),
+      min: at(daily.temperature_2m_min, i),
+      precipMm: at(daily.precipitation_sum, i),
+      precipProbability: at(daily.precipitation_probability_max, i),
+      windKph: at(daily.wind_speed_10m_max, i),
+      uvIndex: at(daily.uv_index_max, i),
+      ...(hasSun ? { sunrise, sunset } : {}),
+    };
+  });
 }
 
-/** Local `HH:MM` of an instant in seconds; nothing for the placeholders of polar day and night. */
-function clock(seconds: number | undefined, date: string, timeZone: string): string | undefined {
-  if (seconds === undefined) return undefined;
-  const near = Math.abs(seconds - Date.parse(`${date}T12:00:00Z`) / 1000) < 2 * DAY_SECONDS;
-  return near ? nowTimeInTimeZone(timeZone, new Date(seconds * 1000)) : undefined;
-}
+/** Local `HH:MM` of an instant in seconds. */
+const clock = (seconds: number | undefined, timeZone: string) =>
+  seconds === undefined ? undefined : nowTimeInTimeZone(timeZone, new Date(seconds * 1000));
 
 /** A forecast or observed day, or nothing when the temperatures are missing. */
 function toDay(sample: Sample, kind: DailyWeather['kind'], timeZone: string): DailyWeather[] {
   const { date, max, min } = sample;
   if (max === undefined || min === undefined) return [];
-  const sunrise = clock(sample.sunrise, date, timeZone);
-  const sunset = clock(sample.sunset, date, timeZone);
+  const sunrise = clock(sample.sunrise, timeZone);
+  const sunset = clock(sample.sunset, timeZone);
   const day: DailyWeather = {
     date,
     kind,
@@ -306,7 +308,7 @@ function climateDay(date: string, years: PastYear[]): DailyWeather[] {
   const sun = newest?.days.get(anchor);
   const shift = diffDays(anchor, date) * DAY_SECONDS;
   const sunAt = (seconds: number | undefined) =>
-    newest && seconds !== undefined ? clock(seconds + shift, date, newest.timeZone) : undefined;
+    newest && seconds !== undefined ? clock(seconds + shift, newest.timeZone) : undefined;
   const sunrise = sunAt(sun?.sunrise);
   const sunset = sunAt(sun?.sunset);
 
@@ -317,7 +319,8 @@ function climateDay(date: string, years: PastYear[]): DailyWeather[] {
     tempMaxC: round1(mean(pool.map((s) => s.max ?? 0)) ?? 0),
     tempMinC: round1(mean(pool.map((s) => s.min ?? 0)) ?? 0),
     precipProbability: Math.round(share * 100),
-    precipMm: round1(median(wet.map((s) => s.precipMm ?? 0))),
+    // of a day as usual: nothing where most of them are dry
+    precipMm: round1(median(pool.map((s) => s.precipMm ?? 0))),
     ...(wind === undefined ? {} : { windKph: round1(wind) }),
     ...(sunrise ? { sunrise } : {}),
     ...(sunset ? { sunset } : {}),
