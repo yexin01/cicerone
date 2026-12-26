@@ -192,6 +192,23 @@ describe('booked and locked stops', () => {
     expect(plan.blocker).toBeNull();
   });
 
+  it('passes a delay on to what follows a booking that stays where it is', () => {
+    const late = (delayMinutes: number) =>
+      planReplan(
+        request({
+          itinerary: patched(1, 'duomo', { bookingRequired: true }),
+          nowMin: at(8),
+          startId: 'duomo',
+          doneIds: new Set(),
+          mode: { kind: 'late', delayMinutes },
+        }),
+      )!;
+    expect(late(60).changed).toBe(false);
+    // not there before 13:00, so lunch cannot be at 12:30
+    expect(timesOf(late(240).itinerary)).toEqual(['duomo 09:00', 'lunch 13:00', 'uffizi 14:30']);
+    expect(timesOf(late(360).itinerary)).toEqual(['duomo 09:00', 'lunch 15:00', 'uffizi 16:15']);
+  });
+
   it('asks for a decision rather than dropping a stop that cannot go before a departure', () => {
     const itinerary = withStops(2, (list) => [
       ...list,

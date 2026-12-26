@@ -479,16 +479,19 @@ function simulate(
 
   const remaining = new Set(candidates.map((s) => s.activity.id));
   const notBefore = new Map<string, number>();
+  const late = request.mode.kind === 'late';
   for (const { activity, start, status } of candidates) {
-    const keepsTime = request.mode.kind === 'late' || isTimeBound(activity);
     const earliest =
       activity.id === request.startId
         ? floor
         : status === 'earlier'
           ? now
-          : keepsTime
-            ? start
-            : Math.min(start, now);
+          : late
+            ? // also when the stop it starts with is booked and does not take the delay itself
+              Math.max(start, floor)
+            : isTimeBound(activity)
+              ? start
+              : Math.min(start, now);
     notBefore.set(activity.id, earliest);
   }
   const rules: Rules = {
