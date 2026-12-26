@@ -108,7 +108,7 @@ describe('quarantined extraction', () => {
     expect(result.notices).toContain(
       'This text is long, so only its first part was read. Paste the rest separately.',
     );
-    expect(calls[0]?.prompt?.length ?? Infinity).toBeLessThan(40_000);
+    expect(calls[0]?.prompt?.length ?? Infinity).toBeLessThan(50_000);
     expect(result.item.content.length).toBeLessThanOrEqual(2000);
     // a short paste is kept whole and gets no such notice
     const short = await importFromText(deps, { text: 'We loved the Pantheon at dawn.' }, signal);
@@ -332,7 +332,7 @@ describe('links', () => {
   it('says when the link went to a third-party reader and when a page was cut', async () => {
     const { deps } = setup(
       {},
-      { [POST]: { ...ARTICLE, via: 'reader', text: `Pantheon ${'a'.repeat(19_991)}` } },
+      { [POST]: { ...ARTICLE, via: 'reader', text: `Pantheon ${'a'.repeat(39_991)}` } },
     );
     const result = await importFromUrl(deps, { url: POST }, signal);
     expect(result.notices[0]).toMatch(/third-party reading service \(Jina Reader\)/);
@@ -364,6 +364,15 @@ describe('links', () => {
       expect(result.notices[0]).toMatch(/could not be watched/);
     },
   );
+
+  it('reads the short caption of a post once, without opening the post as well', async () => {
+    const url = 'https://www.tiktok.com/@rome/video/7';
+    const post = { via: 'oembed' as const, siteName: 'TikTok', text: 'Sunset at the Pantheon #rome' };
+    const { deps, model } = setup({}, { [url]: post });
+    const result = await importFromUrl(deps, { url }, signal);
+    expect(names(result)).toEqual(['Pantheon']);
+    expect(model.calls.map((call) => call.grounding)).toEqual([undefined]);
+  });
 
   it('gives up on a video that takes too long and keeps going', async () => {
     const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';

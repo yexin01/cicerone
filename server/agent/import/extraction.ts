@@ -11,7 +11,8 @@ import type { Seed } from './match.ts';
 
 /** A long "best of" article, and still an answer of a few seconds. */
 export const MAX_PLACES = 40;
-export const MAX_SOURCE_CHARS = 28_000;
+/** Room for the longest page and its listing data. */
+export const MAX_SOURCE_CHARS = 48_000;
 
 // the list is required: a reply without it is repaired instead of reading as "no places"
 const ExtractionSchema = z.object({
