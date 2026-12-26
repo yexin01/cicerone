@@ -544,6 +544,30 @@ describe('deleting', () => {
     expect(phone.titles()).toEqual(['Two days in Florence']);
   });
 
+  it('can be undone after another device went on with the trip, and both versions stay', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'With the last changes');
+    await laptop.sync();
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    await laptop.sync();
+    // The phone had changes of its own, so the trip lives on there without the laptop's.
+    phone.rename(id, 'From the phone');
+    await phone.sync();
+    expect(titleIn(id)).toBe('From the phone');
+
+    restore();
+    await laptop.sync();
+    await phone.sync();
+    for (const device of [laptop, phone]) {
+      expect(
+        device
+          .titles()
+          .map((t) => t.replace(' (conflicted copy)', ''))
+          .sort(),
+      ).toEqual(['From the phone', 'With the last changes']);
+    }
+  });
+
   it('can be undone on the device that only learned of it', async () => {
     const { laptop, phone, id } = await twoDevices();
     laptop.trips.getState().deleteTrip(id);
@@ -916,6 +940,37 @@ describe('failures', () => {
     await phone.sync();
     expect(phone.trip(id).title).toBe('New from the laptop');
     expect(cloud.writes()).toHaveLength(writes);
+  });
+});
+
+describe('a trip the server refused', () => {
+  it('stays when another device changes something else about it', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    cloud.refused.add(id);
+    laptop.rename(id, 'Refused');
+    await laptop.sync();
+    cloud.refused.clear();
+    for (const archived of [true, false]) {
+      phone.trips.getState().setTripMeta(id, { archived });
+      await phone.sync();
+    }
+    await laptop.sync();
+    expect(laptop.titles()).toEqual(['Refused']);
+    await laptop.sync({ retryRefused: true });
+    expect(titleIn(id)).toBe('Refused');
+  });
+
+  it('is kept as a copy when it was deleted on another device', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    cloud.refused.add(id);
+    laptop.rename(id, 'Refused');
+    await laptop.sync();
+    phone.trips.getState().deleteTrip(id);
+    await phone.sync();
+    await laptop.sync();
+    await phone.sync();
+    expect(laptop.titles()).toEqual(['Refused (conflicted copy)']);
+    expect(phone.titles()).toEqual(['Refused (conflicted copy)']);
   });
 });
 
