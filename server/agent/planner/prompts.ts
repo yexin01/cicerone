@@ -114,7 +114,7 @@ export function outlinePrompt(args: {
       'Return a trip title, a 1-3 sentence summary, a proposed on-trip budget for the whole party (null if the traveler gave one), and one entry per day with a theme, the base city and an ordered list of stops. Each day concentrates on one area.',
     task: [
       'Outline the whole trip.',
-      'Include every must-visit place and, where they fit, places the traveler imported.',
+      'Include every must-visit place and, where they fit, places the traveler imported, under the names given for them.',
       'Plan lunch and dinner as real restaurants or food places, outdoor stops on dry days, and fewer stops on arrival and departure days.',
       'Never exceed the stop limit of a day, and never repeat a place.',
     ].join('\n'),
@@ -201,7 +201,7 @@ export interface TripRendering {
 }
 
 const EDIT_CONTRACT =
-  'Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. Never return the whole itinerary.';
+  'Answer with edits and a one or two sentence summary. Actions: "add" (dayNumber, startTime, stop), "remove" (activityId), "replace" (activityId, stop), "move" (activityId, dayNumber, startTime), "retime" (activityId, startTime, durationMinutes). Unused fields are null. hourAsked is true only when the request itself names the hour in startTime. Never return the whole itinerary.';
 
 export function repairPrompt(args: {
   trip: TripRendering;
@@ -213,7 +213,7 @@ export function repairPrompt(args: {
   return build({
     role: 'You repair a travel plan. Code has checked it and found problems it could not fix itself.',
     contract: EDIT_CONTRACT,
-    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep. A stop marked hourSet keeps its time if at all possible.',
+    task: 'Fix the listed problems with as few edits as possible. Do not touch anything else, and never remove a stop marked mustKeep.',
     profile: renderProfileForPrompt(args.profile, args.preferences),
     untrusted: { trip: args.trip },
     payload: { problems: args.problems },
@@ -305,6 +305,8 @@ export function parsePrompt(args: { text: string; today: string; profile?: Trave
     contract: [
       'Fill in only what the text says or clearly implies; use null or an empty list otherwise.',
       'Never invent dates. Resolve relative dates ("next Friday", "in May") against today, always in the future.',
+      'whenWords: the words of the text that say when the trip is, copied exactly; null, and no dates, when it does not say.',
+      'monthOnly: true when they name just a month or a season ("in May", "this summer"), so that the day is your guess; false when they say more ("late May", "from the 3rd", "at Easter").',
       'budgetAmount is for everyone together and the whole trip: multiply an amount per person or per day.',
       `interests must be chosen from: ${interests}.`,
     ].join(' '),

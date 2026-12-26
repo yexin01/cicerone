@@ -15,7 +15,14 @@ import {
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings, type PaceSettings } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
-import type { ActivityType, TravelMode, TravelPreferences, TripInput } from '../../../shared/schemas.ts';
+import type {
+  ActivityType,
+  LatLng,
+  PlaceProviderId,
+  TravelMode,
+  TravelPreferences,
+  TripInput,
+} from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import { CAPS } from './limits.ts';
 import { cleanName, cleanProse, nameKey } from './text.ts';
@@ -79,6 +86,33 @@ export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
   }));
   const named = places.filter((p) => p.name);
   return [...new Map(named.map((p) => [nameKey(p.name), p])).values()];
+}
+
+/** An imported place that says which one it is. */
+export interface PinnedPlace {
+  /** What the provider in use knows it by. */
+  id?: string;
+  /** Where to look for it. */
+  near?: LatLng;
+  /** Where it is even if nothing is found there. A position from Google is not ours to keep. */
+  pin?: LatLng;
+}
+
+/** Imports that were matched to a place, by the traveler or for them to check, or came with a pin; by name. */
+export function pinnedPlaces(
+  wishlist: TripInput['wishlist'],
+  provider: PlaceProviderId,
+): ReadonlyMap<string, PinnedPlace[]> {
+  const pinned = new Map<string, PinnedPlace[]>();
+  const places = (wishlist ?? []).flatMap((item) => item.places ?? []).slice(0, CAPS.importsRead);
+  for (const { name, place, location } of places) {
+    const id = place?.provider === provider ? place.id : undefined;
+    const near = place?.location ?? location;
+    const pin = location ?? (place?.provider === 'google' ? undefined : near);
+    const key = nameKey(cleanName(name));
+    if (key && (id || near)) pinned.set(key, [...(pinned.get(key) ?? []), { id, near, pin }]);
+  }
+  return pinned;
 }
 
 /** The request schemas only check the shape of a date: "2027-02-30" gets this far. */

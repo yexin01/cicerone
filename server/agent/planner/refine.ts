@@ -27,12 +27,15 @@ import { requireLlm } from '../../lib/llm.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas } from './areas.ts';
+import { listed } from './assemble.ts';
 import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
   freeTimeIn,
   languageCode,
+  NO_FREE_TIME,
+  pinnedPlaces,
   requireRealDates,
   travelDayWindow,
   type Moment,
@@ -54,7 +57,7 @@ import { askModel } from './model.ts';
 import { refinePrompt, type DayFacts } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
-import { fileStop, type Slot } from './schedule.ts';
+import { slotOf, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
 
@@ -83,18 +86,16 @@ export function frozenStops(itinerary: Itinerary, now: Moment): Set<string> {
   return frozen;
 }
 
-/** Days with nothing on them, as many as one answer can fill. The model has to be told what they hold. */
+/** Days with nothing on them that are not over. The model has to be told what they hold. */
 function emptyDaysOf(
   { days, logistics }: Itinerary,
   preferences: TravelPreferences,
-  { dayNumber, now }: { dayNumber?: number; now?: Moment },
+  now: Moment | undefined,
 ): DayFacts[] {
   const maxStops = paceSettings(preferences.pace).maxActivitiesPerDay;
   const numbers = days.map((day) => day.dayNumber);
   return days
-    .filter((day) => day.activities.length === 0 && (dayNumber === undefined || day.dayNumber === dayNumber))
-    .filter((day) => !now || day.date >= now.date)
-    .slice(0, Math.floor(CAPS.edits / maxStops))
+    .filter((day) => day.activities.length === 0 && (!now || day.date >= now.date))
     .map((day) => {
       const window = travelDayWindow(dayWindow(preferences), logistics, day.dayNumber, numbers);
       if (day.date === now?.date) window.start = Math.max(window.start, parseTime(now.time));
@@ -242,6 +243,12 @@ export async function refineTrip(
   };
   const resolver = createResolver(deps, lookups);
 
+  const empty = emptyDaysOf(original, preferences, now).filter((day) =>
+    dayNumber === undefined ? day.freeTime !== NO_FREE_TIME : day.dayNumber === dayNumber,
+  );
+  /** As many as one answer can fill. */
+  const toFill = empty.slice(0, Math.floor(CAPS.edits / paceSettings(preferences.pace).maxActivitiesPerDay));
+
   const isNamed = namedForChangeIn(req.instruction);
   const named = new Set(
     original.days
@@ -256,7 +263,7 @@ export async function refineTrip(
       instruction: req.instruction,
       dayNumber,
       now,
-      emptyDays: emptyDaysOf(original, preferences, { dayNumber, now }),
+      emptyDays: toFill,
       refused,
       profile: req.profile,
       preferences,
@@ -275,12 +282,14 @@ export async function refineTrip(
   const edits: Edit[] = await stage('draft', 'Working out what to change', () => ask());
 
   const areas = storedAreas(createAreaFinder(deps, lookups), original);
+  const pinned = pinnedPlaces(original.wishlist, deps.places.id);
   const finders = new Map<number, Promise<FindStop>>();
   const finderFor = async (day: DayPlan) =>
     createStopFinder(resolver, {
       destination: original.destination,
       home: await areas.areaOf(day),
       locateTown: areas.locateTown,
+      pinned,
     });
   const verify: VerifyStop = async (proposal, day) => {
     const finder = finders.get(day.dayNumber) ?? finderFor(day);
@@ -381,10 +390,16 @@ export async function refineTrip(
     };
   });
 
+  const filled = toFill.every(({ dayNumber: n }) => changed.has(n));
+  const later = filled ? empty.slice(toFill.length).map(({ dayNumber: n }) => `day ${n}`) : [];
+  const more = later.length > 0 ? [`Not planned yet: ${listed(later, 5)}. Ask again for the rest.`] : [];
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
-    changeSummary: clip([...new Set([...applied.notes.values(), ...applied.rejected])].join(' '), 1200),
+    changeSummary: clip(
+      [...new Set([...more, ...applied.notes.values(), ...applied.rejected])].join(' '),
+      1200,
+    ),
     warnings: [
       ...finished.warnings,
       ...providerWarnings(
@@ -408,10 +423,10 @@ function refineRules(
   const slots = new Map<string, Slot>();
   const holds = new Map<string, number>();
   for (const activity of checked.days.flatMap((d) => d.activities)) {
-    fileStop(activity, { slots, holds });
-    const time = tryParseTime(activity.time);
+    const time = tryParseTime(activity.time) ?? undefined;
+    slots.set(activity.id, slotOf(activity, time));
     // an edit keeps the rest of the plan where it was
-    if (time !== null) holds.set(activity.id, time);
+    if (time !== undefined) holds.set(activity.id, time);
   }
   const pace = paceSettings(preferences.pace);
   return {

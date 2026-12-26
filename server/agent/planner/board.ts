@@ -27,6 +27,7 @@ import {
 } from './schedule.ts';
 import { estimatedLeg, withLeg, withRoutedLegs, type TravelContext } from './travel.ts';
 import { weekdayName } from './prompts.ts';
+import { nameKey } from './text.ts';
 
 export interface Rules {
   windowFor: (day: DayPlan) => DayWindow;
@@ -137,7 +138,7 @@ function holdsOn(day: DayPlan, rules: Rules, window: DayWindow): ReadonlyMap<str
     if (hold === undefined) continue;
     const about = { date: day.date, window, hours: rules.hours(stop) };
     const slot = rules.slots.get(stop.id) ?? 'any';
-    holds.set(stop.id, stop.timeChosen ? hold : easedHold(hold, slot, stop, about));
+    holds.set(stop.id, easedHold(hold, slot, stop, about));
   }
   return holds;
 }
@@ -255,10 +256,15 @@ const replaceAt = (day: DayPlan, index: number, activity: Activity): DayPlan => 
 const withStop = (day: DayPlan, stop: Activity): DayPlan[] =>
   Array.from({ length: day.activities.length + 1 }, (_, at) => insert(day, stop, at));
 
-/** Going to another day costs a little more the further that day's stops are; another city is out. */
-function detour(activity: Activity, middle: LatLng | null | undefined): number {
-  if (!activity.coordinates || !middle) return 5;
-  const km = haversineMeters(activity.coordinates, middle) / 1000;
+/**
+ * Going to another day costs a little more the further that day's stops are; another city is out,
+ * also for a stop that is nowhere on the map.
+ */
+function detour(stop: Activity, from: DayPlan, to: DayPlan, middle = middleOf(to)): number {
+  if (!stop.coordinates || !middle) {
+    return nameKey(from.city ?? '') === nameKey(to.city ?? '') ? 5 : Number.POSITIVE_INFINITY;
+  }
+  const km = haversineMeters(stop.coordinates, middle) / 1000;
   return km > 40 ? Number.POSITIVE_INFINITY : 2 + Math.min(20, km);
 }
 
@@ -299,7 +305,7 @@ function bestChange(board: Board, from: number, stop: Activity, below: number): 
   }
 
   const others = days
-    .map((day, to) => ({ day, to, penalty: detour(stop, middles[to]) }))
+    .map((day, to) => ({ day, to, penalty: detour(stop, home, day, middles[to]) }))
     .filter(({ to, penalty }) => to !== from && Number.isFinite(penalty))
     .sort((a, b) => a.penalty - b.penalty || a.to - b.to);
   const hours = rules.hours(stop);
@@ -315,7 +321,7 @@ function bestChange(board: Board, from: number, stop: Activity, below: number): 
           [from, replaceAt(home, here, candidate)],
           [to, replaceAt(other, at, stop)],
         ],
-        penalty + detour(candidate, middles[from]),
+        penalty + detour(candidate, other, home, middles[from]),
       );
     }
     if (isMeal(rules, stop)) continue;
@@ -334,12 +340,15 @@ function bestChange(board: Board, from: number, stop: Activity, below: number): 
   return best;
 }
 
+/** One more thing to see, of many. */
+const LEAST_LOSS = 30;
+
 /**
  * What the traveler loses with a stop, on the scale of `ISSUE_WEIGHTS`: what has to be booked ahead is
  * what the trip is for, and a day keeps its meals.
  */
 const lossOf = (rules: Rules, stop: Activity) =>
-  stop.bookingRequired ? ISSUE_WEIGHTS.closed : isMeal(rules, stop) ? 60 : 30;
+  stop.bookingRequired ? ISSUE_WEIGHTS.closed : isMeal(rules, stop) ? 2 * LEAST_LOSS : LEAST_LOSS;
 
 const droppable = (rules: Rules, stop: Activity) =>
   movable(rules, stop) && !stop.isMandatory && !rules.keep.has(stop.id);
@@ -580,21 +589,21 @@ export function repairDays(
   };
 
   /**
-   * What one day had no room for goes wherever there is some, the nearest day first: a meal only
-   * where that meal is missing, and a main sight also in place of a lesser one.
+   * What one day had no room for goes wherever there is some, the nearest day first. A main sight
+   * may take the place of a lesser one, and so may a meal, on a day that has none like it.
    */
   const takeBack = (start: DayPlan[]): DayPlan[] => {
     let days = start;
     const there = new Set(days.flatMap((day) => day.activities.map((a) => a.id)));
     const left = drafted
-      .flatMap((home) => home.activities.map((stop) => ({ stop, home: home.dayNumber })))
+      .flatMap((home) => home.activities.map((stop) => ({ stop, home })))
       .filter(({ stop }) => !there.has(stop.id))
       .sort((a, b) => lossOf(rules, b.stop) - lossOf(rules, a.stop));
     for (let next = left.shift(); next; next = left.shift()) {
       const { stop, home } = next;
       const slot = rules.slots.get(stop.id);
       const near = days
-        .map((day) => ({ day, far: day.dayNumber === home ? 0 : detour(stop, middleOf(day)) }))
+        .map((day) => ({ day, far: day.dayNumber === home.dayNumber ? 0 : detour(stop, home, day) }))
         .filter(({ day, far }) => {
           const taken = isMeal(rules, stop) && day.activities.some((a) => rules.slots.get(a.id) === slot);
           return Number.isFinite(far) && !taken;
@@ -609,14 +618,14 @@ export function repairDays(
         if (seat) put(day, seat);
         return seat !== undefined;
       });
-      if (free || !stop.bookingRequired) continue;
+      if (free || lossOf(rules, stop) <= LEAST_LOSS) continue;
       near.some((day) =>
         day.activities.some((out) => {
-          const lesser = droppable(rules, out) && !out.bookingRequired && !isMeal(rules, out);
+          const lesser = droppable(rules, out) && lossOf(rules, out) <= LEAST_LOSS;
           const seat = lesser ? seated(day, stop, out) : undefined;
           if (!seat) return false;
           put(day, seat);
-          left.push({ stop: out, home: day.dayNumber });
+          left.push({ stop: out, home: day });
           return true;
         }),
       );

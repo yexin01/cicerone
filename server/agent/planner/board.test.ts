@@ -24,6 +24,10 @@ const at = (id: string, time: string, extra: Partial<Activity> = {}): Activity =
     ...extra,
   });
 
+/** Nobody could say where this is. */
+const lost = (id: string, time: string, extra: Partial<Activity> = {}) =>
+  at(id, time, { coordinates: undefined, place: undefined, verification: 'unverified', ...extra });
+
 const days = (...lists: Activity[][]): DayPlan[] =>
   lists.map((activities, i) => ({ date: DATES[i] as string, dayNumber: i + 1, activities }));
 
@@ -41,16 +45,16 @@ function rules(opening: Record<string, OpeningHours> = {}, extra: Partial<Rules>
   };
 }
 
-function repair(plan: DayPlan[], r: Rules) {
+function repair(plan: DayPlan[], r: Rules, drafted = plan) {
   const legs = createLegBook(
     testDeps(),
     { modes: ['walk'], preferences: {}, currency: 'EUR' },
     { limits: LIMITS, signal: live(), left: () => 1_000 },
   );
-  const days = repairDays(plan, r, legs);
+  const days = repairDays(plan, r, legs, drafted);
   return {
     days,
-    notes: [...repairNotes(plan, days, r).values()],
+    notes: [...repairNotes(drafted, days, r).values()],
     ids: days.map((d) => d.activities.map((a) => a.id)),
     issues: days.flatMap((d) => issuesOf(d, r)),
   };
@@ -129,6 +133,17 @@ describe('repairDays', () => {
     );
     expect(result.issues).toEqual([]);
     expect(result.days[0]?.activities.map((a) => a.durationMinutes)).toEqual([60, 180, 60, 180]);
+  });
+
+  it.each([
+    ['the other city', ['Rome', 'Florence'], [4, 1]],
+    ['the same city', ['Rome', 'Rome'], [4, 2]],
+  ])('moves nothing it cannot place to a day in %s, or else it does', (_name, cities, stops) => {
+    const full = ['a', 'b', 'c', 'd', 'e'].map((id, i) => lost(id, `${9 + 2 * i}:00`.padStart(5, '0')));
+    const plan = days(full, [lost('garden', '09:00')]).map((day, i) => ({ ...day, city: cities[i] }));
+    const result = repair(plan, rules());
+    expect(result.issues).toEqual([]);
+    expect(result.ids.map((ids) => ids.length)).toEqual(stops);
   });
 
   it('leaves nothing out while another day has room for it', () => {
@@ -284,6 +299,16 @@ describe('repairDays', () => {
     );
     expect(result.issues).toEqual([]);
     expect(timesOf(result.days[0])).toEqual(['20:30 dinner']);
+  });
+
+  it('has dinner rather than one more sight, also when an earlier repair left it out', () => {
+    const sights = ['a', 'b', 'c', 'd'].map((id, i) => lasting(id, `${9 + 3 * i}:00`.padStart(5, '0'), 180));
+    const dinner = at('dinner', '20:00', { type: 'food' });
+    const held = meals({}, { dinner: ['dinner', '20:00'] });
+    const result = repair(days(sights), held, days([...sights, dinner]));
+    expect(result.issues).toEqual([]);
+    expect(result.ids[0]).toHaveLength(4);
+    expect(result.ids[0]).toContain('dinner');
   });
 
   it('never has lunch in the evening', () => {

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addMinutesToTime, parseTime } from '../../../shared/engine/index.ts';
+import { addMinutesToTime, applyOps, parseTime } from '../../../shared/engine/index.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
 import type { Edit } from './llmSchemas.ts';
@@ -47,6 +47,7 @@ const edit = (action: Edit['action'], activityId: string | null, extra: Partial<
   activityId,
   dayNumber: null,
   startTime: null,
+  hourAsked: false,
   durationMinutes: null,
   stop: null,
   ...extra,
@@ -482,6 +483,31 @@ describe('refineTrip: a day with nothing on it', () => {
     expect(emptyDaysIn(prompts[0])).toContain('"freeTime":"16:20-22:00"');
   });
 
+  it('says which of many days are still to be planned', async () => {
+    const days = Array.from({ length: 9 }, (_, i) => ({
+      dayNumber: i + 1,
+      date: `2027-04-0${i + 1}`,
+      title: `Day ${i + 1}`,
+      activities: [],
+    }));
+    const itinerary: Itinerary = {
+      ...trip,
+      startDate: '2027-04-01',
+      durationDays: 9,
+      days,
+      logistics: { ...trip.logistics, arrival: { type: 'flight', location: 'FCO', time: '23:30' } },
+    };
+    const names = romePlaces().map((place) => place.name);
+    const { deps, prompts } = editing(
+      [2, 3, 4, 5, 6].map((day) => edit('add', null, { dayNumber: day, stop: stop(names[day] ?? '') })),
+    );
+    const { changeSummary } = await refine({ itinerary, instruction: 'Plan the empty days' }, { deps });
+    // nobody plans the evening of a landing at half past eleven
+    expect(emptyDaysIn(prompts[0])).toMatch(/"dayNumber":2.*"dayNumber":6/);
+    expect(emptyDaysIn(prompts[0])).not.toMatch(/"dayNumber":[17]/);
+    expect(changeSummary).toMatch(/^Not planned yet: day 7, day 8, day 9\. Ask again for the rest\. Added /);
+  });
+
   it('is filled in demo mode, with nothing that another day has', async () => {
     const deps = testDeps();
     const { itinerary: planned } = await plan({ durationDays: 3 }, { deps });
@@ -570,6 +596,49 @@ describe('refineTrip: a trip that is under way', () => {
       );
       expect(titlesOf(result.itinerary)[0]).not.toContain('Pantheon');
     }
+  });
+});
+
+describe('refineTrip: an hour in the request', () => {
+  /** The hours of the first day once a stop before the change is taken out. */
+  const afterwards = async (hourAsked: boolean, change: (asked: Partial<Edit>) => Edit) => {
+    const { deps } = editing([change({ startTime: '18:30', hourAsked })]);
+    const { itinerary } = await refine({ itinerary: trip, instruction: 'later' }, { deps });
+    const earlier = { op: 'remove_activity', activityId: idOf('Trevi Fountain') } as const;
+    return applyOps(itinerary, [earlier]).itinerary.days[0]?.activities.map((a) => a.time);
+  };
+
+  it.each<[string, (asked: Partial<Edit>) => Edit]>([
+    ['retime', (asked) => edit('retime', idOf('Spanish Steps'), asked)],
+    ['move', (asked) => edit('move', idOf('Colosseum'), { dayNumber: 1, ...asked })],
+    ['add', (asked) => edit('add', null, { dayNumber: 1, stop: stop('Piazza Navona'), ...asked })],
+    ['replace', (asked) => edit('replace', idOf('Spanish Steps'), { stop: stop('Piazza Navona'), ...asked })],
+  ])('is left alone by later changes: %s', async (_action, change) => {
+    expect(await afterwards(true, change)).toContain('18:30');
+    // one that the model picked gives way like any other
+    expect(await afterwards(false, change)).not.toContain('18:30');
+  });
+});
+
+describe('refineTrip: a stop from the imports', () => {
+  it('is the place the traveler confirmed', async () => {
+    const across = near(0.03);
+    const spy = editing([edit('add', null, { dayNumber: 2, stop: stop('Bar Nove', { type: 'food' }) })]);
+    const places = fakePlaces([
+      ...romePlaces(),
+      { name: 'Bar Nove', location: near(0.001), types: ['cafe'] },
+      { name: 'Bar Nove Prati', location: across, types: ['cafe'] },
+    ]);
+    const saved = { name: 'Bar Nove', location: across };
+    const itinerary: Itinerary = {
+      ...trip,
+      wishlist: [{ id: 'w', type: 'url', content: '', places: [saved] }],
+    };
+    const result = await refine(
+      { itinerary, instruction: 'add Bar Nove' },
+      { deps: { ...spy.deps, places } },
+    );
+    expect(stopNamed(result.itinerary, 'Bar Nove').coordinates).toEqual(across);
   });
 });
 

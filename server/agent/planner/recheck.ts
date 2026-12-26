@@ -13,11 +13,11 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, storedAreas } from './areas.ts';
 import { runClock, tolerate } from './async.ts';
-import { languageCode, requireRealDates } from './context.ts';
+import { languageCode, pinnedPlaces, requireRealDates } from './context.ts';
 import { forecast, namesUnconfirmed, providerWarnings } from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
-import { createResolver, createStopFinder, placeRef, type Resolver } from './resolve.ts';
+import { createResolver, createStopFinder, placeRef, type Resolver, type Whereabouts } from './resolve.ts';
 import { locateStay, townOfStay } from './stay.ts';
 
 /** Entries of the traveler's own that name no place, unless a place was picked for them. */
@@ -34,7 +34,7 @@ interface Looked {
 async function lookAt(
   deps: AppDeps,
   resolver: Resolver,
-  areas: ReturnType<typeof storedAreas>,
+  where: ReturnType<typeof storedAreas> & Pick<Whereabouts, 'pinned'>,
   itinerary: Itinerary,
   day: DayPlan,
   activity: Activity,
@@ -71,8 +71,9 @@ async function lookAt(
     destination,
     home: activity.coordinates
       ? { center: activity.coordinates, radiusMeters: CITY_RADIUS_METERS }
-      : await areas.areaOf(day),
-    locateTown: areas.locateTown,
+      : await where.areaOf(day),
+    locateTown: where.locateTown,
+    pinned: where.pinned,
   });
   const found = await findStop(
     { name: title, query: `${title}, ${city}`, type: activity.type },
@@ -133,7 +134,10 @@ export async function verifyTrip(
     left: () => within(Infinity, limits.finishMs),
   };
   const resolver = createResolver(deps, lookups);
-  const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
+  const where = {
+    ...storedAreas(createAreaFinder(deps, lookups), itinerary),
+    pinned: pinnedPlaces(itinerary.wishlist, deps.places.id),
+  };
 
   const stops = itinerary.days.flatMap((day) =>
     day.activities.filter(isAsked).map((activity) => ({ day, activity })),
@@ -150,7 +154,7 @@ export async function verifyTrip(
       CAPS.lookupConcurrency,
       ({ day, activity }, i) =>
         i < CAPS.verifyActivities
-          ? lookAt(deps, resolver, areas, itinerary, day, activity)
+          ? lookAt(deps, resolver, where, itinerary, day, activity)
           : Promise.resolve<Looked>({ activity, details: null, checked: false }),
       signal,
     ),
