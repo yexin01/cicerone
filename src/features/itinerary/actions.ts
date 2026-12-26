@@ -5,12 +5,9 @@
 
 import { dismissUndoToast, toastWithUndo } from '../../components/trip/undo.ts';
 import { toast } from '../../components/ui/index.ts';
-import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
-import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { paidFor } from '../../lib/trip/labels.ts';
-import { slotOnDay } from '../../lib/trip/placing.ts';
 import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
@@ -35,9 +32,6 @@ const tripOf = (tripId: string): Itinerary | undefined => {
   const { trips } = useTripsStore.getState();
   return Object.hasOwn(trips, tripId) ? trips[tripId] : undefined;
 };
-
-const preferencesOf = (trip: Itinerary) =>
-  effectivePreferences(trip, useProfileStore.getState().profile.preferences);
 
 export function createActions(tripId: string, host: ActionHost) {
   /**
@@ -101,10 +95,6 @@ export function createActions(tripId: string, host: ActionHost) {
       const found = find(activityId);
       if (!trip || !found) return false;
       const { day, activity } = found;
-      const target = trip.days.find((d) => d.dayNumber === toDayNumber);
-      if (toIndex === undefined && target && target !== day) {
-        toIndex = slotOnDay(target, activity, preferencesOf(trip));
-      }
       const label =
         day.dayNumber === toDayNumber
           ? `Reorder ${activity.title}`
@@ -270,7 +260,7 @@ export function createActions(tripId: string, host: ActionHost) {
       const day = trip?.days.find((d) => d.dayNumber === placement.dayNumber);
       if (!trip || !day) return null;
       const known = new Set(trip.days.flatMap((d) => d.activities.map((a) => a.id)));
-      const op = addStopOp(day, draft, placement, preferencesOf(trip));
+      const op = addStopOp(trip, day, draft, placement);
       if (!apply([op], `Add ${draft.title} to day ${day.dayNumber}`)) return null;
       const added = tripOf(tripId)
         ?.days.flatMap((d) => d.activities)

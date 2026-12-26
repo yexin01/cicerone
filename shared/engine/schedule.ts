@@ -11,10 +11,10 @@ import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
 import {
   EARLIEST_EVENING,
-  EVENING,
   EVENING_TAG,
   SMALL_HOURS_END,
   clearStaleLegs,
+  dinnerIndex,
   indexByTime,
   isForTheEvening,
   isNightOwl,
@@ -285,8 +285,9 @@ function detourMeters(activities: ReadonlyArray<Activity>, index: number, point:
 
 /**
  * Adds an activity to a day and reschedules it. An activity with a `time` goes where that time
- * belongs; one without goes where it causes the fewest conflicts, then ahead of dinner, then with the
- * least detour, then the earliest finish. Existing stops are only ever pushed later, never pulled earlier.
+ * belongs, a night out without one at the end; any other goes where it causes the fewest conflicts, then
+ * ahead of dinner, then with the least detour, then the earliest finish. Existing stops are only ever
+ * pushed later, never pulled earlier.
  */
 export function insertActivityAtBestSlot(
   day: DayPlan,
@@ -332,13 +333,10 @@ export function insertActivityAtBestSlot(
   // Never after a past-midnight stop: that would turn it into an early-morning one and move it.
   const late = starts.findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   const lastIndex = late === -1 ? day.activities.length : late;
-  // By the time dinner is over, a museum is closed and a park is dark.
-  const dinner = isNightOwl(item.type)
-    ? -1
-    : day.activities.findIndex((a, i) => isNightOwl(a.type) && (starts[i] ?? 0) >= EVENING);
+  const dinner = isNightOwl(item.type) ? -1 : dinnerIndex(day.activities);
 
   let best: { result: RetimeResult & { index: number }; score: number[] } | null = null;
-  for (let index = 0; index <= lastIndex; index++) {
+  for (let index = item.type === 'nightlife' ? lastIndex : 0; index <= lastIndex; index++) {
     const result = insertAt(index);
     const conflicts = Object.values(result.warnings).flat().length;
     // A late-night stop would otherwise give every candidate the same finish.
@@ -354,6 +352,17 @@ export function insertActivityAtBestSlot(
     if (!best || lexicographicallyLess(score, best.score)) best = { result, score };
   }
   return best?.result ?? insertAt(lastIndex);
+}
+
+/**
+ * The position on a day of a stop that comes from another one. A meal, a night out, a view at sunset, a
+ * journey and blocked time keep their hour; when a sight was planned on the day it leaves says nothing
+ * about this one.
+ */
+export function slotOnDay(day: DayPlan, activity: Activity, dayEnd?: string): number {
+  const stop: Omit<Activity, 'time'> & { time?: string } = { ...activity };
+  if (!isFixedActivity(activity) && !isTimeBound(activity)) delete stop.time;
+  return insertActivityAtBestSlot(day, stop, dayEnd ? { dayEnd } : {}).index;
 }
 
 function lexicographicallyLess(a: number[], b: number[]): boolean {

@@ -7,6 +7,7 @@ import {
   insertActivityAtBestSlot,
   isFixedActivity,
   retimeDay,
+  slotOnDay,
   sortDayByTime,
 } from './schedule.ts';
 import { parseTime } from './time.ts';
@@ -288,10 +289,59 @@ describe('insertActivityAtBestSlot', () => {
     expect(last.warnings).toEqual({});
   });
 
+  it('ends the day with a night out, wherever the bar is', () => {
+    const list = [
+      at('museum', '10:00', 0),
+      at('dinner', '19:30', 0.05, { type: 'food' }),
+      at('club', '00:30', 0.05, { type: 'nightlife' }),
+    ];
+    const bar = withoutTime(at('new', '00:00', 0, { type: 'nightlife' }));
+    expect(ids(insertActivityAtBestSlot(day(list.slice(0, 2)), bar).day)).toEqual([
+      'museum',
+      'dinner',
+      'new',
+    ]);
+    expect(ids(insertActivityAtBestSlot(day(list), bar).day)).toEqual(['museum', 'dinner', 'new', 'club']);
+  });
+
   it('fills an empty day', () => {
     const untimed = withoutTime(act('new', '00:00'));
     expect(times(insertActivityAtBestSlot(day([]), untimed).day)).toEqual(['09:00']);
     expect(times(insertActivityAtBestSlot(day([]), untimed, { dayStart: '10:30' }).day)).toEqual(['10:30']);
+  });
+});
+
+describe('the place of a stop that comes from another day', () => {
+  const list = [
+    act('museum', '10:00'),
+    act('lunch', '12:30', { type: 'food' }),
+    act('park', '14:30'),
+    act('dinner', '20:00', { type: 'food', durationMinutes: 90 }),
+  ];
+  const full = day(list);
+
+  it('is not behind dinner for a sight, whatever the hour it had', () => {
+    for (const time of ['09:00', '15:00', '21:30']) {
+      expect(slotOnDay(full, act('gallery', time), '22:00')).toBeLessThan(4);
+    }
+  });
+
+  it('is where the hour belongs for what has one', () => {
+    expect(slotOnDay(full, act('lunch2', '13:00', { type: 'food' }))).toBe(2);
+    expect(slotOnDay(full, act('bar', '22:30', { type: 'nightlife' }))).toBe(4);
+    expect(slotOnDay(full, act('call', '15:45', { type: 'blocked' }))).toBe(3);
+    expect(slotOnDay(full, act('sunset', '18:30', { type: 'nature', tags: ['evening'] }))).toBe(3);
+    expect(slotOnDay(full, act('concert', '21:45', { tags: ['evening'] }))).toBe(4);
+    expect(slotOnDay(full, act('tour', '09:00', { isLocked: true }))).toBe(0);
+  });
+
+  it('is ahead of the stops after midnight', () => {
+    const night = day([...list, act('club', '00:30', { type: 'nightlife' })]);
+    expect(slotOnDay(night, act('gallery', '15:00'))).toBeLessThan(5);
+  });
+
+  it('is the only one on an empty day', () => {
+    expect(slotOnDay(day([]), act('gallery', '15:00'))).toBe(0);
   });
 });
 

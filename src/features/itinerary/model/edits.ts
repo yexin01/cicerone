@@ -3,7 +3,7 @@
 import { SMALL_HOURS_END, isFixedActivity, timelineStarts } from '../../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../../shared/engine/time.ts';
 import type { ItineraryOp, NewActivity } from '../../../../shared/ops.ts';
-import type { Activity, DayPlan, TravelPreferences } from '../../../../shared/schemas.ts';
+import type { Activity, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
 import { slotFor } from '../../../lib/trip/placing.ts';
 
 /** Stops the traveler pinned down: they are not dragged or nudged until unlocked. */
@@ -89,10 +89,10 @@ function belongsAfter(activities: Activity[], index: number, time: string | unde
  * "+" was pressed: an evening concert put in after breakfast would push the whole day behind it.
  */
 export function addStopOp(
+  trip: Itinerary,
   day: DayPlan,
   draft: NewActivity,
   placement: Omit<Placement, 'dayNumber'> = {},
-  preferences?: TravelPreferences,
 ): ItineraryOp {
   const base = { op: 'add_activity' as const, dayNumber: day.dayNumber, activity: draft };
   const after = day.activities.findIndex((a) => a.id === placement.afterId);
@@ -100,20 +100,7 @@ export function addStopOp(
     return { ...base, afterActivityId: placement.afterId };
   }
   if (placement.index !== undefined) return { ...base, index: placement.index };
-  const index = slotFor(
-    day,
-    {
-      ...draft,
-      id: 'draft',
-      description: draft.description ?? '',
-      location: draft.location ?? '',
-      estimatedCost: draft.estimatedCost ?? 0,
-      isLocked: false,
-      feedback: 'neutral',
-    },
-    preferences,
-  );
-  return { ...base, index };
+  return { ...base, index: slotFor(trip, day, draft) };
 }
 
 /** Removes everything that was not pinned down. A title and summary go with the plan they are about. */

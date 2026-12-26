@@ -1,20 +1,15 @@
-/** Where a stop goes on a day, when only the day has been said. */
+/** Where a new stop goes on a day, when only the day has been said. */
 
-import { insertActivityAtBestSlot, isFixedActivity, isTimeBound } from '../../../shared/engine/schedule.ts';
-import type { Activity, DayPlan, TravelPreferences } from '../../../shared/schemas.ts';
+import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
+import type { NewActivity } from '../../../shared/ops.ts';
+import type { DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import { getProfileForRequest } from '../stores/profile.ts';
+import { effectivePreferences } from './itinerary.ts';
 
-type Untimed = Omit<Activity, 'time'> & { time?: string };
-
-/** The position on a day where a stop belongs at its time or, without one, disturbs the plan least. */
-export const slotFor = (day: DayPlan, stop: Untimed, preferences?: TravelPreferences): number =>
-  insertActivityAtBestSlot(day, stop, preferences?.dayEnd ? { dayEnd: preferences.dayEnd } : {}).index;
-
-/**
- * The same for a stop that comes from another day. A meal, a night out, a view at sunset, a journey and
- * blocked time keep their hour; when a sight was planned on the day it leaves says nothing about this one.
- */
-export function slotOnDay(day: DayPlan, activity: Activity, preferences?: TravelPreferences): number {
-  const stop: Untimed = { ...activity };
-  if (!isFixedActivity(activity) && !isTimeBound(activity)) delete stop.time;
-  return slotFor(day, stop, preferences);
+/** The position where the stop belongs at its time or, without one, disturbs the plan least. */
+export function slotFor(trip: Itinerary, day: DayPlan, stop: NewActivity): number {
+  const { dayEnd } = effectivePreferences(trip, getProfileForRequest().preferences);
+  const blank = { description: '', location: '', estimatedCost: 0, isLocked: false } as const;
+  const candidate = { ...blank, feedback: 'neutral' as const, ...stop, id: 'new' };
+  return insertActivityAtBestSlot(day, candidate, dayEnd ? { dayEnd } : {}).index;
 }

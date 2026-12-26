@@ -26,7 +26,6 @@ import type {
   OpeningHours,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
-import { slotOnDay } from '../../../lib/trip/placing.ts';
 import {
   locate,
   staysPut,
@@ -175,7 +174,6 @@ function otherDays(context: FixContext, at: Located, note: string): Candidate[] 
           op: 'move_activity' as const,
           activityId: activity.id,
           toDayNumber: d.dayNumber,
-          toIndex: slotOnDay(d, activity, context.preferences),
         },
       ],
     }));

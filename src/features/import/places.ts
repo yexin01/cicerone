@@ -4,11 +4,11 @@
  * the source used, the place id and coordinates.
  */
 
+import { slotFor } from '../../lib/trip/placing.ts';
 import { destinationNow } from '../../lib/trip/selectors.ts';
 import { bestDayForPlace, sameName } from '../../../shared/engine/bestDay.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
-import { insertActivityAtBestSlot } from '../../../shared/engine/schedule.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type {
@@ -173,15 +173,7 @@ export function planStops(
     const day = draft.days.find((d) => d.dayNumber === dayNumber);
     if (!day) continue;
     const activity = activityFor(extracted, item);
-    const { index } = insertActivityAtBestSlot(day, {
-      description: '',
-      location: '',
-      estimatedCost: 0,
-      isLocked: false,
-      feedback: 'neutral',
-      ...activity,
-      id: `candidate-${ops.length}`,
-    });
+    const index = slotFor(draft, day, activity);
     const op: ItineraryOp = { op: 'add_activity', dayNumber: day.dayNumber, index, activity };
     ops.push(op);
     days.add(day.dayNumber);

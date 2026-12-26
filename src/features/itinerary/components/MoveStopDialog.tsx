@@ -5,7 +5,7 @@ import { Button, Dialog, Field, Select } from '../../../components/ui/index.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
-import { slotOnDay } from '../../../lib/trip/placing.ts';
+import { slotOnDay } from '../../../../shared/engine/schedule.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { locate } from '../model/drag.ts';
 
@@ -29,7 +29,9 @@ export default function MoveStopDialog({ tripId, activityId, onMove, onClose }: 
   const sameDay = day === found.day.dayNumber;
   // Positions count the other stops; by default the stop stays where it is, or goes where it fits best.
   const suggested =
-    sameDay || !target ? found.index : slotOnDay(target, found.activity, effectivePreferences(trip, profile));
+    sameDay || !target
+      ? found.index
+      : slotOnDay(target, found.activity, effectivePreferences(trip, profile).dayEnd);
   const index = Math.min(Number(position ?? suggested), others.length);
   const unchanged = sameDay && index === found.index;
   const blocked = found.activity.type === 'blocked';
