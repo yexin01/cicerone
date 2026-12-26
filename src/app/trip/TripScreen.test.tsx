@@ -88,6 +88,7 @@ describe('TripScreen', () => {
       withAccounts();
       open('nope');
       expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+      expect(screen.getByText(/^If it is your trip, sign in .* ask them for a share link\.$/)).toBeVisible();
     });
 
     it('waits for the account before it calls the trip missing, and opens it when it comes', () => {
