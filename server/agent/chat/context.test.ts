@@ -1,7 +1,7 @@
 /** What the model is told: the history it gets and the system prompt around it. */
 import { describe, expect, it } from 'vitest';
 import { act, trip } from '../../../shared/__fixtures__/builders.ts';
-import { TravelerProfileSchema } from '../../../shared/profile.ts';
+import { TravelerProfileSchema, type TravelerProfile } from '../../../shared/profile.ts';
 import type { ChatMessage } from '../../../shared/schemas.ts';
 import { createTestDeps } from '../../testing.ts';
 import { buildHistory, HISTORY_CHARS } from './history.ts';
@@ -92,6 +92,18 @@ describe('systemPrompt', () => {
     const req = chatRequest('hi', { itinerary });
     const view = readTripView(systemPrompt(createTestDeps(), req, buildHistory(req.messages)));
     expect(view.days[0]?.stops.map((s) => s.id)).toEqual(['dinner', 'bar']);
+  });
+
+  it('names distances and temperatures as the app shows them', () => {
+    const said = (profile?: TravelerProfile) => {
+      const req = chatRequest('hi', { itinerary: romeTrip(), ...(profile ? { profile } : {}) });
+      return systemPrompt(createTestDeps(), req, buildHistory(req.messages));
+    };
+    expect(said(TravelerProfileSchema.parse({ units: 'imperial' }))).toMatch(/miles .*°F/);
+    for (const text of [said(TravelerProfileSchema.parse({})), said()]) {
+      expect(text).toMatch(/kilometers .*°C/);
+      expect(text).not.toContain('°F');
+    }
   });
 
   it('says what reference mode and Google names allow', () => {

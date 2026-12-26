@@ -20,13 +20,18 @@ const TYPES: ReadonlyArray<{ type: ActivityType; match: RegExp; own: string; min
   },
   {
     type: 'culture',
-    match: /museum|gallery|church|cathedral|monument|castle|historic|temple/i,
+    match: /museum|gallery|church|cathedral|monument|castle|historic|temple|attraction|theat(re|er)/i,
     own: 'Sight to see',
     minutes: 90,
   },
-  { type: 'nature', match: /park|garden|viewpoint|beach|nature|hill/i, own: 'Time outdoors', minutes: 60 },
+  {
+    type: 'nature',
+    match: /park(?!ing)|garden|viewpoint|beach|natur|hill/i,
+    own: 'Time outdoors',
+    minutes: 60,
+  },
   { type: 'shopping', match: /shop|market|store/i, own: 'Shopping stop', minutes: 60 },
-  { type: 'nightlife', match: /night|club|pub/i, own: 'Evening out', minutes: 90 },
+  { type: 'nightlife', match: /night|club|pub\b/i, own: 'Evening out', minutes: 90 },
 ];
 
 /** The single search of an activity line ("Looking up coffee near Trastevere"), in the agent's words. */
@@ -45,14 +50,15 @@ export function activityFor(
   options: { ownName: boolean; searched?: string },
 ): NewActivity {
   const keepName = place.provider !== 'google' || options.ownName;
+  // The first that says something decides: a coffee museum is a museum, whatever its name.
   const described = [
     place.primaryTypeLabel,
     place.primaryType,
     ...(place.types ?? []),
     options.searched,
-    keepName ? place.name : '',
-  ].join(' ');
-  const kind = TYPES.find(({ match }) => match.test(described));
+    keepName ? place.name : undefined,
+  ];
+  const [kind] = described.flatMap((text = '') => TYPES.find(({ match }) => match.test(text)) ?? []);
   const own = options.searched?.trim() || kind?.own || 'Saved place';
   return {
     title: (keepName ? place.name : own.charAt(0).toUpperCase() + own.slice(1)).slice(0, 200),

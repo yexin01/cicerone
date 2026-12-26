@@ -676,7 +676,8 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       'Propose edits to the open trip for the traveler to accept or dismiss. The only way to change it. Put all related edits in one call, using the ids shown in the trip. Days are added and removed only at the end of the trip, with durationDays.',
     parameters: ProposalParameters,
     maxCalls: 4,
-    timeoutMs: 45_000,
+    // more than all lookups together may take, so that no card is followed by a failure
+    timeoutMs: 50_000,
     fallbackLabel: 'Drafting changes to your plan',
     run: async ({ summary, rationale, ops }, { signal, emit }) => {
       const draft = draftOps(turn, itinerary, ops);
@@ -701,7 +702,6 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       if (attached.problems.length > 0) return refusal(attached.problems);
 
       const { itinerary: edited, changedDayNumbers } = dryRun(draft.ops);
-      const hours = await hoursFor(turn, edited, changedDayNumbers, attached.hours, resolver, signal);
       throwIfAborted(signal);
 
       const rest = rationale ? oneLine(withoutUrls(rationale), 400) : '';
@@ -713,6 +713,9 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       });
       turn.flags.proposed = true;
       await emit({ type: 'proposal', change });
+
+      // after the card, which does not need them: the open map answers for one place a second
+      const hours = await hoursFor(turn, edited, changedDayNumbers, attached.hours, resolver, signal);
 
       return {
         proposed: true,

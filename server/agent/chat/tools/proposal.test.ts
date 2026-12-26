@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
@@ -476,5 +476,21 @@ describe('propose_changes', () => {
     expect(result.warningsAfter).toContainEqual(
       expect.objectContaining({ code: 'closed', stop: 'Shut Museum' }),
     );
+  });
+
+  it('shows the card without waiting for the opening hours of the day', async () => {
+    let answer = () => {};
+    const slow = {
+      ...stubPlaces().provider,
+      getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
+    };
+    const h = setup(slow);
+    const called = h.call('propose_changes', {
+      summary: 'No lunch',
+      ops: [{ op: 'remove_activity', activityId: 'lunch' }],
+    });
+    await vi.waitFor(() => expect(h.of('proposal')).toHaveLength(1));
+    answer();
+    expect(await called).toMatchObject({ proposed: true });
   });
 });
