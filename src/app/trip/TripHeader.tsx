@@ -251,7 +251,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
         <HealthChip tripId={tripId} />
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {isTripHappeningToday(trip, now) ? (
           <LinkButton
             to={`/trip/${tripId}/today`}

@@ -34,7 +34,7 @@ export function TransferFields({
         <Field label={`${noun} time`} optional error={timeError} className="w-40">
           <TimeInput value={value.time} onValueChange={(time) => set({ time })} />
         </Field>
-        <Field label={`${noun} airport or station`} optional className="min-w-48 flex-1">
+        <Field label={`${noun} airport or station`} optional className="min-w-[min(12rem,100%)] flex-1">
           <Input
             maxLength={200}
             value={value.location}
@@ -42,7 +42,7 @@ export function TransferFields({
           />
         </Field>
         {value.reference !== undefined ? (
-          <Field label={`${noun} flight, train or booking number`} className="min-w-48 flex-1">
+          <Field label={`${noun} flight, train or booking number`} className="min-w-[min(12rem,100%)] flex-1">
             <Input
               maxLength={100}
               value={value.reference}
