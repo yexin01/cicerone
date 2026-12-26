@@ -28,8 +28,8 @@ export interface Limits {
   draftStageMs: number;
   /**
    * One place search, and one fetch of details. Both include the wait for a turn: the free services
-   * take one request a second from the whole server, whoever else is planning. A service that does not
-   * answer is given up much sooner, by its own provider.
+   * take one request a second from the whole server, whoever else is planning, and let forty wait. A
+   * service that does not answer is given up much sooner, by its own provider.
    */
   lookupMs: number;
   detailsMs: number;
@@ -38,8 +38,8 @@ export interface Limits {
   /** Looking up the must-sees, before anything is drafted. */
   wishesMs: number;
   /**
-   * The time spent searching, and separately fetching details, over a whole run. A long trip earns
-   * more, up to twice this.
+   * The time spent searching, and separately fetching details, over a whole run. A week takes half a
+   * minute, and three planned at once take turns. A long trip earns more, up to twice this.
    */
   verifyStageMs: number;
   /** Legs of one day, and all routing of a run. The rest of the legs are estimated. */
@@ -70,11 +70,11 @@ export const LIMITS: Limits = {
   outlineMs: 170_000,
   dayMs: 45_000,
   draftStageMs: 60_000,
-  lookupMs: 20_000,
-  detailsMs: 15_000,
+  lookupMs: 45_000,
+  detailsMs: 45_000,
   geocodeStageMs: 30_000,
   wishesMs: 30_000,
-  verifyStageMs: 45_000,
+  verifyStageMs: 90_000,
   routingMs: 12_000,
   routeStageMs: 75_000,
   repairMs: 25_000,

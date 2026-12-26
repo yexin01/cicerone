@@ -13,7 +13,8 @@ import {
   setupMswServer,
   url,
 } from '../../test/msw/server.ts';
-import { registerShareBackend, SharedTripPage, type ShareBackend } from './index.ts';
+import { SharedTripPage } from './index.ts';
+import { registerShareBackend, type ShareBackend } from './shareBackend.ts';
 
 // The map is its own feature, with its own tests; jsdom cannot draw it.
 vi.mock('../map/index.ts', () => ({ TripMap: () => <p>Map</p> }));

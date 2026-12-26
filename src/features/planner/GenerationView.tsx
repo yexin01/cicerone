@@ -27,7 +27,7 @@ const STAGES: Array<{ id: PlanStage; title: (destination: string) => string; det
 
 const TIPS = [
   'You can leave this page. Planning carries on and you will be told when the trip is ready.',
-  'Keep this tab open: closing or reloading it stops the planning.',
+  'Keep this tab open: closing or reloading it stops the planning. On a phone, another app can stop it too.',
   'The plan is a starting point. Change any stop afterwards, and undo if you prefer it as it was.',
   'Diet, pace and mobility saved in your profile apply to every new trip.',
 ];

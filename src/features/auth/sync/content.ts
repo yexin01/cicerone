@@ -131,7 +131,8 @@ export function readRemoteTrip(
   if (!trip) return null;
   const createdAt = trip.createdAt ?? rowCreatedAt;
   const editedAt = typeof data.updatedAt === 'string' ? data.updatedAt : (createdAt ?? '');
-  return { trip: { ...trip, id: localId, ...(createdAt ? { createdAt } : {}) }, editedAt };
+  const dates = { ...(createdAt ? { createdAt } : {}), ...(editedAt ? { updatedAt: editedAt } : {}) };
+  return { trip: { ...trip, id: localId, ...dates }, editedAt };
 }
 
 const COPY_SUFFIX = / \(conflicted copy\)$/;

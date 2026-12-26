@@ -72,6 +72,8 @@ describe('place names', () => {
     ['National Gallery', 'National Museum'],
     ['Hungarian National Museum', 'Hungarian National Gallery'],
     ['Santa Maria del Popolo', 'Santa Maria in Trastevere'],
+    ['Basilica di San Marco', 'Piazza San Marco'],
+    ['Brooklyn Bridge', 'Brooklyn Museum'],
     ['Lunch', 'Dinner'],
   ])('tells %s from %s', (one, other) => {
     expect(samePlaceName(one, other)).toBe(false);
@@ -86,6 +88,9 @@ describe('place names', () => {
     ['Trastevere', 'Stroll through Trastevere'],
     ['Łazienki Park', 'Lazienki Park'],
     ['Cologne Cathedral', 'Köln Cathedral'],
+    ['Colosseum', 'Colosseo'],
+    ['Sagrada Familia', 'Basílica de la Sagrada Família'],
+    ['Park Güell', 'Parc Güell'],
     ['The Old Town', 'Explore Old Town'],
   ])('knows %s and %s to be one place', (one, other) => {
     expect(samePlaceName(one, other)).toBe(true);
@@ -106,6 +111,7 @@ describe('place names', () => {
     expect(includesTown('New York', 'New York City')).toBe(true);
     expect(includesTown('Kyoto & Nara', 'Nara')).toBe(true);
     expect(includesTown('Piazza della Signoria, Florence, Italy', 'Florence')).toBe(true);
+    expect(includesTown('London', 'Tower of London')).toBe(false);
     expect(includesTown('Prague', 'Prague Castle')).toBe(false);
     expect(includesTown('Tokyo', 'Tokyo Tower')).toBe(false);
     expect(includesTown('York', 'New York')).toBe(false);

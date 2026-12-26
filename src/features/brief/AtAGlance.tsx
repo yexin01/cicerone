@@ -36,6 +36,32 @@ function Dialable({ text }: { text: string }) {
   );
 }
 
+type OtherCountry = NonNullable<DestinationBrief['otherCountries']>[number];
+
+/** What changes on the other side of a border, in one entry. */
+function OtherCountryFacts({ country }: { country: OtherCountry }) {
+  const { currency, plugTypes, drivingSide, emergencyNumber } = country;
+  const changes = [
+    currency ? `${currency.name ?? currency.code}${currency.name ? ` (${currency.code})` : ''}` : undefined,
+    plugTypes?.length ? `Power type ${plugTypes.join(', ')}` : undefined,
+    drivingSide ? `Driving on the ${drivingSide}` : undefined,
+  ].filter(Boolean);
+  return (
+    <Fact label={`In ${country.countryName}`}>
+      {changes.join(' · ')}
+      <span className="block">
+        {emergencyNumber ? (
+          <>
+            Emergency <Dialable text={emergencyNumber} />
+          </>
+        ) : (
+          'Emergency number not confirmed'
+        )}
+      </span>
+    </Fact>
+  );
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3 py-2">
@@ -97,7 +123,15 @@ export function AtAGlance({
           <Fact label="Emergency">
             <Dialable text={brief.emergencyNumber} />
           </Fact>
+        ) : brief?.countryName ? (
+          // the country is known and its number is not: a missing row would look like an oversight
+          <Fact label="Emergency">
+            We could not confirm a number. Ask your hotel or host when you arrive.
+          </Fact>
         ) : null}
+        {brief?.otherCountries?.map((country) => (
+          <OtherCountryFacts key={country.countryCode} country={country} />
+        ))}
         {brief?.tipping ? <Fact label="Tipping">{brief.tipping}</Fact> : null}
       </dl>
       {currency ? <CurrencyConverter currency={currency} home={home} /> : null}

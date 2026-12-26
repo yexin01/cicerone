@@ -114,7 +114,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
     items,
     preferences,
     places,
-    hours: hoursState(trip, hydration?.checks ?? {}, hydration?.subjects, now.getTime()),
+    hours: hoursState(trip, hydration, now.getTime()),
     travel: travelState(trip),
     weather: { days: weather.days.size, kinds, concerns: rough.length },
     holidays: holidays?.length,

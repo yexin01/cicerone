@@ -41,8 +41,8 @@ const SAME_BUILDING_METERS = 30;
 const STAY_WORDS = /\b(check[\s-]?(in|out)|hotel|hostel|apartment|accommodation|luggage)\b/i;
 /** A "check-in" that is about the journey, not the stay. */
 const JOURNEY_WORDS = /\b(flight|airport|train|ferry|bus)\b/i;
-/** Accommodation "names" too common to search for in other text. */
-const GENERIC_STAY =
+/** Accommodation "names" too common to search for. */
+export const GENERIC_STAY =
   /^((the|our|my)\s+)?(hotel|hostel|home|house|apartment|flat|airbnb|b&b|inn|resort|guest ?house|accommodation|place|friends?|family)$/i;
 /** What a stay is, said before or after its name: "Hotel Artemide", "Artemide Hotel". */
 const KIND_OF_STAY = String.raw`h[oô]tel|hostel|inn|suites|apartments?|residence|guest ?house|pensi[oó]n|resort|lodge|villa|albergo|ryokan|riad`;

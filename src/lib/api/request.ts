@@ -42,6 +42,11 @@ export interface Deadline {
   dispose: () => void;
 }
 
+/** A timer this far behind was held up by a page that slept, not by a busy moment. */
+const OVERSLEPT_MS = 2_000;
+/** For reading what arrived in the meantime. */
+const WAKING_MS = 10_000;
+
 /** One signal for "the caller cancelled" and "it took too long". */
 export function createDeadline(outer: AbortSignal | undefined, timeoutMs: number): Deadline {
   const controller = new AbortController();
@@ -51,10 +56,17 @@ export function createDeadline(outer: AbortSignal | undefined, timeoutMs: number
   if (outer?.aborted) controller.abort();
   else outer?.addEventListener('abort', cancel, { once: true });
 
-  const restart = (ms: number) => {
+  const restart = (ms: number, waking = false) => {
     clearTimeout(timer);
     if (ms <= 0 || controller.signal.aborted) return;
+    const due = Date.now() + ms;
     timer = setTimeout(() => {
+      // A phone stops the page behind another app. When it wakes, this comes before the answer that
+      // has arrived since: give that a moment, once.
+      if (!waking && Date.now() - due > OVERSLEPT_MS) {
+        restart(WAKING_MS, true);
+        return;
+      }
       expired = true;
       controller.abort();
     }, ms);
@@ -64,7 +76,7 @@ export function createDeadline(outer: AbortSignal | undefined, timeoutMs: number
   return {
     signal: controller.signal,
     timedOut: () => expired,
-    restart,
+    restart: (ms) => restart(ms),
     dispose: () => {
       clearTimeout(timer);
       outer?.removeEventListener('abort', cancel);

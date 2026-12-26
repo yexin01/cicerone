@@ -46,7 +46,8 @@ export function tripsRoutes(deps: AppDeps): Hono {
   // verification is deterministic: it works without a model
   app.post('/trips/verify', jsonBody(VerifyRequestSchema), async (c) => {
     const body = c.req.valid('json');
-    const stops = body.itinerary.days.reduce((n, day) => n + day.activities.length, 0);
+    const stops =
+      body.activityIds?.length ?? body.itinerary.days.reduce((n, day) => n + day.activities.length, 0);
     const refusal = lookups(c, Math.min(stops, CAPS.verifyActivities));
     if (refusal) return refusal;
     return jsonReply(c, VerifyResponseSchema, await verifyTrip(deps, body, c.req.raw.signal));

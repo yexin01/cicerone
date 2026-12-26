@@ -140,6 +140,16 @@ describe('BriefPanel', () => {
     ]);
   });
 
+  it('says so when the emergency number of a country is not known', async () => {
+    const libya = { countryCode: 'LY', countryName: 'Libya' };
+    answer({ brief: { ...FULL.brief, emergencyNumber: undefined, otherCountries: [libya] } });
+    open();
+    expect((await screen.findByText('Emergency')).parentElement).toHaveTextContent(
+      'We could not confirm a number. Ask your hotel or host when you arrive.',
+    );
+    expect(screen.getByText('In Libya').parentElement).toHaveTextContent('Emergency number not confirmed');
+  });
+
   const eventsSource = (events: boolean) => {
     const config = publicConfig('openData');
     server.use(
@@ -199,6 +209,23 @@ describe('BriefPanel', () => {
     });
     expect(section('For your dates').getByText('On your plan, day 1')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Add to itinerary/ })).not.toBeInTheDocument();
+  });
+
+  it('shows what changes at the border on a trip through several countries', async () => {
+    const switzerland = {
+      countryCode: 'CH',
+      countryName: 'Switzerland',
+      currency: { code: 'CHF', name: 'Swiss franc' },
+      plugTypes: ['C', 'J'],
+      drivingSide: 'right' as const,
+      emergencyNumber: '117 (police), 144 (ambulance)',
+    };
+    answer({ ...FULL, brief: { ...FULL.brief, holidays: [], otherCountries: [switzerland] } });
+    open();
+    const entry = (await screen.findByText('In Switzerland')).parentElement!;
+    expect(entry).toHaveTextContent('Swiss franc (CHF) · Power type C, J · Driving on the right');
+    expect(within(entry).getByRole('link', { name: '144' })).toHaveAttribute('href', 'tel:144');
+    expect(section('For your dates').getByText('No public holidays in Italy on your dates.')).toBeVisible();
   });
 
   it('converts both ways and always says from when the rate is', async () => {

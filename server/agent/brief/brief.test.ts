@@ -122,6 +122,47 @@ describe('the facts', () => {
     expect(await phrasesIn('en-GB', 'fr-CH')).toEqual([1, 'en-GB']);
   });
 
+  it('are given for every country the destination covers', async () => {
+    const { deps, objects } = setup(
+      { facts: createOpenFacts(testContext(reject).ctx) },
+      {
+        object: () => ({
+          summary: 'Two capitals.',
+          otherCountries: ['fr', 'GB', 'FR', 'XX', 'France', ''],
+          transportTips: ['Traffic in London drives on the left.', 'Take the train under the sea.'],
+          safetyTips: ['Dial 999 in an emergency.', 'Dial 112 in an emergency.', 'Carry an ID.'],
+          packing: ['Type E plug adapter', 'Type G plug adapter', 'Type A plug adapter'],
+        }),
+      },
+    );
+    const { brief: result } = await brief(deps, {
+      ...rome,
+      destination: 'London and Paris',
+      countryCode: 'GB',
+      location: { lat: 51.5, lng: -0.1 },
+    });
+    expect(objects[0]?.prompt).toContain('otherCountries');
+    expect(result).toMatchObject({ countryCode: 'GB', drivingSide: 'left', currency: { code: 'GBP' } });
+    // the model names the country, the table has the facts
+    expect(result.otherCountries).toEqual([
+      {
+        countryCode: 'FR',
+        countryName: 'France',
+        currency: { code: 'EUR', name: 'Euro' },
+        plugTypes: ['C', 'E'],
+        drivingSide: 'right',
+        emergencyNumber: '112',
+      },
+    ]);
+    // right for one of the two countries is right, except where it would be dangerous in the other
+    expect(result.transportTips).toEqual([
+      'Traffic in London drives on the left.',
+      'Take the train under the sea.',
+    ]);
+    expect(result.packing).toEqual(['Type E plug adapter', 'Type G plug adapter']);
+    expect(result.safetyTips).toEqual(['Carry an ID.']);
+  });
+
   it('are never overridden by the model', async () => {
     const { deps } = setup(
       {},
@@ -549,6 +590,8 @@ describe('live updates', () => {
     ['Hong Kong', 'HK', 'Hong Kong'],
     ['Georgia', 'GE', 'Georgia, the country'],
     ['Tbilisi, Georgia', 'GE', 'Tbilisi, Georgia'],
+    ['Paris, Texas', 'US', 'Paris, Texas'],
+    ['London and Paris', 'GB', 'London and Paris'],
     ['Georgia', 'US', 'Georgia, United States'],
   ])('ask about %s in %s as "%s"', async (destination, countryCode, asked) => {
     const { deps, texts } = setup();
