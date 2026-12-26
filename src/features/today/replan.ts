@@ -12,10 +12,10 @@ import {
   dayEndMinutes,
   DEFAULT_DAY_END,
   findFreeSlots,
-  retimeDay,
+  SMALL_HOURS_END,
   timelineStarts,
 } from '../../../shared/engine/schedule.ts';
-import { formatTime, MINUTES_PER_DAY, roundUpMinutes } from '../../../shared/engine/time.ts';
+import { formatTime, LAST_MINUTE, MINUTES_PER_DAY, roundUpMinutes } from '../../../shared/engine/time.ts';
 import { legMinutes } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
@@ -120,6 +120,8 @@ interface Simulation {
   ops: ItineraryOp[];
   itinerary: Itinerary;
   found: Found[];
+  /** When each stop of the day would start, on its timeline. */
+  starts: ReadonlyMap<string, number>;
 }
 
 interface Context {
@@ -150,20 +152,56 @@ function spans(day: DayPlan): Map<string, { start: number; end: number; activity
   );
 }
 
+interface NewStarts {
+  day: DayPlan;
+  /** When each stop starts as things stand. */
+  planned: ReadonlyMap<string, number>;
+  /** Stops that stay where they are. */
+  held: ReadonlySet<string>;
+  notBefore: ReadonlyMap<string, number>;
+  now: number;
+}
+
+/**
+ * When each stop would start, on the day's timeline: in list order, once the one before is over and
+ * the way is done, and not before its own limit.
+ */
+function newStarts({ day, planned, held, notBefore, now }: NewStarts): Map<string, number> {
+  const starts = new Map<string, number>();
+  let busyUntil = 0;
+  day.activities.forEach((activity, i) => {
+    const own = planned.get(activity.id) ?? 0;
+    const previous = day.activities[i - 1];
+    let start = own;
+    if (!held.has(activity.id)) {
+      const arrival = previous ? roundUpMinutes(busyUntil + legMinutes(previous, DEFAULT_TRAVEL), ROUND) : 0;
+      start = Math.max(arrival, notBefore.get(activity.id) ?? 0);
+      // Whatever has to move goes nowhere in the past.
+      if (start !== own) start = Math.min(Math.max(start, now), MINUTES_PER_DAY + SMALL_HOURS_END - 1);
+    }
+    starts.set(activity.id, start);
+    busyUntil = Math.max(busyUntil, start + activity.durationMinutes);
+  });
+
+  // `HH:MM` cannot say "tomorrow". On a day that does not reach the evening, a time after midnight
+  // would be read as that same morning: the stop is left at the end of the day instead.
+  const read = timelineStarts(day.activities.map((a) => ({ ...a, time: clock(starts.get(a.id)!) })));
+  if (day.activities.some((a, i) => read[i] !== starts.get(a.id))) {
+    for (const [id, start] of starts) {
+      if (start !== planned.get(id)) starts.set(id, Math.min(start, LAST_MINUTE));
+    }
+  }
+  return starts;
+}
+
 /**
  * Sets stop times, in an order that never leaves the list contradicting itself half way (which would
  * make the reducer move stops around): later times from the back, earlier ones from the front.
  */
-function timeOps(day: DayPlan, times: ReadonlyMap<string, string>): ItineraryOp[] {
-  const starts = timelineStarts(day.activities);
-  const items = day.activities.flatMap((activity, i) => {
-    const time = times.get(activity.id);
-    if (time === undefined) return [];
-    const [h = 0, m = 0] = time.split(':').map(Number);
-    const wanted = h * 60 + m;
-    const old = starts[i] ?? 0;
-    const target = old >= MINUTES_PER_DAY && wanted < 12 * 60 ? wanted + MINUTES_PER_DAY : wanted;
-    return [{ id: activity.id, time, shift: target - old }];
+function timeOps({ day, planned }: NewStarts, starts: ReadonlyMap<string, number>): ItineraryOp[] {
+  const items = day.activities.map(({ id }) => {
+    const start = starts.get(id)!;
+    return { id, time: clock(start), shift: start - (planned.get(id) ?? 0) };
   });
   const later = items.filter((item) => item.shift > 0).reverse();
   const earlier = items.filter((item) => item.shift < 0);
@@ -268,11 +306,12 @@ function lexicographicallyLess(a: number[], b: number[]): boolean {
 /** The order of the day after "do it after the booking" decisions. */
 function reorderedAfter(order: string[], anchors: ReadonlyMap<string, string>): string[] {
   let result = order;
-  for (const [id, anchor] of anchors) {
-    if (!result.includes(id) || !result.includes(anchor)) continue;
+  // From the back, so that several going after the same booking keep their order.
+  for (const id of [...order].reverse()) {
+    const anchor = anchors.get(id);
+    if (anchor === undefined || result.indexOf(id) > result.indexOf(anchor)) continue;
     const without = result.filter((other) => other !== id);
     const at = without.indexOf(anchor);
-    if (result.indexOf(id) > result.indexOf(anchor)) continue;
     result = [...without.slice(0, at + 1), id, ...without.slice(at + 1)];
   }
   return result;
@@ -294,10 +333,13 @@ function latestGap(
   return null;
 }
 
-/** Starting from now means leaving the stop that is still under way. */
+/** Starting from now means leaving the stop that is still under way, unless the start stays put. */
 function cutShort({ request, stops, startIndex }: Context): DayStop | undefined {
   const previous = stops[startIndex - 1];
-  return request.mode.kind === 'now' && previous?.status === 'current' && !previous.fixed
+  return request.mode.kind === 'now' &&
+    previous?.status === 'current' &&
+    !previous.fixed &&
+    !stops[startIndex]?.fixed
     ? previous
     : undefined;
 }
@@ -350,14 +392,14 @@ function simulate(
   // whose time was still to come is set down before now, in a gap where it is in nobody's way.
   const now = roundUpMinutes(request.nowMin, ROUND);
   const taken = stops
-    .filter((s) => s.start < now || (s.fixed && s.status !== 'done'))
+    .filter((s, i) => s.start < now || (s.status !== 'done' && (s.fixed || i < startIndex)))
     .map((s) => ({ from: s.start - DEFAULT_TRAVEL, to: s.end + DEFAULT_TRAVEL }));
   const setBack = new Map<string, number>();
   for (const stop of stops) {
     const over = stop.status === 'done' || stop === cutShort(context);
     if (!over || stop.end <= now || stop.activity.isLocked || stop.activity.type === 'blocked') continue;
     const { id, durationMinutes } = stop.activity;
-    if (stop.start < now) {
+    if (stop.start < now || stop.status !== 'done') {
       first.push({
         op: 'update_activity',
         activityId: id,
@@ -406,42 +448,52 @@ function simulate(
   )!;
 
   const remaining = new Set(candidates.map((s) => s.activity.id));
-  const fixedIds = arranged.activities
-    .filter((a) => !remaining.has(a.id) || fixedReason(a, bookedIds))
-    .map((a) => a.id);
-  const notBefore: Record<string, string> = {};
-  for (const stop of candidates) {
-    const id = stop.activity.id;
-    if (id === request.startId) notBefore[id] = clock(floor);
-    else if (request.mode.kind === 'late' || TIME_BOUND.has(stop.activity.type)) {
-      notBefore[id] = stop.activity.time;
-    } else if (now < MINUTES_PER_DAY || stop.start >= MINUTES_PER_DAY) {
-      // Pulled earlier, but never into the past: behind a booking that stays, nothing else says so.
-      notBefore[id] = clock(Math.min(stop.start, now));
-    }
+  const notBefore = new Map<string, number>();
+  for (const { activity, start, status } of candidates) {
+    const keepsTime = request.mode.kind === 'late' || TIME_BOUND.has(activity.type);
+    const earliest =
+      activity.id === request.startId
+        ? floor
+        : status === 'earlier'
+          ? now
+          : keepsTime
+            ? start
+            : Math.min(start, now);
+    notBefore.set(activity.id, earliest);
   }
-  const retimed = () => retimeDay(arranged, { dayStart: clock(floor), notBefore, fixedIds }).day;
-  let planned = retimed();
+  const plan: NewStarts = {
+    day: arranged,
+    planned: new Map(stops.map((s) => [s.activity.id, startsAt(s)])),
+    held: new Set(
+      arranged.activities.filter((a) => !remaining.has(a.id) || fixedReason(a, bookedIds)).map((a) => a.id),
+    ),
+    notBefore,
+    now,
+  };
+  let starts = newStarts(plan);
   // Pulled earlier than a place opens: wait for the doors instead.
   for (let round = 0; request.mode.kind === 'now' && round < candidates.length; round++) {
-    const at = spans(planned);
     let waits = false;
     for (const stop of candidates) {
       const id = stop.activity.id;
-      const start = at.get(id)?.start;
+      const start = starts.get(id);
       if (start === undefined || start >= stop.start) continue;
       const check = checkOpen(request.hours?.[id], context.day.date, start, stop.activity.durationMinutes);
       const opens = check.status === 'closed' ? check.opensAtMin : undefined;
       if (opens === undefined || opens <= start || opens > stop.start) continue;
-      notBefore[id] = clock(opens);
+      notBefore.set(id, opens);
       waits = true;
     }
     if (!waits) break;
-    planned = retimed();
+    starts = newStarts(plan);
   }
-  const times = new Map(planned.activities.map((a) => [a.id, a.time]));
 
-  let ops = [...first, ...timeOps(arranged, times)];
+  // Half way through, a time after midnight can still look like the morning and lose its place.
+  let ops: ItineraryOp[] = [
+    ...first,
+    ...timeOps(plan, starts),
+    { op: 'reorder_day', dayNumber, activityIds: arranged.activities.map((a) => a.id) },
+  ];
   // Each moved stop finds its own place on the next day, one after the other.
   for (const [i, stop] of moved.entries()) {
     ops = placeOnDay(
@@ -457,17 +509,26 @@ function simulate(
   }
 
   const result = applyOps(itinerary, ops, options).itinerary;
-  return { ops, itinerary: result, found: detect(context, planned, result, moved) };
+  return { ops, itinerary: result, found: detect(context, arranged, starts, result, moved), starts };
 }
 
 /** Everything in a simulated day that no longer fits, with the ways out. */
-function detect(context: Context, planned: DayPlan, result: Itinerary, moved: DayStop[]): Found[] {
+function detect(
+  context: Context,
+  arranged: DayPlan,
+  starts: ReadonlyMap<string, number>,
+  result: Itinerary,
+  moved: DayStop[],
+): Found[] {
   const { request, day, stops, candidates, next, dayEnd } = context;
   const hours = request.hours ?? {};
   const original = new Map(stops.map((s) => [s.activity.id, s]));
   const remaining = new Set(candidates.map((s) => s.activity.id));
-  const list = planned.activities;
-  const times = spans(planned);
+  const list = arranged.activities;
+  const spanOf = (activity: Activity) => {
+    const start = starts.get(activity.id)!;
+    return { start, end: start + activity.durationMinutes };
+  };
   const found: Found[] = [];
   const later = next !== undefined;
 
@@ -490,12 +551,12 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
   let blockStart = 0;
   list.forEach((fixed, k) => {
     if (!fixedReason(fixed, request.bookedIds)) return;
-    const fixedStart = times.get(fixed.id)!.start;
+    const fixedStart = spanOf(fixed).start;
     for (let j = blockStart; j < k; j++) {
       const activity = list[j]!;
       const stop = original.get(activity.id);
       if (!stop || !remaining.has(activity.id) || stop.fixed) continue;
-      const span = times.get(activity.id)!;
+      const span = spanOf(activity);
       const travel = j === k - 1 ? legMinutes(activity, DEFAULT_TRAVEL) : 0;
       if (span.end + travel <= fixedStart) continue;
       const departure =
@@ -529,7 +590,7 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
   for (const activity of list) {
     const stop = original.get(activity.id);
     if (!stop || !remaining.has(activity.id) || stop.fixed) continue;
-    const span = times.get(activity.id)!;
+    const span = spanOf(activity);
     const name = quoted(stop.activity.title);
 
     const intoNight = span.end > MINUTES_PER_DAY && stop.end <= MINUTES_PER_DAY;
@@ -658,21 +719,6 @@ export function planReplan(request: ReplanRequest): Replan | null {
     dayEnd: dayEndMinutes(request.preferences?.dayEnd ?? DEFAULT_DAY_END, firstStart) ?? MINUTES_PER_DAY,
   };
 
-  // A stop planned for before midnight cannot be given a time after it: the plan would read it as
-  // the small hours of the same morning.
-  const first = candidates[0]!;
-  if (first.start < MINUTES_PER_DAY && !first.fixed && startFloor(context) >= MINUTES_PER_DAY) {
-    return {
-      ops: [],
-      itinerary: request.itinerary,
-      rows: [],
-      nextDayShifts: [],
-      issues: [],
-      changed: false,
-      blocker: `${quoted(first.activity.title)} would start after midnight, which cannot be planned here. Start from a later stop, or skip this one.`,
-    };
-  }
-
   const user = request.choices ?? {};
   const issues = new Map<string, Found>();
   const choices = new Map<string, Choice>();
@@ -692,6 +738,20 @@ export function planReplan(request: ReplanRequest): Replan | null {
   // First as the new times would have it with nothing decided, so that every issue stays on the
   // list even once a choice has taken its stop out of the day.
   let simulation = simulate(context, choices, anchors, lengths);
+
+  const start = stops[startIndex]!;
+  if (!start.fixed && (simulation.starts.get(request.startId) ?? 0) < startFloor(context)) {
+    return {
+      ops: [],
+      itinerary: request.itinerary,
+      rows: [],
+      nextDayShifts: [],
+      issues: [],
+      changed: false,
+      blocker: `${quoted(start.activity.title)} would start after midnight, which cannot be planned here. Start from a later stop, or skip this one.`,
+    };
+  }
+
   for (let round = 0; round < 4 * candidates.length + 4; round++) {
     let changed = false;
     // One stop at a time makes way for each booking, and for midnight: that may be enough for those
@@ -742,7 +802,8 @@ export function planReplan(request: ReplanRequest): Replan | null {
         anchors.set(id, about.anchorId);
         changed = true;
       }
-      if (choice !== 'after' && anchors.delete(id)) changed = true;
+      // Cut to fit in front of a booking, it still goes after the one before.
+      if (choice !== 'after' && choice !== 'shorten' && anchors.delete(id)) changed = true;
       if (queue !== undefined && choice !== 'keep' && before !== `${choices.get(id)} ${anchors.get(id)}`) {
         cleared.add(queue);
       }
