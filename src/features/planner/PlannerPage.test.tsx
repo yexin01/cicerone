@@ -155,6 +155,34 @@ describe('the planner form', () => {
     expect(useProfileStore.getState().profile).toEqual(before);
   });
 
+  it('says so at once when a pasted text is too long, and sends no part of it', async () => {
+    const sent = planning();
+    const { user } = open();
+    await user.type(destination(), 'Rome');
+    await user.click(screen.getByRole('button', { name: /Anything else/ }));
+    const notes = screen.getByRole('textbox', { name: 'Notes for the planner' });
+    await user.click(notes);
+    await user.paste('No boats. '.repeat(300));
+    expect(notes).toHaveAccessibleDescription(/Shorten this to 1,900 characters. It has 2,999/);
+    // folded away, it opens again when it stands in the way
+    await user.click(screen.getByRole('button', { name: /Anything else/ }));
+    expect(notes).toBeVisible();
+    await user.click(submit());
+    expect(notes).toHaveFocus();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('says when a list holds more must-sees than one plan takes', async () => {
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: /Must-sees and saved places/ }));
+    const list = Array.from({ length: 16 }, (_, i) => `Place ${i + 1}`);
+    await user.click(screen.getByRole('textbox', { name: 'Must-sees' }));
+    await user.paste(list.slice(0, 15).join('\n'));
+    expect(screen.queryByText(/One plan takes up to 15 must-sees/)).not.toBeInTheDocument();
+    await user.paste(`\n${list[15]}`);
+    expect(screen.getByText(/One plan takes up to 15 must-sees/)).toBeInTheDocument();
+  });
+
   it('keeps what was typed through a reload', async () => {
     const first = open();
     await first.user.type(destination(), 'Kyoto');

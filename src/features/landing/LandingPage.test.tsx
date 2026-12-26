@@ -91,6 +91,34 @@ describe('describing a trip', () => {
     });
   });
 
+  it('says so when a pasted text is too long, and cuts nothing off', async () => {
+    const sent = parser(() => HttpResponse.json({}));
+    const { user } = open();
+    await user.click(box());
+    await user.paste('Lisbon and '.repeat(400));
+    expect(box()).toHaveAccessibleDescription(/Shorten this to 1,900 characters. It has 4,399/);
+    await user.click(send());
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue('Lisbon and '.repeat(400));
+    expect(sent).toEqual([]);
+  });
+
+  it('takes no more words while the ones sent are being read', async () => {
+    let answer = (_: Response) => {};
+    server.use(http.post(url(API_PATHS.tripsParse), () => new Promise<Response>((done) => (answer = done))));
+    const { user } = open();
+    await user.type(box(), 'Oslo');
+    await user.click(send());
+    await user.type(box(), ' with two kids');
+    expect(box()).toHaveValue('Oslo');
+    // changing one's mind is one tap away
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.type(box(), ' with two kids');
+    expect(box()).toHaveValue('Oslo with two kids');
+    answer(HttpResponse.json({ draft: { destination: 'Oslo' } }));
+    expect(window.location.pathname).toBe('/');
+  });
+
   it('asks for something to read', async () => {
     const sent = parser(() => HttpResponse.json({}));
     const { user } = open();

@@ -1,6 +1,6 @@
 import { Checkbox, Field, Input, Textarea } from '../../../components/ui/index.ts';
 import { PlaceAutocomplete } from '../../places/index.ts';
-import type { DraftStay } from '../model.ts';
+import { MAX_MUST_SEES, mustSees, type DraftStay } from '../model.ts';
 import { MAX_PLACES_PER_PLAN, sortForDestination, type SavedPlace } from '../savedPlaces.ts';
 import type { FormApi } from './formApi.ts';
 
@@ -53,19 +53,30 @@ export function Stay({ form }: { form: FormApi }) {
 }
 
 export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }) {
-  const { draft, change } = form;
+  const { draft, errors, change } = form;
   const places = sortForDestination(saved, draft.destination.name);
   const chosen = places.filter((place) => draft.savedPlaces.includes(place.key)).length;
   return (
     <div className="flex flex-col gap-4">
-      <Field label="Must-sees" optional hint="Separate them with commas or new lines.">
-        <Textarea
-          rows={3}
-          maxLength={2000}
-          value={draft.mustSee}
-          onChange={(event) => change({ mustSee: event.target.value })}
-        />
-      </Field>
+      <div className="flex flex-col gap-1.5">
+        <Field
+          label="Must-sees"
+          optional
+          hint="Separate them with commas or new lines."
+          error={errors.mustSee}
+        >
+          <Textarea
+            rows={3}
+            value={draft.mustSee}
+            onChange={(event) => change({ mustSee: event.target.value })}
+          />
+        </Field>
+        <p role="status" className="text-caption font-medium">
+          {mustSees(draft.mustSee).length > MAX_MUST_SEES
+            ? `One plan takes up to ${MAX_MUST_SEES} must-sees. The first ${MAX_MUST_SEES} on your list are used.`
+            : ''}
+        </p>
+      </div>
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-2 text-sm font-semibold">Saved places to include</legend>
         {places.length === 0 ? (
@@ -103,15 +114,14 @@ export function MustSees({ form, saved }: { form: FormApi; saved: SavedPlace[] }
 }
 
 export function Notes({ form }: { form: FormApi }) {
-  const { draft, change } = form;
+  const { draft, errors, change } = form;
   return (
-    <Field label="Notes for the planner" hint="An anniversary, a slow first morning, a friend to visit.">
-      <Textarea
-        rows={3}
-        maxLength={2000}
-        value={draft.notes}
-        onChange={(event) => change({ notes: event.target.value })}
-      />
+    <Field
+      label="Notes for the planner"
+      hint="An anniversary, a slow first morning, a friend to visit."
+      error={errors.notes}
+    >
+      <Textarea rows={3} value={draft.notes} onChange={(event) => change({ notes: event.target.value })} />
     </Field>
   );
 }

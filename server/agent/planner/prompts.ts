@@ -86,7 +86,7 @@ function tripFacts(request: TripRequest, currency: string) {
     arrival: arrival.time ? { by: arrival.type, time: clip(arrival.time, 20) } : null,
     departure: departure.time ? { by: departure.type, time: clip(departure.time, 20) } : null,
     stay: clip([accommodation.name, accommodation.address].filter(Boolean).join(', '), 160) || null,
-    notes: clip(input.notes ?? '', 1000) || null,
+    notes: clip(input.notes ?? '', 2000) || null,
   };
 }
 

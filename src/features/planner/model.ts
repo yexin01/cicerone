@@ -242,12 +242,42 @@ export function withOverride<K extends ProfileField>(
 /* Validation and the request                                          */
 /* ------------------------------------------------------------------ */
 
-export type FieldName = 'destination' | 'startDate' | 'month' | 'budget' | 'kidsAges' | 'dayEnd';
+export type FieldName =
+  'destination' | 'startDate' | 'month' | 'budget' | 'kidsAges' | 'dayEnd' | 'mustSee' | 'notes';
 export type FormErrors = Partial<Record<FieldName, string>>;
 
-export function validate(draft: PlannerDraft, value: Effective, today: string): FormErrors {
+/** What a request has room for. The notes leave some of it for the sentence about flexible dates. */
+export const TEXT_LIMITS = { destination: 200, mustSee: 2000, notes: 1900 } as const;
+
+/** Said instead of cutting off the end without a word. */
+export function tooLong(text: string, limit: number): string | undefined {
+  const { length } = text.trim();
+  return length > limit
+    ? `Shorten this to ${limit.toLocaleString()} characters. It has ${length.toLocaleString()}.`
+    : undefined;
+}
+
+/** What is said at once, without waiting for the plan to be asked for: a paste hides its own end. */
+export function overLimit(draft: PlannerDraft): FormErrors {
   const errors: FormErrors = {};
+  for (const [field, text] of [
+    ['destination', draft.destination.name],
+    ['mustSee', draft.mustSee],
+    ['notes', draft.notes],
+  ] as const) {
+    const error = tooLong(text, TEXT_LIMITS[field]);
+    if (error) errors[field] = error;
+  }
+  return errors;
+}
+
+export function validate(draft: PlannerDraft, value: Effective, today: string): FormErrors {
+  const errors = overLimit(draft);
   if (!draft.destination.name.trim()) errors.destination = 'Say where you want to go.';
+  // a link that is still being read, or that could not be
+  else if (/https?:\/\//i.test(draft.destination.name)) {
+    errors.destination = 'Type the name of the place instead of a link.';
+  }
   if (draft.dateMode === 'month') {
     if (!value.startDate) errors.month = 'Pick a month that has not passed.';
   } else if (!isValidDate(value.startDate)) {
@@ -281,38 +311,54 @@ function endsAfterStart({ dayStart, dayEnd }: Pick<Effective, 'dayStart' | 'dayE
   return dayEnd > dayStart || (dayEnd < dayStart && parseTime(dayEnd) < SMALL_HOURS_END);
 }
 
+/** Shortened without leaving half of a character behind, which is not text any more. */
+const cut = (text: string, max: number): string =>
+  text
+    .trim()
+    .slice(0, max)
+    .replace(/[\uD800-\uDBFF]$/, '');
+
 function transfer({ type, location, time, address, reference, coordinates }: DraftTransfer) {
   return {
     type,
-    location: location.trim().slice(0, 200),
+    location: cut(location, 200),
     time,
-    ...(address?.trim() ? { address: address.trim().slice(0, 300) } : {}),
-    ...(reference?.trim() ? { reference: reference.trim().slice(0, 100) } : {}),
+    ...(address?.trim() ? { address: cut(address, 300) } : {}),
+    ...(reference?.trim() ? { reference: cut(reference, 100) } : {}),
     ...(coordinates ? { coordinates } : {}),
   };
 }
 
 function accommodation(stay: DraftStay) {
   if (!stay.booked || !stay.name.trim()) {
-    return { name: '', address: stay.booked ? stay.address.trim().slice(0, 300) : '' };
+    return { name: '', address: stay.booked ? cut(stay.address, 300) : '' };
   }
   return {
-    name: stay.name.trim().slice(0, 200),
-    address: stay.address.trim().slice(0, 300),
+    name: cut(stay.name, 200),
+    address: cut(stay.address, 300),
     ...(stay.coordinates ? { coordinates: stay.coordinates } : {}),
     ...(stay.place ? { place: stay.place } : {}),
   };
 }
 
-const NOTES_LIMIT = 2000;
+/** One plan takes this many must-sees, the first ones of the list. */
+export const MAX_MUST_SEES = 15;
+
+/** The must-sees one by one, told apart the way the planner does. */
+export function mustSees(text: string): string[] {
+  const names = text
+    .split(/[\n;,•|]+/)
+    .map((entry) => entry.replace(/^\s*(?:\d{1,2}[.)]|[-*])\s+/, '').trim())
+    .filter((entry) => /[\p{L}\p{N}]/u.test(entry));
+  return [...new Map(names.map((name) => [name.toLowerCase(), name])).values()];
+}
 
 function notesFor(draft: PlannerDraft): string {
   const flexible =
     draft.dateMode === 'month' && draft.month
       ? `The dates are flexible: any time in ${formatMonth(draft.month, 'en')} works.`
       : '';
-  const own = draft.notes.trim().slice(0, NOTES_LIMIT - (flexible ? flexible.length + 2 : 0));
-  return [own, flexible].filter(Boolean).join('\n\n');
+  return [cut(draft.notes, TEXT_LIMITS.notes), flexible].filter(Boolean).join('\n\n');
 }
 
 export function toTripInput(
@@ -321,10 +367,10 @@ export function toTripInput(
   wishlist: WishlistItem[] = [],
 ): z.input<typeof TripInputSchema> {
   const { destination } = draft;
-  const name = destination.name.trim().slice(0, 200);
+  const name = cut(destination.name, TEXT_LIMITS.destination);
   const budget = draft.budget.trim() ? parseAmount(draft.budget) : null;
   const notes = notesFor(draft);
-  const mustVisit = draft.mustSee.trim().slice(0, 2000);
+  const mustVisit = cut(draft.mustSee, TEXT_LIMITS.mustSee);
   return {
     destination: name,
     ...(destination.placeId || destination.location

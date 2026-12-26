@@ -8,8 +8,20 @@ import { parseAmount } from './amount.ts';
 import { flexibleStart, formatStay, upcomingMonths } from './dates.ts';
 import { loadDraft, saveDraft } from './draft.ts';
 import { bookingFill } from './form/booking.ts';
-import { effective, emptyDraft, toTripInput, validate, type PlannerDraft } from './model.ts';
+import {
+  effective,
+  emptyDraft,
+  MAX_MUST_SEES,
+  mustSees,
+  TEXT_LIMITS,
+  toTripInput,
+  validate,
+  type PlannerDraft,
+} from './model.ts';
+import { CAPS } from '../../../server/agent/planner/limits.ts';
+import { mustVisitNames } from '../../../server/agent/planner/context.ts';
 import { startFromDescription, startFromIdea } from './prefill.ts';
+import { MAX_PLACES_PER_PLAN } from './savedPlaces.ts';
 
 beforeEach(resetDataLayer);
 
@@ -41,6 +53,23 @@ describe('parseAmount', () => {
 
   it.each(['', '0', '-5', '€500', '500 euros', '1,20,0', '1e9', '9999999999'])('refuses "%s"', (text) => {
     expect(parseAmount(text)).toBeNull();
+  });
+});
+
+describe('must-sees', () => {
+  it.each([
+    '',
+    'Pantheon',
+    'Pantheon, Galleria Borghese\nTrastevere; Pantheon',
+    '• Pantheon • pantheon | Forum,, ,',
+    '1. Pantheon\n2. Forum\n- Trastevere\n* Aventine',
+  ])('are told apart the way the planner does: %j', (text) => {
+    expect(mustSees(text)).toHaveLength(mustVisitNames(text).length);
+  });
+
+  it('are counted up to what one plan takes', () => {
+    expect(MAX_MUST_SEES).toBe(CAPS.mustVisit);
+    expect(MAX_PLACES_PER_PLAN).toBe(CAPS.wishlistPlaces);
   });
 });
 
@@ -138,6 +167,36 @@ describe('the request', () => {
     [{ overrides: { dayStart: '12:00', dayEnd: '11:00' } }, 'dayEnd'],
   ])('refuses %o', (patch, field) => {
     expect(Object.keys(problems(draftOf(patch)))).toContain(field);
+  });
+
+  it.each([
+    [{ destination: { name: 'x'.repeat(TEXT_LIMITS.destination + 1) } }, 'destination'],
+    [{ destination: { name: 'https://maps.app.goo.gl/abc' } }, 'destination'],
+    [{ mustSee: 'x'.repeat(TEXT_LIMITS.mustSee + 1) }, 'mustSee'],
+    [{ notes: 'x'.repeat(TEXT_LIMITS.notes + 1) }, 'notes'],
+  ])('refuses what would be cut off or misread: %o', (patch, field) => {
+    expect(Object.keys(problems(draftOf(patch)))).toEqual([field]);
+  });
+
+  it('sends everything the form accepted, with the word about flexible dates', () => {
+    const draft = draftOf({
+      destination: { name: 'd'.repeat(TEXT_LIMITS.destination) },
+      mustSee: 'm'.repeat(TEXT_LIMITS.mustSee),
+      notes: 'n'.repeat(TEXT_LIMITS.notes),
+      dateMode: 'month',
+      month: '2026-09',
+    });
+    expect(problems(draft)).toEqual({});
+    const sent = request(draft);
+    expect(sent.destination).toBe(draft.destination.name);
+    expect(sent.mustVisit).toBe(draft.mustSee);
+    expect(sent.notes).toBe(`${draft.notes}\n\nThe dates are flexible: any time in September 2026 works.`);
+  });
+
+  it('never leaves half of a character behind', () => {
+    const name = `${'x'.repeat(199)}🏨`;
+    const sent = request(draftOf({ stay: { booked: true, name, address: '' } }));
+    expect(sent.logistics.accommodation.name).toBe('x'.repeat(199));
   });
 
   it.each([
