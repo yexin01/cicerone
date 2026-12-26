@@ -124,6 +124,19 @@ describe('after a change', () => {
     await wait(TIMING.undoWindow);
     expect(cloud.live('user-a')).toHaveLength(0);
   });
+
+  it('sends a deletion made while the clock was months ahead, once it is right again', async () => {
+    added();
+    await start();
+    const now = Date.now();
+    vi.setSystemTime(now + 90 * 86_400_000);
+    device.trips.getState().deleteTrip(TRIP);
+    vi.setSystemTime(now);
+    const before = count('listTrips');
+    await wait(60_000);
+    expect(cloud.live('user-a')).toHaveLength(0);
+    expect(count('listTrips') - before).toBeLessThan(5);
+  });
 });
 
 describe('trouble', () => {
