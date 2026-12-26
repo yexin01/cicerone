@@ -230,6 +230,20 @@ describe('getting inspired', () => {
     await user.click(screen.getByRole('button', { name: 'Plan this trip: Porto' }));
     expect(window.location.pathname).toBe('/plan');
     expect(draft()).toMatchObject({ destination: { name: 'Porto, Portugal' }, days: 4, budget: '' });
+    // nothing was chosen, so the profile goes on deciding
+    expect(draft()).not.toHaveProperty('currency');
+  });
+
+  it('keeps to the currency that was chosen, also without a budget', async () => {
+    const sent = ideas([idea('Porto', { country: 'Portugal' })]);
+    const { user } = open();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Currency' }), 'MXN');
+    await user.click(screen.getByRole('button', { name: 'Show me ideas' }));
+    await list();
+    expect(sent[0]).toMatchObject({ currency: 'MXN' });
+    expect(sent[0]).not.toHaveProperty('budgetAmount');
+    await user.click(screen.getByRole('button', { name: 'Plan this trip: Porto' }));
+    expect(draft()).toMatchObject({ budget: '', currency: 'MXN' });
   });
 
   it('can be asked again after a failure', async () => {

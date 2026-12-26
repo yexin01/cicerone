@@ -21,9 +21,8 @@ import { INTEREST_OPTIONS } from '../../../shared/profile.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
 import { startFromIdea } from '../planner/index.ts';
-import { homeCurrencyOf } from '../planner/model.ts';
 import { CoverCredit, TripCover } from '../trips/index.ts';
-import { useInspireStore, type InspireForm } from './inspireStore.ts';
+import { currencyFor, useInspireStore, type InspireForm } from './inspireStore.ts';
 
 const EXCLUDE_LIMIT = 30;
 
@@ -39,7 +38,7 @@ function Idea({ idea, form }: { idea: DestinationIdea; form: InspireForm }) {
       days: form.days,
       month: form.month,
       budget: form.budget,
-      currency: form.currency ?? homeCurrencyOf(useProfileStore.getState().profile),
+      currency: currencyFor(form, useProfileStore.getState().profile),
       wanted: form.vibes.join(', '),
     });
     navigate('/plan');

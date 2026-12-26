@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import type { InspireRequest } from '../../../shared/api.ts';
+import type { TravelerProfile } from '../../../shared/profile.ts';
 import { getProfileForRequest } from '../../lib/stores/profile.ts';
 import { parseAmount } from '../planner/amount.ts';
 import { homeCurrencyOf } from '../planner/model.ts';
@@ -25,14 +26,21 @@ interface InspireState {
   ask: (form: InspireForm, exclude?: string[]) => void;
 }
 
+/** What the traveler said amounts are in: by choosing it, or by giving a budget next to it. */
+export const currencyFor = (form: InspireForm, profile: TravelerProfile): string | undefined =>
+  form.currency ?? (form.budget.trim() ? homeCurrencyOf(profile) : undefined);
+
 function requestFor(form: InspireForm, exclude: string[]): InspireRequest {
   const profile = getProfileForRequest();
   const amount = parseAmount(form.budget);
+  // estimates come back in it, so it counts without a budget too
+  const currency = currencyFor(form, profile);
   return {
     ...(form.vibes.length > 0 ? { vibe: form.vibes.join(', ') } : {}),
     ...(form.month ? { when: form.month } : {}),
     durationDays: form.days,
-    ...(amount === null ? {} : { budgetAmount: amount, currency: form.currency ?? homeCurrencyOf(profile) }),
+    ...(amount === null ? {} : { budgetAmount: amount }),
+    ...(currency ? { currency } : {}),
     ...(profile.homeCity ? { origin: profile.homeCity } : {}),
     ...(profile.interests.length > 0 ? { interests: profile.interests.slice(0, 20) } : {}),
     profile,
