@@ -2899,7 +2899,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F"],
       "voltage": "230 V",
-      "emergencyNumber": "112",
+      "emergencyNumber": "192 (police), 194 (ambulance), 193 (fire)",
       "callingCode": "+381",
       "timeZones": ["Europe/Belgrade"]
     },
@@ -3517,7 +3517,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F"],
       "voltage": "230 V",
-      "emergencyNumber": "112",
+      "emergencyNumber": "102 (police), 103 (ambulance), 101 (fire)",
       "callingCode": "+380",
       "timeZones": ["Europe/Kyiv", "Europe/Simferopol"]
     },

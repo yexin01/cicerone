@@ -257,6 +257,8 @@ describe('TripMap on OpenStreetMap', () => {
     expect(stop?.coordinates).toBeDefined();
     expect(stop?.verification).toBe('verified');
     expect(await pin('Day 1, stop 2: Trattoria Mario')).toBeVisible();
+    // the button it was opened with is gone; the keyboard goes on from the stop
+    await waitFor(() => expect(card(/Trattoria Mario/)).toHaveFocus());
     expect(useTripsStore.getState().lastUndoLabel(TRIP)).toMatch(/Trattoria Mario/);
   });
 

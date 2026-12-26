@@ -273,6 +273,8 @@ const EMERGENCY: Record<string, string | null> = {
   PK: '15 (police), 1122 or 115 (ambulance), 1122 or 16 (fire)',
   PM: '17 (police), 15 (ambulance), 18 (fire)',
   QA: '999',
+  // 112 is promised there, but was still not answered for all services in 2026.
+  RS: '192 (police), 194 (ambulance), 193 (fire)',
   RU: '112',
   RW: '112 (police), 912 (ambulance)',
   SA: '911',
@@ -298,6 +300,8 @@ const EMERGENCY: Record<string, string | null> = {
   TR: '112',
   TW: '110 (police), 119 (fire, ambulance)',
   TZ: '112',
+  // The older numbers work everywhere, 112 region by region.
+  UA: '102 (police), 103 (ambulance), 101 (fire)',
   US: '911',
   UY: '911',
   VN: '113 (police), 115 (ambulance), 114 (fire)',

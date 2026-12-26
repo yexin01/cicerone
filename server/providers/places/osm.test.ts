@@ -874,6 +874,16 @@ describe('getDetails', () => {
     });
   });
 
+  it.each([
+    ['vegan', { servesVegetarianFood: true, servesVeganFood: true }],
+    ['pizza;vegetarian', { servesVegetarianFood: true }],
+    ['pizza', undefined],
+  ])('takes "%s" as the cuisine for what is served', async (cuisine, expected) => {
+    const tagged = { ...fx.nominatimTrattoria, extratags: { cuisine } };
+    const { places } = setup(byHost({ 'nominatim.openstreetmap.org': [tagged] }));
+    expect((await settle(places.getDetails('osm:node/4400')))?.attributes).toEqual(expected);
+  });
+
   it('falls back to Overpass when Nominatim has no answer', async () => {
     const { places, sent } = setup(
       byHost({

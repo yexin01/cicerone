@@ -564,6 +564,8 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
           onFound={() => {
             control.userMoved();
             useUiStore.getState().focusOnMap(finding.activityId);
+            // The button this was opened with may be gone: on to the stop, once the dialog is.
+            requestAnimationFrame(() => setFocusCard(true));
           }}
         />
       ) : null}
