@@ -105,6 +105,7 @@ interface Base {
 }
 
 const SAME_WEATHER_METERS = 60_000;
+const SAME_TOWN_METERS = 10_000;
 
 /**
  * Where the days are spent, most of them first. A day nothing says that of is spent where the last
@@ -141,8 +142,10 @@ export async function forecast(
       .filter((base) => base.dates.length > 0)
       .slice(0, CAPS.forecasts),
     CAPS.lookupConcurrency,
-    async ({ location, dates }) => {
+    async ({ location: stop, dates }) => {
       const [start = '', end = start] = [dates[0], dates.at(-1)];
+      // the weather of the town has been asked for before, and typical weather takes ten requests
+      const location = center && haversineMeters(center, stop) <= SAME_TOWN_METERS ? center : stop;
       const daily = await tolerate(
         (s) => deps.weather.getDaily({ location, start, end, signal: s }),
         [] as DailyWeather[],
