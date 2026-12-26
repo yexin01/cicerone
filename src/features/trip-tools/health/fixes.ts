@@ -58,6 +58,8 @@ export interface FixContext {
   hours?: Readonly<Record<string, OpeningHours>> | undefined;
   /** Whether suggestions and re-planning are available. */
   canPlan: boolean;
+  /** The date at the destination: nothing is sent to a day that is over. */
+  today?: string;
 }
 
 const PERMANENT = /closed permanently/i;
@@ -161,8 +163,9 @@ function swap(day: DayPlan, index: number, offset: -1 | 1): Candidate | null {
 function otherDays(context: FixContext, at: Located, note: string): Candidate[] {
   const { activity, day } = at;
   if (staysPut(activity)) return [];
+  const { today = '' } = context;
   return context.trip.days
-    .filter((d) => d.dayNumber !== day.dayNumber)
+    .filter((d) => d.dayNumber !== day.dayNumber && d.date >= today)
     .sort((a, b) => Math.abs(a.dayNumber - day.dayNumber) - Math.abs(b.dayNumber - day.dayNumber))
     .map((d) => ({
       text: `Move to day ${d.dayNumber}${note}`,

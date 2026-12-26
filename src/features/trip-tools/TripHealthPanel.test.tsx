@@ -20,7 +20,11 @@ import {
 import { TripHealthPanel } from './index.ts';
 
 const server = setupMswServer();
-beforeEach(() => resetDataLayer());
+beforeEach(() => {
+  resetDataLayer();
+  // The sample trip is still to come.
+  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+});
 afterEach(() => vi.useRealTimers());
 
 /** With the warnings on each stop that a planned or edited trip carries. */
@@ -110,6 +114,15 @@ describe('TripHealthPanel', () => {
     useTripsStore.getState().undo('trip-florence');
     expect(timeOf('lunch')).toBe('09:30');
     expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
+  });
+
+  it('does not bring up a day that is over', () => {
+    createTrip({ lunch: { time: '09:30' }, gelato: { time: '10:15' } });
+    vi.setSystemTime(new Date('2026-05-05T08:00:00Z'));
+    panel();
+    const section = within(screen.getByRole('region', { name: 'To fix and check' }));
+    expect(section.getByRole('heading', { name: /Day 2/ })).toBeVisible();
+    expect(section.queryByRole('heading', { name: /Day 1/ })).not.toBeInTheDocument();
   });
 
   it('lists as many findings as the tab and the header count', () => {

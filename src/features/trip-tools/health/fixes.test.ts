@@ -168,6 +168,18 @@ describe('closed at the planned time', () => {
     expect(times(after(closed(), offered[0]!))).toEqual({ ...times(closed()), duomo: '10:30' });
   });
 
+  it('goes to another day that is open, but not to one that is over', () => {
+    // Boboli is planned for Tuesday, May 5; Monday was yesterday or is still to come.
+    const before = trip({ boboli: { place } });
+    const notTuesdays = { periods: tenToSix.periods.filter((p) => p.open.day !== 2) };
+    const elsewhere = { [place.id]: notTuesdays };
+    const warning = warningsOf(before, 'boboli', elsewhere).find((w) => w.code === 'closed')!;
+    const offered = (today: string) =>
+      changes(fixes(before, 'boboli', warning, { hours: elsewhere, today })).map((f) => f.text);
+    expect(offered('2026-05-01')).toEqual(['Move to day 1, when it is open']);
+    expect(offered('2026-05-05')).toEqual([]);
+  });
+
   it('can always take out a place that has closed for good, unless it is locked', () => {
     const warning: ActivityWarning = {
       code: 'closed',

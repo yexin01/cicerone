@@ -92,6 +92,7 @@ export const DaySection = memo(function DaySection({
                     checked={checked}
                     editing={editingId === activity.id ? editingField : null}
                     marks={preview?.marks[activity.id]}
+                    over={over}
                   />
                   <kit.Slot dayNumber={n} index={i + 1}>
                     {next ? (
