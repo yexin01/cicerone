@@ -22,7 +22,7 @@ import type {
 import { createQueue, mapLimit } from '../../lib/concurrency.ts';
 import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
 import { stageClock } from './async.ts';
-import { travelDayWindow, type TripRequest } from './context.ts';
+import { planningWindow, type TripRequest } from './context.ts';
 import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
@@ -230,10 +230,10 @@ export async function assembleDays(
   const checked = destination.sure || destination.center ? lookups : withoutStrays(lookups);
   const numbers = drafted.map((day) => day.dayNumber);
   /** Whether it is open by then, and over before the day is. */
-  const worksInTheEvening = (stop: Activity, { date, dayNumber }: DraftDay, hours?: OpeningHours) => {
+  const worksInTheEvening = (stop: Activity, day: DraftDay, hours?: OpeningHours) => {
     const start = parseTime(stop.time);
-    const window = travelDayWindow(request.window, request.input.logistics, dayNumber, numbers);
-    const { status } = checkOpen(hours, date, start, stop.durationMinutes);
+    const window = planningWindow(request, day, numbers);
+    const { status } = checkOpen(hours, day.date, start, stop.durationMinutes);
     const inTime = start + stop.durationMinutes <= latestEnd(stop, window);
     return inTime && status !== 'closed' && status !== 'partial';
   };
@@ -334,7 +334,7 @@ export async function assembleDays(
 
 const NAMED_IN_A_NOTE = 3;
 
-const listed = (names: readonly string[], most: number) =>
+export const listed = (names: readonly string[], most: number) =>
   `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
@@ -374,7 +374,7 @@ function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefin
   const { request } = ctx;
   const numbers = out.days.map((d) => d.dayNumber);
   const days = out.days.map((day, i) => {
-    const window = travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers);
+    const window = planningWindow(request, day, numbers);
     const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
     const meters = point && middle ? haversineMeters(point, middle) : 3_000;
     const free = window.end - window.start - day.activities.reduce((sum, a) => sum + a.durationMinutes, 0);

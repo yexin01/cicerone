@@ -6,6 +6,11 @@ import {
   hasFreeTime,
   isValidDate,
   MINUTES_PER_DAY,
+  nowTimeInTimeZone,
+  parseTime,
+  roundUpMinutes,
+  todayInTimeZone,
+  travelDayWindow,
   type DayWindow,
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings, type PaceSettings } from '../../../shared/personalization.ts';
@@ -85,6 +90,38 @@ export function requireRealDates(dates: Iterable<string>): void {
   }
 }
 
+/** A date and time at the destination. */
+export interface Moment {
+  date: string;
+  time: string;
+}
+
+/** To read the plan and get to its first stop. */
+const HEAD_START_MINUTES = 30;
+
+/** For a trip that has begun: from when on there is something left to plan. */
+export function planningStart(
+  timeZone: string | undefined,
+  dates: readonly string[],
+  instant: Date,
+): Moment | undefined {
+  if (!timeZone || !dates.includes(todayInTimeZone(timeZone, instant))) return undefined;
+  const start = new Date(instant.getTime() + HEAD_START_MINUTES * 60_000);
+  return { date: todayInTimeZone(timeZone, start), time: nowTimeInTimeZone(timeZone, start) };
+}
+
+/** When there is something to plan on a day of the trip: not before arrival, after departure or in the past. */
+export function planningWindow(
+  { window, input, from }: Pick<TripRequest, 'window' | 'input' | 'from'>,
+  { dayNumber, date }: { dayNumber: number; date: string },
+  dayNumbers: readonly number[],
+): DayWindow {
+  const left = travelDayWindow(window, input.logistics, dayNumber, dayNumbers);
+  if (!from || date > from.date) return left;
+  const now = date < from.date ? left.end : roundUpMinutes(parseTime(from.time), 15);
+  return { ...left, start: Math.max(left.start, now) };
+}
+
 export interface TripRequest {
   input: TripInput;
   profile?: TravelerProfile;
@@ -95,6 +132,8 @@ export interface TripRequest {
   preferences: TravelPreferences;
   pace: PaceSettings;
   window: DayWindow;
+  /** Of a trip that has begun: nothing is planned before then. */
+  from?: Moment;
   mustVisit: string[];
   wishlist: WishedPlace[];
   /** Names of both kinds that this trip has no room for, so that they are not passed over in silence. */

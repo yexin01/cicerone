@@ -3,7 +3,13 @@
  * repair. The model proposes; code and provider data decide.
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
-import { dateRange, haversineMeters, legPreferences } from '../../../shared/engine/index.ts';
+import {
+  dateRange,
+  formatTime,
+  hasFreeTime,
+  haversineMeters,
+  legPreferences,
+} from '../../../shared/engine/index.ts';
 import { countLabel } from '../../../shared/format.ts';
 import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
@@ -18,6 +24,7 @@ import {
   assembleDays,
   createStopLookup,
   findWishes,
+  listed,
   type Assembled,
   type AssembleContext,
 } from './assemble.ts';
@@ -34,13 +41,14 @@ import {
 } from './board.ts';
 import {
   languageCode,
+  planningStart,
+  planningWindow,
   readRequest,
   requireRealDates,
-  travelDayWindow,
   travelModes,
   type TripRequest,
 } from './context.ts';
-import { draftDays, draftOutline, hasFreeTime, type DraftContext, type DraftDay } from './draft.ts';
+import { draftDays, draftOutline, hasTimeToPlan, type DraftContext, type DraftDay } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
@@ -70,7 +78,7 @@ const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 export function planRules(request: TripRequest, plan: Assembled): Rules {
   const numbers = plan.days.map((d) => d.dayNumber);
   return {
-    windowFor: (day) => travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers),
+    windowFor: (day) => planningWindow(request, day, numbers),
     hours: (activity) => (activity.place ? plan.hours[activity.place.id] : undefined),
     slots: plan.slots,
     holds: plan.holds,
@@ -178,6 +186,7 @@ async function planTrip(
     ...asked,
     destination: destination.name,
     country: destination.picked ? countryName(destination.countryCodes[0]) : undefined,
+    from: planningStart(research.timeZone, dates, deps.now()),
   };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
@@ -234,7 +243,7 @@ async function planTrip(
       const done = OUTLINE_PART + (1 - OUTLINE_PART) * (drafted / outline.days.length);
       return progress(`Drafted day ${day.dayNumber}: ${day.title}`, done);
     });
-    return { ...outline, days };
+    return { ...outline, days, outlined: outline.days };
   });
 
   const proposed = draft.days.reduce((sum, d) => sum + d.stops.length, 0);
@@ -248,8 +257,7 @@ async function planTrip(
     };
     return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
   });
-  const someTime = hasFreeTime(drafting);
-  if (allStops(plan.days).length === 0 && someTime) {
+  if (allStops(plan.days).length === 0 && hasTimeToPlan(drafting)) {
     throw new AppError(
       'invalid_model_output',
       'The planner found no real places for this trip. Please try again.',
@@ -315,7 +323,7 @@ async function planTrip(
     ...(where.timeZone ? { timeZone: where.timeZone } : {}),
   };
   const notes = [...plan.notes];
-  if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
+  notes.push(...leftFreeNotes(request, days));
   if (!destination.sure && !destination.center && confirmed === 0) {
     notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
   }
@@ -407,7 +415,7 @@ async function planTrip(
       request,
       research,
       plan,
-      drafted: draft.days,
+      written: [...draft.outlined, ...draft.days],
       proposedBudget: draft.proposedBudget,
       weather: weather ?? research.weather,
       coverImageUrl,
@@ -438,6 +446,32 @@ async function planTrip(
   });
 }
 
+/** Why there is no plan for a day, or a late start to one. */
+function leftFreeNotes(request: TripRequest, days: readonly DayPlan[]): string[] {
+  const numbers = days.map((d) => d.dayNumber);
+  const usual = { ...request, from: undefined };
+  const windows = days.map((day) => ({
+    name: `day ${day.dayNumber}`,
+    usual: planningWindow(usual, day, numbers),
+    left: planningWindow(request, day, numbers),
+  }));
+  const over = windows.filter((w) => hasFreeTime(w.usual) && !hasFreeTime(w.left));
+  const late = windows.filter((w) => hasFreeTime(w.left) && w.left.start > w.usual.start);
+  const gone = windows.every((w) => !hasFreeTime(w.left)) && over.length < windows.length;
+  return [
+    ...(over.length > 0
+      ? [
+          `It is too late to plan ${listed(
+            over.map((w) => w.name),
+            5,
+          )}.`,
+        ]
+      : []),
+    ...late.map((w) => `The plan for ${w.name} starts at ${formatTime(w.left.start)}, as the day has begun.`),
+    ...(gone ? ['Your arrival and departure leave no time for plans.'] : []),
+  ];
+}
+
 const currencyOf = (research: Research) => {
   const code = research.country?.currencyCode?.toUpperCase();
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
@@ -448,8 +482,8 @@ interface Finalize {
   request: TripRequest;
   research: Research;
   plan: Assembled;
-  /** The days as the model wrote them. */
-  drafted: DraftDay[];
+  /** The days as the model wrote them, in both passes: its words are about the stops they had. */
+  written: DraftDay[];
   proposedBudget: number | undefined;
   weather: Map<string, DailyWeather>;
   /** The model that wrote the plan. */
@@ -479,13 +513,13 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
   const namesOf = (days: readonly DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
   const days = budgeted.days.map((day) =>
     withTrueWords(day, {
-      then: namesOf(f.drafted.filter((d) => d.dayNumber === day.dayNumber)),
+      then: namesOf(f.written.filter((d) => d.dayNumber === day.dayNumber)),
       now: [day],
       title: dayTitle(day.dayNumber, day.city ?? request.destination),
     }),
   );
   const { title, summary } = withTrueWords(budgeted, {
-    then: namesOf(f.drafted),
+    then: namesOf(f.written),
     now: days,
     title: tripTitle(days.length, request.destination),
   });
