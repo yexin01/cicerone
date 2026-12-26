@@ -362,14 +362,6 @@ export function googleMapsDayRouteUrl(
 /* Other maps                                                          */
 /* ------------------------------------------------------------------ */
 
-export function appleMapsUrl(point: MapPoint): string {
-  const coords = pair(point.coordinates);
-  const query = label(point.name) || coords;
-  if (!query) return 'https://maps.apple.com/';
-  const params = new URLSearchParams(coords ? { ll: coords, q: query } : { q: query });
-  return `https://maps.apple.com/?${params.toString()}`;
-}
-
 export function openStreetMapUrl(point: MapPoint): string {
   const element = /^osm:(node|way|relation)\/(\d+)$/.exec(point.placeId ?? '');
   if (element) return `https://www.openstreetmap.org/${element[1]}/${element[2]}`;

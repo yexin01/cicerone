@@ -8,7 +8,6 @@ import {
   activityMapPoint,
   activityMapsUrl,
   activitySearchUrl,
-  appleMapsUrl,
   flightSearchUrl,
   geoUri,
   googleMapsDayRouteUrl,
@@ -403,13 +402,6 @@ describe('googleMapsDayRouteUrl', () => {
 
 describe('other maps', () => {
   const colosseum = { name: 'Colosseo (Rome) & co', coordinates: at(41.8902, 12.4922) };
-
-  it('builds Apple Maps links', () => {
-    expect(read(appleMapsUrl(colosseum))).toEqual({ ll: '41.8902,12.4922', q: colosseum.name });
-    expect(read(appleMapsUrl({ coordinates: at(1, 2) }))).toEqual({ ll: '1,2', q: '1,2' });
-    expect(read(appleMapsUrl({ name: 'Louvre' }))).toEqual({ q: 'Louvre' });
-    expect(appleMapsUrl({})).toBe('https://maps.apple.com/');
-  });
 
   it('builds OpenStreetMap links', () => {
     expect(openStreetMapUrl({ ...colosseum, placeId: 'osm:way/99' })).toBe(

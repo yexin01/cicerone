@@ -4,6 +4,7 @@
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
 import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
+import { countLabel } from '../../../shared/format.ts';
 import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
@@ -55,8 +56,6 @@ import { fileStop } from './schedule.ts';
 import { locateStay } from './stay.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
-
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 
@@ -196,7 +195,7 @@ async function planTrip(
   );
   if (wishes.length > 0) {
     const found = wishes.filter((w) => w.resolution.status === 'matched').length;
-    await progress(`Found ${found} of ${count(wishes.length, 'place')} you named`);
+    await progress(`Found ${found} of ${countLabel(wishes.length, 'place')} you named`);
   }
 
   // a few lookups, one after another: they are done by the time the days are written
@@ -209,7 +208,7 @@ async function planTrip(
   staying.catch(() => undefined);
 
   const drafting: DraftContext = { llm, request, research, currency, dates, limits, within, signal };
-  const draft = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
+  const draft = await stage('draft', `Drafting ${countLabel(dates.length, 'day')}`, async () => {
     const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
       draftOutline(drafting),
     );
@@ -231,7 +230,7 @@ async function planTrip(
   });
 
   const proposed = draft.days.reduce((sum, d) => sum + d.stops.length, 0);
-  const plan = await stage('verify', `Checking ${count(proposed, 'stop')} against real places`, () => {
+  const plan = await stage('verify', `Checking ${countLabel(proposed, 'stop')} against real places`, () => {
     // free map services answer about once a second, so say how far along it is
     const step = Math.max(2, Math.ceil(proposed / 6));
     const onChecked = async (done: number, total: number) => {
@@ -249,7 +248,7 @@ async function planTrip(
     );
   }
   const confirmed = allStops(plan.days).filter((a) => a.place).length;
-  await progress(`Confirmed ${confirmed} of ${count(allStops(plan.days).length, 'stop')}`);
+  await progress(`Confirmed ${confirmed} of ${countLabel(allStops(plan.days).length, 'stop')}`);
   const where = await whereabouts(
     deps,
     { destination: plan.destination, findArea, timeZone: research.timeZone },
@@ -334,7 +333,7 @@ async function planTrip(
     const problems = findProblems(current, rules, request.budget !== undefined);
     const ms = within(limits.repairMs, limits.afterVerifyMs);
     if (problems.length > 0 && ms >= limits.leastModelMs) {
-      await progress(`Fixing ${count(problems.length, 'problem')} code could not solve`);
+      await progress(`Fixing ${countLabel(problems.length, 'problem')} code could not solve`);
       const verify: VerifyStop = (proposal, day) =>
         plan.findStop(proposal, { city: day.city ?? '', date: day.date });
       const fix = await repairWithModel(current, problems, {
@@ -402,7 +401,7 @@ async function planTrip(
     itinerary: finished.itinerary,
     changeSummary: clip(
       [
-        `Planned ${count(stops, 'stop')} over ${count(dates.length, 'day')}.`,
+        `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
         ...new Set([...notes, ...repairs.values()]),
       ].join(' '),
       1200,
