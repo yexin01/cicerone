@@ -515,6 +515,20 @@ describe('generateTrip: what may be stored', () => {
     expect(stopsOf(itinerary).every((a) => a.coordinates)).toBe(true);
   });
 
+  it('names the model that wrote the plan, and asks for no list of models', async () => {
+    const inner = scriptedModel(drafts([[stop('Pantheon')]]));
+    const llm: LlmProvider = {
+      ...inner,
+      generateObject: async (req) => ({
+        ...(await inner.generateObject(req)),
+        model: 'the one that answered',
+      }),
+      describe: () => Promise.reject(new Error('nobody needs the list')),
+    };
+    const { itinerary } = await plan({ durationDays: 1 }, { deps: testDeps({ llm }) });
+    expect(itinerary.generatedBy?.model).toBe('the one that answered');
+  });
+
   it('sets no verification date when no place could be checked', async () => {
     const deps = testDeps({ llm: scriptedModel(drafts([[stop('Pantheon')]])), places: failingPlaces() });
     const { itinerary, warnings } = await plan({}, { deps });
