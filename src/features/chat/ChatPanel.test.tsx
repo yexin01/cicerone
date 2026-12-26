@@ -823,6 +823,60 @@ describe('the box', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('microphone is blocked');
   });
 
+  it('does not repeat every half-heard phrase on Android', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Mobile Safari/537.36',
+    );
+    /** Chrome for Android, at least up to 144, calls every guess final while `continuous` is on. */
+    class Recognition {
+      static latest: Recognition | undefined;
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      results: object[] = [];
+      start() {
+        Recognition.latest = this;
+      }
+      abort() {}
+      hear(transcript: string, over: boolean) {
+        const isFinal = over || this.continuous;
+        const at = this.results.findIndex((r) => !(r as { isFinal: boolean }).isFinal);
+        const index = at === -1 ? this.results.length : at;
+        this.results[index] = { isFinal, 0: { transcript } };
+        this.onresult?.({ resultIndex: index, results: this.results });
+        if (over) this.onend?.();
+      }
+    }
+    vi.stubGlobal('webkitSpeechRecognition', Recognition);
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+    act(() => Recognition.latest?.hear('museums', false));
+    act(() => Recognition.latest?.hear('museums near', false));
+    expect(screen.getByText('museums near')).toBeVisible();
+    act(() => Recognition.latest?.hear('museums near me', true));
+    expect(box()).toHaveValue('museums near me');
+    expect(screen.getByRole('button', { name: 'Dictate message' })).toBeVisible();
+  });
+
+  it('says so when the language of the browser cannot be dictated', async () => {
+    class Recognition {
+      static latest: Recognition | undefined;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        Recognition.latest = this;
+      }
+      abort() {}
+    }
+    vi.stubGlobal('webkitSpeechRecognition', Recognition);
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+    act(() => Recognition.latest?.onerror?.({ error: 'language-not-supported' }));
+    act(() => Recognition.latest?.onend?.());
+    expect(screen.getByRole('alert')).toHaveTextContent('does not support your browser’s language');
+  });
+
   it('has no dictation button where the browser cannot', () => {
     open();
     expect(screen.queryByRole('button', { name: 'Dictate message' })).not.toBeInTheDocument();
