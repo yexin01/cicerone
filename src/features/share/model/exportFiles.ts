@@ -4,7 +4,7 @@
  * traveler's own copy to restore from, and follows the rules of what the browser keeps.
  */
 
-import { toGeoJson, toGpx, toKml, toMarkdown } from '../../../../shared/exports.ts';
+import { toGeoJson, toGpx, toKml, toMarkdown, toPlainText } from '../../../../shared/exports.ts';
 import type { GeoExport } from '../../../../shared/exports.ts';
 import { buildIcs } from '../../../../shared/ics.ts';
 import { isValidCoordinates } from '../../../../shared/links.ts';
@@ -54,15 +54,16 @@ export function geoFile(trip: Itinerary, format: GeoFormat): FileContent & { ski
   return { name: named(trip, format), type, content, skipped };
 }
 
-export function markdownText(trip: Itinerary, units: 'metric' | 'imperial'): string {
-  return toMarkdown(sanitizeForSharing(trip), { units });
+/** The plan for the clipboard. */
+export function planText(trip: Itinerary, units: 'metric' | 'imperial'): string {
+  return toPlainText(sanitizeForSharing(trip), { units });
 }
 
 export function markdownFile(trip: Itinerary, units: 'metric' | 'imperial'): FileContent {
   return {
     name: named(trip, 'md'),
     type: 'text/markdown;charset=utf-8',
-    content: markdownText(trip, units),
+    content: toMarkdown(sanitizeForSharing(trip), { units }),
   };
 }
 

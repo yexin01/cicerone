@@ -12,7 +12,7 @@ import {
   shareableFile,
 } from './exportFiles.ts';
 import { fileName, fileSlug } from './fileName.ts';
-import { cachedEmergencyNumber, printableUrl } from './print.ts';
+import { knownEmergencyNumber, printableUrl } from './print.ts';
 import { buildShareLink } from './shareLink.ts';
 import { MAX_STORED_LENGTH, readLinkPayload, readStoredShare } from './sharedTrip.ts';
 
@@ -272,14 +272,29 @@ describe('print helpers', () => {
       brief: { destination, summary: '', emergencyNumber, sources: [] },
     });
     expect(
-      cachedEmergencyNumber(
+      knownEmergencyNumber(
         [
           [['brief', 'Rome', 'IT'], brief('Rome', '111')],
           [['brief', 'Florence', 'IT'], brief('Florence', '112')],
         ],
+        undefined,
         trip,
       ),
     ).toBe('112');
-    expect(cachedEmergencyNumber([[['brief', 'Florence', 'IT'], { nonsense: true }]], trip)).toBeUndefined();
+    const nonsense = [[['brief', 'Florence', 'IT'], { nonsense: true }]] as const;
+    expect(knownEmergencyNumber(nonsense, undefined, trip)).toBeUndefined();
+  });
+
+  it('takes it from the briefing kept for the trip, unless that was about another place', () => {
+    const kept = (destination: string, countryCode?: string) => ({
+      savedAt: '2026-05-01T00:00:00Z',
+      signature: '',
+      brief: { destination, countryCode, summary: '', emergencyNumber: '112', sources: [] },
+    });
+    const trip = sampleItinerary({ countryCode: 'IT' });
+    expect(knownEmergencyNumber([], kept('Florence', 'IT'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence', 'US'), trip)).toBeUndefined();
+    expect(knownEmergencyNumber([], kept('Rome', 'IT'), trip)).toBeUndefined();
   });
 });
