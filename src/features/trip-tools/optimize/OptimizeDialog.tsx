@@ -134,8 +134,8 @@ export default function OptimizeDialog({
       title={`Optimize day ${day.dayNumber}`}
       description={
         day.date === now.date
-          ? 'What has begun stays where it is, and so do locked stops, meals, bookings and travel.'
-          : 'Locked stops, meals, bookings and travel stay where they are.'
+          ? 'What has begun stays where it is, and so do locked stops, meals, bookings, travel and stops you gave a time.'
+          : 'Locked stops, meals, bookings, travel and stops you gave a time stay where they are.'
       }
       footer={
         offered ? (

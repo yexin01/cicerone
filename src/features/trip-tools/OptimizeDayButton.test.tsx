@@ -163,6 +163,15 @@ describe('OptimizeDayButton', () => {
     );
   });
 
+  it('names a time of the traveler as a reason', async () => {
+    createDay([stop('a', '09:00', 11.25), stop('b', '15:30', 11.27, { timeChosen: true })]);
+    show();
+    await userEvent.click(button());
+    expect(screen.getByRole('dialog', { name: 'Why day 1 cannot be optimized' })).toHaveTextContent(
+      'stops you gave a time',
+    );
+  });
+
   it('uses straight-line times, and says so, when routing fails', async () => {
     server.use(
       http.post(url(API_PATHS.routesMatrix), () =>
