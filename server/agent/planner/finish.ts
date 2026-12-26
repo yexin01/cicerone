@@ -214,10 +214,12 @@ export function withTrueWords<T extends { title?: string; summary?: string }>(
   const stops = new Set(now.flatMap((day) => day.activities.map((a) => nameKey(a.title))));
   const gone = then.filter((name) => !stops.has(nameKey(name)));
   if (gone.length === 0) return written;
+  // where nothing is planned any more, no word about it is true
+  const kept = (text: string) => (stops.size > 0 ? withoutStops(text, gone) : '');
   return {
     ...written,
-    ...(written.title && !withoutStops(written.title, gone) ? { title } : {}),
-    ...(written.summary ? { summary: withoutStops(written.summary, gone) } : {}),
+    ...(written.title && !kept(written.title) ? { title } : {}),
+    ...(written.summary ? { summary: kept(written.summary) } : {}),
   };
 }
 

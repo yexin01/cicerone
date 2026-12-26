@@ -4,7 +4,7 @@ import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
 import { stageClock, type Within } from './async.ts';
-import { freeTimeIn, NO_FREE_TIME, travelDayWindow, type TripRequest } from './context.ts';
+import { freeTimeIn, NO_FREE_TIME, planningWindow, type TripRequest } from './context.ts';
 import { dayTitle, tripTitle } from './finish.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
@@ -47,10 +47,9 @@ const spareStops = (request: TripRequest) => request.pace.maxActivitiesPerDay + 
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
-  const window = travelDayWindow(
-    request.window,
-    request.input.logistics,
-    dayNumber,
+  const window = planningWindow(
+    request,
+    { dayNumber, date },
     dates.map((_, i) => i + 1),
   );
   const weather = research.weather.get(date);
@@ -100,7 +99,7 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
 }
 
 /** A late landing and an early flight home can leave a trip with no time in it at all. */
-export const hasFreeTime = (ctx: DraftContext) =>
+export const hasTimeToPlan = (ctx: DraftContext) =>
   ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
 
 /** The outline, and which model wrote it. */
@@ -119,7 +118,7 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline & { m
     signal,
   );
   const outline = normaliseOutline(object, request, dates);
-  if (outline.days.every((day) => day.stops.length === 0) && hasFreeTime(ctx)) {
+  if (outline.days.every((day) => day.stops.length === 0) && hasTimeToPlan(ctx)) {
     throw new AppError('invalid_model_output', 'The planner could not draft this trip. Please try again.');
   }
   return { ...outline, model };

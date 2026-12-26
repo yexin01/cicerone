@@ -35,6 +35,7 @@ import {
   languageCode,
   requireRealDates,
   travelDayWindow,
+  type Moment,
   travelModes,
 } from './context.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
@@ -56,11 +57,6 @@ import { createResolver, createStopFinder, readStay, type FindStop, type Resolve
 import { fileStop, type Slot } from './schedule.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { namedForChangeIn } from './text.ts';
-
-interface Moment {
-  date: string;
-  time: string;
-}
 
 /**
  * For a trip that is under way: the clock at the destination. Whatever is asked for, what is already
