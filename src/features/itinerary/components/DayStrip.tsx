@@ -6,7 +6,7 @@ import { formatDate } from '../../../../shared/engine/time.ts';
 import type { DayPlan } from '../../../../shared/schemas.ts';
 import { DayWeather } from '../../trip-tools/index.ts';
 import { useTimeline } from '../context.ts';
-import { needsAttention } from '../model/fixes.ts';
+import { toCheck } from '../model/dayStats.ts';
 
 export interface DayStripProps {
   days: DayPlan[];
@@ -72,7 +72,7 @@ export function DayStrip({ days, selected, onSelect, today }: DayStripProps) {
       </div>
       {days.map((day) => {
         const n = day.dayNumber;
-        const attention = day.date < today ? 0 : day.activities.filter(needsAttention).length;
+        const attention = day.date < today ? 0 : toCheck(day);
         const described = `strip-day-${n}`;
         return (
           <kit.DayTarget key={n} dayNumber={n} className="shrink-0 snap-start">

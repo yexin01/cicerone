@@ -311,9 +311,9 @@ interface Placing {
 }
 
 /**
- * Sets a stop from the day before in among those of a day: where it overlaps nothing and makes
- * nothing run late, is open as far as that is known, pushes the fewest other stops and is nearest
- * to its usual time. `fits` is false when the day is too full for it.
+ * Sets a stop from the day before in among those of a day: where it overlaps nothing, starts between
+ * its neighbours and makes nothing run late, is open as far as that is known, pushes the fewest other
+ * stops and is nearest to its usual time. `fits` is false when the day is too full for it.
  */
 function placeOnDay(
   day: DayPlan,
@@ -336,7 +336,11 @@ function placeOnDay(
     const placed = settled[index]!;
     const others = settled.toSpliced(index, 1);
     const away = Math.abs(placed.start - usual);
+    const outOfOrder =
+      placed.start < (settled[index - 1]?.start ?? 0) ||
+      placed.start > (settled[index + 1]?.start ?? Infinity);
     const wrong =
+      Number(outOfOrder) +
       overlapsIn(settled) -
       overlapsIn(slots) +
       others.filter((o, i) => runsLate(o, slots[i]!)).length +

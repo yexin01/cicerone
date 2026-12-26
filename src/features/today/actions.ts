@@ -23,11 +23,14 @@ export const undoChange = (change: Change): boolean => undoIfLatest(change.tripI
 
 /**
  * Notes whether a stop is booked. What is booked is locked too, like an imported ticket: the plan and
- * the assistant know nothing of the ticks made here, and would move it.
+ * the assistant know nothing of the ticks made here, and would move it. A lock that was there before
+ * the tick stays when the tick is taken back.
  */
 export function markBooked(tripId: string, { id, isLocked }: Activity, booked: boolean): void {
-  useTodayStore.getState().setBooked(tripId, id, booked);
-  if (isLocked === booked) return;
+  const { trips, setBooked } = useTodayStore.getState();
+  const ours = Object.hasOwn(trips, tripId) && trips[tripId]!.lockedByTick.includes(id);
+  setBooked(tripId, id, booked, booked && !isLocked);
+  if (isLocked === booked || (isLocked && !ours)) return;
   const op: ItineraryOp = { op: 'update_activity', activityId: id, patch: { isLocked: booked } };
   useTripsStore.getState().applyOps(tripId, [op], { source: 'user', ...EXACT });
 }

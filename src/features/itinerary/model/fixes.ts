@@ -54,10 +54,6 @@ export function rankWarnings(warnings: ReadonlyArray<ActivityWarning> | undefine
     .filter((w) => !said.has(w.message) && Boolean(said.add(w.message)));
 }
 
-/** Problems and warnings, as opposed to things that are only worth knowing. */
-export const needsAttention = (activity: Activity): boolean =>
-  activity.warnings?.some((w) => w.severity !== 'info') ?? false;
-
 export interface FixContext {
   trip: Itinerary;
   day: DayPlan;

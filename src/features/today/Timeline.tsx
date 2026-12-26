@@ -171,7 +171,10 @@ function Row({
               variant="ghost"
               leadingIcon={<X aria-hidden="true" />}
               aria-label={`Skip ${activity.title}`}
-              onClick={() => onSkip(stop)}
+              onClick={(event) => {
+                // The next stop moves up into this spot, so a double click would skip two.
+                if (event.detail <= 1) onSkip(stop);
+              }}
             >
               Skip
             </Button>

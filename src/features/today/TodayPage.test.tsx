@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,6 +159,8 @@ describe('during the trip', () => {
     create();
     open('2026-05-04T07:30:00Z');
     await user.click(plan().getByRole('button', { name: 'Skip Trattoria Mario' }));
+    // The second half of a double click lands on the stop that has taken its place.
+    fireEvent.click(plan().getByRole('button', { name: 'Skip Uffizi' }), { detail: 2 });
     expect(day()).toEqual(['duomo 09:00', 'uffizi 14:30']);
     await user.click(screen.getByRole('button', { name: 'Undo change' }));
     expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
@@ -611,6 +613,18 @@ describe('before and after the trip', () => {
     await user.click(booked);
     longerLunch();
     expect(day()).not.toContain('uffizi 14:30');
+  });
+
+  it('leaves a lock that was there before the tick when the tick is taken back', async () => {
+    const user = userEvent.setup();
+    const ticket = { bookingRequired: true, isLocked: true };
+    create(withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, ...ticket } : a))));
+    open('2026-04-20T10:00:00Z');
+    const booked = screen.getByRole('checkbox', { name: /^Uffizi/ });
+    await user.click(booked);
+    await user.click(booked);
+    expect(booked).not.toBeChecked();
+    expect(stored().days[0]!.activities.find((a) => a.id === 'uffizi')?.isLocked).toBe(true);
   });
 
   it('sums the trip up afterwards', () => {

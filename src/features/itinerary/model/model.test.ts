@@ -3,6 +3,7 @@ import { applyOps, diffItineraries } from '../../../../shared/engine/ops.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
 import { sampleActivity, sampleItinerary, transportOptions } from '../../../test/msw/fixtures.ts';
+import { warningCounts } from '../../../lib/trip/labels.ts';
 import { clockRange, daySpans } from './clock.ts';
 import { dayStats } from './dayStats.ts';
 import { describeTarget, stopDrop } from './drag.ts';
@@ -40,6 +41,20 @@ describe('times', () => {
       ],
     };
     expect(dayStats(day)).toMatchObject({ outFrom: '22:00', outUntil: '01:30', minutesOut: 210 });
+  });
+
+  it('counts what there is to check on a day as the trip header does', () => {
+    const late = { code: 'overlap' as const, severity: 'error' as const, message: 'It starts too early.' };
+    const warnings: ActivityWarning[] = [
+      late,
+      { ...late, code: 'locked_conflict' },
+      { code: 'closed', severity: 'error', message: 'It is closed then.' },
+      { code: 'hours_unknown', severity: 'info', message: 'Its hours are unknown.' },
+    ];
+    const activities = [sampleActivity({ id: 'a', time: '10:00', title: 'A', type: 'food', warnings })];
+    const { attention } = warningCounts({ trip: [], byActivity: { a: warnings }, score: 0, count: 4 });
+    expect(attention).toBe(2);
+    expect(dayStats({ ...day1(), activities }).attention).toBe(attention);
   });
 
   it('says how long ago something was checked, never in the future', () => {
