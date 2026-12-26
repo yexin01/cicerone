@@ -778,7 +778,11 @@ function profileReadable(store: ProfileStore): boolean {
  * another account left here is neither shown to this one nor sent with its requests; what its account
  * has not received yet is set aside until it is back.
  */
-function takeOverProfile({ userId, profile, state }: SyncDeps): void {
+export function takeOverProfile({
+  userId,
+  profile,
+  state,
+}: Pick<SyncDeps, 'userId' | 'profile' | 'state'>): void {
   const before = state.read();
   const owner = before.profileOwner;
   if (owner === userId || !profileReadable(profile)) return;

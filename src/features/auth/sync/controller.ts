@@ -12,6 +12,7 @@ import {
   profileStaysLocal,
   someoneElse,
   syncOnce,
+  takeOverProfile,
 } from './engine.ts';
 import type { SyncDeps, SyncReport } from './engine.ts';
 import { hasSubstance } from './profileMerge.ts';
@@ -53,7 +54,7 @@ export interface SyncController {
   stop: () => void;
 }
 
-function withLock<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+async function withLock<T>(signal: AbortSignal, task: () => T | Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   return locks ? locks.request(LOCK, { signal }, task) : task();
 }
@@ -235,6 +236,11 @@ export function startSyncController(options: ControllerOptions): SyncController 
   window.addEventListener('offline', onOffline);
   document.addEventListener('visibilitychange', onVisibility);
 
+  // A pass does this too, but there is none without a connection. Until then this account would see the
+  // profile another one left here, and add to it.
+  void withLock(lifetime.signal, () => {
+    if (!someoneElse(deps)) takeOverProfile(deps);
+  }).catch(() => undefined);
   onStatus({ lastSyncedAt: state.account(userId).lastSyncedAt ?? null, ...counts() });
   schedule(0);
 
