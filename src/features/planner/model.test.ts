@@ -514,7 +514,7 @@ describe('from an idea', () => {
   const idea = { destination: 'Porto', country: 'Portugal', tagline: '', why: '', bestFor: [] };
 
   it('carries the choice into the form, and a budget only if one was given', () => {
-    startFromIdea(idea, { days: 4, month: '2026-09', budget: '', currency: 'EUR', wanted: 'Sea and sun' });
+    startFromIdea(idea, { days: 4, month: '2026-09', budget: '', wanted: 'Sea and sun' });
     expect(loadDraft()).toMatchObject({
       destination: { name: 'Porto, Portugal' },
       days: 4,
@@ -524,6 +524,8 @@ describe('from an idea', () => {
       notes: 'Looking for: Sea and sun',
     });
     expect(loadDraft().currency).toBeUndefined();
+    startFromIdea(idea, { days: 4, month: '', budget: ' 900 ', currency: 'MXN', wanted: '' });
+    expect(loadDraft()).toMatchObject({ budget: '900', currency: 'MXN', dateMode: 'exact', notes: '' });
   });
 });
 

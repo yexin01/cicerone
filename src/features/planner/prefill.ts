@@ -119,7 +119,8 @@ export interface IdeaChoice {
   month: string;
   /** The traveler's own budget, as typed. */
   budget: string;
-  currency: string;
+  /** Only if it was their choice: the profile decides otherwise. */
+  currency?: string | undefined;
   /** What they said they were after. */
   wanted: string;
 }
@@ -137,10 +138,8 @@ export function startFromIdea(idea: DestinationIdea, choice: IdeaChoice): void {
     next.dateMode = 'month';
     next.month = choice.month;
   }
-  if (choice.budget.trim()) {
-    next.budget = choice.budget.trim();
-    next.currency = choice.currency;
-  }
+  next.budget = choice.budget.trim();
+  next.currency = choice.currency;
   if (choice.wanted.trim()) next.notes = `Looking for: ${choice.wanted.trim()}`;
   replaceDraft(next, { source: 'idea', open: [] });
 }
