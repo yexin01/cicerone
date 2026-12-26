@@ -414,6 +414,15 @@ describe('full mode details', () => {
     expect(place?.openingHours?.periods).toHaveLength(periods);
   });
 
+  it.each([
+    ['plaza', 1],
+    ['church', undefined],
+  ])('knows without being told whether a %s is open at any hour', async (primaryType, periods) => {
+    const { places } = setup('full', google({ place: (id) => ({ id, primaryType }) }));
+    const place = await settle(places.getDetails(ID, { level: 'planning' }));
+    expect(place?.openingHours?.periods.length).toBe(periods);
+  });
+
   it('follows a moved place once', async () => {
     const moved = 'ChIJ2222222222222222222222';
     const { places, sent } = setup(

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createOsmPlaces } from './osm.ts';
-import { byHost, down, fakeClock, settle, testContext, type Responder } from './testkit.ts';
+import { byHost, down, fakeClock, onMap, settle, testContext, type Responder } from './testkit.ts';
 import * as fx from './__fixtures__/open.ts';
 
 const rome = { lat: 41.9, lng: 12.49 };
@@ -132,6 +132,22 @@ describe('getDetails', () => {
     // TEST_NOW is Monday 10:00 in Rome, although the hours were asked for Saturday's week
     expect(place?.openNow).toBe(true);
     expect(place?.wikipediaUrl).toBeUndefined();
+  });
+
+  it.each([
+    ['a square', { place: 'square', tourism: 'attraction' }, 'Open 24 hours'],
+    ['a bridge', { man_made: 'bridge' }, 'Open 24 hours'],
+    ['a street', { highway: 'pedestrian' }, 'Open 24 hours'],
+    ['a square that is closed at night', { place: 'square', opening_hours: '08:00-20:00' }, '08:00 – 20:00'],
+    ['a square of hours that nobody can read', { place: 'square', opening_hours: 'ask Ugo' }, undefined],
+    ['a church', { amenity: 'place_of_worship', religion: 'christian' }, undefined],
+    ['a painting, which may hang in a museum', { tourism: 'artwork' }, undefined],
+  ])('knows that what has no door is open at any hour: %s', async (_what, tags, monday) => {
+    const { places } = setup(onMap([{ ref: 'way/7', at: rome, tags: { name: 'Seen', ...tags } }]));
+    const place = await settle(places.getDetails('osm:way/7', { level: 'planning', forDate: '2027-03-06' }));
+    expect(place?.name).toBe('Seen');
+    expect(place?.openingHours?.weekdayDescriptions?.[0]).toBe(monday && `Monday: ${monday}`);
+    expect(place?.openNow).toBe(monday && true);
   });
 
   it('adds the article and a credited Wikimedia photo to a full view', async () => {

@@ -24,7 +24,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { PlaceAutocomplete, PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
 import { upstreamStatus } from '../upstream.ts';
-import { abortable, isAbortError, languageTag, webUrl } from './common.ts';
+import { abortable, ALWAYS_OPEN, isAbortError, languageTag, webUrl } from './common.ts';
 import { lookupOsmHours } from './osmHours.ts';
 import { categoryForQuery, categoryForType, isPhrase } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch } from './proximity.ts';
@@ -321,6 +321,9 @@ const BUSINESS_STATUS: Record<string, PlaceSummary['businessStatus']> = {
   // not open yet, which for a visit is the same as temporarily closed
   FUTURE_OPENING: 'closed_temporarily',
 };
+
+/** Google's types for what has no door to close, of which it seldom gives hours. */
+const OUTDOORS = new Set(['plaza', 'bridge', 'fountain', 'route', 'locality', 'sublocality', 'neighborhood']);
 
 /** Google uses our day numbering; a week-long opening shows up as truncated at both ends. */
 export function fromGoogleHours(hours: GoogleHours | undefined): OpeningHours | undefined {
@@ -671,7 +674,8 @@ export function createGooglePlaces(ctx: ProviderContext, opts: GooglePlacesOptio
   }
 
   function hoursFor(place: GooglePlace, timeZone: string | undefined, forDate: string | undefined) {
-    const regular = fromGoogleHours(place.regularOpeningHours);
+    const outdoors = OUTDOORS.has(place.primaryType ?? '');
+    const regular = fromGoogleHours(place.regularOpeningHours) ?? (outdoors ? ALWAYS_OPEN : undefined);
     const current = fromGoogleHours(place.currentOpeningHours);
     if (!forDate || !isValidDate(forDate) || !timeZone) return regular ?? current;
     // current hours hold this week's exceptions, which say nothing about other weeks

@@ -9,12 +9,12 @@ import type { OpeningHours, PlaceDetails, PlaceSummary } from '../../../shared/s
 import { clip } from '../../lib/prompt.ts';
 import type { PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { isAbortError, primaryLanguage, webUrl } from './common.ts';
+import { ALWAYS_OPEN, isAbortError, primaryLanguage, webUrl } from './common.ts';
 import { normalizeName } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData, type City, type OsmFeature } from './openServices.ts';
 import { areaIn, placesOfKind } from './osmBrowse.ts';
-import { describe, formatAddress } from './osmFeature.ts';
+import { describe, formatAddress, isOutdoors } from './osmFeature.ts';
 import { placesCalled } from './osmFind.ts';
 import { createOsmSuggestions } from './osmSuggest.ts';
 import { categoryForQuery, categoryForType, isPhrase } from './osmTypes.ts';
@@ -45,8 +45,9 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
 
   function hoursOf(feature: OsmFeature, date?: string): OpeningHours | undefined {
     const value = feature.tags.opening_hours;
-    const timeZone = value ? timeZoneAt(feature.location) : null;
-    if (!value || !timeZone) return undefined;
+    if (!value) return isOutdoors(feature) ? ALWAYS_OPEN : undefined;
+    const timeZone = timeZoneAt(feature.location);
+    if (!timeZone) return undefined;
     return parseOsmOpeningHours(value, {
       location: feature.location,
       timeZone,

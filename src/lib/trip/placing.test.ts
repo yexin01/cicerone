@@ -18,13 +18,13 @@ describe('the place of a new stop on a day', () => {
     ],
   };
   // next to the church
-  const gallery: NewActivity = {
-    title: 'Gallery',
-    type: 'culture',
+  const garden: NewActivity = {
+    title: 'Garden',
+    type: 'nature',
     durationMinutes: 90,
     coordinates: at(41.931),
   };
-  const on = (dayEnd: string, added = gallery) =>
+  const on = (dayEnd: string, added = garden) =>
     slotFor({ ...sampleItinerary(), days: [day], preferences: { dayEnd } }, day, added);
 
   it('is the shortest way round, unless that is after the hour the traveler wants to be done', () => {
@@ -32,7 +32,11 @@ describe('the place of a new stop on a day', () => {
     expect(on('18:30')).toBeLessThan(3);
   });
 
+  it('is not in the evening for a sight that has usually closed by then', () => {
+    expect(on('22:00', { ...garden, title: 'Gallery', type: 'culture' })).toBeLessThan(3);
+  });
+
   it('is where its time belongs when it has one', () => {
-    expect(on('22:00', { ...gallery, time: '12:00' })).toBe(1);
+    expect(on('22:00', { ...garden, time: '12:00' })).toBe(1);
   });
 });

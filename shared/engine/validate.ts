@@ -23,7 +23,7 @@ import { mergePreferences, paceSettings } from '../personalization.ts';
 import { computeBudget } from './budget.ts';
 import { estimateTravel, haversineMeters } from './geo.ts';
 import { checkOpen, openIntervalsForDate } from './hours.ts';
-import { SMALL_HOURS_END, quoted, timelineStarts } from './internal.ts';
+import { SIGHTS_CLOSE, SMALL_HOURS_END, lostToClosing, quoted, timelineStarts } from './internal.ts';
 import { DEFAULT_DAY_START, dayEndMinutes, findFreeSlots } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
@@ -314,10 +314,14 @@ function checkHours(
     const name = quoted(activity.title);
     if (!hours) {
       if (HOURS_MATTER.has(activity.type) && !activity.warnings?.some((w) => w.code === 'closed')) {
+        const late = lostToClosing(activity, timelineStart) > 0;
+        const unknown = `Opening hours for ${name} are unknown`;
         warn(activity.id, {
           code: 'hours_unknown',
           severity: 'info',
-          message: `Opening hours for ${name} are unknown; check before you go.`,
+          message: late
+            ? `${unknown}, and many sights close by ${clock(SIGHTS_CLOSE)}: check before you go.`
+            : `${unknown}; check before you go.`,
         });
       }
       continue;

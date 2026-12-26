@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanStreamEvent } from '../../../shared/api.ts';
+import { parseTime } from '../../../shared/engine/index.ts';
 import { ItinerarySchema, type PlaceProviderId } from '../../../shared/schemas.ts';
 import { toAppError } from '../../lib/errors.ts';
 import { createMockLlm, type MockLlmContext } from '../../providers/llm/mock.ts';
@@ -487,6 +488,22 @@ describe('generateTrip: scheduling', () => {
     const bar = stopNamed(itinerary, 'Bar Notte');
     expect(bar.warnings?.map((w) => w.code) ?? []).not.toContain('overlap');
     expect(bar.warnings?.map((w) => w.code) ?? []).not.toContain('closed');
+  });
+
+  it('sees a church by day when nobody knows its hours', async () => {
+    const church = { name: 'Basilica Corvo', location: near(-0.004, 0.003), types: ['church'] };
+    const places = fakePlaces([...romePlaces(), church]);
+    const drafted = [
+      stop('Pantheon', { startTime: '10:00', durationMinutes: 90 }),
+      lunch,
+      stop('Capitoline Museums', { startTime: '14:30', durationMinutes: 120 }),
+      stop('Piazza Navona', { startTime: '17:00', durationMinutes: 45, indoor: false }),
+      stop('Basilica Corvo', { startTime: '18:15', durationMinutes: 60 }),
+    ];
+    const { itinerary, changeSummary } = await plan({}, { deps: rome([drafted], places) });
+    const { time, durationMinutes } = stopNamed(itinerary, 'Basilica Corvo');
+    expect(parseTime(time) + durationMinutes).toBeLessThanOrEqual(18 * 60 + 20);
+    expect(changeSummary).toBe('Planned 5 stops over 1 day.');
   });
 
   describe('what is meant for the evening', () => {

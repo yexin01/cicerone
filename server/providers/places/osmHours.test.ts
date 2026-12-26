@@ -6,12 +6,12 @@ import type { Spot } from './__fixtures__/openMap.ts';
 const at = { lat: 41.8986, lng: 12.4768 };
 
 /** Something `north` meters north of the pin. */
-const spot = (id: number, kind: string, name: string, opening_hours: string, north = 5): Spot => {
+const spot = (id: number, kind: string, name: string, hours?: string, north = 5): Spot => {
   const [key = '', value = ''] = kind.split('=');
   return {
     ref: `way/${id}`,
     at: { lat: at.lat + north / 111_320, lng: at.lng },
-    tags: { [key]: value, name, opening_hours },
+    tags: { [key]: value, name, ...(hours ? { opening_hours: hours } : {}) },
   };
 };
 
@@ -58,6 +58,20 @@ describe('lookupOsmHours', () => {
     await expect(idOf('Grand Palace')).resolves.toBe('osm:way/1');
     await expect(idOf('Super Mart')).resolves.toBeUndefined();
     await expect(idOf('Palace Gallery')).resolves.toBeUndefined();
+  });
+
+  it('knows that a square is open at any hour, but not what else goes by its name', async () => {
+    const square = spot(5, 'place=square', 'Piazza Navona');
+    const { lookUp } = setup(onMap([...nearby, square]));
+    expect(await lookUp('Piazza Navona, Rome')).toMatchObject({
+      osmId: 'osm:way/5',
+      openingHours: { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] },
+    });
+    const church = spot(6, 'amenity=place_of_worship', 'Santa Croce');
+    const quarter = spot(7, 'place=quarter', 'Santa Croce', undefined, 1);
+    await expect(setup(onMap([quarter, church])).lookUp('Santa Croce')).resolves.toBeNull();
+    const before = spot(8, 'place=square', 'Piazza di Santa Croce');
+    await expect(setup(onMap([before])).lookUp('Santa Croce')).resolves.toBeNull();
   });
 
   it('prefers no answer to a wrong one', async () => {

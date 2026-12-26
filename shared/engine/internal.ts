@@ -27,6 +27,23 @@ export const EARLIEST_EVENING = 17 * 60;
 export const isForTheEvening = ({ tags, time }: Pick<NewActivity, 'tags' | 'time'>): boolean =>
   (tags?.includes(EVENING_TAG) ?? false) && (tryParseTime(time) ?? 0) >= EARLIEST_EVENING;
 
+/** When most museums, palaces and churches have closed: what to go by where their hours are not known. */
+export const SIGHTS_CLOSE = 18 * 60;
+
+/** A visit may end this much sooner than planned and still be worth it. */
+const SMALL_PART = 1 / 3;
+
+/**
+ * How much of a visit, from 0 to 1, comes after sights indoors have usually closed; 0 where that is a
+ * small part of it. What was meant for the evening is open then.
+ */
+export function lostToClosing(visit: Activity, start: number): number {
+  const { type, tags, durationMinutes } = visit;
+  if (type !== 'culture' || tags?.includes('outdoor') || isForTheEvening(visit)) return 0;
+  const lost = Math.min(1, (start + durationMinutes - SIGHTS_CLOSE) / Math.max(1, durationMinutes));
+  return lost > SMALL_PART ? lost : 0;
+}
+
 /** Whether a stop is never pulled earlier to close a gap: its hour is the point of it, or was asked for. */
 export const isTimeBound = (activity: Pick<NewActivity, 'type' | 'tags' | 'time' | 'timeChosen'>): boolean =>
   TIME_BOUND.has(activity.type) || activity.timeChosen === true || isForTheEvening(activity);

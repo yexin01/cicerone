@@ -47,8 +47,8 @@ const TAGS: Record<string, [Kind, number]> = {
   'boundary:administrative': ['area', 4],
   'boundary:ceremonial': ['area', 5],
   'boundary:national_park': ['nature', 5],
-  'boundary:protected_area': ['nature', 5],
-  'leisure:nature_reserve': ['nature', 5],
+  'boundary:protected_area': ['nature', 4],
+  'leisure:nature_reserve': ['nature', 4],
   'water:lake': ['nature', 5],
   'natural:desert': ['nature', 5],
   'natural:mountain_range': ['nature', 5],
@@ -61,6 +61,10 @@ const TAGS: Record<string, [Kind, number]> = {
   'tourism:theme_park': ['sight', 4],
 };
 const COUNTRY_SIZE = 6;
+/** What the map finds by another name than the one it shows is only good for this many answers. */
+const FIRST_FEW = 3;
+/** And in the table for towns of this size, as "Moskva" for Moscow. */
+const LARGE_SIZE = 5;
 /** Where the table does not tell how many people live there, they are few. */
 const FEW_PEOPLE = 300;
 /** From this size on, a town is the one that the area around it is named after. */
@@ -158,6 +162,10 @@ function fromMap(feature: OsmFeature, rank: number, wanted: string): Candidate[]
     },
   ];
 }
+
+/** Both sources know places by more names than they show, but they also guess. */
+const isLikely = ({ source, name, rank, size }: Candidate, wanted: string) =>
+  ` ${name}`.includes(` ${wanted}`) || (source === 'map' ? rank < FIRST_FEW : size >= LARGE_SIZE);
 
 const isNear = (a: Candidate, b: Candidate, meters: number) =>
   haversineMeters(a.location, b.location) <= meters;
@@ -284,7 +292,7 @@ export function createDestinationSuggestions(data: OpenData) {
     const candidates = [
       ...mapped.flatMap((feature, rank) => fromMap(feature, rank, wanted)),
       ...listed.flatMap((city) => fromTable(city, wanted)).filter(isThere),
-    ];
+    ].filter((candidate) => isLikely(candidate, wanted));
     const weigh = ({ size, rank, isExact }: Candidate) => size + 2 / (rank + 1) + (isExact ? 1 : 0);
     const found = merge(townsFirst(candidates))
       // a sight can be worth the trip, but is in the way of the towns until its whole name is there
