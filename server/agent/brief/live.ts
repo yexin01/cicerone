@@ -36,9 +36,18 @@ function countryName(code: string | undefined): string | undefined {
   }
 }
 
-function questionFor({ destination, countryCode, window }: LiveQuestion): string {
+/** The place as a search engine will not mistake it: there is a Panama City in Florida too. */
+function placeFor(destination: string, countryCode: string | undefined): string {
+  if (countryCode === 'GE' && /^georgia$/i.test(destination)) return 'Georgia, the country';
   const country = countryName(countryCode);
-  const place = country && !destination.includes(country) ? `${destination}, ${country}` : destination;
+  if (!country || country.startsWith(destination)) return destination;
+  return destination.replace(`${country} City`, '').includes(country)
+    ? destination
+    : `${destination}, ${country}`;
+}
+
+function questionFor({ destination, countryCode, window }: LiveQuestion): string {
+  const place = placeFor(destination, countryCode);
   const day = (date: string) => formatDate(date, 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   let when = 'right now';
   if (window) {

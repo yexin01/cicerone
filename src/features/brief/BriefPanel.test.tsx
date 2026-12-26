@@ -60,6 +60,7 @@ const FULL: BriefResponse = {
     etiquette: ['Cover shoulders in churches.'],
     bestAreas: [{ name: 'Oltrarno', why: 'Workshops and calm evenings.' }],
     phrases: [{ phrase: 'Buongiorno', translation: 'Good morning', pronunciation: 'bwon-JOR-noh' }],
+    phrasesLanguage: 'it',
     holidays: [{ date: '2026-05-05', name: 'Test Day', localName: 'Festa di prova' }],
     events: [
       {
@@ -468,11 +469,11 @@ describe('BriefPanel', () => {
     expect(items[0]).toHaveAccessibleName('Comfortable shoes');
   });
 
-  it('copies and speaks phrases only where the browser can', async () => {
-    const user = userEvent.setup();
-    const speak = vi.fn();
+  /** A browser with voices for these languages. */
+  function withVoices(...languages: string[]) {
+    const speak = vi.fn<(said: { text: string; voice: { lang: string } }) => void>();
     vi.stubGlobal('speechSynthesis', {
-      getVoices: () => [{ lang: 'it-IT', name: 'Italian' }],
+      getVoices: () => languages.map((lang) => ({ lang, name: lang })),
       speak,
       cancel: vi.fn(),
     });
@@ -488,6 +489,34 @@ describe('BriefPanel', () => {
         }
       },
     );
+    return speak;
+  }
+
+  it.each<[string, string | undefined, string, string[], string | null]>([
+    ['French in Montreal', 'fr', 'CA', ['en-CA', 'fr-FR', 'fr-CA'], 'fr-CA'],
+    ['French in Geneva', 'fr-CH', 'CH', ['de-CH', 'fr-FR'], 'fr-FR'],
+    ['Brazilian Portuguese', 'pt-BR', 'BR', ['pt-PT', 'pt_BR'], 'pt_BR'],
+    ['Norwegian under its other code', 'no', 'NO', ['nb-NO'], 'nb-NO'],
+    ['Cantonese', 'yue', 'HK', ['zh-CN', 'zh-HK'], 'zh-HK'],
+    ['Cantonese written as Chinese', 'zh-Hant', 'HK', ['zh_CN_#Hans', 'zh-HK'], 'zh-HK'],
+    ['no Cantonese with a Mandarin voice', 'yue-HK', 'HK', ['zh-CN'], null],
+    ['Mandarin, not with a Cantonese voice', 'zh-SG', 'SG', ['zh-HK', 'zh-TW'], 'zh-TW'],
+    ['nothing in a language nobody named', undefined, 'CA', ['en-CA'], null],
+  ])('speaks %s', async (_, phrasesLanguage, countryCode, voices, expected) => {
+    const user = userEvent.setup();
+    const speak = withVoices(...voices);
+    answer({ ...FULL, brief: { ...FULL.brief, phrasesLanguage, countryCode } });
+    open();
+    await screen.findByText('Buongiorno');
+    const button = screen.queryByRole('button', { name: 'Say “Buongiorno” aloud' });
+    if (button) await user.click(button);
+    expect(speak.mock.calls[0]?.[0].voice.lang ?? null).toBe(expected);
+    expect(screen.getByText('Buongiorno').getAttribute('lang')).toBe(phrasesLanguage ?? null);
+  });
+
+  it('copies and speaks phrases only where the browser can', async () => {
+    const user = userEvent.setup();
+    const speak = withVoices('it-IT');
     answer(FULL);
     const view = open();
     await user.click(await screen.findByRole('button', { name: 'Say “Buongiorno” aloud' }));
