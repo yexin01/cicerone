@@ -42,7 +42,7 @@ export function StayFields({
           );
         }}
       />
-      <Field label="Address" optional>
+      <Field label="Address" optional hint="Finds your stay on the map when its name is not enough.">
         <Input
           maxLength={300}
           value={stay.address}
