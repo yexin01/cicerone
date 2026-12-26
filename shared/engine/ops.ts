@@ -30,11 +30,12 @@ import {
   formatDate,
   formatTime,
   isValidDate,
+  normalizeTime,
   roundUpMinutes,
   tryParseTime,
 } from './time.ts';
 import { legMinutes } from './transport.ts';
-import { ENGINE_WARNING_CODES } from './validate.ts';
+import { ARRIVAL_BUFFER_MINUTES, ENGINE_WARNING_CODES } from './validate.ts';
 
 export interface ApplyOpsOptions {
   /** For AI proposals: refuse to move, remove, replace or re-time locked and blocked activities. */
@@ -213,12 +214,25 @@ function buildActivity(data: NewActivity, id: string, time: string): Activity {
   };
 }
 
+/** When a day without stops begins: at the usual hour, or later if the traveler is only then there. */
+function emptyDayStart(state: State, day: DayState): string | undefined {
+  const usual = preferredDayStart(state);
+  const { arrival } = state.trip.logistics;
+  const landing = tryParseTime(normalizeTime(arrival.time));
+  const isFirst = state.days.every((d) => d.plan.dayNumber >= day.plan.dayNumber);
+  if (landing === null || !isFirst) return usual;
+  const ready = landing + ARRIVAL_BUFFER_MINUTES[arrival.type];
+  const later = ready > (tryParseTime(usual) ?? 9 * 60) && ready < MINUTES_PER_DAY;
+  return later ? formatTime(ready) : usual;
+}
+
 /** A plausible provisional time for an activity the scheduler has yet to place. */
-function provisionalTime(state: State, activities: Activity[], index: number): string {
+function provisionalTime(state: State, day: DayState, index: number): string {
+  const { activities } = day;
   const previous = activities[index - 1];
   if (previous)
     return formatTime(roundUpMinutes(timeOf(previous) + previous.durationMinutes + legMinutes(previous), 5));
-  return activities[0]?.time ?? preferredDayStart(state) ?? '09:00';
+  return activities[0]?.time ?? emptyDayStart(state, day) ?? '09:00';
 }
 
 function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity' }>): void {
@@ -246,7 +260,7 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     id = generate();
   if (idExists(state, id)) throw new OpError('Could not create a unique id for the new activity.');
 
-  const activity = buildActivity(op.activity, id, op.activity.time ?? provisionalTime(state, list, index));
+  const activity = buildActivity(op.activity, id, op.activity.time ?? provisionalTime(state, day, index));
   day.activities = [...list.slice(0, index), activity, ...list.slice(index)];
   day.displaced.add(id);
   state.added.add(id);
@@ -619,7 +633,7 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
   const earliest = sameDay.length > 0 ? Math.min(...sameDay) : Math.min(...starts) - MINUTES_PER_DAY;
   const dayStart = Number.isFinite(earliest)
     ? formatTime(earliest)
-    : (preferredDayStart(state) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00');
+    : (emptyDayStart(state, day) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00');
 
   // Closing gaps on a day that begins in the small hours would pull the daytime into the night.
   if ((tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {

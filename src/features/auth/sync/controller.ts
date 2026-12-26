@@ -135,7 +135,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
       ...counts(),
     });
     // Still unsettled after several passes: back off, so that nothing can make this spin.
-    if (problem || report.again) retry(problem?.kind);
+    if (problem || report.again) retry(problem instanceof RemoteError ? problem.kind : null);
     else failures = 0;
     return !problem;
   }

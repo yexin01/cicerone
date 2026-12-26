@@ -8,14 +8,17 @@
 
 import { create } from 'zustand';
 import { PROFILE_STORAGE_KEY, useProfileStore } from '../../lib/stores/profile.ts';
-import { clearBriefData } from '../brief/index.ts';
-import { CHAT_STORAGE_KEY, clearChatHistory } from '../chat/index.ts';
-import { clearImportData } from '../import/index.ts';
+import { clearBriefData } from '../brief/store.ts';
+import { clearChatHistory } from '../chat/chatStore.ts';
+import { CHAT_STORAGE_KEY } from '../chat/storage.ts';
+import { clearImportData } from '../import/forget.ts';
 import { clearLandingData } from '../landing/forget.ts';
-import { haltLearning, patchState, readState, restoreProfileData } from '../onboarding/index.ts';
-import { clearAllRecents } from '../places/index.ts';
+import { haltLearning } from '../onboarding/learner.ts';
+import { restoreProfileData } from '../onboarding/restore.ts';
+import { patchState, readState } from '../onboarding/state.ts';
+import { clearAllRecents } from '../places/recents.ts';
 import { clearPlannerData } from '../planner/forget.ts';
-import { clearTodayData } from '../today/index.ts';
+import { clearTodayData } from '../today/store.ts';
 
 /** How long a deletion can be taken back. */
 export const UNDO_MS = 15_000;

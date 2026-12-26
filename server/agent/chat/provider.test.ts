@@ -5,6 +5,7 @@
 import type { Part } from '@google/genai';
 import { describe, expect, it } from 'vitest';
 import type { ChatStreamEvent } from '../../../shared/api.ts';
+import { applyOps } from '../../../shared/engine/ops.ts';
 import {
   callPart,
   reply,
@@ -20,13 +21,19 @@ import { chatRequest, romeTrip, stubPlaces, summary } from './testkit.ts';
 
 type Handler = Parameters<typeof setup>[0];
 
-async function run(handler: Handler, signal = new AbortController().signal) {
+const afuri = () =>
+  stubPlaces({ search: (q) => (q.query === 'nothing' ? [] : [summary('mock:a', 'Afuri')]) });
+
+async function run(
+  handler: Handler,
+  signal = new AbortController().signal,
+  { itinerary = romeTrip(), places = afuri() } = {},
+) {
   const fake = setup(handler);
   const events: ChatStreamEvent[] = [];
-  const places = stubPlaces({ search: (q) => (q.query === 'nothing' ? [] : [summary('mock:a', 'Afuri')]) });
   const done = runChat(
     createTestDeps({ llm: fake.llm, places: places.provider }),
-    chatRequest('change my plan', { itinerary: romeTrip() }),
+    chatRequest('change my plan', { itinerary, context: { today: '2026-05-01' } }),
     (event) => void events.push(event),
     signal,
   );
@@ -149,6 +156,57 @@ describe('an empty answer after a tool round', () => {
     const { done, events } = await run(script(silence(), silence()));
     await expect(done).rejects.toBeInstanceOf(LlmError);
     expect(events).toEqual([]);
+  });
+});
+
+describe('a day with nothing on it', () => {
+  it('is filled in one reply, in the time that the flight home leaves', async () => {
+    const itinerary = romeTrip();
+    const day = itinerary.days[1]!;
+    day.activities = [];
+    itinerary.logistics.departure = { type: 'flight', location: 'FCO', time: '21:00' };
+    const names = ['Vatican Museums', 'Castel', 'Navona', 'Pantheon', 'Trevi', 'Doria', 'Fiori', 'Argentina'];
+    const lookUp = (queries: string[]) => callPart('lookup_places', { queries });
+    type Found = { output: { results: { places: { handle: string; label: string }[] }[] } };
+
+    const { done, events, requests } = await run(
+      script(
+        reply([lookUp(names.slice(0, 4)), lookUp(names.slice(4))]),
+        ({ contents }) => {
+          const found = (contents.at(-1)?.parts ?? []).flatMap((part) =>
+            (part.functionResponse?.response as Found).output.results.flatMap((result) => result.places),
+          );
+          const ops = found.map(({ handle, label }, i) => ({
+            op: 'add_activity',
+            dayNumber: 2,
+            activity: {
+              title: label,
+              type: 'culture',
+              durationMinutes: 45,
+              time: `${String(9 + i).padStart(2, '0')}:00`,
+              placeHandle: handle,
+            },
+          }));
+          return call('propose_changes', { summary: 'A last day in Rome', ops });
+        },
+        reply([{ text: 'How about this?' }, callPart('suggest_followups', { prompts: ['Less, please'] })]),
+      ),
+      undefined,
+      { itinerary, places: stubPlaces({ search: (q) => [summary(`mock:${q.query}`, q.query)] }) },
+    );
+    await done;
+
+    expect(JSON.stringify(requests[0]?.config.systemInstruction)).toContain(
+      'Nothing planned yet. Free: 09:00-18:00',
+    );
+    expect(requests).toHaveLength(3);
+    expect(told(requests[2])).not.toMatch(/"severity":"(error|warn)"|unverified/);
+    const [proposal] = events.filter((e) => e.type === 'proposal');
+    const result = applyOps(itinerary, proposal?.change.ops ?? [], { respectLocks: true });
+    expect(result.errors).toEqual([]);
+    expect(result.itinerary.days[1]?.activities.map((a) => [a.title, a.place?.id])).toEqual(
+      names.map((name) => [name, `mock:${name}`]),
+    );
   });
 });
 

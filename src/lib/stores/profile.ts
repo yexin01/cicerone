@@ -220,8 +220,7 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       } catch {
         return report(persistError('serialize'));
       }
-      if (raw === lastRaw) return;
-      const error = writeItem(storage, PROFILE_STORAGE_KEY, raw);
+      const error = raw === lastRaw ? null : writeItem(storage, PROFILE_STORAGE_KEY, raw);
       if (!error) lastRaw = raw;
       report(error ?? (available ? null : persistError('unavailable')));
     };
@@ -403,7 +402,11 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
 
       exportProfile: () => structuredClone(get().profile),
 
-      syncFromStorage,
+      syncFromStorage: () => {
+        syncFromStorage();
+        // What could not be saved before may fit by now.
+        if (get().persistError && !newer) write();
+      },
 
       rehydrate: () => {
         rev = 0;

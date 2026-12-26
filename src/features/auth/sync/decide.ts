@@ -84,7 +84,8 @@ export function decide(input: DecisionInput): Action {
   const { local, link, remote } = input;
   if (!local) return decideAbsent(input);
   const dirty = isDirty(local, link);
-  const edited = link !== null && local.updatedAt !== link.localUpdatedAt;
+  /** Something here is not in the cloud. (What the server refused is not, edited since or not.) */
+  const edited = link !== null && (local.updatedAt !== link.localUpdatedAt || link.state === 'rejected');
 
   if (!remote) {
     // "Delete cloud data" (here or elsewhere) means: do not upload again unless asked to.
@@ -98,7 +99,7 @@ export function decide(input: DecisionInput): Action {
     // Restored here after it was deleted (Undo, a backup): bring it back.
     if (link?.state === 'deleted') return { kind: 'upload' };
     const editedSince = isAfter(local.updatedAt, remote.deletedAt);
-    if (link?.state === 'live') {
+    if (link?.state === 'live' || link?.state === 'rejected') {
       if (!edited) return { kind: 'delete-local' };
       return editedSince ? { kind: 'upload' } : { kind: 'conflict-delete' };
     }
@@ -114,14 +115,15 @@ export function decide(input: DecisionInput): Action {
     return remote.likeness === 'alike' ? newest : { kind: 'conflict', winner };
   };
 
-  if (!link || link.state === 'detached') return bothChanged();
+  // Never compared, or not since a deletion emptied the row: it holds nothing of this browser's copy.
+  if (!link || link.state === 'detached' || link.state === 'deleted') return bothChanged();
   if (remote.version === link.version) {
     if (dirty) return { kind: 'upload' };
+    if (edited) return { kind: 'none' };
     // The same plan, with something looked up on another device.
     return (remote.likeness ?? 'same') === 'same' ? { kind: 'none' } : { kind: 'apply' };
   }
-  // What the server refused is still only here.
-  if (edited || link.state === 'rejected') return bothChanged();
+  if (edited) return bothChanged();
   return remote.likeness === 'same' && remote.archived === local.archived
     ? { kind: 'link' }
     : { kind: 'apply' };
