@@ -71,26 +71,31 @@ function pathMinutes(path: ReadonlyArray<Node | null>, cost: Cost): number {
 
 const BETTER = 1e-9;
 
-function exactOrder(run: number[], length: (order: number[]) => number): number[] {
+/** Every order there is, except those that are already longer than the best one part of the way. */
+function exactOrder(run: number[], left: Node | null, right: Node | null, cost: Cost): number[] {
   let best = run;
-  let bestLength = length(run);
-  const visit = (chosen: number[], remaining: number[]) => {
+  let bestLength = pathMinutes([left, ...run, right], cost);
+  const visit = (chosen: number[], length: number, remaining: number[]) => {
+    const last = chosen.at(-1) ?? left;
     if (remaining.length === 0) {
-      const total = length(chosen);
+      const total = length + cost(last, right);
       if (total < bestLength - BETTER) {
         best = chosen;
         bestLength = total;
       }
       return;
     }
-    remaining.forEach((node, i) =>
+    remaining.forEach((node, i) => {
+      const next = length + cost(last, node);
+      if (next >= bestLength - BETTER) return;
       visit(
         [...chosen, node],
+        next,
         remaining.filter((_, j) => j !== i),
-      ),
-    );
+      );
+    });
   };
-  visit([], run);
+  visit([], 0, run);
   return best;
 }
 
@@ -172,7 +177,9 @@ export function optimizeDayOrder(day: DayPlan, opts: OptimizeOptions = {}): Opti
       const right = i < activities.length ? i : endNode;
       const length = (candidate: number[]) => pathMinutes([left, ...candidate, right], cost);
       const best =
-        run.length <= EXACT_LIMIT ? exactOrder(run, length) : heuristicOrder(run, left, cost, length);
+        run.length <= EXACT_LIMIT
+          ? exactOrder(run, left, right, cost)
+          : heuristicOrder(run, left, cost, length);
       order.splice(runStart, run.length, ...best);
     }
     runStart = i + 1;
