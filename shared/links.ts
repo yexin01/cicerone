@@ -128,12 +128,11 @@ export const GOOGLE_MAPS_MAX_WAYPOINTS = 9;
 /** Mobile browsers honour fewer waypoints than the app and desktop. */
 export const GOOGLE_MAPS_MOBILE_MAX_WAYPOINTS = 3;
 
-export function googleMapsPlaceUrl(place: { name: string; coordinates?: LatLng; placeId?: string }): string {
-  const placeId = googleId(place.placeId);
-  const query = label(place.name) || pair(place.coordinates) || placeId;
-  if (!query) return 'https://www.google.com/maps';
-  const params = new URLSearchParams({ api: '1', query });
-  if (placeId) params.set('query_place_id', placeId);
+export function googleMapsPlaceUrl(place: MapPoint): string {
+  const point = endpoint(place, MAX_LABEL);
+  if (!point) return 'https://www.google.com/maps';
+  const params = new URLSearchParams({ api: '1', query: point.text });
+  if (point.placeId) params.set('query_place_id', point.placeId);
   return `https://www.google.com/maps/search/?${params.toString()}`;
 }
 
@@ -162,7 +161,7 @@ export interface DirectionsRequest {
   maxWaypoints?: number;
 }
 
-/** Without a place id, coordinates route more exactly than a name does. */
+/** Without a place id, the exact spot beats a name that may match somewhere else. */
 function endpoint(point: MapPoint | undefined, max: number): { text: string; placeId: string } | null {
   if (!point) return null;
   const placeId = googleId(point.placeId);
@@ -284,11 +283,7 @@ export function activityMapsUrl(activity: Activity, trip: Itinerary): string | n
   const { city } = findActivity(activity, trip);
   const point = searchablePoint(activity, city);
   if (!point) return null;
-  if (point.placeId) {
-    return googleMapsPlaceUrl({ ...point, name: joined(point.name, city) });
-  }
-  // Exact coordinates beat a name that may match somewhere else.
-  return googleMapsPlaceUrl({ ...point, name: point.coordinates ? '' : (point.name ?? '') });
+  return googleMapsPlaceUrl(point.placeId ? { ...point, name: joined(point.name, city) } : point);
 }
 
 /** The links we can always offer for a stop. */

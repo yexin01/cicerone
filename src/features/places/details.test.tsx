@@ -176,7 +176,8 @@ describe('details of a stop', () => {
     );
     expect(screen.getByRole('link', { name: /^Open in Google Maps/ })).toHaveAttribute(
       'href',
-      expect.stringContaining('https://www.google.com/maps/search/'),
+      // The very spot: a name alone may be found in any city.
+      'https://www.google.com/maps/search/?api=1&query=43.7731%2C11.256',
     );
   });
 

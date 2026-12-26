@@ -186,10 +186,14 @@ describe('googleMapsPlaceUrl', () => {
     expect(read(googleMapsPlaceUrl({ name: 'X', placeId }))).not.toHaveProperty('query_place_id');
   });
 
-  it('falls back to coordinates, then to the map itself', () => {
-    expect(read(googleMapsPlaceUrl({ name: ' ', coordinates: at(41.8902, 12.4922) })).query).toBe(
-      '41.8902,12.4922',
-    );
+  it('prefers the exact spot to a name that may match elsewhere, unless Google knows the id', () => {
+    const roscioli = { name: 'Roscioli', coordinates: at(41.8943, 12.4735) };
+    expect(read(googleMapsPlaceUrl(roscioli)).query).toBe('41.8943,12.4735');
+    expect(read(googleMapsPlaceUrl({ ...roscioli, placeId: 'osm:node/42' })).query).toBe('41.8943,12.4735');
+    expect(read(googleMapsPlaceUrl({ ...roscioli, placeId: 'ChIJ_abc-1' })).query).toBe('Roscioli');
+  });
+
+  it('falls back to the map itself', () => {
     expect(read(googleMapsPlaceUrl({ name: '', coordinates: at(0.0000001, -0.00000001) })).query).toBe('0,0');
     expect(googleMapsPlaceUrl({ name: '', coordinates: at(200, 0) })).toBe('https://www.google.com/maps');
   });
