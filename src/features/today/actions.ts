@@ -5,6 +5,7 @@ import { toast } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ItineraryOp } from '../../../shared/ops.ts';
+import { EXACT } from './replan.ts';
 
 export interface Change {
   tripId: string;
@@ -18,19 +19,23 @@ export const isLatest = (change: Change): boolean => revisionOf(change.tripId) =
 
 export const undoChange = (change: Change): boolean => undoIfLatest(change.tripId, change.revision);
 
-/** Applies the operations and offers to take them back. `null` when nothing could be changed. */
+/**
+ * Applies the operations as they are (nothing else on the day gets another time) and offers to take
+ * them back. `null` when nothing could be changed.
+ */
 export function applyChange(
   tripId: string,
   ops: ItineraryOp[],
   label: string,
   message: string,
+  description?: string,
 ): Change | null {
   const before = revisionOf(tripId);
-  const result = useTripsStore.getState().applyOps(tripId, ops, { source: 'user', label });
+  const result = useTripsStore.getState().applyOps(tripId, ops, { source: 'user', label, ...EXACT });
   if (!result || revisionOf(tripId) === before) {
     toast.error(result?.errors[0]?.message ?? 'That could not be changed.');
     return null;
   }
-  toastWithUndo(tripId, message);
+  toastWithUndo(tripId, message, { description });
   return { tripId, label, revision: revisionOf(tripId) };
 }

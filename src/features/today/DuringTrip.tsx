@@ -16,7 +16,6 @@ import { clockText } from './format.ts';
 import { travelTo } from './leave.ts';
 import { NearMe } from './NearMe.tsx';
 import { NextCard, NowCard } from './NowNext.tsx';
-import { skipOps } from './replan.ts';
 import { RetimeSheet, type RetimeStart } from './RetimeSheet.tsx';
 import { StayCard } from './StayCard.tsx';
 import { useTodayStore } from './store.ts';
@@ -83,10 +82,9 @@ export function DuringTrip({
     });
   };
   const skip = (stop: DayStop) => {
-    if (!day) return;
     const made = applyChange(
       tripId,
-      skipOps(day, stop.activity.id),
+      [{ op: 'remove_activity', activityId: stop.activity.id }],
       'Skip a stop',
       `Skipped ${stop.activity.title}.`,
     );
@@ -279,7 +277,6 @@ export function DuringTrip({
           trip={trip}
           dayNumber={day.dayNumber}
           stops={stops}
-          done={done}
           booked={booked}
           preferences={preferences}
           onClose={() => setWrappingUp(false)}

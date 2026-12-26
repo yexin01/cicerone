@@ -81,6 +81,8 @@ export interface ApplyOptions {
   /** Undo label. Default: the first change, described. */
   label?: string;
   respectLocks?: boolean;
+  /** `false`: every time stays as the operations have it, for a day worked out by the caller. */
+  retime?: false;
 }
 
 export interface ProposalPreview {
@@ -631,7 +633,10 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const result = reduceOps(trip, prepared, {
           respectLocks: options.source === 'assistant' || options.respectLocks === true,
           preferences,
+          retime: options.retime,
         });
+        // Travel times that arrive later re-time an edited day, which this one asked not to be.
+        const edited = options.retime === false ? [] : result.changedDayNumbers;
         if (sameContent(result.itinerary, trip)) {
           outcome = { ...result, itinerary: trip, changedDayNumbers: [] };
           return null;
@@ -661,7 +666,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           },
           editedDays: {
             ...s.editedDays,
-            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...result.changedDayNumbers])],
+            [id]: [...new Set([...(own(s.editedDays, id) ?? []), ...edited])],
           },
           serverWarnings: {
             ...s.serverWarnings,

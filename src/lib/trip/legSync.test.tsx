@@ -159,6 +159,27 @@ describe('syncLegs', () => {
     expect(stopOf(id, 'dinner').time).toBe('20:00');
   });
 
+  it('only fills in the journeys while a page keeps the times', async () => {
+    let durationMinutes = 20;
+    watch(async (body) =>
+      HttpResponse.json({
+        provider: 'osrm',
+        legs: body.legs.map(({ id }) => ({ id, options: [{ ...transportOptions()[0]!, durationMinutes }] })),
+      }),
+    );
+    const at = (lat: number) => ({ coordinates: { lat, lng: 11 } });
+    const id = create(trip([[stop('a', '09:00', at(43.1)), stop('b', '10:00', at(43.2))]]));
+    const page = renderHook(() => useLegSync(id, { keepTimes: true }), { wrapper: StrictMode });
+    await waitFor(() => expect(chosen(id, 'a')).toBe('walk'), { timeout: 3000 });
+    expect(stopOf(id, 'b').time).toBe('10:00');
+
+    // Anywhere else the day makes room for the journey.
+    await act(async () => page.unmount());
+    durationMinutes = 40;
+    await syncLegs(id, { force: true });
+    expect(stopOf(id, 'b').time).toBe('10:40');
+  });
+
   it('no longer calls a stop closed at a time that the journey has moved it away from', async () => {
     const at = (lat: number) => ({ coordinates: { lat, lng: 11 } });
     const warnings = [{ code: 'closed' as const, severity: 'error' as const, message: 'Closed at 10:00' }];

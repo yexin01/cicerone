@@ -557,6 +557,23 @@ describe('applyOps', () => {
     expect(store.getState().lastUndoLabel(id)).toBe('Tidy up');
   });
 
+  it('keeps every other time when the caller has worked out the day', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    const times = () => tripIn(store, id).days[0]!.activities.map((a) => a.time);
+    const before = times();
+    const ops = [{ op: 'update_activity' as const, activityId: 'duomo', patch: { durationMinutes: 240 } }];
+    store.getState().applyOps(id, ops, { source: 'user', retime: false });
+    expect(times()).toEqual(before);
+    // Travel times that arrive later re-time the days listed here.
+    expect(store.getState().editedDays[id] ?? []).toEqual([]);
+
+    store.getState().undo(id);
+    store.getState().applyOps(id, ops, { source: 'user' });
+    expect(times()).not.toEqual(before);
+    expect(store.getState().editedDays[id]).toEqual([1]);
+  });
+
   it('makes the assistant respect locks', () => {
     const store = open();
     const itinerary = sampleItinerary();
