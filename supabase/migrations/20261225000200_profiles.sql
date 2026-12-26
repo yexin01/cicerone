@@ -80,3 +80,6 @@ create policy traveler_profiles_delete_own on public.traveler_profiles
 
 revoke all on table public.traveler_profiles from public, anon, authenticated;
 grant select, insert, update, delete on table public.traveler_profiles to authenticated, service_role;
+
+-- The API goes on with what it knew of the database until it is told. Most projects do that by themselves.
+notify pgrst, 'reload schema';
