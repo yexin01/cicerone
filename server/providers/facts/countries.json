@@ -242,7 +242,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "B", "F"],
       "voltage": "120 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "100 (police), 911 (fire, ambulance)",
       "callingCode": "+297",
       "timeZones": ["America/Aruba"]
     },
@@ -957,7 +957,7 @@
       "drivingSide": "left",
       "plugTypes": ["D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "999",
       "callingCode": "+1767",
       "timeZones": ["America/Dominica"]
     },
@@ -987,7 +987,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F"],
       "voltage": "230 V",
-      "emergencyNumber": "17 (police), 14 (fire, ambulance)",
+      "emergencyNumber": "17 or 1548 (police), 14 or 1021 (fire, ambulance)",
       "callingCode": "+213",
       "timeZones": ["Africa/Algiers"]
     },
@@ -1225,7 +1225,7 @@
       "drivingSide": "left",
       "plugTypes": ["G"],
       "voltage": "230 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "911, 434 (ambulance)",
       "callingCode": "+1473",
       "timeZones": ["America/Grenada"]
     },
@@ -1399,7 +1399,6 @@
       "languages": ["English"],
       "drivingSide": "left",
       "plugTypes": ["G"],
-      "emergencyNumber": "999",
       "callingCode": "+500",
       "timeZones": ["Atlantic/South_Georgia"]
     },
@@ -1834,7 +1833,7 @@
       "drivingSide": "left",
       "plugTypes": ["A", "B", "D", "G"],
       "voltage": "230 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "911 (police, ambulance), 333 (fire)",
       "callingCode": "+1869",
       "timeZones": ["America/St_Kitts"]
     },
@@ -2006,7 +2005,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "B", "C", "F"],
       "voltage": "120 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "911 (police)",
       "callingCode": "+231",
       "timeZones": ["Africa/Monrovia"]
     },
@@ -2184,7 +2183,7 @@
       "drivingSide": "right",
       "plugTypes": ["A", "B"],
       "voltage": "120 V",
-      "emergencyNumber": "911",
+      "emergencyNumber": "625-8666 (police)",
       "callingCode": "+692",
       "timeZones": ["Pacific/Majuro", "Pacific/Kwajalein"]
     },
@@ -2725,7 +2724,7 @@
       "drivingSide": "left",
       "plugTypes": ["C", "D", "G", "M"],
       "voltage": "230 V",
-      "emergencyNumber": "15 (police), 115 (ambulance), 16 (fire)",
+      "emergencyNumber": "15 (police), 1122 or 115 (ambulance), 1122 or 16 (fire)",
       "callingCode": "+92",
       "timeZones": ["Asia/Karachi"]
     },
@@ -3134,7 +3133,7 @@
       "drivingSide": "right",
       "plugTypes": ["C", "F", "L"],
       "voltage": "230 V",
-      "emergencyNumber": "112",
+      "emergencyNumber": "112 or 113 (police), 118 (ambulance), 115 (fire)",
       "callingCode": "+378",
       "timeZones": ["Europe/San_Marino"]
     },
@@ -3311,7 +3310,6 @@
       "languages": ["French"],
       "drivingSide": "right",
       "plugTypes": ["C", "E"],
-      "emergencyNumber": "112",
       "callingCode": "+262",
       "timeZones": ["Indian/Kerguelen"]
     },
@@ -3738,7 +3736,7 @@
       "languages": ["French"],
       "drivingSide": "right",
       "plugTypes": ["C", "E"],
-      "emergencyNumber": "17 (police), 18 (fire, ambulance)",
+      "emergencyNumber": "17 (police), 15 (ambulance), 18 (fire)",
       "callingCode": "+681",
       "timeZones": ["Pacific/Wallis"]
     },
