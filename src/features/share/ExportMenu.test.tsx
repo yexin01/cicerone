@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Itinerary } from '../../../shared/schemas.ts';
@@ -63,7 +63,7 @@ describe('files', () => {
   ])('%s is saved with its name and type', async (item, name, type, content) => {
     const { pick } = setUp();
     await pick(item);
-    expect(saved.map((f) => f.name)).toEqual([name]);
+    await waitFor(() => expect(saved.map((f) => f.name)).toEqual([name]));
     expect(saved[0]?.blob.type).toContain(type);
     expect(await text(saved[0]?.blob ?? new Blob())).toContain(content);
   });
@@ -168,6 +168,23 @@ it('does not call a shared plan the reader’s own', async () => {
   render(<ExportMenu tripId={id} />, { wrapper: createQueryWrapper() });
   await user.click(screen.getByRole('button', { name: 'Export' }));
   expect(screen.getByText('Files and printouts hold what the sender shared.')).toBeInTheDocument();
+});
+
+it('names the calendar entries of a shared trip the same every time it is opened', async () => {
+  const uids: string[][] = [];
+  for (const opening of [1, 2]) {
+    useTripsStore.setState(useTripsStore.getInitialState());
+    const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
+    const { unmount } = render(<ExportMenu tripId={id} />, { wrapper: createQueryWrapper() });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Calendar (.ics)' }));
+    await waitFor(() => expect(saved).toHaveLength(opening));
+    uids.push((await text(saved[opening - 1]!.blob)).match(/^UID:.*$/gm) ?? []);
+    unmount();
+  }
+  expect(uids[0]).toHaveLength(7);
+  expect(uids[1]).toEqual(uids[0]);
 });
 
 it('opens the print page and asks it to print', async () => {

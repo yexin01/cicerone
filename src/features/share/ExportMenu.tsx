@@ -11,7 +11,7 @@ import {
 import { lazy, Suspense, useId, useState } from 'react';
 import { useLocation } from 'wouter';
 import { Button, Menu, MenuItem, MenuSeparator, toast } from '../../components/ui/index.ts';
-import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
+import { useTrip, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits } from '../../lib/stores/ui.ts';
 import { copyText } from './model/clipboard.ts';
 import { downloadFile, type FileContent } from './model/download.ts';
@@ -46,6 +46,7 @@ function save(file: FileContent, hint?: string): void {
 export function ExportMenu({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
   const borrowed = useTripMeta(tripId)?.ephemeral === true;
+  const sentId = useTripsStore((s) => s.ephemeralSources[tripId]?.source.id);
   const units = useDistanceUnits();
   const [, navigate] = useLocation();
   const [dialog, setDialog] = useState<'maps' | 'files' | null>(null);
@@ -84,7 +85,11 @@ export function ExportMenu({ tripId }: { tripId: string }) {
           icon={<CalendarPlus aria-hidden="true" />}
           disabled={empty}
           aria-describedby={footId}
-          onSelect={() => save(calendarFile(trip), 'Open it to add the stops to your calendar.')}
+          onSelect={() =>
+            void calendarFile(trip, sentId).then((file) =>
+              save(file, 'Open it to add the stops to your calendar.'),
+            )
+          }
         >
           Calendar (.ics)
         </MenuItem>
