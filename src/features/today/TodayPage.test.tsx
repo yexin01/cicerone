@@ -504,12 +504,13 @@ describe('near me', () => {
     expect(searches[0]!.searchParams.get('openNow')).toBe('true');
     expect(watchPosition).not.toHaveBeenCalled();
 
-    await user.click(within(card).getByRole('button', { name: 'Add Caffè Gilli to today' }));
+    await user.dblClick(within(card).getByRole('button', { name: 'Add Caffè Gilli to today' }));
     await waitFor(() => expect(plan().getByText('Caffè Gilli')).toBeVisible());
-    const added = stored().days[0]!.activities.find((a) => a.title === 'Caffè Gilli')!;
+    const [added, ...again] = stored().days[0]!.activities.filter((a) => a.title === 'Caffè Gilli');
+    expect(again).toEqual([]);
     expect(added).toMatchObject({ type: 'food', place: { provider: 'osm', id: 'osm:node/7' } });
     // After the visit that is under way, and the walk there.
-    expect(added.time > '10:00' && added.time < '12:30').toBe(true);
+    expect(added!.time > '10:00' && added!.time < '12:30').toBe(true);
   });
 
   it('asks for the location only on request and forgets it on leaving', async () => {

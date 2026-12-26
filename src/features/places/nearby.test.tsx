@@ -133,8 +133,8 @@ describe('nearby search', () => {
     searches([placeSummary({ name: 'Caffè Gilli', location: { lat: 43.7715, lng: 11.2554 } })]);
     open();
     await userEvent.click(chip('Coffee'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
-    expect(activities()).toContain('Caffè Gilli');
+    await userEvent.dblClick(await screen.findByRole('button', { name: 'Add to day 1: Caffè Gilli' }));
+    expect(activities()?.filter((title) => title === 'Caffè Gilli')).toHaveLength(1);
     const added = useTripsStore
       .getState()
       .trips['trip-florence']?.days[0]?.activities.find((a) => a.title === 'Caffè Gilli');

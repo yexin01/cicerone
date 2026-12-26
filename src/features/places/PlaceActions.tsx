@@ -25,7 +25,15 @@ export function DayButton({
   if (!only) return null;
   if (others.length === 0) {
     return (
-      <Button variant="outline" size="sm" leadingIcon={icon} onClick={() => onPick(only.dayNumber)}>
+      <Button
+        variant="outline"
+        size="sm"
+        leadingIcon={icon}
+        onClick={(event) => {
+          // a double click adds it once
+          if (event.detail <= 1) onPick(only.dayNumber);
+        }}
+      >
         {label} {only.dayNumber}
       </Button>
     );
