@@ -35,7 +35,11 @@ const PARTIAL: ReadonlyArray<[host: RegExp, name: string, message: string]> = [
   ],
   [/(^|\.)(x\.com|twitter\.com)$/, 'X', 'Only the text of the post is read.'],
   [/(^|\.)booking\.com$/, 'Booking.com', blockedListing('Booking.com')],
-  [/(^|\.)airbnb\.[a-z.]{2,8}$/, 'Airbnb', blockedListing('Airbnb')],
+  [
+    /(^|\.)airbnb\.[a-z.]{2,8}$/,
+    'Airbnb',
+    'Airbnb often blocks automated reading, and its links do not name the place. A screenshot of the listing works better.',
+  ],
   [/(^|\.)tripadvisor\.[a-z.]{2,8}$/, 'Tripadvisor', blockedListing('Tripadvisor')],
   [/(^|\.)getyourguide\.[a-z.]{2,8}$/, 'GetYourGuide', blockedListing('GetYourGuide')],
   [/(^|\.)viator\.com$/, 'Viator', blockedListing('Viator')],

@@ -59,7 +59,17 @@ describe('the demo agent', () => {
   });
 
   it('times a journey, looking the hotel up when its position is unknown', async () => {
-    const turn = await ask('How long from my hotel to the Colosseum?');
+    const { accommodation } = itinerary.logistics;
+    expect(accommodation.coordinates).toBeDefined();
+    const located = await ask('How long from my hotel to the Colosseum?');
+    expect(located.tools).toEqual(['lookup_places', 'travel_time']);
+    expect(located.said).toMatch(/\d+ min on foot/);
+
+    const stay = { name: accommodation.name, address: accommodation.address };
+    const logistics = { ...itinerary.logistics, accommodation: stay };
+    const turn = await ask('How long from my hotel to the Colosseum?', {
+      itinerary: { ...itinerary, logistics },
+    });
     expect(turn.tools).toEqual(['lookup_places', 'travel_time', 'lookup_places', 'travel_time']);
     expect(turn.said).toMatch(/\d+ min on foot/);
   });

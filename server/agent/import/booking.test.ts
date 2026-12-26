@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ImportBookingResponseSchema } from '../../../shared/api.ts';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import { failingLlm, stubLlm, stubPlaces } from './__fixtures__/stubs.ts';
 import { datesIn, evidenceIn, timesIn } from './evidence.ts';
 import { importBooking } from './index.ts';
@@ -648,8 +648,16 @@ describe('evidence', () => {
     expect(timesIn('flight AZ 1730 in 2027').size).toBe(0);
   });
 
+  it('reads the short clock of American tickets and the clock words of East Asia', () => {
+    const american = timesIn('Depart BWI 8:10p Arrive MCO 10:35p, back 6:05a');
+    expect([...american]).toEqual(expect.arrayContaining(['20:10', '22:35', '06:05']));
+    expect(american.has('08:10')).toBe(false);
+    const words = timesIn('東京 10時30分発 → 京都 午後3時, 오전 9시 30분, 下午 2:05, 所要2時間');
+    expect([...words].sort()).toEqual(['09:30', '10:30', '14:05', '15:00']);
+  });
+
   it('stays quick on hostile text', () => {
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of [
       '1 '.repeat(15_000),
       '5 apr '.repeat(5000),
@@ -663,6 +671,6 @@ describe('evidence', () => {
       timesIn(text);
       evidenceIn(text, '2026-12-26').daysLater('08:10');
     }
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 });

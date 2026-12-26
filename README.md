@@ -121,7 +121,7 @@ Live web answers use Google Search grounding when the Gemini key allows it
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
 | `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` | web search for research, and live answers when grounding is off or unavailable |
 | `TICKETMASTER_API_KEY`                     | concerts, sport and other events during the trip                               |
-| `JINA_API_KEY`                             | higher limits for reading pages that cannot be fetched directly                |
+| `JINA_API_KEY`                             | reading pages that need JavaScript, through Jina Reader, which gets their link |
 | `OPEN_METEO_API_KEY`                       | Open-Meteo's commercial service                                                |
 
 ## Deploy
@@ -135,9 +135,9 @@ Live web answers use Google Search grounding when the Gemini key allows it
 The rate limiter believes the `x-real-ip` header, which the included server and Vercel write
 themselves. Do not serve the API from anything that passes a client's own header through.
 
-**Whoever can open the site spends your Gemini key.** By default one visitor can start 15 plans in ten
-minutes and send 30 AI requests a minute (`RATE_LIMIT_PER_MINUTE`), and every server instance counts for
-itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
+**Whoever can open the site spends your Gemini key.** By default one visitor can send 30 AI requests a
+minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages and 30 imports in ten minutes, and
+every server instance counts for itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
 in the Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
 
 ## Upgrading from the old version
@@ -149,6 +149,8 @@ in the Vercel Firewall or your proxy, and give the key a budget alert and a quot
   own rows only", so back up first and re-add any extra policy you need.
 - Until the migrations have run, people can sign in (their old password still works) and open the
   trips in their account, but nothing new is synced and there are no short links. The app says so.
+  What they change meanwhile waits in their browser and is sent afterwards. The order of deploying and
+  migrating does not matter: a first version that is still open can go on saving its trips.
 
 ## Development
 

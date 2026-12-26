@@ -428,7 +428,5 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
 
 export const useProfileStore = createProfileStore();
 
-export const useProfile = () => useProfileStore((s) => s.profile);
-
 /** The profile to attach to planning, chat, import and brief requests. */
 export const getProfileForRequest = (): TravelerProfile => useProfileStore.getState().profile;

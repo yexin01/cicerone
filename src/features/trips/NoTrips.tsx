@@ -1,6 +1,13 @@
 import { MapPinned } from 'lucide-react';
 import { useState } from 'react';
-import { Button, EmptyState, ErrorState, LinkButton, Spinner } from '../../components/ui/index.ts';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LinkButton,
+  LoadingBlock,
+  Spinner,
+} from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { AuthDialog, syncNow, useSession, useSyncStatus } from '../auth/index.ts';
 
@@ -13,6 +20,7 @@ export function NoTrips({ onRestore }: { onRestore: () => void }) {
   const waiting = status === 'signed-in' && lastSyncedAt === null;
   const canSignIn = cloud && status === 'signed-out';
 
+  if (status === 'loading') return <LoadingBlock />;
   if (waiting && (state === 'error' || state === 'offline')) {
     return (
       <ErrorState

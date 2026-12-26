@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LearnResponseSchema, type LearnRequest } from '../../../shared/api.ts';
 import { TravelerProfileSchema, type MemoryItem, type PreferenceSignal } from '../../../shared/profile.ts';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import type { LlmObjectRequest, LlmProvider } from '../../types.ts';
 import { learnFromSignals } from './index.ts';
 import { findPatterns } from './patterns.ts';
@@ -208,9 +208,9 @@ describe('the size of a request', () => {
     const memories = Array.from({ length: 20_000 }, (_, i) => memory(`m${i}`, `Likes loud bars ${i}`));
     const req = request(signals, { memories, preferences: { avoid: Array(100_000).fill('queues') } });
 
-    const started = performance.now();
+    const spent = cpuTimer();
     findPatterns(req.profile, req.signals);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 });
 

@@ -42,13 +42,15 @@ import { isNamedIn } from '../../../providers/places/nameMatch.ts';
 import { LIMITS, type Limits } from '../../planner/limits.ts';
 import { CITY_RADIUS_METERS } from '../../planner/areas.ts';
 import { createResolver, type Resolver } from '../../planner/resolve.ts';
+import { townOfStay } from '../../planner/stay.ts';
 import { fold, isPlaceholderName, words as placeWords } from '../../planner/text.ts';
+import { findStay } from '../../shared/stay.ts';
 import { effectivePreferences, today } from '../prompt.ts';
 import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
 import { findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
 import type { KnownPlace } from './handles.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
-import { placeInView, placeOfDay } from './where.ts';
+import { placeOfDay } from './where.ts';
 
 /* What the model may write ------------------------------------------------------------------- */
 
@@ -350,6 +352,12 @@ function patchFor(model: z.infer<typeof ModelPatch>): ActivityPatch {
   });
 }
 
+/** Another place than before, not the same one in other words: "FCO" and "Rome Fiumicino (FCO)" are one. */
+function isMoved(before: string, after: string): boolean {
+  const [a, b] = [before, after].map((text) => ` ${placeWords(text).join(' ')} `) as [string, string];
+  return Boolean(a.trim() && b.trim()) && !a.includes(b) && !b.includes(a);
+}
+
 type TripOpPatch = Extract<ItineraryOp, { op: 'update_trip' }>['patch'];
 
 function mergeLogistics(
@@ -359,10 +367,13 @@ function mergeLogistics(
   const transfer = (now: TripLogistics['arrival'], next: z.infer<typeof Transfer> | undefined) => {
     if (!next) return now;
     const merged = { ...now, ...defined({ ...next, location: line(next.location) }) };
-    if (merged.location !== now.location) {
+    const moved = isMoved(now.location, merged.location);
+    if (moved) {
       delete merged.coordinates;
       delete merged.address;
     }
+    // a flight or train number names one ride, and this is another one
+    if (moved || merged.type !== now.type) delete merged.reference;
     return merged;
   };
 
@@ -562,18 +573,23 @@ async function attachPlaces(
     return search({ name, type, date: day?.date }, location || city, await placeOfDay(turn, day, signal));
   };
 
-  const findStay = async (stay: TripLogistics['accommodation']) => {
-    const center = await placeInView(turn, signal);
-    const found = await search({ name: stay.name }, stay.address || itinerary.destination, center);
+  const attachStay = async (stay: TripLogistics['accommodation']) => {
+    const found = await findStay(turn.deps, stay, {
+      destination: townOfStay(itinerary),
+      near: itinerary.center,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(LOOKUPS.verifyStageMs)]),
+    });
     // the object is shared with the logistics of the operation
-    if (found && found !== 'closed')
-      Object.assign(stay, { place: found.place, coordinates: found.coordinates });
+    if (found) {
+      const place = found.place && placeRef(found.place);
+      Object.assign(stay, { coordinates: found.location, ...(place ? { place } : {}) });
+    }
   };
 
   await resolver.prefetch(draft.placements.flatMap(({ known }) => known?.id ?? []));
   const [matches] = await Promise.all([
     mapLimit(draft.placements, 3, find, signal),
-    draft.stay?.name ? findStay(draft.stay) : undefined,
+    draft.stay ? attachStay(draft.stay) : undefined,
   ]);
 
   const attached: Attached = { unverified: [], hours: {}, problems: [] };

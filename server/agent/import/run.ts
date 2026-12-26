@@ -68,7 +68,9 @@ function modelError(err: LlmError, material: Material): AppError {
         'rate_limited',
         err.retryable
           ? 'The AI service is at its limit. Wait a minute, then import again.'
-          : 'The AI quota of this server is used up for now. Try again later or add the places by hand.',
+          : `The AI quota of this site is used up for now. Try again later, or ${
+              material === 'booking' ? 'enter the times and addresses' : 'add the places'
+            } by hand.`,
         { cause, retryable: err.retryable },
       );
     case 'overloaded':

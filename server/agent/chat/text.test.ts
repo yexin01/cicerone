@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLinkFilter, oneLine, withoutUrls } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 /** The whole answer after the filter has seen it in pieces of `size` characters. */
 function filtered(answer: string, size = 7): string {
@@ -47,7 +48,7 @@ describe('removing links from model text', () => {
   });
 
   it('stays fast on text made to make a pattern backtrack', () => {
-    const started = performance.now();
+    const spent = cpuTimer();
     for (const text of ['['.repeat(200_000), ']('.repeat(100_000), '[]('.repeat(66_000)]) {
       withoutUrls(text);
     }
@@ -57,6 +58,6 @@ describe('removing links from model text', () => {
       filtered(text, text.length);
       filtered(text, 50);
     }
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent()).toBeLessThan(3000);
   });
 });

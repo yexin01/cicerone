@@ -4,6 +4,7 @@ import { bestDayForPlace, sameName, type BestDay } from '../../../../shared/engi
 import { isSafeHttpUrl } from '../../../../shared/links.ts';
 import type { NewActivity } from '../../../../shared/ops.ts';
 import type { ActivityType, Itinerary, LatLng, PlaceRef, WishlistItem } from '../../../../shared/schemas.ts';
+import { destinationNow } from '../../../lib/trip/selectors.ts';
 
 export interface SavedIdea {
   key: string;
@@ -76,7 +77,7 @@ export function dayWithIdea(trip: Itinerary, idea: SavedIdea): number | null {
 export type { BestDay };
 
 export function bestDayFor(trip: Itinerary, idea: SavedIdea): BestDay | null {
-  return bestDayForPlace(trip, idea);
+  return bestDayForPlace(trip, idea, destinationNow(trip).date);
 }
 
 const LENGTHS: Partial<Record<ActivityType, number>> = {

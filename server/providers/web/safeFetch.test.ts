@@ -331,7 +331,7 @@ const code = (
   path: string,
   over: Partial<SafeFetchOptions> = {},
   accept: 'page' | 'json' = 'page',
-  ms = 3000,
+  ms = 10_000,
 ) =>
   get(path, over, accept, ms).then(
     () => 'ok',
@@ -411,10 +411,13 @@ describe('createSafeClient', () => {
 
   it('reports upstream failures', async () => {
     expect(await code('/fail')).toBe('upstream');
-    expect(await code('/missing')).toBe('upstream');
     expect(await code('/huge-header')).toBe('upstream');
     expect(await code('/ok', { resolve: (_h, done) => done(new Error('ENOTFOUND'), []) })).toBe('upstream');
     expect(await code('/ok', { resolve: (_h, done) => done(null, []) })).toBe('upstream');
+  });
+
+  it('tells a page that does not exist from one that cannot be had', async () => {
+    expect(await code('/missing')).toBe('not_found');
   });
 
   it('times out on slow headers, a dripping body and a hanging resolver', async () => {

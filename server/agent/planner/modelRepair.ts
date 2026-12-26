@@ -103,13 +103,13 @@ export async function repairWithModel(
   });
   let edits: Edit[];
   try {
-    const answer = await askModel(
+    const { object } = await askModel(
       llm,
       { tier: 'smart', thinking: 'low', purpose: 'planner.repair', schema: EditsSchema, system, prompt },
       call.ms,
       signal,
     );
-    edits = answer.edits;
+    edits = object.edits;
   } catch {
     // the plan stands as code left it, with its warnings
     throwIfAborted(signal);

@@ -47,7 +47,8 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/plan');
   // only the calendar is frozen; timers run as usual
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+  // local noon: the form counts from the traveler's own date
+  vi.setSystemTime(new Date(2026, 4, 1, 12));
 });
 afterEach(() => {
   vi.useRealTimers();

@@ -864,6 +864,31 @@ describe('budget and warnings', () => {
     expect(result.score).toBeLessThan(100);
     expect(tripWarningsOf(undefined).count).toBe(0);
   });
+
+  it('leaves out what was wrong with days that are over', () => {
+    const late = { code: 'closed' as const, message: 'Closed.', severity: 'error' as const };
+    const itinerary = sampleItinerary();
+    itinerary.days[0]!.activities[0]!.warnings = [late];
+    itinerary.days[1]!.activities[0]!.warnings = [late];
+    const stopsNamed = (date: string) =>
+      Object.keys(tripWarningsOf(itinerary, [], undefined, { date, time: '00:00' }).byActivity);
+    expect(stopsNamed('2026-05-04')).toEqual(['duomo', 'boboli']);
+    expect(stopsNamed('2026-05-05')).toEqual(['boboli']);
+    expect(stopsNamed('2026-05-06')).toEqual([]);
+  });
+
+  it('says once by how much a plan is over its budget, and only while it is', () => {
+    const stale = [
+      { code: 'over_budget' as const, message: 'About €70, €20 over.', severity: 'warn' as const },
+    ];
+    const over = (totalBudget: number) =>
+      tripWarningsOf({ ...sampleItinerary(), totalBudget }, stale).trip.filter(
+        (w) => w.code === 'over_budget',
+      );
+    expect(over(10)).toHaveLength(1);
+    expect(over(10)[0]?.message).toContain('over your €10 budget');
+    expect(over(1000)).toEqual([]);
+  });
 });
 
 describe('provider terms', () => {

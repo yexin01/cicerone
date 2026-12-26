@@ -960,6 +960,26 @@ describe('a reply in progress', () => {
     expect(conversation().queryByText('Half an')).not.toBeInTheDocument();
   });
 
+  it('can be asked again after signing in', async () => {
+    server.use(
+      http.post(
+        url(API_PATHS.chat),
+        () =>
+          HttpResponse.json(
+            { error: { code: 'unauthorized', message: 'Please sign in to continue.' } },
+            { status: 401 },
+          ),
+        { once: true },
+      ),
+    );
+    open();
+    await ask('Add gelato');
+    expect(await conversation().findByText('Please sign in to continue.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await card()).toBeVisible();
+    expect(screen.getAllByRole('listitem', { name: 'You' })).toHaveLength(1);
+  });
+
   it('tells the assistant which suggestions are still there when it is asked again', async () => {
     const stream = controlledStream();
     server.use(http.post(url(API_PATHS.chat), () => stream.response(), { once: true }));

@@ -1,8 +1,10 @@
 /** The operations behind the buttons of the timeline. Stored order is the order: nothing is sorted. */
 
-import { insertActivityAtBestSlot, isFixedActivity } from '../../../../shared/engine/schedule.ts';
+import { SMALL_HOURS_END, isFixedActivity, timelineStarts } from '../../../../shared/engine/schedule.ts';
+import { MINUTES_PER_DAY, tryParseTime } from '../../../../shared/engine/time.ts';
 import type { ItineraryOp, NewActivity } from '../../../../shared/ops.ts';
 import type { Activity, DayPlan, TravelPreferences } from '../../../../shared/schemas.ts';
+import { slotFor } from '../../../lib/trip/placing.ts';
 
 /** Stops the traveler pinned down: they are not dragged or nudged until unlocked. */
 export const isAnchored = (activity: Activity): boolean => isFixedActivity(activity);
@@ -70,9 +72,21 @@ export interface Placement {
   index?: number | undefined;
 }
 
+/** Whether a stop that starts at this time can stand right after the one at `index`. */
+function belongsAfter(activities: Activity[], index: number, time: string | undefined): boolean {
+  const wanted = tryParseTime(time);
+  if (wanted === null) return true;
+  const starts = timelineStarts(activities);
+  const from = starts[index] ?? 0;
+  const until = starts[index + 1] ?? Infinity;
+  const start = wanted < SMALL_HOURS_END && from > wanted ? wanted + MINUTES_PER_DAY : wanted;
+  return from <= start && start <= until;
+}
+
 /**
  * Adds a new stop. Without a position, the engine's best slot for the day is taken: where the time
- * belongs, or where it disturbs the plan least.
+ * belongs, or where it disturbs the plan least. A time that was asked for also outranks the gap whose
+ * "+" was pressed: an evening concert put in after breakfast would push the whole day behind it.
  */
 export function addStopOp(
   day: DayPlan,
@@ -81,16 +95,15 @@ export function addStopOp(
   preferences?: TravelPreferences,
 ): ItineraryOp {
   const base = { op: 'add_activity' as const, dayNumber: day.dayNumber, activity: draft };
-  if (placement.afterId && day.activities.some((a) => a.id === placement.afterId)) {
+  const after = day.activities.findIndex((a) => a.id === placement.afterId);
+  if (placement.afterId && after !== -1 && belongsAfter(day.activities, after, draft.time)) {
     return { ...base, afterActivityId: placement.afterId };
   }
   if (placement.index !== undefined) return { ...base, index: placement.index };
-  const { time, ...rest } = draft;
-  const { index } = insertActivityAtBestSlot(
+  const index = slotFor(
     day,
     {
-      ...rest,
-      ...(time ? { time } : {}),
+      ...draft,
       id: 'draft',
       description: draft.description ?? '',
       location: draft.location ?? '',
@@ -98,15 +111,19 @@ export function addStopOp(
       isLocked: false,
       feedback: 'neutral',
     },
-    preferences?.dayEnd ? { dayEnd: preferences.dayEnd } : {},
+    preferences,
   );
   return { ...base, index };
 }
 
-/** Removes everything that was not pinned down. */
+/** Removes everything that was not pinned down. A title and summary go with the plan they are about. */
 export function clearDay(day: DayPlan): { ops: ItineraryOp[]; kept: number } {
   const ops: ItineraryOp[] = day.activities
     .filter((a) => !isProtected(a))
     .map((a) => ({ op: 'remove_activity', activityId: a.id }));
-  return { ops, kept: day.activities.length - ops.length };
+  const kept = day.activities.length - ops.length;
+  if (kept === 0 && ops.length > 0) {
+    ops.push({ op: 'update_day', dayNumber: day.dayNumber, patch: { title: '', summary: '' } });
+  }
+  return { ops, kept };
 }

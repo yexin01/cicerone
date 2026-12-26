@@ -2,6 +2,7 @@
 
 export * from './bestDay.ts';
 export * from './budget.ts';
+export * from './dayWindow.ts';
 export * from './geo.ts';
 export * from './hours.ts';
 export * from './ops.ts';

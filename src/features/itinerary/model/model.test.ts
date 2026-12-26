@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyOps, diffItineraries } from '../../../../shared/engine/ops.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
@@ -12,6 +12,8 @@ import { durationChoices, parseAmount } from './input.ts';
 import { previewMarks, previewedDays } from './preview.ts';
 import { relativeTime } from './relativeTime.ts';
 import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
+
+afterEach(() => vi.useRealTimers());
 
 const trip = () => sampleItinerary();
 const day1 = (t: Itinerary = trip()) => t.days[0]!;
@@ -123,11 +125,35 @@ describe('edits', () => {
     expect(addStopOp(day, { ...draft, time: '11:00' })).toMatchObject({ index: 1 });
   });
 
+  it('puts a stop with a time where that time belongs, whichever "+" was pressed', () => {
+    const t = trip();
+    const concert = { title: 'Concert', type: 'nightlife' as const, durationMinutes: 90 };
+    const add = (time: string, afterId: string) =>
+      applyOps(t, [addStopOp(day1(t), { ...concert, time }, { afterId })], {
+        newId: () => 'concert',
+      }).itinerary.days[0]!.activities.map((a) => `${a.id}@${a.time}`);
+    // Duomo 09:00, lunch 12:30, Uffizi 14:30: an evening stop must not push lunch into the night.
+    expect(add('19:00', 'duomo')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@19:00']);
+    expect(add('00:30', 'uffizi')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@00:30']);
+    // In the gap it was meant for, the gap decides.
+    expect(addStopOp(day1(t), { ...concert, time: '11:00' }, { afterId: 'duomo' })).toMatchObject({
+      afterActivityId: 'duomo',
+    });
+  });
+
   it('clears a day except what was pinned down', () => {
     const day = day1();
     day.activities[0]!.isLocked = true;
     day.activities[2]!.isMandatory = true;
     expect(clearDay(day)).toEqual({ ops: [{ op: 'remove_activity', activityId: 'lunch' }], kept: 2 });
+  });
+
+  it('takes the words about a plan away with it', () => {
+    const t = trip();
+    t.days[0] = { ...day1(t), title: 'Around the Duomo', summary: 'A day built around the Duomo.' };
+    const { itinerary } = applyOps(t, clearDay(t.days[0]).ops);
+    expect(itinerary.days[0]).toEqual({ dayNumber: 1, date: t.days[0].date, activities: [] });
+    expect(clearDay(itinerary.days[0]!)).toEqual({ ops: [], kept: 0 });
   });
 });
 
@@ -363,6 +389,15 @@ describe('saved ideas', () => {
     expect(bestDayFor(t, market!)).toEqual({ dayNumber: 1, reason: 'near' });
     expect(bestDayFor(t, bakery!)).toEqual({ dayNumber: 2, reason: 'room' });
     expect(bestDayFor(sampleItinerary({ days: [] }), bakery!)).toBeNull();
+  });
+
+  it('does not add to a day that is over', () => {
+    const [market] = savedIdeas(wishlist);
+    vi.setSystemTime(new Date('2026-05-05T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(2);
+    // With no day left, the trip is being written down after the fact.
+    vi.setSystemTime(new Date('2026-06-01T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(1);
   });
 });
 

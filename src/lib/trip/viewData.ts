@@ -7,32 +7,27 @@
 
 import type { VerifyResponse } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { TIME_BOUND } from '../../../shared/engine/ops.ts';
 import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
-  ActivityType,
   DayPlan,
   Itinerary,
   LatLng,
   TransportOption,
   TravelLeg,
   TravelPreferences,
+  TripLogistics,
 } from '../../../shared/schemas.ts';
 import { hopKey, isEqual, needsLeg } from './itinerary.ts';
 
 export type TravelChoice = TransportOption['mode'];
+type Stay = TripLogistics['accommodation'];
 
 /** Coordinates further apart than this are a different place (the reducer's rule). */
 const SAME_PLACE_METERS = 200;
-/** Types whose time of day is part of what they are (the reducer's rule). */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
-]);
 
 export const choiceKey = (fromId: string, toId: string) => `${fromId}>${toId}`;
 
@@ -210,20 +205,28 @@ const sameStop = (a: Activity, input: VerifiedInput) =>
   a.place?.id === input.placeId &&
   isEqual(a.coordinates, input.coordinates);
 
-/** The hotel's position as the server read it, if the trip still names the same hotel. */
-function withStayPosition(itinerary: Itinerary, position: LatLng, placeId: string | undefined): Itinerary {
+/** Where the server read or found the stay to be, if the trip still names the one that was `sent`. */
+function withStayPosition(
+  itinerary: Itinerary,
+  { stayCoordinates, stayPlace }: Pick<VerifyResponse, 'stayCoordinates' | 'stayPlace'>,
+  sent: Stay,
+): Itinerary {
   const stay = itinerary.logistics.accommodation;
-  if (!placeId || stay.place?.id !== placeId || isEqual(stay.coordinates, position)) return itinerary;
-  const accommodation = { ...stay, coordinates: position };
+  const isSame = sent.place
+    ? stay.place?.id === sent.place.id
+    : !stay.place && stay.name === sent.name && stay.address === sent.address;
+  if (!stayCoordinates || !isSame) return itinerary;
+  const accommodation = { ...stay, coordinates: stayCoordinates, ...(stayPlace ? { place: stayPlace } : {}) };
+  if (isEqual(stay, accommodation)) return itinerary;
   return { ...itinerary, logistics: { ...itinerary.logistics, accommodation } };
 }
 
 export function applyChecks(
   itinerary: Itinerary,
   inputs: ReadonlyMap<string, VerifiedInput>,
-  result: Pick<VerifyResponse, 'checks' | 'verifiedAt' | 'stayCoordinates'>,
-  /** The place id of the accommodation that was sent, for `result.stayCoordinates`. */
-  stayPlaceId?: string,
+  result: Pick<VerifyResponse, 'checks' | 'verifiedAt' | 'stayCoordinates' | 'stayPlace'>,
+  /** The accommodation that was sent, for `result.stayCoordinates`. */
+  sentStay?: Stay,
 ): Itinerary {
   const checks = new Map(result.checks.map((c) => [c.activityId, c]));
   const next = mapDays(itinerary, (day) => {
@@ -258,7 +261,7 @@ export function applyChecks(
       activities: activities.map((a, i) => (moved.has(i) || moved.has(i + 1) ? withoutRoute(a) : a)),
     };
   });
-  const stayed = result.stayCoordinates ? withStayPosition(next, result.stayCoordinates, stayPlaceId) : next;
+  const stayed = sentStay ? withStayPosition(next, result, sentStay) : next;
   // Stored Google coordinates may only be dated by a run that looked up every stored place.
   if (!result.verifiedAt || stayed.verifiedAt === result.verifiedAt) return stayed;
   return { ...stayed, verifiedAt: result.verifiedAt };

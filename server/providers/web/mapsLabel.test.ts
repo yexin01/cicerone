@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitLabel, townIn } from './mapsLabel.ts';
+import { postcodeIn, splitLabel, townIn } from './mapsLabel.ts';
 
 describe('splitLabel', () => {
   it.each<[label: string, name: string, address?: string]>([
@@ -79,6 +79,8 @@ describe('townIn', () => {
     ['R. Gonçalves Dias, 32 - Centro, Rio de Janeiro - RJ, 20050-030, Brazil', 'Rio de Janeiro, Brazil'],
     ['4-chome-2-8 Shibakoen, Minato City, Tokyo 105-0011, Japan', 'Tokyo, Japan'],
     ['Via Roma 5, Trastevere', 'Trastevere'],
+    ['ul. Długa 5, 31-147 Kraków, Poland', 'Kraków, Poland'],
+    ['Storgatan 5, 114 44 Stockholm', 'Stockholm'],
   ])('%s is in %s', (address, town) => {
     expect(townIn(address)).toBe(town);
   });
@@ -87,5 +89,22 @@ describe('townIn', () => {
     expect(townIn(undefined)).toBeUndefined();
     expect(townIn('12345')).toBeUndefined();
     expect(townIn('Via Roma 5')).toBeUndefined();
+  });
+});
+
+describe('postcodeIn', () => {
+  it.each([
+    ['Hauptstraße 5, 10827 Berlin', '10827'],
+    ['Damrak 1, 1012 LG Amsterdam', '1012'],
+    ['ul. Długa 5, 31-147 Kraków', '31-147'],
+    ['Storgatan 5, 114 44 Stockholm', '114 44'],
+    ['147 Wardour St, Soho, London W1F 8WD, UK', 'W1F 8WD'],
+    ['Bennelong Point, Sydney NSW 2000, Australia', '2000'],
+    ['7 Carmine St, New York, NY 10014, United States', '10014'],
+    // the number of a house
+    ['10014 Main Street, Springfield', undefined],
+    ['Via Roma 5, Trastevere', undefined],
+  ])('of %s is %s', (address, postcode) => {
+    expect(postcodeIn(address)).toBe(postcode);
   });
 });

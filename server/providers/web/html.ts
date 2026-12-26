@@ -68,8 +68,9 @@ const PARENT_ENDS = byName<Set<string>>({
 
 const WANTED = words('hidden aria-hidden style class id type name property content itemprop open');
 
+/** Not `opacity:0`: page builders write it on every section that fades in while the visitor scrolls. */
 const HIDDEN_STYLE =
-  /display:none|visibility:(?:hidden|collapse)|opacity:0(?:\.0*)?(?![.\d])|font-size:0(?:\.0*)?(?![.\d])|(?:left|top|right|bottom|text-indent|margin-left|margin-top):-\d{4,}|clip:rect\(0|clip-path:inset\((?:50|100)%|color:transparent/;
+  /display:none|visibility:(?:hidden|collapse)|font-size:0(?:\.0*)?(?![.\d])|(?:left|top|right|bottom|text-indent|margin-left|margin-top):-\d{4,}|clip:rect\(0|clip-path:inset\((?:50|100)%|color:transparent/;
 const HIDDEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden|screen-reader-text)(?:\s|$)/;
 
 function isHidden(name: string, attrs: Map<string, string>): boolean {

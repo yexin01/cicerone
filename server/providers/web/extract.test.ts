@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { extractPage, MAX_PAGE_TEXT, structuredData } from './extract.ts';
 import { normalizeHtml } from './html.ts';
 import { cleanText, oneLine } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 const URL_ = 'https://blog.example.com/rome/eat';
 const page = (body: string, head = '') =>
@@ -157,7 +158,6 @@ describe('readable text', () => {
         <p hidden>HIDDEN-attribute</p>
         <span aria-hidden="true">HIDDEN-aria</span>
         <span style="font-size:0px">HIDDEN-font</span>
-        <span style="opacity: 0">HIDDEN-opacity</span>
         <span style="position:absolute; left:-9999px">HIDDEN-offscreen</span>
         <span style="height:0; overflow:hidden">HIDDEN-collapsed</span>
         <span class="sr-only">HIDDEN-class</span>
@@ -168,10 +168,10 @@ describe('readable text', () => {
         <script>var x = "HIDDEN-script </div>";</script>
         <style>.a::after { content: "HIDDEN-style" }</style>
         <!-- HIDDEN-comment -->
-        <span style="opacity:0.9">Visible enough.</span>
+        <section style="opacity:0;transform:translateY(24px)">Fades in on scroll.</section>
       </article><aside>ASIDEWORD</aside><footer>FOOTERWORD</footer>`);
     expect(text).toContain('Where to eat');
-    expect(text).toContain('Visible enough.');
+    expect(text).toContain('Fades in on scroll.');
     expect(text).not.toMatch(/HIDDEN|NAVWORD|ASIDEWORD|FOOTERWORD/);
   });
 
@@ -217,6 +217,16 @@ describe('readable text', () => {
     expect(text).toContain('Spot 11');
   });
 
+  it('reads a long list of things to do to its end', () => {
+    const entries = Array.from(
+      { length: 45 },
+      (_, i) => `<h2>Sight ${i + 1}</h2><p>${`${LOREM} `.repeat(4)}</p>`,
+    );
+    const result = extractPage(page(`<article>${entries.join('')}</article>`), URL_);
+    expect(result.text).toContain('Sight 45');
+    expect(result.truncated).toBe(false);
+  });
+
   it('truncates long pages and says so', () => {
     const result = extractPage(page(`<p>${'long text, '.repeat(5000)}</p>`), URL_);
     expect(result.text.length).toBeLessThanOrEqual(MAX_PAGE_TEXT);
@@ -253,9 +263,9 @@ describe('hostile markup', () => {
   ])(
     'handles %s quickly',
     (_name, body) => {
-      const started = performance.now();
+      const spent = cpuTimer();
       const result = extractPage(body.slice(0, 3 * MB), URL_);
-      expect(performance.now() - started).toBeLessThan(8000);
+      expect(spent()).toBeLessThan(8000);
       expect(result.text.length).toBeLessThanOrEqual(MAX_PAGE_TEXT);
     },
     30_000,

@@ -2,8 +2,8 @@
  * Completes a stored trip when it is opened: places are verified again (stored trips carry no
  * provider content), then travel legs are filled in. An edit that gives a stop another day, time,
  * length or place drops what was said about its opening hours, so those stops are then asked about
- * again. All of it is background data, so it creates no undo step, and the trip stays usable while
- * it runs or when it fails.
+ * again, and a stay that was typed in is looked for on the map. All of it is background data, so it
+ * creates no undo step, and the trip stays usable while it runs or when it fails.
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -153,12 +153,11 @@ const setState = (tripId: string, patch: Partial<HydrationState>) =>
 function applyResponse(
   tripId: string,
   sent: Itinerary,
-  response: Pick<Response, 'checks' | 'verifiedAt' | 'stayCoordinates'>,
+  response: Pick<Response, 'checks' | 'verifiedAt' | 'stayCoordinates' | 'stayPlace'>,
 ): void {
   const inputs = verifiedInputs(sent);
-  const stayPlaceId = sent.logistics.accommodation.place?.id;
   useTripsStore.getState().applyBackground(tripId, (trip, context) => {
-    const next = applyChecks(trip, inputs, response, stayPlaceId);
+    const next = applyChecks(trip, inputs, response, sent.logistics.accommodation);
     if (next === trip || !context.current) return next;
     return revalidate(next, effectivePreferences(next, getProfileForRequest().preferences));
   });
@@ -170,7 +169,7 @@ async function run(tripId: string, itinerary: Itinerary, signal: AbortSignal): P
   applyResponse(tripId, itinerary, response);
   useTripsStore.getState().setServerWarnings(tripId, response.tripWarnings);
   const subjects = subjectsOf(itinerary, response);
-  settle(tripId, subjects);
+  settle(tripId, itinerary, subjects);
   setState(tripId, {
     status: 'done',
     error: null,
@@ -181,7 +180,7 @@ async function run(tripId: string, itinerary: Itinerary, signal: AbortSignal): P
 }
 
 /* ------------------------------------------------------------------ */
-/* Stops that an edit has changed                                      */
+/* What an edit has changed                                            */
 /* ------------------------------------------------------------------ */
 
 interface Settled {
@@ -189,29 +188,37 @@ interface Settled {
   verifiedAt: string | undefined;
   /** By activity id: the visit about which nothing more has to be asked. */
   visits: Map<string, string>;
+  /** The words of a stay that was looked for in vain. */
+  stay: string;
 }
 
 const settled = new Map<string, Settled>();
-/** The running check of edited stops, by trip. */
+/** The running check of what was edited, by trip. */
 const editChecks = new Map<string, AbortController>();
 
 const visitKey = (visit: Pick<CheckSubject, 'date' | 'time' | 'durationMinutes' | 'placeId'>) =>
   `${visit.date} ${visit.time} ${visit.durationMinutes} ${visit.placeId ?? ''}`;
 
-function settle(tripId: string, visits: Readonly<Record<string, CheckSubject>>): void {
+/** What a stay can be looked for by, as long as nobody knows where it is. */
+const stayWords = ({ logistics: { accommodation: stay } }: Itinerary): string =>
+  stay.coordinates ? '' : `${stay.name}\n${stay.address}`.trim();
+
+/** `asked`: the trip as it was when it was asked about. */
+function settle(tripId: string, asked: Itinerary, visits: Readonly<Record<string, CheckSubject>>): void {
   settled.set(tripId, {
     verifiedAt: tripOf(tripId)?.verifiedAt,
     visits: new Map(Object.entries(visits).map(([id, visit]) => [id, visitKey(visit)])),
+    stay: stayWords(asked),
   });
 }
 
-/** What a trip says about its stops is taken to be right when it is opened, or arrives checked. */
+/** What a trip says about its stops and stay is taken to be right when it is opened, or arrives checked. */
 function trust(tripId: string): void {
   const itinerary = tripOf(tripId);
   const known = settled.get(tripId);
   if (!itinerary || (known && known.verifiedAt === itinerary.verifiedAt)) return;
   const subjects = visitsOf(itinerary);
-  settle(tripId, subjects);
+  settle(tripId, itinerary, subjects);
   setState(tripId, {
     subjects,
     checks: {},
@@ -238,26 +245,43 @@ function openVisits(tripId: string, itinerary: Itinerary | undefined): string {
     .join('\n');
 }
 
-const idsIn = (open: string) => open.split('\n').map((line) => line.slice(0, line.indexOf(' ')));
+const idsIn = (open: string) =>
+  open ? open.split('\n').map((line) => line.slice(0, line.indexOf(' '))) : [];
 
-/** Never rejects. Stops that got no answer stay open, for the next edit or the connection. */
+/** The words of a stay that has not been looked for yet; empty when there is none. */
+function openStay(tripId: string, itinerary: Itinerary | undefined): string {
+  const words = itinerary ? stayWords(itinerary) : '';
+  const known = settled.get(tripId);
+  if (!itinerary || !known || words === known.stay) return '';
+  const end = itinerary.days.at(-1)?.date ?? '';
+  return end >= destinationNow(itinerary).date ? words : '';
+}
+
+/** Never rejects. What got no answer stays open, for the next edit or the connection. */
 async function checkEdited(tripId: string): Promise<void> {
   const itinerary = tripOf(tripId);
   const open = openVisits(tripId, itinerary);
-  if (!itinerary || !open) return;
+  const stay = openStay(tripId, itinerary);
+  if (!itinerary || !(open || stay)) return;
   editChecks.get(tripId)?.abort();
   const controller = new AbortController();
   const { signal } = controller;
   editChecks.set(tripId, controller);
   try {
-    const request = { itinerary: itineraryForRequest(itinerary), activityIds: idsIn(open) };
+    const request = {
+      itinerary: itineraryForRequest(itinerary),
+      activityIds: idsIn(open),
+      ...(stay ? { stay: true } : {}),
+    };
     const response = await verifyTrip(request, { signal });
     if (signal.aborted) return;
-    // Only these stops were checked: what is known about the trip as a whole stays as it is.
-    applyResponse(tripId, itinerary, { checks: response.checks });
+    // Only these were checked: what is known about the trip as a whole stays as it is.
+    const { checks, stayCoordinates, stayPlace } = response;
+    applyResponse(tripId, itinerary, { checks, stayCoordinates, stayPlace });
     const subjects = subjectsOf(itinerary, response);
-    const visits = settled.get(tripId)?.visits;
-    for (const [id, visit] of Object.entries(subjects)) visits?.set(id, visitKey(visit));
+    const known = settled.get(tripId);
+    for (const [id, visit] of Object.entries(subjects)) known?.visits.set(id, visitKey(visit));
+    if (known && stay) known.stay = stay;
     const before = useHydrationStore.getState().byTrip[tripId] ?? IDLE;
     setState(tripId, {
       subjects: { ...before.subjects, ...subjects },
@@ -294,7 +318,7 @@ export function hydrateTrip(tripId: string, options: HydrateOptions = {}): Promi
 
   editChecks.get(tripId)?.abort();
   // Asked about now, whatever comes of it: a check that fails is not followed by another one.
-  settle(tripId, visitsOf(itinerary));
+  settle(tripId, itinerary, visitsOf(itinerary));
   const controller = new AbortController();
   const entry: Run = { controller, promise: Promise.resolve() };
   runs.set(tripId, entry);
@@ -346,7 +370,7 @@ function recheckForNewDates(tripId: string): void {
 
 /**
  * Mount once in the trip workspace: completes the trip once per opening, again on new dates, and
- * asks about the stops an edit has changed.
+ * asks about the stops and the stay an edit has changed.
  */
 export function useTripHydration(tripId: string | null | undefined): TripHydration {
   const exists = useTripsStore((s) => Boolean(tripId && Object.hasOwn(s.trips, tripId)));
@@ -354,6 +378,7 @@ export function useTripHydration(tripId: string | null | undefined): TripHydrati
   const verifiedAt = useTripsStore((s) => (tripId ? s.trips[tripId]?.verifiedAt : undefined));
   const state = useHydrationStore((s) => (tripId ? s.byTrip[tripId] : undefined)) ?? IDLE;
   const open = useTripsStore((s) => (tripId ? openVisits(tripId, s.trips[tripId]) : ''));
+  const stay = useTripsStore((s) => (tripId ? openStay(tripId, s.trips[tripId]) : ''));
   const online = useOnlineStatus();
   const checking = state.status === 'checking';
   const dated = useRef({ tripId, firstDate });
@@ -377,13 +402,13 @@ export function useTripHydration(tripId: string | null | undefined): TripHydrati
   }, [tripId, exists, verifiedAt]);
 
   useEffect(() => {
-    if (!tripId || !open) return undefined;
+    if (!tripId || !(open || stay)) return undefined;
     // The edit has dropped what was said about them, and moving a stop back does not bring it back.
     for (const id of idsIn(open)) settled.get(tripId)?.visits.delete(id);
     if (checking || !online) return undefined;
     const timer = setTimeout(() => void checkEdited(tripId), EDIT_CHECK_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [tripId, open, checking, online]);
+  }, [tripId, open, stay, checking, online]);
 
   const recheck = useCallback(
     () => (tripId ? hydrateTrip(tripId, { force: true }) : Promise.resolve()),

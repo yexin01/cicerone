@@ -4,7 +4,8 @@ import { Route } from 'lucide-react';
 import { useState } from 'react';
 import { Button, DialogUnavailable, onDemand, Popover } from '../../components/ui/index.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
-import { canReorder } from './optimize/evaluate.ts';
+import { destinationNow } from '../../lib/trip/selectors.ts';
+import { canReorder, holdStarted } from './optimize/evaluate.ts';
 
 const OptimizeDialog = onDemand(() => import('./optimize/OptimizeDialog.tsx').then((m) => m.default), {
   Unavailable: DialogUnavailable,
@@ -20,7 +21,7 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
   if (!trip || !day || readOnly) return null;
   const label = `Optimize day ${dayNumber}`;
 
-  if (!canReorder(day)) {
+  if (!canReorder(holdStarted(day, destinationNow(trip)))) {
     return (
       <Popover
         label={`Why day ${dayNumber} cannot be optimized`}
@@ -38,7 +39,7 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
         }
       >
         Nothing to reorder: it takes two stops next to each other that are free to move. Locked stops, meals,
-        bookings, travel and stops without a place keep their position.
+        bookings, travel, stops without a place and what has already begun keep their position.
       </Popover>
     );
   }

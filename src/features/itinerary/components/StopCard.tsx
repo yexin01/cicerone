@@ -45,6 +45,8 @@ export interface StopCardProps {
   checked: string | null;
   editing: EditField | null;
   marks?: Mark[] | undefined;
+  /** The day is in the past, seen from the destination. */
+  over?: boolean;
   /** A stop a suggestion would remove, listed for comparison. */
   ghost?: boolean;
 }
@@ -97,6 +99,7 @@ export const StopCard = memo(function StopCard({
   checked,
   editing,
   marks,
+  over = false,
   ghost = false,
 }: StopCardProps) {
   const env = useTimeline();
@@ -115,7 +118,8 @@ export const StopCard = memo(function StopCard({
   const changes = editable && !ghost;
   const unverified = activity.verification !== 'verified' && activity.verification !== 'ambiguous';
 
-  const warnings = rankWarnings(activity.warnings);
+  // Nothing about a day that is over can be put right any more.
+  const warnings = over ? [] : rankWarnings(activity.warnings);
   const top = warnings[0];
 
   useEffect(
@@ -420,37 +424,45 @@ function StopToolbar({ activity, index, count }: { activity: Activity; index: nu
   const { actions } = useTimeline();
   const { id, title } = activity;
   const anchored = isAnchored(activity);
+  // It is kept at its time as it is: there is no order to change and nothing to lock.
+  const blocked = activity.type === 'blocked';
   // Taste is about places and things to do, not flights or blocked hours.
   const rated = !['logistics', 'transport', 'blocked'].includes(activity.type);
   return (
     <div className="ml-auto flex items-center">
-      <IconButton
-        label={`Move ${title} up`}
-        size="sm"
-        data-focus={`up:${id}`}
-        disabled={anchored || index === 0}
-        onClick={() => actions.step(id, -1)}
-      >
-        <ArrowUp aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={`Move ${title} down`}
-        size="sm"
-        data-focus={`down:${id}`}
-        disabled={anchored || index === count - 1}
-        onClick={() => actions.step(id, 1)}
-      >
-        <ArrowDown aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={activity.isLocked ? `Unlock ${title}` : `Lock ${title}`}
-        size="sm"
-        data-focus={`lock:${id}`}
-        className={cn(activity.isLocked && 'bg-primary-subtle text-primary')}
-        onClick={() => actions.toggleLock(id)}
-      >
-        {activity.isLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
-      </IconButton>
+      {blocked ? null : (
+        <>
+          <IconButton
+            label={`Move ${title} up`}
+            size="sm"
+            data-focus={`up:${id}`}
+            disabled={anchored || index === 0}
+            onClick={() => actions.step(id, -1)}
+          >
+            <ArrowUp aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={`Move ${title} down`}
+            size="sm"
+            data-focus={`down:${id}`}
+            disabled={anchored || index === count - 1}
+            onClick={() => actions.step(id, 1)}
+          >
+            <ArrowDown aria-hidden="true" />
+          </IconButton>
+        </>
+      )}
+      {blocked && !activity.isLocked ? null : (
+        <IconButton
+          label={activity.isLocked ? `Unlock ${title}` : `Lock ${title}`}
+          size="sm"
+          data-focus={`lock:${id}`}
+          className={cn(activity.isLocked && 'bg-primary-subtle text-primary')}
+          onClick={() => actions.toggleLock(id)}
+        >
+          {activity.isLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
+        </IconButton>
+      )}
       {rated ? (
         <>
           <IconButton

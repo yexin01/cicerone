@@ -323,6 +323,7 @@ describe('geocode', () => {
     expect(found).toMatchObject({
       name: 'Colosseum',
       displayName: 'Colosseum, Piazza del Colosseo 1, Rome, Lazio, Italy',
+      postcode: '00184',
       kind: 'poi',
       placeRef: { provider: 'osm', id: 'osm:relation/1834818' },
     });

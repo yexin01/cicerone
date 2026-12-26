@@ -118,6 +118,8 @@ export interface LlmImage {
 export interface LlmMediaRef {
   fileUri: string;
   mimeType?: string;
+  /** Read only so much of it, from the beginning: a video is billed by its length. */
+  seconds?: number;
 }
 
 export interface LlmMessage {
@@ -427,6 +429,11 @@ export interface WeatherProvider {
   /** Daily weather for an inclusive date range. Falls back to climate normals beyond the forecast horizon. */
   getDaily(q: {
     location: LatLng;
+    /**
+     * Its borders when an area is meant and not a place. The weather is then that of its lower parts:
+     * people stay there, while the middle of Bali or Tenerife is a mountain.
+     */
+    area?: GeocodeResult['boundingBox'];
     start: string;
     end: string;
     hourly?: boolean;
@@ -440,6 +447,8 @@ export interface GeocodeResult {
   displayName: string;
   location: LatLng;
   countryCode?: string;
+  /** Of an address: a large town has several streets of one name. */
+  postcode?: string;
   /** e.g. `city`, `country`, `poi`. */
   kind?: string;
   placeRef?: { provider: PlaceProviderId; id: string };
@@ -624,7 +633,7 @@ export interface WebFetcher {
 }
 
 export class WebFetchError extends Error {
-  readonly code: 'blocked_url' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
+  readonly code: 'blocked_url' | 'not_found' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
   constructor(code: WebFetchError['code'], message: string) {
     super(message);
     this.name = 'WebFetchError';
