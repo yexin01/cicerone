@@ -50,7 +50,7 @@ export function createDevice(
   let userId = options.userId ?? 'user-a';
   if (options.signedIn ?? true) state.setActive(userId);
 
-  const pass = (undoWindowMs = 0, retryRefused = false) =>
+  const pass = (undoWindowMs = 0, retryFailed = false) =>
     syncOnce({
       userId,
       remote: cloud.forUser(userId),
@@ -59,7 +59,7 @@ export function createDevice(
       state,
       now: clock,
       undoWindowMs,
-      retryRefused,
+      retryFailed,
     });
 
   return {
@@ -70,8 +70,8 @@ export function createDevice(
     stopWatching,
     pass,
     /** Passes until nothing more is asked for, like the controller does. */
-    async sync({ retryRefused = false } = {}): Promise<SyncReport> {
-      const total = await pass(0, retryRefused);
+    async sync({ retryFailed = false } = {}): Promise<SyncReport> {
+      const total = await pass(0, retryFailed);
       for (let i = 0; i < 3 && total.again; i++) {
         const next = await pass();
         const { again, failure, rejected, refusal } = next;

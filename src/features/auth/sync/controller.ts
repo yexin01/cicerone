@@ -72,8 +72,8 @@ export function startSyncController(options: ControllerOptions): SyncController 
   let failures = 0;
   let lastRun = 0;
   let undoWindow = timing.undoWindow;
-  /** What the server refused is sent again when the app starts and when the traveler asks. */
-  let retryRefused = true;
+  /** What was refused or unreadable is tried again when the app starts and when the traveler asks. */
+  let retryFailed = true;
 
   const online = () => typeof navigator === 'undefined' || navigator.onLine;
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -104,16 +104,16 @@ export function startSyncController(options: ControllerOptions): SyncController 
     let last: SyncReport | undefined;
     await withLock(lifetime.signal, async () => {
       for (let i = 0; i < MAX_PASSES; i++) {
-        const refusedToo = retryRefused;
-        retryRefused = false;
+        const failedToo = retryFailed;
+        retryFailed = false;
         const report = await syncOnce({
           ...deps,
           remote,
           signal: lifetime.signal,
           undoWindowMs: undoWindow,
-          retryRefused: refusedToo,
+          retryFailed: failedToo,
         }).catch((error: unknown) => {
-          retryRefused ||= refusedToo;
+          retryFailed ||= failedToo;
           throw error;
         });
         onReport(report);
@@ -239,7 +239,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
 
   return {
     sync() {
-      retryRefused = true;
+      retryFailed = true;
       return run();
     },
     async flush(ms) {

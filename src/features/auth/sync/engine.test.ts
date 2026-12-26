@@ -150,6 +150,17 @@ describe('rows of the first version of the app', () => {
     expect(cloud.calls.filter((c) => c.endsWith('getTrips'))).toEqual([]);
   });
 
+  it('looks at them again after the page was loaded: a newer build may read them', async () => {
+    cloud.legacy('user-a', v1Trip.id, v1Trip);
+    const device = createDevice(cloud, clock);
+    const { version } = cloud.rows.get(v1Trip.id)!;
+    // What an earlier build could not read.
+    device.state.updateAccount('user-a', (account) => void (account.unreadable[v1Trip.id] = version));
+    expect((await device.sync()).unreadable).toBe(1);
+    expect((await device.sync({ retryFailed: true })).unreadable).toBe(0);
+    expect(device.titles()).toEqual(['Roman Holiday']);
+  });
+
   it('does not overwrite a row from a newer app with the local copy', async () => {
     const { laptop, phone, id } = await twoDevices();
     Object.assign(rowFor(id), { schemaVersion: 3, version: cloud.stamp() });
@@ -901,10 +912,10 @@ describe('failures', () => {
     cloud.refused.add(id).add('trip-oslo');
     device.rename(id, 'Refused');
     device.trips.getState().createTrip(oslo());
-    expect(await device.sync({ retryRefused: true })).toMatchObject({ rejected: 2, refusal: undefined });
+    expect(await device.sync({ retryFailed: true })).toMatchObject({ rejected: 2, refusal: undefined });
     cloud.refused.clear();
     expect((await device.sync()).rejected).toBe(2);
-    expect(await device.sync({ retryRefused: true })).toMatchObject({ rejected: 0, uploaded: 2 });
+    expect(await device.sync({ retryFailed: true })).toMatchObject({ rejected: 0, uploaded: 2 });
     expect(rowsOf().map((r) => r.destination)).toEqual(['Florence', 'Oslo']);
     expect(titleIn('trip-florence')).toBe('Refused');
   });
@@ -1029,7 +1040,7 @@ describe('a trip the server refused', () => {
     }
     await laptop.sync();
     expect(laptop.titles()).toEqual(['Refused']);
-    await laptop.sync({ retryRefused: true });
+    await laptop.sync({ retryFailed: true });
     expect(titleIn(id)).toBe('Refused');
   });
 
