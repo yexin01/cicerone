@@ -82,6 +82,28 @@ test('a time that is only half typed is not left out in silence', async ({ page 
   await page.waitForURL(/\/trip\//);
 });
 
+test('on a phone, what takes focus is not left behind the pinned button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/plan');
+  await page.getByRole('button', { name: /^Must-sees/ }).click();
+  await page.getByRole('combobox', { name: 'Destination' }).focus();
+  let checked = 0;
+  for (let press = 0; press < 60; press += 1) {
+    await page.keyboard.press('Tab');
+    // an expression, not a function: the end-to-end files are typed without the browser's globals
+    const gap = await page.evaluate<number | null>(`(() => {
+      const bar = document.querySelector('[data-pinned-button]');
+      const element = document.activeElement;
+      if (!element.closest('form') || bar.contains(element)) return null;
+      return bar.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+    })()`);
+    if (gap === null) continue;
+    checked += 1;
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }
+  expect(checked).toBeGreaterThan(20);
+});
+
 test('planning can be cancelled without losing anything', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));

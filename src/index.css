@@ -586,7 +586,7 @@
   }
   /* the same for a large button that is pinned above the tab bar */
   :root:has([data-pinned-button]) {
-    --toast-offset: calc(var(--tabbar-height) + 4.25rem);
+    --toast-offset: calc(var(--tabbar-height) + 5rem);
   }
 }
 
