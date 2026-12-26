@@ -378,6 +378,10 @@ export async function applyEdits(
     }
   }
 
+  if (edits.length > CAPS.edits) {
+    rejected.push(`Only the first ${CAPS.edits} changes were made. Ask again for the rest.`);
+  }
+
   // a named stop that survived in place keeps its lock
   const original = new Map(itinerary.days.flatMap((d) => d.activities.map((a) => [a.id, a])));
   next = {

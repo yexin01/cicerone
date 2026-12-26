@@ -12,6 +12,7 @@ import {
 import { knownTimeZone } from '../../../shared/storage.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
+import { clip } from '../../lib/prompt.ts';
 import type { AppDeps, WikiSummary } from '../../types.ts';
 import { centralStop, DAY_TRIP_METERS, townLocator, type Destination, type FindArea } from './areas.ts';
 import { tolerate } from './async.ts';
@@ -221,6 +222,25 @@ export function withTrueWords<T extends { title?: string; summary?: string }>(
     ...(written.title && !kept(written.title) ? { title } : {}),
     ...(written.summary ? { summary: kept(written.summary) } : {}),
   };
+}
+
+const MAX_SUMMARY = 1200;
+
+/**
+ * What was done, in whole sentences: when there are too many of them, how many more there are. What
+ * comes `last` is always told.
+ */
+export function inBrief(done: Iterable<string>, last: Iterable<string> = []): string {
+  const lines = [...new Set(done)];
+  const end = [...new Set(last)];
+  const text = (count: number) => {
+    const left = lines.length - count;
+    const more = left > 0 ? [`And ${left} more ${left === 1 ? 'change' : 'changes'}.`] : [];
+    return [...lines.slice(0, count), ...more, ...end].join(' ');
+  };
+  let count = lines.length;
+  while (count > 0 && text(count).length > MAX_SUMMARY) count--;
+  return clip(text(count), MAX_SUMMARY);
 }
 
 /** Last check before a plan leaves the server. */
