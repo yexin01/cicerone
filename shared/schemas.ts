@@ -613,6 +613,19 @@ export const DestinationBriefSchema = z.object({
   voltage: z.string().optional(),
   drivingSide: z.enum(['left', 'right']).optional(),
   emergencyNumber: z.string().optional(),
+  /** What changes at the border, when the destination covers more countries ("London and Paris"). */
+  otherCountries: z
+    .array(
+      z.object({
+        countryCode: z.string(),
+        countryName: z.string(),
+        currency: z.object({ code: z.string(), name: z.string().optional() }).optional(),
+        plugTypes: z.array(z.string()).optional(),
+        drivingSide: z.enum(['left', 'right']).optional(),
+        emergencyNumber: z.string().optional(),
+      }),
+    )
+    .optional(),
   tipping: z.string().optional(),
   transportTips: z.array(z.string()).optional(),
   safetyTips: z.array(z.string()).optional(),

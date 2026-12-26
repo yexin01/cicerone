@@ -2,7 +2,7 @@
 
 import { claimsAPlace } from '../../itinerary/model/lookups.ts';
 import { BriefResponseSchema } from '../../../../shared/api.ts';
-import type { Itinerary } from '../../../../shared/schemas.ts';
+import type { DestinationBrief, Itinerary } from '../../../../shared/schemas.ts';
 import type { SavedBrief } from '../../brief/store.ts';
 
 /** Characters that would end or change a query value if typed back as they are. */
@@ -21,6 +21,16 @@ export function printableUrl(url: string): string {
   return `${host}/maps/search/?api=1&query=${typed}`;
 }
 
+/** "112", or with the country it works in when the trip goes through several. */
+function emergencyNumbers(brief: DestinationBrief | undefined): string | undefined {
+  if (!brief?.otherCountries?.length) return brief?.emergencyNumber?.trim() || undefined;
+  return [brief, ...brief.otherCountries]
+    .flatMap(({ countryName, emergencyNumber }) =>
+      countryName && emergencyNumber ? [`${countryName}: ${emergencyNumber}`] : [],
+    )
+    .join('; ');
+}
+
 /** The emergency number from a briefing this browser has fetched or kept; printing fetches none. */
 export function knownEmergencyNumber(
   briefs: ReadonlyArray<readonly [readonly unknown[], unknown]>,
@@ -32,7 +42,7 @@ export function knownEmergencyNumber(
     // The key is ['brief', destination, countryCode, ...], see `queryKeys.brief`.
     if (key[1] !== destination) continue;
     if (trip.countryCode && key[2] && key[2] !== trip.countryCode) continue;
-    const number = BriefResponseSchema.safeParse(data).data?.brief.emergencyNumber?.trim();
+    const number = emergencyNumbers(BriefResponseSchema.safeParse(data).data?.brief);
     if (number) return number;
   }
   // other dates change nothing about it, another place does
@@ -40,7 +50,7 @@ export function knownEmergencyNumber(
   if (trip.countryCode && saved.brief.countryCode && saved.brief.countryCode !== trip.countryCode) {
     return undefined;
   }
-  return saved.brief.emergencyNumber?.trim() || undefined;
+  return emergencyNumbers(saved.brief);
 }
 
 /** Ids of the stops that name a place which could not be confirmed: paper must say so too. */
