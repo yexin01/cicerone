@@ -164,7 +164,10 @@ const timeOf = (activity: Activity) => tryParseTime(activity.time) ?? 0;
 const preferredDayStart = (state: State) =>
   mergePreferences(state.trip.preferences, state.options.preferences).dayStart;
 
-/** Feasibility warnings describe one slot at one place; once either changes they are stale. */
+/**
+ * Feasibility warnings describe one slot at one place; once either changes they are stale. What is
+ * said about the weather holds for all of a day at that place.
+ */
 function dropStaleWarnings(
   activity: Activity,
   date: string,
@@ -172,13 +175,13 @@ function dropStaleWarnings(
 ): Activity {
   if (!before || !activity.warnings) return activity;
   const old = before.activity;
-  const same =
-    date === before.date &&
-    activity.time === old.time &&
-    activity.durationMinutes === old.durationMinutes &&
-    activity.place?.id === old.place?.id;
-  if (same) return activity;
-  const kept = activity.warnings.filter((w) => !ENGINE_WARNING_CODES.has(w.code));
+  const sameDay = date === before.date && activity.place?.id === old.place?.id;
+  if (sameDay && activity.time === old.time && activity.durationMinutes === old.durationMinutes) {
+    return activity;
+  }
+  const kept = activity.warnings.filter(
+    (w) => !ENGINE_WARNING_CODES.has(w.code) && (sameDay || w.code !== 'weather'),
+  );
   if (kept.length === activity.warnings.length) return activity;
   const next = { ...activity };
   if (kept.length > 0) next.warnings = kept;
