@@ -56,7 +56,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
   const plan = trip.days.find((d) => d.dayNumber === day);
   const after = day === dayNumber ? plan?.activities.find((a) => a.id === afterId) : undefined;
   const found = picked ? details.data : undefined;
-  const guessed = picked ? (kindOfPlace(found ?? {}, name) ?? 'culture') : (kindOfWords(name) ?? 'custom');
+  const guessed = (picked ? kindOfPlace(found ?? {}, name) : kindOfWords(name)) ?? 'custom';
   const shownType = type ?? guessed;
   const usual = visitOf(shownType, found, name);
   const length = duration ?? usual.durationMinutes;

@@ -14,6 +14,7 @@ import { useUiStore } from '../../lib/stores/ui.ts';
 import { syncLegs } from '../../lib/trip/legSync.ts';
 import {
   createQueryWrapper,
+  placeDetails,
   placeSummary,
   planStream,
   publicConfig,
@@ -853,6 +854,34 @@ describe('adding a stop', () => {
     expect(added.verification).toBe('verified');
     await waitFor(() => expect(added.coordinates).toBeDefined());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('adds an address as a stop of one’s own, not as a sight', async () => {
+    const home = { provider: 'osm' as const, location: { lat: 43.77, lng: 11.26 } };
+    server.use(
+      http.get(url(API_PATHS.placesAutocomplete), () =>
+        HttpResponse.json({
+          provider: 'osm',
+          suggestions: [{ ...home, placeId: 'osm:way/2', primaryText: 'Via Roma 5' }],
+        }),
+      ),
+      http.get(url(API_PATHS.placesDetails), () =>
+        HttpResponse.json({
+          place: placeDetails({ ...home, id: 'osm:way/2', name: 'Via Roma 5', primaryTypeLabel: 'House' }),
+          provider: 'osm',
+        }),
+      ),
+    );
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop to day 2' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Via Roma 5');
+    await user.click(await screen.findByRole('option', { name: 'Via Roma 5' }));
+    expect(dialog.getByLabelText('Type')).toHaveValue('custom');
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+
+    const added = trip().days[1]!.activities.find((a) => a.title === 'Via Roma 5')!;
+    expect(added).toMatchObject({ type: 'custom', durationMinutes: 60, place: { id: 'osm:way/2' } });
   });
 
   it('asks for a name before adding', async () => {
