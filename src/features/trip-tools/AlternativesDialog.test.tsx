@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlternativesRequestSchema, API_PATHS } from '../../../shared/api.ts';
+import type { ItineraryOp } from '../../../shared/ops.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -152,6 +153,12 @@ describe('AlternativesDialog', () => {
   });
 
   it('swaps as one undoable step, records it and closes', async () => {
+    const painting: ItineraryOp = {
+      op: 'update_activity',
+      activityId: 'uffizi',
+      patch: { tags: ['painting'] },
+    };
+    useTripsStore.getState().applyOps('trip-florence', [painting], { source: 'user' });
     answering();
     const closed = vi.fn();
     open(closed);
@@ -159,9 +166,9 @@ describe('AlternativesDialog', () => {
     expect(titles()).toEqual(['Duomo', 'Trattoria Mario', 'Bargello']);
     expect(closed).toHaveBeenCalledWith(false);
     expect(useProfileStore.getState().pendingSignals.map((s) => s.kind)).toContain('replaced');
-    useTripsStore.getState().undo('trip-florence');
+    expect(useTripsStore.getState().undo('trip-florence')).toMatch(/Bargello/);
     expect(titles()).toEqual(['Duomo', 'Trattoria Mario', 'Uffizi']);
-    expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
+    expect(useProfileStore.getState().pendingSignals).toEqual([]);
   });
 
   it('leaves the rest of the day at its times when the new stop is shorter', async () => {

@@ -67,6 +67,7 @@ export interface HistoryEntry {
   itinerary: Itinerary;
   hints: TripHints;
   proposalId?: string;
+  onHistory?: ApplyOptions['onHistory'];
   /** Background data was added after the snapshot was taken, so its warnings need recomputing. */
   stale?: boolean;
 }
@@ -84,6 +85,8 @@ export interface ApplyOptions {
   respectLocks?: boolean;
   /** `false`: every time stays as the operations have it, for a day worked out by the caller. */
   retime?: false;
+  /** Called whenever this step has been undone or redone. */
+  onHistory?: (direction: 'undo' | 'redo') => void;
 }
 
 export interface ProposalPreview {
@@ -142,7 +145,7 @@ export interface TripsState {
   setWishlist: (
     id: string,
     change: (wishlist: WishlistItem[]) => WishlistItem[],
-    options?: { label?: string },
+    options?: Pick<ApplyOptions, 'label' | 'onHistory'>,
   ) => boolean;
   deleteTrip: (id: string) => { restore: () => void };
   duplicateTrip: (id: string) => string | null;
@@ -164,7 +167,11 @@ export interface TripsState {
 
   addProposal: (id: string, change: ProposedChange, options?: { messageId?: string }) => string | null;
   previewProposal: (id: string, proposalId: string) => ProposalPreview | null;
-  acceptProposal: (id: string, proposalId: string) => ApplyOpsResult | null;
+  acceptProposal: (
+    id: string,
+    proposalId: string,
+    options?: Pick<ApplyOptions, 'onHistory'>,
+  ) => ApplyOpsResult | null;
   rejectProposal: (id: string, proposalId: string) => void;
   proposalsFor: (id: string) => TripProposal[];
 
@@ -649,6 +656,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           itinerary: trip,
           hints: version.hints,
           ...(proposalId ? { proposalId } : {}),
+          ...(options.onHistory ? { onHistory: options.onHistory } : {}),
         };
         return {
           trips: { ...s.trips, [id]: next },
@@ -681,7 +689,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
 
     /** Undo (`from: 'past'`) or redo (`from: 'future'`). */
     const step = (id: string, from: 'past' | 'future'): string | null => {
-      let label = null as string | null;
+      let done = null as HistoryEntry | null;
       commit((s, now) => {
         const history = own(s.history, id);
         const entry = history?.[from].at(-1);
@@ -698,8 +706,9 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           itinerary: trip,
           hints: version.hints,
           ...(entry.proposalId ? { proposalId: entry.proposalId } : {}),
+          ...(entry.onHistory ? { onHistory: entry.onHistory } : {}),
         };
-        label = entry.label;
+        done = entry;
         return {
           trips: { ...s.trips, [id]: { ...restored, updatedAt: now } },
           meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
@@ -717,7 +726,8 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             : s.proposals,
         };
       });
-      return label;
+      done?.onHistory?.(from === 'past' ? 'undo' : 'redo');
+      return done?.label ?? null;
     };
 
     const findProposal = (id: string, proposalId: string) =>
@@ -818,7 +828,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return found;
       },
 
-      setWishlist: (id, change, { label = 'Change saved places' } = {}) => {
+      setWishlist: (id, change, { label = 'Change saved places', onHistory } = {}) => {
         let ok = false;
         commit((s, now) => {
           const trip = own(s.trips, id);
@@ -828,7 +838,12 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           ok = true;
           const wishlist = change(trip.wishlist);
           if (isEqual(wishlist, trip.wishlist)) return null;
-          const entry: HistoryEntry = { label, itinerary: trip, hints: version.hints };
+          const entry: HistoryEntry = {
+            label,
+            itinerary: trip,
+            hints: version.hints,
+            ...(onHistory ? { onHistory } : {}),
+          };
           return {
             trips: { ...s.trips, [id]: { ...trip, wishlist, updatedAt: now } },
             meta: { ...s.meta, [id]: { ...meta, updatedAt: now } },
@@ -1081,7 +1096,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         return { itinerary, errors, diff: diffItineraries(trip, itinerary) };
       },
 
-      acceptProposal: (id, proposalId) => {
+      acceptProposal: (id, proposalId, { onHistory } = {}) => {
         syncFromStorage();
         const trip = own(get().trips, id);
         const proposal = findProposal(id, proposalId);
@@ -1092,6 +1107,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const options: ApplyOptions = {
           source: 'assistant',
           ...(complete ? { label: proposal.change.summary } : {}),
+          ...(onHistory ? { onHistory } : {}),
         };
         const result: ApplyOpsResult =
           plan.ops.length > 0

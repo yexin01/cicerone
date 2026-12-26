@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw/http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, VerifyRequestSchema, type ActivityCheck } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { useProfileStore } from '../../lib/stores/profile.ts';
 import { tripWarningsOf, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { EDIT_CHECK_DEBOUNCE_MS, useTripHydration } from '../../lib/trip/hydrate.ts';
@@ -243,6 +244,16 @@ describe('TripHealthPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Find an alternative (Duomo)' }));
     expect(await screen.findByRole('dialog', { name: 'Alternatives for Duomo' })).toBeVisible();
+  });
+
+  it('takes out a place that has closed for good without calling it a dislike', async () => {
+    verifying()(closedForGood);
+    createTrip({ duomo: { tags: ['church'] } });
+    panel();
+    await userEvent.click(screen.getByRole('button', { name: 'Re-check now' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove from the day (Duomo)' }));
+    expect(timeOf('duomo')).toBeUndefined();
+    expect(useProfileStore.getState().pendingSignals).toEqual([]);
   });
 
   it('opens the re-plan dialog with the wording the warning calls for', async () => {

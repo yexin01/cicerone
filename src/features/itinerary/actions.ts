@@ -11,7 +11,7 @@ import { useUiStore } from '../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { paidFor } from '../../lib/trip/labels.ts';
 import { slotOnDay } from '../../lib/trip/placing.ts';
-import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
+import { editTrip, type EditOptions } from '../../lib/trip/signals.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
@@ -45,10 +45,14 @@ export function createActions(tripId: string, host: ActionHost) {
    * when the plan already was like that, so that no Undo is offered that would take back the
    * change before.
    */
-  const apply = (ops: ItineraryOp[], label: string): 'changed' | 'same' | null => {
+  const apply = (
+    ops: ItineraryOp[],
+    label: string,
+    options: Pick<EditOptions, 'taste'> = {},
+  ): 'changed' | 'same' | null => {
     const before = revisionOf(tripId);
     if (before === undefined || ops.length === 0) return null;
-    const result = editTrip(tripId, ops, { label });
+    const result = editTrip(tripId, ops, { label, ...options });
     if (!result?.applied) {
       toast.error(result?.errors[0]?.message ?? 'That change could not be made.');
       return null;
@@ -211,7 +215,7 @@ export function createActions(tripId: string, host: ActionHost) {
         toast.info(`Nothing to clear: every stop on day ${dayNumber} is locked or a must-do.`);
         return;
       }
-      if (!apply(ops, `Clear day ${dayNumber}`)) return;
+      if (!apply(ops, `Clear day ${dayNumber}`, { taste: false })) return;
       host.focus([`add:${dayNumber}`, `day:${dayNumber}`]);
       toastWithUndo(tripId, `Cleared day ${dayNumber}`, {
         description: sentences(
@@ -294,7 +298,6 @@ export function createActions(tripId: string, host: ActionHost) {
         ...(index === undefined ? {} : { index }),
       });
       if (!added) return;
-      recordWishlistSave(idea, trip.destination);
       toastWithUndo(tripId, `Added ${idea.name} to day ${target}`, {
         description:
           best?.reason === 'near'

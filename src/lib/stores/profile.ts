@@ -67,7 +67,10 @@ export interface ProfileState extends ProfileData {
   addMemory: (memory: NewMemory) => MemoryItem | null;
   updateMemory: (id: string, patch: MemoryPatch) => boolean;
   removeMemory: (id: string) => void;
-  recordSignal: (signal: NewSignal) => void;
+  /** What was recorded, for `forgetSignal`; `null` when nothing was. */
+  recordSignal: (signal: NewSignal) => PreferenceSignal | null;
+  /** Takes back what a signal did, because the edit behind it was undone. */
+  forgetSignal: (signal: PreferenceSignal) => void;
   takeSignals: () => PreferenceSignal[];
   /** Puts signals back after a failed learn call. */
   restoreSignals: (signals: PreferenceSignal[]) => void;
@@ -325,15 +328,33 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
           };
         }),
 
-      recordSignal: (signal) =>
-        void commit(({ profile, pendingSignals, learningEnabled }, now) => {
+      recordSignal: (signal) => {
+        let recorded: PreferenceSignal | null = null;
+        commit(({ profile, pendingSignals, learningEnabled }, now) => {
           if (!learningEnabled) return null;
           const parsed = PreferenceSignalSchema.safeParse({ ...signal, at: signal.at ?? now });
           if (!parsed.success) return null;
+          recorded = parsed.data;
           const affinities = updateAffinities(profile.affinities, parsed.data);
           return {
             profile: { ...profile, affinities, updatedAt: now },
             pendingSignals: [...pendingSignals, parsed.data].slice(-MAX_PENDING_SIGNALS),
+          };
+        });
+        return recorded;
+      },
+
+      forgetSignal: (signal) =>
+        void commit(({ profile, pendingSignals }, now) => {
+          const same = (s: PreferenceSignal) =>
+            s.at === signal.at && s.kind === signal.kind && s.activity?.title === signal.activity?.title;
+          return {
+            profile: {
+              ...profile,
+              affinities: updateAffinities(profile.affinities, signal, true),
+              updatedAt: now,
+            },
+            pendingSignals: pendingSignals.filter((s) => !same(s)),
           };
         }),
 

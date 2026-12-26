@@ -96,6 +96,16 @@ describe('signals', () => {
     expect(open(storage).getState().pendingSignals).toHaveLength(1);
   });
 
+  it('can take a signal back, and only that one', () => {
+    const store = open();
+    store.getState().recordSignal(like);
+    const { affinities } = store.getState().profile;
+    const slip = store.getState().recordSignal({ ...like, kind: 'removed' });
+    store.getState().forgetSignal(slip!);
+    expect(store.getState().profile.affinities).toEqual(affinities);
+    expect(store.getState().pendingSignals.map((s) => s.kind)).toEqual(['like']);
+  });
+
   it('bounds the queue and can give signals back', () => {
     const store = open();
     for (let i = 0; i < MAX_PENDING_SIGNALS + 20; i += 1) {

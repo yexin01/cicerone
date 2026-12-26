@@ -142,6 +142,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
           label: fix.label,
           title: fix.label,
           description: fix.alsoMoves.length ? `Also moved ${fix.alsoMoves.join(', ')}.` : undefined,
+          taste: false,
         });
         setActed((n) => n + 1);
         return;
