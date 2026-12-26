@@ -4,6 +4,7 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
+  isPlaceholderName,
   matchNames,
   namedForChange,
   samePlaceName,
@@ -48,6 +49,35 @@ describe('place names', () => {
     expect(includesPlaceName('Armando al Pantheon', 'Pantheon')).toBe(false);
     expect(samePlaceName('The Pantheon', 'Visit the Pantheon')).toBe(true);
     expect(includesPlaceName('Colosseum and Roman Forum', 'Roman Forum')).toBe(true);
+  });
+});
+
+describe('isPlaceholderName', () => {
+  it.each([
+    'Lunch at a local trattoria',
+    'A quiet café',
+    'A Local Trattoria',
+    'An Evening Stroll',
+    'Some rooftop bar',
+    'Dinner in Trastevere',
+    'Free time',
+    'Restaurant TBD',
+    'Unknown restaurant',
+    'Rome',
+  ])('%s is a wish', (name) => {
+    expect(isPlaceholderName(name, 'Rome')).toBe(true);
+  });
+
+  it.each([
+    'A Brasileira',
+    'A Cevicheria',
+    'An Bang Beach',
+    'Another Place',
+    'Tomb of the Unknown Soldier',
+    'Time Out Market',
+    'Colosseum',
+  ])('%s is a place', (name) => {
+    expect(isPlaceholderName(name, 'Rome')).toBe(false);
   });
 });
 
