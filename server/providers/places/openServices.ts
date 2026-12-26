@@ -79,7 +79,9 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
     signal: AbortSignal | undefined,
     first = false,
   ): Promise<T> {
-    const inFront = first ? [...waiting.values()].filter(Boolean).length : waiting.size;
+    // those who go first and the others take turns
+    const alike = [...waiting.values()].filter((other) => other === first).length;
+    const inFront = Math.min(waiting.size, 2 * alike + 1);
     if (inFront >= pace.maxWaiting || Date.now() < restUntil || trying) throw notAsked();
     const trial = outages > 0;
     trying = trial;

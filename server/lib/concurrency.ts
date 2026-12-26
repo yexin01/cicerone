@@ -29,7 +29,7 @@ export async function mapLimit<T, R>(
 }
 
 export interface Queue {
-  /** `first` goes ahead of everything that is not. */
+  /** `first` goes ahead of everything that is not, but leaves every second turn to what waits. */
   run<T>(fn: () => Promise<T>, signal?: AbortSignal, first?: boolean): Promise<T>;
 }
 
@@ -41,7 +41,9 @@ export function createQueue(opts: { concurrency: number; minIntervalMs: number }
   const concurrency = Math.max(1, opts.concurrency);
   const ahead: (() => void)[] = [];
   const behind: (() => void)[] = [];
-  const next = () => (ahead.length > 0 ? ahead : behind);
+  // a steady stream of urgent tasks must not shut out the others
+  let othersTurn = false;
+  const next = () => (ahead.length > 0 && !(othersTurn && behind.length > 0) ? ahead : behind);
   let active = 0;
   let lastStart = Number.NEGATIVE_INFINITY;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +58,9 @@ export function createQueue(opts: { concurrency: number; minIntervalMs: number }
       }, wait);
       return;
     }
-    const start = next().shift();
+    const line = next();
+    othersTurn = line === ahead;
+    const start = line.shift();
     active++;
     lastStart = Date.now();
     start?.();

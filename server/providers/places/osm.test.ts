@@ -513,8 +513,24 @@ describe('open service etiquette', () => {
       places.getDetails('osm:way/99', { level: 'full' }),
     ].map((answer) => answer.then(() => answered.push(Math.round((Date.now() - start) / 1000))));
     await settle(Promise.all([...plans, ...person]));
-    expect(Math.max(...answered)).toBeLessThanOrEqual(2);
+    // two of the three ask the same service, where every second turn is theirs
+    expect(answered).toEqual([1, 1, 3]);
     expect(sent.at(-1)?.url.href).not.toContain('Artemide');
+  });
+
+  it('goes on with the plans while someone types without a pause', async () => {
+    const { places } = setup(() => fx.photonAnswer(fx.colosseum));
+    let checked = 0;
+    const plans = Array.from({ length: 12 }, (_, i) =>
+      places.searchText({ query: `Colosseum ${i}`, limit: 2 }).then(() => checked++),
+    );
+    const typed = Array.from('abcdefghijklmnopqrst', (letter) =>
+      places.autocomplete({ input: `Hotel ${letter}`, kind: 'lodging' }),
+    );
+    await vi.advanceTimersByTimeAsync(23_000);
+    expect(checked).toBe(12);
+    await settle(Promise.all(typed));
+    await Promise.all(plans);
   });
 
   it('shares queue and cache between providers built from one context', async () => {
