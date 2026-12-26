@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { toastWithUndo } from '../../../components/trip/undo.ts';
 import { DialogUnavailable, onDemand } from '../../../components/ui/index.ts';
+import { findStop } from '../../../lib/trip/selectors.ts';
+import { FindPlaceDialog } from '../../places/index.ts';
 import { AlternativesDialog, RefineDialog } from '../../trip-tools/index.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import type { ActionHost, ItineraryActions } from '../actions.ts';
@@ -13,7 +15,6 @@ import { dialogChunks } from './dialogChunks.ts';
 const views = { Unavailable: DialogUnavailable };
 const AddStopDialog = onDemand(() => dialogChunks.add().then((m) => m.default), views);
 const MoveStopDialog = onDemand(() => dialogChunks.move().then((m) => m.default), views);
-const FindPlaceDialog = onDemand(() => dialogChunks.match().then((m) => m.default), views);
 
 export interface PanelsProps extends ActionHost {
   tripId: string;
@@ -23,7 +24,7 @@ export interface PanelsProps extends ActionHost {
   onClose: () => void;
 }
 
-export function Panels({ tripId, trip, panel, actions, announce, focus, onClose }: PanelsProps) {
+export function Panels({ tripId, trip, panel, actions, focus, onClose }: PanelsProps) {
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
@@ -51,26 +52,19 @@ export function Panels({ tripId, trip, panel, actions, announce, focus, onClose 
           onClose={onClose}
         />
       );
-    case 'match':
-      return (
+    case 'match': {
+      const stop = findStop(trip, panel.activityId);
+      return stop ? (
         <FindPlaceDialog
           tripId={tripId}
-          activityId={panel.activityId}
-          onChoose={(patch) => {
-            const title = locate(trip, panel.activityId)?.activity.title ?? 'the stop';
-            onClose();
-            const done = actions.apply(
-              [{ op: 'update_activity', activityId: panel.activityId, patch }],
-              `Set the place for ${title}`,
-            );
-            if (!done) return;
-            announce(`${title} is matched to a place.`);
-            focus([`title:${panel.activityId}`]);
-            if (done === 'changed') toastWithUndo(tripId, `Set the place for ${title}`);
-          }}
+          trip={trip}
+          stop={stop}
+          // a stop that is matched no longer has the button this was opened with
+          onFound={() => focus([`title:${panel.activityId}`])}
           onClose={onClose}
         />
-      );
+      ) : null;
+    }
     case 'alternatives':
       return (
         <AlternativesDialog tripId={tripId} activityId={panel.activityId} open onOpenChange={onOpenChange} />

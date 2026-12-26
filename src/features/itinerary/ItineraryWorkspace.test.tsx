@@ -776,38 +776,44 @@ describe('adding a stop', () => {
 });
 
 describe('matching a stop to a place', () => {
-  it('searches and applies the chosen place', async () => {
+  it('looks its name up and applies the chosen place', async () => {
     server.use(
-      http.get(url(API_PATHS.placesSearch), () =>
+      http.get(url(API_PATHS.placesAutocomplete), () =>
         HttpResponse.json({
-          places: [placeSummary({ name: 'Uffizi Gallery' })],
           provider: 'osm',
-          attributions: ['Map data from OpenStreetMap'],
+          suggestions: [
+            {
+              provider: 'osm',
+              placeId: 'osm:node/1',
+              primaryText: 'Uffizi Gallery',
+              secondaryText: 'Piazzale degli Uffizi 6, Florence, Italy',
+              location: { lat: 43.7678, lng: 11.2553 },
+            },
+          ],
         }),
       ),
     );
     const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
     await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
-    const use = await screen.findByRole('button', { name: 'Use this place: Uffizi Gallery' });
-    expect(screen.getByText('Map data from OpenStreetMap')).toBeVisible();
-    await user.click(use);
+    await user.click(await screen.findByRole('option', { name: /^Uffizi Gallery/ }));
 
     expect(activity('uffizi')).toMatchObject({
       title: 'Uffizi',
       place: { provider: 'osm', id: 'osm:node/1' },
       verification: 'verified',
-      location: 'Piazza del Mercato Centrale',
+      location: 'Piazzale degli Uffizi 6, Florence, Italy',
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The button that opened it is gone, so the stop itself gets the focus.
+    expect(screen.getByRole('button', { name: 'Uffizi' })).toHaveFocus();
   });
 
-  it('says when the search fails and offers to try again', async () => {
-    server.use(http.get(url(API_PATHS.placesSearch), () => new HttpResponse(null, { status: 500 })));
+  it('says when the search fails, and changes nothing', async () => {
+    server.use(http.get(url(API_PATHS.placesAutocomplete), () => new HttpResponse(null, { status: 500 })));
     const { user } = await open(variant({ uffizi: { verification: 'unverified' } }));
     await user.click(screen.getByRole('button', { name: 'Find this place: Uffizi' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Find this place' }));
-    expect(await dialog.findByText('The search did not work')).toBeVisible();
-    expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
+    const dialog = within(await screen.findByRole('dialog', { name: 'Find “Uffizi” on the map' }));
+    expect((await dialog.findAllByText('Suggestions are unavailable.'))[0]).toBeVisible();
     expect(depth()).toBe(0);
   });
 });
