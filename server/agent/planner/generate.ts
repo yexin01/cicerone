@@ -20,7 +20,13 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
-import { assembleDays, findWishes, type Assembled, type AssembleContext } from './assemble.ts';
+import {
+  assembleDays,
+  createStopLookup,
+  findWishes,
+  type Assembled,
+  type AssembleContext,
+} from './assemble.ts';
 import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
@@ -118,6 +124,22 @@ export async function generateTrip(
   signal: AbortSignal,
   limits: Limits = LIMITS,
 ): Promise<void> {
+  const run = new AbortController();
+  try {
+    await planTrip(deps, req, emit, AbortSignal.any([signal, run.signal]), limits);
+  } finally {
+    // a run that failed may have lookups under way that nobody waits for
+    run.abort();
+  }
+}
+
+async function planTrip(
+  deps: AppDeps,
+  req: GenerateRequest,
+  emit: PlanEmit,
+  signal: AbortSignal,
+  limits: Limits,
+): Promise<void> {
   const llm = requireLlm(deps);
   const within = runClock(limits.runMs);
   const asked = readRequest(req.input, req.profile);
@@ -155,12 +177,15 @@ export async function generateTrip(
   };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
+  const findStop = tripStopFinder(resolver, findArea, destination);
+  const lookUp = createStopLookup(findStop, signal);
   const assembling: AssembleContext = {
     request,
     destination,
     resolver,
     findArea,
-    findStop: tripStopFinder(resolver, findArea, destination),
+    findStop,
+    lookUp,
     money,
     signal,
   };
@@ -187,9 +212,11 @@ export async function generateTrip(
       title: outline.title,
       days: outline.days.map(({ dayNumber, date, title }) => ({ dayNumber, date, title })),
     });
-    const days = await draftDays(drafting, outline, (day) =>
-      progress(`Drafted day ${day.dayNumber}: ${day.title}`),
-    );
+    const days = await draftDays(drafting, outline, (day) => {
+      // the free map services take a request a second: this day is looked up while others are written
+      for (const stop of day.stops) void lookUp(stop, day);
+      return progress(`Drafted day ${day.dayNumber}: ${day.title}`);
+    });
     return { ...outline, days };
   });
 

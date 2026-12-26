@@ -10,6 +10,7 @@ import { nominatimPantheon, photonAnswer, photonFeature } from '../../providers/
 import { createOsmPlaces } from '../../providers/places/osm.ts';
 import { fakeClock, settle, testContext } from '../../providers/places/testkit.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
+import { generateTrip } from './generate.ts';
 import { CAPS, LIMITS } from './limits.ts';
 import { verifyTrip } from './recheck.ts';
 import { createResolver, pickPlace, type PlaceQuery } from './resolve.ts';
@@ -19,6 +20,7 @@ import {
   live,
   near,
   plan,
+  planRequest,
   romePlaces,
   scriptedModel,
   spyModel,
@@ -252,6 +254,93 @@ describe('the time budget of the lookups', () => {
     const messages = events.flatMap((e) => (e.type === 'progress' ? [e.message] : []));
     expect(messages).toContain('Checked 2 of 6 places');
     expect(messages).toContain('Confirmed 6 of 6 stops');
+  });
+});
+
+describe('looking places up while the days are written', () => {
+  const pause = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
+      signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new Error('aborted'));
+      });
+    });
+
+  /** Rome on a slow map service, which counts what it is asked, and how much at once. */
+  function slowRome() {
+    const inner = fakePlaces(romePlaces());
+    const seen = { asked: [] as string[], running: 0, most: 0 };
+    const places: PlacesProvider = {
+      ...inner,
+      searchText: async (q) => {
+        seen.asked.push(q.query);
+        seen.most = Math.max(seen.most, ++seen.running);
+        try {
+          await pause(10, q.signal);
+          return await inner.searchText(q);
+        } finally {
+          seen.running--;
+        }
+      },
+    };
+    return { places, seen };
+  }
+
+  const names = romePlaces().map((p) => p.name);
+  /** Two days; `second` runs before the model answers for the second one. */
+  const twoDays = (second: (signal?: AbortSignal) => Promise<void>): LlmProvider => {
+    const inner = scriptedModel(
+      drafts([names.slice(0, 6).map((n) => stop(n)), names.slice(6).map((n) => stop(n))]),
+    );
+    let days = 0;
+    return {
+      ...inner,
+      generateObject: async (req) => {
+        if (req.purpose === 'planner.day' && ++days === 2) await second(req.signal);
+        return inner.generateObject(req);
+      },
+    };
+  };
+
+  it('starts with a day as soon as it is drafted, a few places at a time and each one once', async () => {
+    const { places, seen } = slowRome();
+    let early = 0;
+    const llm = twoDays(async () => {
+      await pause(60);
+      early = seen.asked.length;
+    });
+    const { itinerary } = await plan({ durationDays: 2 }, { deps: testDeps({ llm, places }) });
+    expect(early).toBeGreaterThan(CAPS.lookupConcurrency);
+    expect(seen.most).toBe(CAPS.lookupConcurrency);
+    expect(seen.asked).toHaveLength(names.length);
+    expect(new Set(seen.asked).size).toBe(names.length);
+    expect(stopsOf(itinerary).every((a) => a.verification === 'verified')).toBe(true);
+  });
+
+  it.each(['the traveler leaves', 'the run fails'])('stops when %s', async (why) => {
+    const { places, seen } = slowRome();
+    const controller = new AbortController();
+    const llm = twoDays(async (signal) => {
+      await pause(5);
+      if (why === 'the traveler leaves') controller.abort();
+      await pause(1_000, signal);
+    });
+    const run = generateTrip(
+      testDeps({ llm, places }),
+      planRequest({ durationDays: 2 }),
+      (event) => {
+        const message = event.type === 'progress' ? event.message : '';
+        if (why === 'the run fails' && message.startsWith('Drafted')) throw new Error('nobody can hear it');
+      },
+      controller.signal,
+    );
+    await expect(run).rejects.toThrow();
+    const asked = seen.asked.length;
+    expect(asked).toBeGreaterThan(0);
+    await pause(60);
+    expect(seen.asked).toHaveLength(asked);
+    expect(seen.running).toBe(0);
   });
 });
 
