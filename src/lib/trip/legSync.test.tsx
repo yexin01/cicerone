@@ -159,6 +159,30 @@ describe('syncLegs', () => {
     expect(stopOf(id, 'dinner').time).toBe('20:00');
   });
 
+  it('no longer calls a stop closed at a time that the journey has moved it away from', async () => {
+    const at = (lat: number) => ({ coordinates: { lat, lng: 11 } });
+    const warnings = [{ code: 'closed' as const, severity: 'error' as const, message: 'Closed at 10:00' }];
+    const id = create(
+      trip([
+        [
+          stop('a', '09:00', { ...at(43.1), warnings: [{ ...warnings[0]!, message: 'Closed at 09:00' }] }),
+          stop('b', '10:00', { ...at(43.2), warnings }),
+        ],
+      ]),
+    );
+    trips().applyOps(id, [{ op: 'update_trip', patch: { title: 'Renamed' } }], { source: 'user' });
+    await syncLegs(id);
+    const closed = (activityId: string) =>
+      stopOf(id, activityId).warnings?.filter((w) => w.code === 'closed');
+    expect(stopOf(id, 'b').time).not.toBe('10:00');
+    expect(closed('b') ?? []).toEqual([]);
+    expect(closed('a')).toHaveLength(1);
+    // the version an undo goes back to received the same journey
+    trips().undo(id);
+    expect(stopOf(id, 'b').time).not.toBe('10:00');
+    expect(closed('b') ?? []).toEqual([]);
+  });
+
   it('after an edit, holds meals and times the traveler asked for', async () => {
     const id = create();
     await syncLegs(id);
