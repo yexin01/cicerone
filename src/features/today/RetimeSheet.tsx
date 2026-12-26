@@ -53,7 +53,7 @@ function defaultStart(
 function choiceLabel(choice: Choice, issue: ReplanIssue): string {
   switch (choice) {
     case 'after':
-      return 'Do it after the booked stop';
+      return 'Do it afterwards';
     case 'tomorrow':
       return 'Move to the next day';
     case 'skip':
