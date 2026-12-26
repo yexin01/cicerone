@@ -852,6 +852,13 @@ describe('done for today', () => {
     expect(timesOf(result.itinerary, 2)).toEqual(['boboli 10:00', 'lunch 12:30', 'gelato 17:00']);
   });
 
+  it('lists a moved stop after what the next day already has before it', () => {
+    const itinerary = nextDay(['checkout', '08:00', 30], ['gelato', '13:00', 45]);
+    itinerary.days[1]!.activities[0]!.isLocked = true;
+    const result = wrap({ itinerary, ids: new Set(['duomo']) });
+    expect(timesOf(result.itinerary, 2)).toEqual(['checkout 08:00', 'duomo 09:00', 'gelato 13:00']);
+  });
+
   it('keeps a stop after midnight at the end of the next night, not at the start of its morning', () => {
     const itinerary = withStops(1, (list) => [
       ...list,
