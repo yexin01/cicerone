@@ -136,7 +136,12 @@ export function createApp(deps: AppDeps) {
 
   for (const group of ROUTE_GROUPS) app.route('/', group(deps));
 
-  app.notFound((c) => errorResponse(c, new AppError('not_found', 'Not found.')));
+  app.notFound((c) => {
+    // vercel.json also sends requests for missing files under /assets here: a rule there lets files in
+    // that folder be kept for a year, and without this header the 404 would be kept as long.
+    c.header('Cache-Control', 'no-store');
+    return errorResponse(c, new AppError('not_found', 'Not found.'));
+  });
   app.onError((err, c) => {
     const error = toAppError(err);
     const context = { method: c.req.method, path: c.req.path, code: error.code };
