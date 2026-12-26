@@ -111,6 +111,9 @@ function createRouter(legs: LegBook, signal: AbortSignal) {
     );
 }
 
+/** How much of the drafting is over once the outline is there. The days are written side by side. */
+const OUTLINE_PART = 0.4;
+
 export async function generateTrip(
   deps: AppDeps,
   req: GenerateRequest,
@@ -215,10 +218,14 @@ async function planTrip(
       title: outline.title,
       days: outline.days.map(({ dayNumber, date, title }) => ({ dayNumber, date, title })),
     });
+    await progress('Filling in each day', OUTLINE_PART);
+    let drafted = 0;
     const days = await draftDays(drafting, outline, (day) => {
       // the free map services take a request a second: this day is looked up while others are written
       for (const stop of day.stops) void lookUp(stop, day);
-      return progress(`Drafted day ${day.dayNumber}: ${day.title}`);
+      drafted += 1;
+      const done = OUTLINE_PART + (1 - OUTLINE_PART) * (drafted / outline.days.length);
+      return progress(`Drafted day ${day.dayNumber}: ${day.title}`, done);
     });
     return { ...outline, days };
   });
@@ -228,7 +235,9 @@ async function planTrip(
     // free map services answer about once a second, so say how far along it is
     const step = Math.max(2, Math.ceil(proposed / 6));
     const onChecked = async (done: number, total: number) => {
-      if (done % step === 0 && done < total) await progress(`Checked ${done} of ${total} places`);
+      if (done % step === 0 && done < total) {
+        await progress(`Checked ${done} of ${total} places`, done / total);
+      }
     };
     return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
   });

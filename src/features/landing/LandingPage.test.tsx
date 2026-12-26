@@ -44,6 +44,20 @@ const draft = () => JSON.parse(window.localStorage.getItem('cicerone.planner.v1'
 const config = (value: ReturnType<typeof publicConfig>) =>
   server.use(http.get(url(API_PATHS.config), () => HttpResponse.json(value)));
 
+it('says where trips are kept', async () => {
+  const first = open();
+  expect(screen.getByText(/^Trips are saved in this browser, and you can download/)).toBeVisible();
+  first.unmount();
+  const base = publicConfig('openData');
+  config({
+    ...base,
+    features: { ...base.features, supabase: true },
+    supabase: { url: 'https://accounts.test', anonKey: 'anon' },
+  });
+  open();
+  expect(await screen.findByText(/and in your account when you are signed in/)).toBeVisible();
+});
+
 it('offers all three ways to start', () => {
   open();
   expect(screen.getByRole('heading', { level: 1, name: 'Plan a trip you can actually take' })).toBeVisible();

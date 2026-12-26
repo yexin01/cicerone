@@ -106,6 +106,10 @@ describe('with accounts', () => {
 
   it('does not call the list empty before the account has answered', async () => {
     withAccounts();
+    account.session = { status: 'loading', user: null };
+    const early = open();
+    expect(screen.queryByText('No trips yet')).not.toBeInTheDocument();
+    early.unmount();
     signIn();
     open();
     sync({ state: 'syncing' });

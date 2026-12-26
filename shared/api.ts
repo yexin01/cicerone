@@ -241,7 +241,12 @@ export const PlanStreamEventSchema = z.discriminatedUnion('type', [
     message: z.string().optional(),
   }),
   /** Free-form progress line inside the current stage. */
-  z.object({ type: z.literal('progress'), message: z.string() }),
+  z.object({
+    type: z.literal('progress'),
+    message: z.string(),
+    /** How much of the stage is behind it, from 0 to 1, when that can be told. */
+    done: z.number().min(0).max(1).optional().catch(undefined),
+  }),
   /** Early skeleton so the UI can show day titles before verification finishes. */
   z.object({
     type: z.literal('outline'),
