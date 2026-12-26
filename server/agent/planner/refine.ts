@@ -340,7 +340,7 @@ export async function refineTrip(
         const kept = new Set(fitted.days[0]?.activities.map((a) => a.title));
         const still = short.shortened.filter((title) => kept.has(title));
         if (still.length > 0) notes.push(`Shortened ${still.join(', ')} to fit the time left.`);
-        notes.push(...fitted.notes);
+        notes.push(...fitted.notes.values());
         return fitted.days[0] ?? day;
       }
       return seatNewStops(day, applied.added, rules, legs);

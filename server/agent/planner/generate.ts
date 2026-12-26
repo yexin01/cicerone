@@ -73,14 +73,17 @@ export function planRules(request: TripRequest, plan: Assembled, days: number): 
   };
 }
 
-/** How bad a plan is: the model's repair is kept only when this goes down. */
-function penalty(itinerary: Itinerary, rules: Rules, givenBudget: boolean, unconfirmed: number): number {
+/**
+ * How bad a plan is: the model's repair is kept only when this goes down. A stop that was given up
+ * for it counts like one that nobody could confirm.
+ */
+function penalty(itinerary: Itinerary, rules: Rules, givenBudget: boolean, lost: number): number {
   const issues = itinerary.days.reduce(
     (sum, day) => sum + issuesOf(day, rules).reduce((n, i) => n + i.weight, 0),
     0,
   );
   const over = givenBudget && plannedCost(itinerary) > itinerary.totalBudget ? 40 : 0;
-  return issues + over + 30 * emptyDays(itinerary, rules).length + 60 * unconfirmed;
+  return issues + over + 30 * emptyDays(itinerary, rules).length + 60 * lost;
 }
 
 const stopSet = (day: DayPlan) =>
@@ -263,13 +266,15 @@ export async function generateTrip(
   };
   const notes = [...plan.notes];
   if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
+  /** What the repairs did, by stop: of several notes about the same one, the last is true. */
+  let repairs = new Map<string, string>();
 
   /** Code first: move, swap and drop. Changed days are routed again, which may need one more pass. */
-  async function tidy(current: DayPlan[]): Promise<DayPlan[]> {
+  async function tidy(current: DayPlan[], said: Map<string, string>): Promise<DayPlan[]> {
     let next = current;
     for (let round = 0; round < 2; round++) {
       const repaired = repairDays(next, rules, legs);
-      notes.push(...repaired.notes);
+      for (const [about, note] of repaired.notes) said.set(about, note);
       // a day that gained or lost a stop may now have a shorter way round
       const had = new Set(next.map(stopSet));
       const ordered = repaired.days.map((day) => (had.has(stopSet(day)) ? day : inOrder(day)));
@@ -280,7 +285,7 @@ export async function generateTrip(
   }
 
   const itinerary = await stage('schedule', 'Fitting each day around opening hours', async () => {
-    days = await tidy(days);
+    days = await tidy(days, repairs);
     let current: Itinerary = { ...shell, days };
 
     const problems = findProblems(current, rules, request.budget !== undefined);
@@ -308,12 +313,16 @@ export async function generateTrip(
       });
       if (fix) {
         const before = penalty(current, rules, request.budget !== undefined, 0);
-        const fixedDays = await tidy(fix.itinerary.days);
+        const said = new Map(repairs);
+        const fixedDays = await tidy(fix.itinerary.days, said);
         const candidate = { ...current, days: fixedDays };
-        const after = penalty(candidate, rules, request.budget !== undefined, fix.unconfirmed.size);
+        const fewer = Math.max(0, allStops(current.days).length - allStops(fixedDays).length);
+        const lost = fewer + fix.unconfirmed.size;
+        const after = penalty(candidate, rules, request.budget !== undefined, lost);
         const kept = [...rules.keep].every((id) => allStops(fixedDays).some((a) => a.id === id));
         if (after < before && kept) {
           current = candidate;
+          repairs = said;
           for (const [id, reason] of fix.unconfirmed) plan.unconfirmed.set(id, reason);
           notes.push(...fix.notes);
         }
@@ -347,7 +356,10 @@ export async function generateTrip(
     type: 'result',
     itinerary: finished.itinerary,
     changeSummary: clip(
-      [`Planned ${count(stops, 'stop')} over ${count(dates.length, 'day')}.`, ...new Set(notes)].join(' '),
+      [
+        `Planned ${count(stops, 'stop')} over ${count(dates.length, 'day')}.`,
+        ...new Set([...notes, ...repairs.values()]),
+      ].join(' '),
       1200,
     ),
     warnings: [

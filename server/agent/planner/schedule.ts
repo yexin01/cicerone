@@ -92,13 +92,13 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
   const fixed = new Set(o.fixedIds ?? []);
 
   let result = run();
-  // each pass can only push stops later, so this settles within one pass per stop
+  // each pass can only push stops later; more than two are rare, one per stop is the most it takes
   for (let pass = 0; pass <= day.activities.length; pass++) {
     let changed = false;
     let busyUntil = 0;
     const timeline = timelineStarts(result.day.activities);
     result.day.activities.forEach((activity, i) => {
-      const start = timeline[i] ?? o.window.start;
+      let start = timeline[i] ?? o.window.start;
       if (!isFixedActivity(activity) && !fixed.has(activity.id)) {
         const previous = result.day.activities[i - 1];
         let wanted = previous
@@ -109,6 +109,7 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
         if (wanted > start) {
           notBefore[activity.id] = formatTime(wanted % MINUTES_PER_DAY);
           changed = true;
+          start = wanted;
         }
       }
       busyUntil = Math.max(busyUntil, start + activity.durationMinutes);
@@ -134,9 +135,11 @@ export interface Issue {
   id: string;
   kind: IssueKind;
   weight: number;
+  /** How far a stop is too late, or runs into another one. */
+  minutes: number;
 }
 
-const WEIGHTS: Record<IssueKind, number> = {
+export const ISSUE_WEIGHTS: Record<IssueKind, number> = {
   closed: 100,
   overlap: 80,
   late: 50,
@@ -161,7 +164,8 @@ export function dayIssues(
 ): Issue[] {
   const fixed = new Set(o.fixedIds ?? []);
   const issues: Issue[] = [];
-  const add = (id: string, kind: IssueKind) => issues.push({ id, kind, weight: WEIGHTS[kind] });
+  const add = (id: string, kind: IssueKind, minutes = 0) =>
+    issues.push({ id, kind, weight: ISSUE_WEIGHTS[kind], minutes });
   const isFixed = (activity: Activity) => isFixedActivity(activity) || fixed.has(activity.id);
   const timeline = timelineStarts(day.activities);
   const spans = day.activities.map((activity, i) => {
@@ -173,12 +177,16 @@ export function dayIssues(
 
   for (const { activity, start, end } of spans) {
     // a fixed stop may sit later in the list than the one that runs into it
-    const overlaps = start < busyUntil || pinned.some((p) => start < p.end && p.start < end);
+    const overlap = pinned.reduce(
+      (most, p) => Math.max(most, Math.min(end, p.end) - Math.max(start, p.start)),
+      busyUntil - start,
+    );
     busyUntil = Math.max(busyUntil, end);
     if (isFixed(activity)) continue;
 
-    if (overlaps) add(activity.id, 'overlap');
-    if (end > latestEnd(activity, o.window)) add(activity.id, 'late');
+    if (overlap > 0) add(activity.id, 'overlap', overlap);
+    const over = end - latestEnd(activity, o.window);
+    if (over > 0) add(activity.id, 'late', over);
     if (start < o.window.start) add(activity.id, 'early');
     const slot = o.slot?.(activity);
     if ((slot === 'lunch' && start > 15 * 60) || (slot === 'dinner' && start < 17 * 60 + 30)) {
