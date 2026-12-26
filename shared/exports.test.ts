@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Itinerary } from './schemas.ts';
 import { act, leg, option, trip } from './__fixtures__/builders.ts';
-import { toGeoJson, toGpx, toKml, toMarkdown, toPrintModel } from './exports.ts';
+import { toGeoJson, toGpx, toKml, toMarkdown, toPlainText, toPrintModel } from './exports.ts';
 
 /** A strict little checker: balanced tags, quoted attributes, no stray `<` or `&`, legal characters. */
 function assertWellFormed(xml: string): void {
@@ -108,6 +108,14 @@ describe('toGpx', () => {
 
   it('is still valid for an empty trip', () => {
     assertWellFormed(toGpx(trip([])).content);
+  });
+
+  it('has no longitude of 180, which GPX does not allow', () => {
+    const lons = (lng: number) => {
+      const stop = act('a', '09:00', { coordinates: { lat: -16.8, lng } });
+      return matches(toGpx(trip([[stop]])).content, /<wpt lat="[^"]+" lon="([^"]+)">/g);
+    };
+    expect([180, 179.9999999, 179.99, -180].flatMap(lons)).toEqual(['-180', '-180', '179.99', '-180']);
   });
 });
 
@@ -230,9 +238,15 @@ describe('toPrintModel', () => {
       cost: '€77',
       perPerson: '€38.50',
       budget: '€60',
-      remaining: '-€17',
       overBudget: true,
     });
+  });
+
+  it('gives no total where nothing has a price', () => {
+    const unpriced = toPrintModel(trip([[act('a', '09:00')]], { travelers: 2, totalBudget: 500 }));
+    expect(unpriced.days[0]!.cost).toBe('');
+    expect(unpriced.totals).toEqual({ cost: '', budget: '€500', overBudget: false });
+    expect(toMarkdown(trip([[act('a', '09:00')]], { totalBudget: 500 }))).toMatch(/\*\*Budget:\*\* €500\n$/);
   });
 
   it('follows the locale and units asked for', () => {
@@ -253,7 +267,7 @@ describe('toPrintModel', () => {
     const printed = toPrintModel(legacy);
     expect(printed.title).toBe('Florence');
     expect(printed.days[0]!.rows[0]).toMatchObject({ title: 'Untitled stop', time: '09:00', cost: '' });
-    expect(printed.totals).toEqual({ cost: '$0', overBudget: false });
+    expect(printed.totals).toEqual({ cost: '', overBudget: false });
     expect(toPrintModel(trip([])).days).toEqual([]);
   });
 });
@@ -285,6 +299,20 @@ describe('toMarkdown', () => {
   });
 
   it('copes with an empty trip', () => {
-    expect(toMarkdown(trip([]))).toContain('**Estimated total:** €0');
+    expect(toMarkdown(trip([]))).toBe('# Florence\n\nFlorence · Mon, May 4\n');
+  });
+});
+
+describe('toPlainText', () => {
+  it('says the same without any markup', () => {
+    const text = toPlainText(planned());
+    expect(text).toContain('Florence\n\nFlorence · Mon, May 4 – Tue, May 5 · 2 travelers');
+    expect(text).toContain('- Arrival: flight · FLR · 08:00 · AZ1');
+    expect(text).toContain(
+      '\n\nDay 1 · Mon, May 4\n\n- 09:00 – 10:30 Uffizi *gallery* [new](http://x.example) · ',
+    );
+    expect(text).toContain('  - # not a heading second line');
+    expect(text).toContain('Estimated total: €77 · €38.50 per person · budget €60');
+    expect(text).not.toMatch(/\*\*|\\|^#/m);
   });
 });

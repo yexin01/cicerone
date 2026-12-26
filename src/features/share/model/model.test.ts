@@ -12,7 +12,7 @@ import {
   shareableFile,
 } from './exportFiles.ts';
 import { fileName, fileSlug } from './fileName.ts';
-import { cachedEmergencyNumber, printableUrl } from './print.ts';
+import { knownEmergencyNumber, printableUrl } from './print.ts';
 import { buildShareLink } from './shareLink.ts';
 import { MAX_STORED_LENGTH, readLinkPayload, readStoredShare } from './sharedTrip.ts';
 
@@ -151,10 +151,10 @@ describe('file names', () => {
 });
 
 describe('export files', () => {
-  it('has the right name and type for each format', () => {
+  it('has the right name and type for each format', async () => {
     const trip = sampleItinerary();
     const files = [
-      calendarFile(trip),
+      await calendarFile(trip),
       geoFile(trip, 'gpx'),
       geoFile(trip, 'kml'),
       geoFile(trip, 'geojson'),
@@ -179,11 +179,22 @@ describe('export files', () => {
     expect(JSON.parse(files[5]?.content ?? '')).toMatchObject({ id: 'trip-florence' });
   });
 
-  it('keeps Google locations out of every file, and counts the stops map files lose', () => {
+  it('gives a calendar entry the time zone of its city, on a trip over several', async () => {
+    const trip = sampleItinerary({ timeZone: 'Europe/London', startDate: '2026-05-04' });
+    const [first, second] = trip.days[0]?.activities ?? [];
+    if (!first || !second) throw new Error('no stops');
+    Object.assign(first, { time: '09:00', place: undefined, coordinates: { lat: 51.5007, lng: -0.1246 } });
+    Object.assign(second, { time: '15:00', place: undefined, coordinates: { lat: 48.8566, lng: 2.3522 } });
+    const { content } = await calendarFile(trip);
+    expect(content).toMatch(/DTSTART;TZID=Europe\/London:\d{8}T090000/);
+    expect(content).toMatch(/DTSTART;TZID=Europe\/Paris:\d{8}T150000/);
+  });
+
+  it('keeps Google locations out of every file, and counts the stops map files lose', async () => {
     // checked a moment ago, so the positions are still good to keep in this browser, not in a file
     const trip = { ...googleTrip(), verifiedAt: new Date().toISOString() };
     const files = [
-      calendarFile(trip),
+      await calendarFile(trip),
       geoFile(trip, 'gpx'),
       geoFile(trip, 'kml'),
       geoFile(trip, 'geojson'),
@@ -261,14 +272,29 @@ describe('print helpers', () => {
       brief: { destination, summary: '', emergencyNumber, sources: [] },
     });
     expect(
-      cachedEmergencyNumber(
+      knownEmergencyNumber(
         [
           [['brief', 'Rome', 'IT'], brief('Rome', '111')],
           [['brief', 'Florence', 'IT'], brief('Florence', '112')],
         ],
+        undefined,
         trip,
       ),
     ).toBe('112');
-    expect(cachedEmergencyNumber([[['brief', 'Florence', 'IT'], { nonsense: true }]], trip)).toBeUndefined();
+    const nonsense = [[['brief', 'Florence', 'IT'], { nonsense: true }]] as const;
+    expect(knownEmergencyNumber(nonsense, undefined, trip)).toBeUndefined();
+  });
+
+  it('takes it from the briefing kept for the trip, unless that was about another place', () => {
+    const kept = (destination: string, countryCode?: string) => ({
+      savedAt: '2026-05-01T00:00:00Z',
+      signature: '',
+      brief: { destination, countryCode, summary: '', emergencyNumber: '112', sources: [] },
+    });
+    const trip = sampleItinerary({ countryCode: 'IT' });
+    expect(knownEmergencyNumber([], kept('Florence', 'IT'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence', 'US'), trip)).toBeUndefined();
+    expect(knownEmergencyNumber([], kept('Rome', 'IT'), trip)).toBeUndefined();
   });
 });
