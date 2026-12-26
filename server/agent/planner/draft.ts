@@ -6,6 +6,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
 import { stageClock, type Within } from './async.ts';
 import { travelDayWindow, type TripRequest } from './context.ts';
+import { dayTitle, tripTitle } from './finish.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
 import { askModel, modelUnavailable } from './model.ts';
@@ -92,14 +93,12 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
       stops.push(proposal);
     }
     const theme = cleanName(source?.theme, 100);
-    return { dayNumber: i + 1, date, title: theme || `Day ${i + 1} in ${city}`, summary: '', city, stops };
+    return { dayNumber: i + 1, date, title: theme || dayTitle(i + 1, city), summary: '', city, stops };
   });
 
   const budget = outline.proposedBudget;
   return {
-    title:
-      cleanName(outline.title, 100) ||
-      `${dates.length} ${dates.length === 1 ? 'day' : 'days'} in ${request.destination}`,
+    title: cleanName(outline.title, 100) || tripTitle(dates.length, request.destination),
     summary: cleanProse(outline.summary, 500),
     proposedBudget: typeof budget === 'number' && Number.isFinite(budget) && budget > 0 ? budget : undefined,
     days,

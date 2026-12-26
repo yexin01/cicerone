@@ -360,6 +360,39 @@ describe('generateTrip: scheduling', () => {
   });
 });
 
+describe('generateTrip: what the plan says about itself', () => {
+  it('names no stop that was left out or moved since the words were written', async () => {
+    const days = [[stop('Pantheon'), stop('Louvre'), stop('Borghese Gallery')], [stop('Trevi Fountain')]];
+    const base = drafts(days);
+    const deps = testDeps({
+      llm: scriptedModel({
+        ...base,
+        'planner.outline': (ctx) => ({
+          ...(base['planner.outline']?.(ctx) as object),
+          title: 'From the Louvre to the Trevi Fountain',
+          summary: 'Two slow days. The Louvre comes first.',
+        }),
+        'planner.day': (ctx) => ({
+          ...(base['planner.day']?.(ctx) as object),
+          title: 'Pantheon and Borghese Gallery',
+          summary: 'Mornings at the Pantheon. The Borghese Gallery closes the day.',
+        }),
+      }),
+      places: fakePlaces([...romePlaces(), { name: 'Louvre', location: { lat: 48.86, lng: 2.34 } }]),
+    });
+    const { itinerary } = await plan({ durationDays: 2 }, { deps });
+    // the gallery is shut on the first day, a Monday
+    expect(titlesOf(itinerary)[0]).toEqual(['Pantheon']);
+    expect(titlesOf(itinerary)[1]).toEqual(expect.arrayContaining(['Trevi Fountain', 'Borghese Gallery']));
+    expect(itinerary.days[0]).toMatchObject({
+      title: 'Day 1 in Rome',
+      summary: 'Mornings at the Pantheon.',
+    });
+    expect(itinerary.title).toBe('2 days in Rome');
+    expect(itinerary.summary).toBe('Two slow days.');
+  });
+});
+
 describe('generateTrip: more wishes than a trip can hold', () => {
   const parts = [
     ['Bar', 'Cor', 'Del', 'Fan', 'Gir', 'Mol', 'Pas', 'Ruc', 'Sal', 'Tev', 'Vit'],

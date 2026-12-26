@@ -246,6 +246,24 @@ describe('refineTrip: scope and checks', () => {
     expect(result.changeSummary).toContain('Moved Trevi Fountain from day 1 to day 2.');
   });
 
+  it('keeps no title or sentence about a stop that has left the day', async () => {
+    const [first, ...others] = trip.days;
+    const told: Itinerary = {
+      ...trip,
+      days: [
+        { ...first!, title: 'Pantheon and Trevi', summary: 'Start at the Pantheon. Then slow down.' },
+        ...others,
+      ],
+    };
+    const { deps } = editing([edit('remove', idOf('Pantheon'))]);
+    const result = await refine({ itinerary: told, instruction: 'without the Pantheon' }, { deps });
+    expect(result.itinerary.days[0]).toMatchObject({
+      title: 'Day 1 in Rome',
+      summary: 'Then slow down.',
+    });
+    expect(result.itinerary.days[1]?.title).toBe(others[0]?.title);
+  });
+
   it('puts a stop where its time belongs, counting only what is still on the day', async () => {
     const startTime = addMinutesToTime(stopNamed(trip, 'Trevi Fountain').time, -5);
     const { deps } = editing([
