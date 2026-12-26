@@ -586,6 +586,46 @@ describe('BookingImportDialog', () => {
     expect(trip()?.logistics.departure.time).toBe('18:00');
   });
 
+  it('says what to check, and leaves a journey of another day out unless asked', async () => {
+    addTrip();
+    const caution = 'This booking looks cancelled. Add it only if it is still on.';
+    const [leg] = flight.items;
+    booking({
+      ...flight,
+      cautions: [caution],
+      items: [{ ...leg, departDate: '2026-06-20', arriveDate: '2026-06-20' }],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(caution)).toBeVisible();
+    expect(screen.getByText(/It is not used as your arrival/)).toBeVisible();
+    expect(screen.getByText('There is nothing to add to this trip.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply to trip' })).toBeDisabled();
+
+    await user().click(screen.getByRole('checkbox', { name: 'Use it as your arrival anyway' }));
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.arrival).toMatchObject({ location: 'FLR', time: '10:40', reference: 'AZ 1' });
+  });
+
+  it('lists the other stays of a booking, and lets the traveler take one of them', async () => {
+    addTrip();
+    booking({
+      logistics: { accommodation: { name: 'Hotel Nuovo' } },
+      items: [
+        { kind: 'stay', name: 'Hotel Nuovo', checkIn: '2026-05-04', checkOut: '2026-05-05' },
+        { kind: 'stay', name: 'Villa Rosa', checkIn: '2026-06-01' },
+      ],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: /^Use this stay: Villa Rosa, check-in/ }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Villa Rosa');
+    expect(screen.getByRole('button', { name: /^Use this stay: Hotel Nuovo/ })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Use it for this trip anyway' })).toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.accommodation).toEqual({ name: 'Villa Rosa', address: '' });
+  });
+
   it('leaves alone what the booking does not state', async () => {
     addTrip();
     booking({ logistics: { arrival: { type: 'flight', location: '', time: '10:45' } } });

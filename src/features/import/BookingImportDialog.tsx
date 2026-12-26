@@ -32,6 +32,7 @@ import {
   blocksFor,
   bookingOps,
   draftFrom,
+  forTrip,
   hasAnything,
   reviewedResponse,
   type BookingDraft,
@@ -162,12 +163,13 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
     booking.reset();
   };
 
-  const blocks = read && trip ? blocksFor(trip, read.draft, read.response.bookingReference) : [];
+  const draft = read && forTrip(read.draft, trip);
+  const blocks = draft && trip ? blocksFor(trip, draft, read.response.bookingReference) : [];
   const chosen = blocks.filter((block) => block.activity && (ticked[block.key] ?? block.on));
-  const ops = read && trip && !readOnly ? bookingOps(trip, read.draft, read.response, chosen) : [];
+  const ops = draft && trip && !readOnly ? bookingOps(trip, draft, read.response, chosen) : [];
 
   const apply = () => {
-    if (!read) return;
+    if (!draft) return;
     if (target && trip && !readOnly && ops.length > 0) {
       const label = 'Add booking details';
       const result = editTrip(target, ops, { label });
@@ -179,7 +181,7 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
       }
       toastWithUndo(target, 'Booking details added', { description: result.errors[0]?.message });
     }
-    onResult?.(reviewedResponse(read.draft, read.response));
+    onResult?.(reviewedResponse(draft, read.response));
     onOpenChange(false);
   };
 
@@ -219,7 +221,7 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
       }
       footer={footer}
     >
-      {read ? (
+      {draft ? (
         <div className="flex flex-col gap-5 text-sm">
           {!tripId && !onResult ? (
             trips.length > 0 ? (
@@ -244,7 +246,7 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
                   <LinkButton
                     size="sm"
                     to="/plan"
-                    onClick={() => leaveForSetup(reviewedResponse(read.draft, read.response))}
+                    onClick={() => leaveForSetup(reviewedResponse(draft, read.response))}
                   >
                     Plan a trip with this
                   </LinkButton>
@@ -259,15 +261,15 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
             <Callout tone="info">This trip is read-only, so nothing can be added to it.</Callout>
           ) : null}
           <BookingReview
-            draft={read.draft}
-            onChange={(draft) => setRead({ ...read, draft })}
+            draft={draft}
+            onChange={(changed) => setRead({ ...read, draft: changed })}
             trip={trip}
             blocks={blocks}
             ticked={ticked}
             onTick={(key, on) => setTicked((before) => ({ ...before, [key]: on }))}
           />
           {target && trip && !readOnly && ops.length === 0 && !onResult ? (
-            <p className="text-muted-foreground">The trip already has all of this.</p>
+            <p className="text-muted-foreground">There is nothing to add to this trip.</p>
           ) : null}
         </div>
       ) : (
