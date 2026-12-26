@@ -103,10 +103,14 @@ export function addStopOp(
   return { ...base, index };
 }
 
-/** Removes everything that was not pinned down. */
+/** Removes everything that was not pinned down. A title and summary go with the plan they are about. */
 export function clearDay(day: DayPlan): { ops: ItineraryOp[]; kept: number } {
   const ops: ItineraryOp[] = day.activities
     .filter((a) => !isProtected(a))
     .map((a) => ({ op: 'remove_activity', activityId: a.id }));
-  return { ops, kept: day.activities.length - ops.length };
+  const kept = day.activities.length - ops.length;
+  if (kept === 0 && ops.length > 0) {
+    ops.push({ op: 'update_day', dayNumber: day.dayNumber, patch: { title: '', summary: '' } });
+  }
+  return { ops, kept };
 }

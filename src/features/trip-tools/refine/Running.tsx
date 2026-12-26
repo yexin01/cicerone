@@ -15,6 +15,11 @@ const STAGES: Array<[PlanStage, string]> = [
   ['routes', 'Updating travel times'],
   ['finalize', 'Saving the changes'],
 ];
+/** An empty day has nothing to change yet. */
+const PLANNING: typeof STAGES = [['draft', 'Choosing the stops'], ...STAGES.slice(1)];
+
+/** The server opens each step with its name, which is on the screen already. */
+const isNews = (message: string) => !STAGES.some(([, title]) => message.startsWith(title));
 
 export function Running({
   run,
@@ -26,7 +31,9 @@ export function Running({
   onCancel: () => void;
 }) {
   const label = unplanned ? 'Planning' : 'Re-planning';
-  const current = STAGES.find(([id]) => id === run.stage);
+  const steps = unplanned ? PLANNING : STAGES;
+  const current = steps.find(([id]) => id === run.stage);
+  const message = run.messages.at(-1);
   const cancel = useRef<HTMLButtonElement>(null);
   useClaimFocus(cancel);
   return (
@@ -37,7 +44,7 @@ export function Running({
         {current ? current[1] : 'Starting'}
       </p>
       <ol aria-label={`${label} steps`} className="flex flex-col gap-2">
-        {STAGES.map(([id, title]) => {
+        {steps.map(([id, title]) => {
           const state = run.stages[id];
           const active = state === 'start';
           return (
@@ -66,10 +73,8 @@ export function Running({
                           : ', waiting'}
                   </span>
                 </span>
-                {active && run.messages.length ? (
-                  <span className="text-caption break-words text-muted-foreground">
-                    {run.messages.at(-1)}
-                  </span>
+                {active && message && isNews(message) ? (
+                  <span className="text-caption break-words text-muted-foreground">{message}</span>
                 ) : null}
               </span>
             </li>

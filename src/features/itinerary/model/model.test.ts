@@ -130,6 +130,14 @@ describe('edits', () => {
     day.activities[2]!.isMandatory = true;
     expect(clearDay(day)).toEqual({ ops: [{ op: 'remove_activity', activityId: 'lunch' }], kept: 2 });
   });
+
+  it('takes the words about a plan away with it', () => {
+    const t = trip();
+    t.days[0] = { ...day1(t), title: 'Around the Duomo', summary: 'A day built around the Duomo.' };
+    const { itinerary } = applyOps(t, clearDay(t.days[0]).ops);
+    expect(itinerary.days[0]).toEqual({ dayNumber: 1, date: t.days[0].date, activities: [] });
+    expect(clearDay(itinerary.days[0]!)).toEqual({ ops: [], kept: 0 });
+  });
 });
 
 describe('drop targets', () => {

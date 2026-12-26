@@ -1,6 +1,7 @@
 /** Re-plan one day or the whole trip from an instruction, or plan what has nothing on it yet. */
 
 import { useEffect, useState } from 'react';
+import { dismissUndoToast } from '../../components/trip/undo.ts';
 import { Dialog, LoadingBlock, onDemand } from '../../components/ui/index.ts';
 import { useRefinement } from '../../lib/stores/generation.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
@@ -46,6 +47,8 @@ function OpenRefineDialog({
 
   // Here rather than in the lazy inside: the dialog can be closed before that has arrived.
   useEffect(() => watch(tripId), [tripId]);
+  // On a phone the last change's confirmation would lie over the form, and it ends with the re-plan.
+  useEffect(() => dismissUndoToast(tripId), [tripId]);
   const close = () => onOpenChange(false);
 
   return (
