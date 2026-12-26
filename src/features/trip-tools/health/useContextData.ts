@@ -4,6 +4,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getPlaceDetails } from '../../../lib/api/endpoints.ts';
 import { queryKeys } from '../../../lib/api/keys.ts';
+import { useDebouncedValue } from '../../../lib/hooks/useDebouncedValue.ts';
 import { allStops, tripDateRange, type Stop } from '../../../lib/trip/selectors.ts';
 import type { TripWarnings } from '../../../lib/stores/trips.ts';
 import type {
@@ -63,6 +64,9 @@ function stopsToMove(trip: Itinerary, warnings: TripWarnings): Stop[] {
   );
 }
 
+/** Every way out is proven again when the hours change, so answers that arrive together count once. */
+const ANSWERS_SETTLE_MS = 300;
+
 /**
  * Opening hours of the stops a fix might move, so that a fix which would leave one of them at a
  * closed door is never offered. Only those are asked for: place details are billed on some
@@ -73,7 +77,7 @@ export function useHoursOfStopsToMove(
   warnings: TripWarnings,
 ): Record<string, OpeningHours> | undefined {
   const wanted = useMemo(() => stopsToMove(trip, warnings), [trip, warnings]);
-  return useQueries({
+  const known = useQueries({
     queries: wanted.map(({ activity, date }) => {
       // The same question the stop card asks, so the answer is shared.
       const ref = activity.place!;
@@ -86,7 +90,7 @@ export function useHoursOfStopsToMove(
         gcTime: 30 * 60_000,
       };
     }),
-    // Combined here, the same answers stay the same object, and nothing is worked out again for them.
+    // Combined here, the same answers stay the same object.
     combine: (answers) => {
       const found: Record<string, OpeningHours> = {};
       wanted.forEach(({ activity }, i) => {
@@ -96,4 +100,5 @@ export function useHoursOfStopsToMove(
       return Object.keys(found).length > 0 ? found : undefined;
     },
   });
+  return useDebouncedValue(known, ANSWERS_SETTLE_MS);
 }
