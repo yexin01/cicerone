@@ -5,7 +5,9 @@ import { toast } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { revisionOf } from '../../lib/trip/undo.ts';
 import type { ItineraryOp } from '../../../shared/ops.ts';
+import type { Activity } from '../../../shared/schemas.ts';
 import { EXACT } from './replan.ts';
+import { useTodayStore } from './store.ts';
 
 export interface Change {
   tripId: string;
@@ -18,6 +20,17 @@ export interface Change {
 export const isLatest = (change: Change): boolean => revisionOf(change.tripId) === change.revision;
 
 export const undoChange = (change: Change): boolean => undoIfLatest(change.tripId, change.revision);
+
+/**
+ * Notes whether a stop is booked. What is booked is locked too, like an imported ticket: the plan and
+ * the assistant know nothing of the ticks made here, and would move it.
+ */
+export function markBooked(tripId: string, { id, isLocked }: Activity, booked: boolean): void {
+  useTodayStore.getState().setBooked(tripId, id, booked);
+  if (isLocked === booked) return;
+  const op: ItineraryOp = { op: 'update_activity', activityId: id, patch: { isLocked: booked } };
+  useTripsStore.getState().applyOps(tripId, [op], { source: 'user', ...EXACT });
+}
 
 /**
  * Applies the operations as they are (nothing else on the day gets another time) and offers to take

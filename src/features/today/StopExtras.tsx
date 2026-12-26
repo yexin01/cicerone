@@ -18,7 +18,7 @@ import {
   isSafeHttpUrl,
 } from '../../../shared/links.ts';
 import type { Activity, Itinerary, TransportOption } from '../../../shared/schemas.ts';
-import { useTodayStore } from './store.ts';
+import { markBooked } from './actions.ts';
 
 /** Turn-by-turn from wherever the traveler is now; a map search where the stop was never located. */
 export function DirectionsButton({
@@ -137,7 +137,7 @@ export function StopExtras({
           <Checkbox
             label="I have booked it"
             checked={booked}
-            onCheckedChange={(on) => useTodayStore.getState().setBooked(tripId, activity.id, on)}
+            onCheckedChange={(on) => markBooked(tripId, activity, on)}
           />
         </div>
       ) : null}
