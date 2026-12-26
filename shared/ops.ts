@@ -17,6 +17,7 @@ import {
   ActivityLinkSchema,
   ActivityTypeSchema,
   LatLngSchema,
+  MAX_TRIP_DAYS,
   PlaceRefSchema,
   PriceDetailSchema,
   TimeSchema,
@@ -41,6 +42,8 @@ export const NewActivitySchema = z.object({
   priceDetail: PriceDetailSchema.optional(),
   coordinates: LatLngSchema.optional(),
   place: PlaceRefSchema.optional(),
+  /** Whether `place` is surely the one meant: `verified` when left out. Means nothing without a place. */
+  verification: z.enum(['verified', 'ambiguous']).optional(),
   googleMapsUrl: z.string().optional(),
   imageUrl: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -112,6 +115,8 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
       travelers: z.number().int().positive().optional(),
       interests: z.array(z.string()).optional(),
       startDate: z.string().optional(),
+      /** A shorter trip loses its last days with everything in them; a longer one ends with empty days. */
+      durationDays: z.number().int().min(1).max(MAX_TRIP_DAYS).optional(),
       notes: z.string().optional(),
       preferences: TravelPreferencesSchema.optional(),
       logistics: TripLogisticsSchema.optional(),

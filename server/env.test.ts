@@ -9,7 +9,6 @@ describe('loadEnv', () => {
     expect(env).toMatchObject({
       mock: false,
       geminiSearchGrounding: true,
-      geminiMapsGrounding: false,
       plannerGoogleGrounding: false,
       googleMapsEea: true,
       googlePlacesAutocomplete: 'auto',

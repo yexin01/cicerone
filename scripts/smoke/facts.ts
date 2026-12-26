@@ -133,11 +133,8 @@ await check('Nager.Date public holidays', async () => {
     start: `${year}-12-20`,
     end: `${year + 1}-01-02`,
   });
-  expect(
-    holidays.some((h) => h.date === `${year}-12-25`),
-    'Christmas in Italy',
-  );
-  return holidays.map((h) => `${h.date} ${h.name}`).join(', ');
+  expect(holidays?.some((h) => h.date === `${year}-12-25`) === true, 'Christmas in Italy');
+  return (holidays ?? []).map((h) => `${h.date} ${h.name}`).join(', ');
 });
 
 await check('Frankfurter exchange rate', async () => {

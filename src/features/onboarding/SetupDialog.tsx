@@ -7,7 +7,16 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { DIETARY_OPTIONS } from '../../../shared/profile.ts';
 import { paceSettings, summarizeProfile } from '../../../shared/personalization.ts';
 import type { BudgetStyle, Mobility, Pace } from '../../../shared/schemas.ts';
-import { Button, Dialog, Progress, RadioGroup, ToggleChip, cn, toast } from '../../components/ui/index.ts';
+import {
+  Button,
+  Dialog,
+  Progress,
+  RadioGroup,
+  ToggleChip,
+  cn,
+  confirm,
+  toast,
+} from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { BUDGET_OPTIONS, MOBILITY_OPTIONS, PACE_OPTIONS } from './choices.ts';
 import { PAIRS, applyAnswers, startingAnswers, type Answers } from './quiz.ts';
@@ -29,7 +38,8 @@ const WELCOME = -1;
 
 export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogProps) {
   const [step, setStep] = useState(mode === 'first-visit' ? WELCOME : 0);
-  const [answers, setAnswers] = useState<Answers>(() => startingAnswers(useProfileStore.getState().profile));
+  const [started] = useState<Answers>(() => startingAnswers(useProfileStore.getState().profile));
+  const [answers, setAnswers] = useState(started);
   const profile = useProfileStore((s) => s.profile);
   const heading = useRef<HTMLHeadingElement>(null);
   const firstStep = useRef(step);
@@ -54,6 +64,20 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
     onClose();
   };
 
+  /** Escape, the backdrop and the cross are hit by mistake, unlike a button that says "Skip setup". */
+  const dismiss = async () => {
+    const answered = step !== WELCOME && step !== SUMMARY_STEP && answers !== started;
+    const sure =
+      !answered ||
+      (await confirm({
+        title: 'Stop without saving?',
+        body: 'Your answers so far are not kept.',
+        confirmLabel: 'Discard answers',
+        cancelLabel: 'Keep going',
+      }));
+    if (sure) close();
+  };
+
   const finish = () => {
     const store = useProfileStore.getState();
     store.syncFromStorage();
@@ -73,6 +97,7 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
 
   const pick = (pairId: string, side: 0 | 1 | null) => {
     setAnswers((current) => {
+      if (side === (current.picks[pairId] ?? null)) return current;
       const picks = { ...current.picks };
       if (side === null) delete picks[pairId];
       else picks[pairId] = side;
@@ -294,7 +319,7 @@ export function SetupDialog({ mode, onClose, onPlan, onProfile }: SetupDialogPro
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) void dismiss();
       }}
       title={step === WELCOME ? 'Welcome to Cicerone' : 'Your travel taste'}
       // one row on phones too: three stacked buttons would crowd out the question

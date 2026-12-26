@@ -4,7 +4,7 @@ import { Copy, Volume2 } from 'lucide-react';
 import { IconButton, toast } from '../../components/ui/index.ts';
 import type { DestinationBrief } from '../../../shared/schemas.ts';
 import { Lines, Section } from './Section.tsx';
-import { speechTag, useSpeaker } from './speech.ts';
+import { useSpeaker } from './speech.ts';
 
 type Phrase = NonNullable<DestinationBrief['phrases']>[number];
 
@@ -26,8 +26,7 @@ export function Phrases({
   brief: DestinationBrief | undefined;
   pending: boolean;
 }) {
-  const tag = speechTag(brief?.languages, brief?.countryCode);
-  const speak = useSpeaker(tag);
+  const speak = useSpeaker(brief?.phrasesLanguage, brief?.countryCode);
   // Missing outside secure pages and in some in-app browsers.
   const canCopy = 'clipboard' in navigator;
   const phrases: Phrase[] = brief?.phrases ?? [];
@@ -38,8 +37,9 @@ export function Phrases({
         {phrases.map((p, i) => (
           <li key={`${i} ${p.phrase}`} className="flex items-center gap-2 py-2">
             <div className="min-w-0 flex-1">
-              <p lang={tag} className="text-base font-semibold break-words">
-                {p.phrase}
+              <p className="text-base font-semibold break-words">
+                {/* bdi: a question mark belongs at the left end of Arabic and Hebrew */}
+                <bdi lang={brief?.phrasesLanguage}>{p.phrase}</bdi>
               </p>
               <p className="text-muted-foreground">
                 {p.translation}

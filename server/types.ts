@@ -44,8 +44,6 @@ export interface Env {
    * the destination brief. The provider degrades by itself when the key's tier does not include it.
    */
   geminiSearchGrounding: boolean;
-  /** `GEMINI_MAPS_GROUNDING` (default off): let the chat agent use Google Maps grounding. */
-  geminiMapsGrounding: boolean;
   /**
    * `PLANNER_GOOGLE_GROUNDING` (default off): let the planner's research step use Google Search
    * grounding. Off by default because stored itineraries would then derive from grounded results.
@@ -99,6 +97,11 @@ export interface Env {
   version: string;
 }
 
+/** What the sign-in middleware leaves on a request for the handlers after it. */
+export interface AuthEnv {
+  Variables: { userId: string; accessToken: string };
+}
+
 /* ------------------------------------------------------------------ */
 /* LLM                                                                 */
 /* ------------------------------------------------------------------ */
@@ -127,8 +130,6 @@ export interface LlmMessage {
 export interface LlmGrounding {
   /** Google Search grounding: fresh web facts with citations. */
   googleSearch?: boolean;
-  /** Google Maps grounding: real places with place ids. Optionally biased around a point. */
-  googleMaps?: boolean | { near?: LatLng };
   /** Let the model read the URLs that appear in the prompt. */
   urlContext?: boolean;
   /** BCP 47 language for grounded results. */
@@ -163,21 +164,10 @@ export interface LlmUsage {
   totalTokens?: number;
 }
 
-/** A place returned by Google Maps grounding. Coordinates are not included by the API. */
-export interface GroundedPlace {
-  /** Bare Google place id (without the `places/` prefix) when available. */
-  placeId?: string;
-  title: string;
-  uri?: string;
-  text?: string;
-}
-
 export interface LlmTextResult {
   text: string;
   /** De-duplicated web sources from search grounding / URL context. */
   sources: SourceRef[];
-  /** Places from Maps grounding. */
-  places: GroundedPlace[];
   searchQueries?: string[];
   /** Google Search Suggestions HTML that must be displayed with the answer when present. */
   searchEntryPointHtml?: string;
@@ -206,6 +196,11 @@ export interface LlmToolDef<A = unknown> {
   /** A `z.object(...)` describing the arguments. */
   parameters: z.ZodType<A>;
   execute: (args: A, ctx: { signal?: AbortSignal }) => Promise<unknown>;
+  /**
+   * Belongs after a finished answer, and its result tells the model nothing. A turn that says
+   * something and calls only such tools ends the loop, which saves a request that brings silence.
+   */
+  closing?: boolean;
 }
 
 export type LlmStreamEvent = { type: 'text-delta'; text: string } | { type: 'finish'; result: LlmTextResult };
@@ -345,6 +340,14 @@ export interface PlacesProvider {
       signal?: AbortSignal;
     },
   ): Promise<PlaceDetails | null>;
+  /**
+   * Reads places that are about to be asked for one by one, in as few requests as the service takes.
+   * Only a head start: whatever it does not get, `getDetails` still asks for.
+   */
+  prefetch?(
+    placeIds: readonly string[],
+    opts?: { languageCode?: string; signal?: AbortSignal },
+  ): Promise<void>;
   /** May be served by a different backend than search (see `autocompleteProviderId`). */
   autocomplete(q: PlaceAutocomplete): Promise<AutocompleteSuggestion[]>;
   readonly autocompleteProviderId?: PlaceProviderId;
@@ -563,13 +566,16 @@ export interface FactsProvider {
   country(code: string): Promise<CountryFacts | null>;
   /** Lookup by (English or local) country name. */
   findCountry(name: string): Promise<CountryFacts | null>;
-  /** Public holidays inside an inclusive date range. Empty when unknown. */
+  /**
+   * Public holidays inside an inclusive date range; empty when there are none. `null` when that is not
+   * known, because the service does not cover the country or did not answer.
+   */
   holidays(q: {
     countryCode: string;
     start: string;
     end: string;
     signal?: AbortSignal;
-  }): Promise<PublicHoliday[]>;
+  }): Promise<PublicHoliday[] | null>;
   fx(q: { base: string; quote: string; signal?: AbortSignal }): Promise<FxRate | null>;
 }
 

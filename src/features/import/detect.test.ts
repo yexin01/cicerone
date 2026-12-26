@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asLink, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
+import { asLink, describeDetected, detect, MAX_LINKS, readShareParams, sharedInputs } from './detect.ts';
 import { platformNote, readLimit } from './platforms.ts';
 
 const kinds = (value: string) => detect(value).inputs.map((input) => input.kind);
@@ -33,6 +33,38 @@ describe('detect', () => {
     expect(rest.split('\n')).toEqual(links.slice(MAX_LINKS));
   });
 
+  it('reads any number of map links as one list, beside the pages', () => {
+    const maps = Array.from({ length: 30 }, (_, i) => `https://maps.app.goo.gl/a${i}`);
+    const blog = 'https://blog.example/rome';
+    const all = detect([maps[0], blog, ...maps.slice(1)].join('\n'));
+    expect(all).toEqual({
+      inputs: [
+        { kind: 'text', text: maps.join('\n') },
+        { kind: 'link', url: blog },
+      ],
+      rest: '',
+    });
+    expect(describeDetected(all)).toBe(
+      'Will read the map links as one list, and each other link on its own.',
+    );
+    const two = 'https://goo.gl/maps/a\nhttps://www.google.com/maps/place/Pantheon';
+    expect(describeDetected(detect(two))).toBe('Will read the places behind these map links.');
+    // one alone is a link like any other
+    expect(kinds(maps[0]!)).toEqual(['link']);
+  });
+
+  it('keeps the words beside a map link: they may name the place', () => {
+    const shared = 'Pantheon\nhttps://maps.app.goo.gl/abc';
+    expect(detect(shared)).toEqual({ inputs: [{ kind: 'text', text: shared }], rest: '' });
+    expect(describeDetected(detect(shared))).toBe('Will read your text and the map links in it.');
+  });
+
+  it('takes a link as it was copied, brackets and apostrophes included', () => {
+    const page = "https://en.wikipedia.org/wiki/St_Peter's_Basilica_(Rome)";
+    expect(detect(`This one (${page}).`).inputs).toEqual([{ kind: 'link', url: page }]);
+    expect(detect(`'${page}'`).inputs).toEqual([{ kind: 'link', url: page }]);
+  });
+
   it('reads the page when the words around a link are only sharing chatter', () => {
     expect(detect('Look at this! https://blog.example/rome.')).toEqual({
       inputs: [{ kind: 'link', url: 'https://blog.example/rome' }],
@@ -59,6 +91,8 @@ describe('detect', () => {
     expect(detect('Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x').inputs).toEqual([
       { kind: 'text', text: 'Title,Note,URL\nDa Enzo,,https://maps.google.com/?q=x' },
     ]);
+    const italian = 'Voglio andarci\n\nTitolo,Nota,URL\nDa Enzo,,https://maps.google.com/?q=x\nRoscioli,,';
+    expect(detect(italian).inputs).toEqual([{ kind: 'text', text: italian }]);
   });
 });
 
@@ -80,7 +114,9 @@ describe('platformNote', () => {
     ['https://vm.tiktok.com/x', 'partial'],
     ['https://youtu.be/x', 'partial'],
     ['https://www.booking.com/hotel/it/x.html', 'partial'],
-    ['https://www.google.com/maps/placelists/list/abc', 'maps_list'],
+    ['https://www.google.com/maps/placelists/list/abc', 'maps_export'],
+    ['https://www.google.com/maps/@41.9,12.5,14z/data=!4m3!11m2!2sAbC!3e3', 'maps_export'],
+    ['https://www.google.com/maps/d/u/0/viewer?mid=1AbC&ll=41.9,12.5&z=12', 'maps_export'],
   ])('%s is %s', (address, kind) => {
     expect(platformNote(address)?.kind).toBe(kind);
   });
@@ -91,6 +127,12 @@ describe('platformNote', () => {
     expect(readLimit('https://youtu.be/x')).toBeUndefined();
     expect(readLimit('https://www.instagram.com/reel/1')).toBeUndefined();
     expect(readLimit('https://blog.example/rome')).toBeUndefined();
+  });
+
+  it('says nothing about one place that was opened from a saved list', () => {
+    const place =
+      'https://www.google.com/maps/place/Da+Enzo+al+29/@41.88,12.47,17z/data=!4m9!1m2!11m1!2sAbC!3m5!1s0x1:0x2!8m2!3d41.8879!4d12.4776';
+    expect(platformNote(place)).toBeNull();
   });
 
   it('says nothing about ordinary pages, and is not fooled by look-alike hosts', () => {

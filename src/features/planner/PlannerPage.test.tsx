@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, GenerateRequestSchema, type GenerateRequest } from '../../../shared/api.ts';
+import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useGenerationStore } from '../../lib/stores/generation.ts';
@@ -21,14 +22,27 @@ import {
   sseResponse,
   url,
 } from '../../test/msw/server.ts';
+import type { Session } from '../auth/index.ts';
 import { leaveForSetup, takeForSetup } from '../import/handoff.ts';
 import { useInboxStore } from '../import/inbox.ts';
+import { flexibleStart } from './dates.ts';
+import { loadDraft, saveDraft } from './draft.ts';
 import { PlannerPage, PlanSummary, startFromIdea } from './index.ts';
+import { emptyDraft } from './model.ts';
+
+const account = vi.hoisted((): { session: Session } => ({
+  session: { status: 'signed-out', user: null },
+}));
+vi.mock('../auth/index.ts', async (original) => ({
+  ...(await original<object>()),
+  useSession: () => account.session,
+}));
 
 const server = setupMswServer();
 
 beforeEach(() => {
   resetDataLayer();
+  account.session = { status: 'signed-out', user: null };
   useInboxStore.getState().reload();
   window.history.replaceState(null, '', '/plan');
   // only the calendar is frozen; timers run as usual
@@ -143,6 +157,85 @@ describe('the planner form', () => {
     expect(input.currency).toBe('GBP');
     expect(profile).toMatchObject({ preferences: { pace: 'packed' }, interests: ['food'] });
     expect(useProfileStore.getState().profile).toEqual(before);
+  });
+
+  it('turns the rough month into exact dates in that month, and back', async () => {
+    const { user } = open();
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    const month = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Month' });
+    const later = month.options[5]!.value;
+    await user.selectOptions(month, later);
+    await user.click(screen.getByRole('radio', { name: 'Exact dates' }));
+    const start = screen.getByLabelText<HTMLInputElement>('Start date');
+    expect(start.value).toBe(flexibleStart(later, todayInTimeZone(), 3));
+
+    // a day of their own in that month is not moved
+    fireEvent.change(start, { target: { value: `${later}-20` } });
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue(later);
+    await user.click(screen.getByRole('radio', { name: 'Exact dates' }));
+    expect(screen.getByLabelText('Start date')).toHaveValue(`${later}-20`);
+
+    // and the month follows the day
+    const other = month.options[8]!.value;
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: `${other}-02` } });
+    await user.click(screen.getByRole('radio', { name: 'A rough month' }));
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue(other);
+  });
+
+  it('never sends a head count next to company it cannot be', async () => {
+    useProfileStore.getState().updateProfile({ preferences: { companions: 'solo' } });
+    const sent = planning();
+    const { user } = open();
+    const company = screen.getByRole('combobox', { name: 'Who is going' });
+    const travelers = screen.getByRole('spinbutton', { name: 'Travelers' });
+    expect(company).toHaveDisplayValue('Just me');
+    expect(screen.getByText('From your profile')).toBeInTheDocument();
+    expect(travelers).toHaveValue('1');
+
+    await user.click(screen.getByRole('button', { name: 'Increase travelers' }));
+    expect(company).toHaveDisplayValue('No preference');
+    expect(screen.queryByText('From your profile')).not.toBeInTheDocument();
+    await user.selectOptions(company, 'Family with children');
+    expect(travelers).toHaveValue('2');
+    await user.type(screen.getByRole('textbox', { name: 'Children’s ages' }), '4, 9');
+    await ask(user);
+    // the traveler said two, and the ages say otherwise: theirs to sort out
+    expect(screen.getByText(/Raise it, remove an age or change who is going/)).toBeInTheDocument();
+    await user.selectOptions(company, 'A couple');
+    await user.click(submit());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.input).toMatchObject({ travelers: 2, preferences: { companions: 'couple' } });
+    expect(sent[0]!.input.preferences).not.toHaveProperty('kidsAges');
+    expect(sent[0]!.profile?.preferences).toMatchObject({ companions: 'couple' });
+  });
+
+  it('says so at once when a pasted text is too long, and sends no part of it', async () => {
+    const sent = planning();
+    const { user } = open();
+    await user.type(destination(), 'Rome');
+    await user.click(screen.getByRole('button', { name: /Anything else/ }));
+    const notes = screen.getByRole('textbox', { name: 'Notes for the planner' });
+    await user.click(notes);
+    await user.paste('No boats. '.repeat(300));
+    expect(notes).toHaveAccessibleDescription(/Shorten this to 1,900 characters. It has 2,999/);
+    // folded away, it opens again when it stands in the way
+    await user.click(screen.getByRole('button', { name: /Anything else/ }));
+    expect(notes).toBeVisible();
+    await user.click(submit());
+    expect(notes).toHaveFocus();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('says when a list holds more must-sees than one plan takes', async () => {
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: /Must-sees and saved places/ }));
+    const list = Array.from({ length: 16 }, (_, i) => `Place ${i + 1}`);
+    await user.click(screen.getByRole('textbox', { name: 'Must-sees' }));
+    await user.paste(list.slice(0, 15).join('\n'));
+    expect(screen.queryByText(/One plan takes up to 15 must-sees/)).not.toBeInTheDocument();
+    await user.paste(`\n${list[15]}`);
+    expect(screen.getByText(/One plan takes up to 15 must-sees/)).toBeInTheDocument();
   });
 
   it('keeps what was typed through a reload', async () => {
@@ -487,26 +580,211 @@ describe('planning', () => {
     expect(useTripsStore.getState().order).toHaveLength(2);
   });
 
-  it('goes back to the details after a failure', async () => {
+  const failing = () =>
     planning(() => sseResponse([{ type: 'error', code: 'internal', message: 'Oh.', retryable: true }]));
+
+  it('goes back to the details after a failure', async () => {
+    failing();
     const { user } = open();
     await ask(user);
     await user.click(await screen.findByRole('button', { name: 'Change the details' }));
     expect(destination()).toHaveValue('Rome');
+    // it did finish, and the traveler has just read how
+    expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
   });
 
-  const refusal = (status: number, code: string, headers?: Record<string, string>) => () =>
-    HttpResponse.json(
-      { error: { code, message: 'Refused.', retryable: status === 429 } },
-      { status, ...(headers ? { headers } : {}) },
-    );
+  it('says so when a plan was cut off, also when it was a second try', async () => {
+    failing();
+    const first = open();
+    await ask(first.user);
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    const { stream } = driven();
+    await first.user.click(again);
+    await requested(stream);
+    first.unmount();
 
-  it('says how long to wait when there were too many plans', async () => {
-    planning(refusal(429, 'rate_limited', { 'retry-after': '30' }));
+    // a reload: the run is gone with the page, the draft is not
+    useGenerationStore.setState({ generation: null });
+    open();
+    expect(await screen.findByText('Your last plan did not finish')).toBeInTheDocument();
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  describe('with a second tab', () => {
+    /** The locks that the tabs of a browser share. jsdom has none. */
+    const held: Array<{ name: string }> = [];
+    let granted: Promise<void>;
+    beforeEach(() => {
+      held.length = 0;
+      granted = Promise.resolve();
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: async (name: string, _: LockOptions, task: () => Promise<void>) => {
+            await granted;
+            const lock = { name };
+            held.push(lock);
+            await task();
+            held.splice(held.indexOf(lock), 1);
+          },
+          query: () => Promise.resolve({ held: [...held], pending: [] }),
+        },
+      });
+      return () => Reflect.deleteProperty(navigator, 'locks');
+    });
+    /** What a tab that has sent off this trip leaves in storage. */
+    const sentElsewhere = () =>
+      saveDraft({ ...emptyDraft(), destination: { name: 'Rome' }, revision: 5, submitted: 5 });
+
+    it('does not say that a plan was cut off while the other tab is writing it', async () => {
+      const { stream } = driven();
+      const first = open();
+      await ask(first.user);
+      await requested(stream);
+      await waitFor(() => expect(held).toHaveLength(1));
+      const [lock] = held;
+      first.unmount();
+      useGenerationStore.getState().cancel();
+      await waitFor(() => expect(held).toEqual([]));
+      useGenerationStore.getState().dismiss();
+
+      sentElsewhere();
+      held.push(lock!);
+      const second = open();
+      expect(await screen.findByText('Another tab is planning this trip')).toBeInTheDocument();
+      expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
+      second.unmount();
+
+      held.length = 0;
+      open();
+      expect(await screen.findByText('Your last plan did not finish')).toBeInTheDocument();
+    });
+
+    it('does not keep the lock of a plan that was over before it was granted', async () => {
+      let grant = () => {};
+      granted = new Promise((resolve) => (grant = resolve));
+      failing();
+      const { user } = open();
+      await ask(user);
+      await screen.findByRole('button', { name: 'Try again' });
+      grant();
+      await act(async () => {});
+      expect(held).toEqual([]);
+    });
+
+    it('keeps what is typed here when the plan of the other tab is done', async () => {
+      const { stream } = driven();
+      const first = open();
+      await ask(first.user);
+      await requested(stream);
+      first.unmount();
+      // a draft of another tab that happens to have seen as many edits
+      const { revision } = loadDraft();
+      saveDraft({ ...emptyDraft(), destination: { name: 'Oslo' }, revision });
+
+      stream.send({ type: 'result', itinerary: sampleItinerary() });
+      stream.end();
+      await waitFor(() => expect(useGenerationStore.getState().generation?.status).toBe('succeeded'));
+      expect(loadDraft().destination.name).toBe('Oslo');
+    });
+
+    it('does not take a changed form for the one that was sent', async () => {
+      sentElsewhere();
+      const { user, unmount } = open();
+      await user.type(destination(), '!');
+      unmount();
+      open();
+      expect(destination()).toHaveValue('Rome!');
+      await act(async () => {});
+      expect(screen.queryByText('Your last plan did not finish')).not.toBeInTheDocument();
+    });
+  });
+
+  it('opens an idea picked after a failure, not the failure', async () => {
+    failing();
+    const first = open();
+    await ask(first.user);
+    await screen.findByRole('alert');
+    first.unmount();
+
+    startFromIdea(
+      { destination: 'Porto', tagline: '', why: '', bestFor: [] },
+      { days: 2, month: '', budget: '', currency: 'EUR', wanted: '' },
+    );
+    const { user } = open();
+    expect(destination()).toHaveValue('Porto');
+    await user.click(screen.getByRole('button', { name: 'Restore my earlier details' }));
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  it('forgets a finished plan whose trip was deleted before it was opened', async () => {
+    const { stream } = driven();
+    const first = open();
+    await ask(first.user);
+    await requested(stream);
+    first.unmount();
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    stream.end();
+    await waitFor(() => expect(useGenerationStore.getState().generation?.status).toBe('succeeded'));
+    const [id] = useTripsStore.getState().order;
+    const removed = useTripsStore.getState().deleteTrip(id!);
+    open();
+    expect(screen.queryByText('Your last plan is ready')).not.toBeInTheDocument();
+    act(() => removed.restore());
+    expect(screen.getByText('Your last plan is ready')).toBeInTheDocument();
+  });
+
+  const refusal =
+    (status: number, code: string, headers?: Record<string, string>, message = 'Refused.') =>
+    () =>
+      HttpResponse.json(
+        { error: { code, message, retryable: status === 429 } },
+        { status, ...(headers ? { headers } : {}) },
+      );
+
+  const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+  it('says once how long to wait when there were too many plans, and when the wait is over', async () => {
+    planning(
+      refusal(429, 'rate_limited', { 'retry-after': '30' }, 'Too many requests. Try again in 30 seconds.'),
+    );
     const { user } = open();
     await ask(user);
-    expect(await screen.findByRole('alert')).toHaveTextContent('You can try again in 30 seconds.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Too many plans just now');
+    expect(alert.textContent?.match(/try again in/gi)).toHaveLength(1);
+    // counted down in silence: an alert is read out again whenever it changes
+    expect(within(alert).getByRole('timer')).toHaveTextContent('You can try again in 30 seconds.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+
+    later(30);
+    await waitFor(() => expect(alert).toHaveTextContent('You can try again now.'), { timeout: 3000 });
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('counts a wait from when the plan failed, not from when it was started', async () => {
+    const { stream } = driven();
+    const { user } = open();
+    await ask(user);
+    await requested(stream);
+    later(100);
+    stream.send({
+      type: 'error',
+      code: 'rate_limited',
+      message: 'The AI service is busy.',
+      retryable: true,
+      retryAfterSeconds: 45,
+    });
+    expect(await screen.findByRole('timer')).toHaveTextContent('You can try again in 45 seconds.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  it('gives a long wait in minutes', async () => {
+    planning(refusal(429, 'rate_limited', { 'retry-after': '540' }));
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('timer')).toHaveTextContent('You can try again in 9 minutes.');
   });
 
   it('explains a lost connection and waits for it to come back', async () => {
@@ -534,11 +812,61 @@ describe('planning', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
-  it('offers to sign in when the server wants that', async () => {
+  it('offers to sign in when the server wants that, then to go on', async () => {
     planning(refusal(401, 'unauthorized'));
     const { user } = open();
     await ask(user);
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in to plan this trip');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    // nothing to try before that
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+
+    const sent = planning();
+    account.session = { status: 'signed-in', user: { id: 'me' } };
+    await user.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 3000 }));
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/trip\//));
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
+    ['rate_limited', 'The daily AI quota of this server is used up.'],
+    ['bad_request', 'The AI model declined this request. Try rewording it.'],
+    ['upstream_error', 'The AI service rejected the server credentials or billing setup.'],
+  ])('does not offer to repeat what cannot work (%s)', async (code, message) => {
+    planning(() => sseResponse([{ type: 'error', code, message, retryable: false }]));
+    const { user } = open();
+    await ask(user);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The plan could not be made');
+    expect(alert).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change the details' }));
+    expect(destination()).toHaveValue('Rome');
+  });
+
+  it('offers another try after a failure nobody can explain', async () => {
+    planning(() =>
+      sseResponse([
+        { type: 'error', code: 'internal', message: 'Something went wrong on our side.', retryable: false },
+      ]),
+    );
+    const { user } = open();
+    await ask(user);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('keeps what only a developer can read out of the explanation', async () => {
+    const issue = '✖ Too big: expected string to have <=200 characters\n  → at input.destination';
+    planning(refusal(400, 'bad_request', undefined, issue));
+    const { user } = open();
+    await ask(user);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/Something in your details could not be used/)).toBeVisible();
+    expect(
+      within(alert)
+        .getByText(/expected string/)
+        .closest('details'),
+    ).not.toHaveAttribute('open');
   });
 
   it('says beforehand that this server cannot plan', async () => {

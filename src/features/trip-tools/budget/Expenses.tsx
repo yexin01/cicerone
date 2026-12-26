@@ -1,6 +1,7 @@
 /** Quick entry of what things actually cost. */
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { editWithUndo } from '../../../components/trip/undo.ts';
 import { Button, Collapsible, Input } from '../../../components/ui/index.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { dayForDate, destinationNow } from '../../../lib/trip/selectors.ts';
@@ -8,7 +9,6 @@ import { parseLocalizedNumber } from '../../../../shared/currency.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { formatMoney } from '../../../../shared/format.ts';
 import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
-import { editWithUndo } from '../shared/undo.ts';
 
 function PaidForm({
   tripId,

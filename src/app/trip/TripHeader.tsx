@@ -12,12 +12,15 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
+import { dismissUndoToast } from '../../components/trip/undo.ts';
 import { Badge } from '../../components/ui/Badge.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { cn } from '../../components/ui/cn.ts';
+import { DialogUnavailable } from '../../components/ui/DialogUnavailable.tsx';
 import { IconButton } from '../../components/ui/IconButton.tsx';
 import { Input } from '../../components/ui/Input.tsx';
 import { LinkButton } from '../../components/ui/LinkButton.tsx';
+import { onDemand } from '../../components/ui/onDemand.tsx';
 import { toast } from '../../components/ui/toast.ts';
 import { ShareDialog, ExportMenu } from '../../features/share/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
@@ -36,6 +39,12 @@ import { isTripHappeningToday } from '../../lib/trip/selectors.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import { useTripWorkspace } from './workspaceContext.ts';
+
+// The file, not the feature's index, which would bring the whole planner along.
+const TripDetailsDialog = onDemand(
+  () => import('../../features/planner/TripDetailsDialog.tsx').then((m) => m.TripDetailsDialog),
+  { Unavailable: DialogUnavailable },
+);
 
 const chip =
   'touch-target inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-semibold whitespace-nowrap hover:bg-muted [&_svg]:size-3.5';
@@ -155,6 +164,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
   const [, navigate] = useLocation();
   const [sharing, setSharing] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [showingDetails, setShowingDetails] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
   useEffect(() => {
@@ -165,16 +175,15 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
   if (!trip) return null;
   const name = tripName(trip);
   const phone = workspace?.mode === 'phone';
-  // a phone shows this screen without the app header, which is where "Demo mode" is said otherwise
-  const facts = [
-    formatTripDates(trip),
-    countLabel(trip.travelers ?? 1, 'traveler'),
-    phone && demo ? 'Demo mode' : '',
-  ].filter(Boolean);
+  const facts = [formatTripDates(trip), countLabel(trip.travelers ?? 1, 'traveler')]
+    .filter(Boolean)
+    .join(' · ');
 
   const step = (direction: 'undo' | 'redo') => {
     const label = useTripsStore.getState()[direction](tripId);
-    if (label) toast.info(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`, { id: 'history' });
+    if (!label) return;
+    dismissUndoToast(tripId);
+    toast.info(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`, { id: 'history' });
   };
 
   const saveCopy = () => {
@@ -208,10 +217,22 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
             )}
           </div>
         )}
-        {/* cut off, "Demo mode" would be the part that goes */}
-        <p className={cn('text-caption text-muted-foreground', !(phone && demo) && 'truncate')}>
-          {facts.join(' · ')}
-        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-caption text-muted-foreground">
+          {readOnly ? (
+            <p className="truncate">{facts}</p>
+          ) : (
+            <button
+              type="button"
+              className="min-h-6 max-w-full truncate rounded-sm text-left underline decoration-dotted underline-offset-3 hover:text-foreground hover:decoration-solid"
+              onClick={() => setShowingDetails(true)}
+            >
+              <span className="sr-only">Trip details: </span>
+              {facts}
+            </button>
+          )}
+          {/* a phone shows this screen without the app header, which is where this is said otherwise */}
+          {phone && demo ? <p>· Demo mode</p> : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 max-md:order-last max-md:basis-full max-md:pb-1">
@@ -254,6 +275,7 @@ export function TripHeader({ tripId, readOnly }: { tripId: string; readOnly: boo
         <ExportMenu tripId={tripId} />
       </div>
       {sharing ? <ShareDialog tripId={tripId} open onOpenChange={setSharing} /> : null}
+      {showingDetails ? <TripDetailsDialog tripId={tripId} onClose={() => setShowingDetails(false)} /> : null}
     </div>
   );
 }

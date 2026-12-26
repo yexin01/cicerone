@@ -15,7 +15,7 @@ import {
 import type { SyncDeps, SyncReport } from './engine.ts';
 import { hasSubstance } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
-import type { RemoteStore } from './remote.ts';
+import type { RemoteErrorKind, RemoteStore } from './remote.ts';
 import type { CloudStatus } from './status.ts';
 
 export interface ControllerOptions extends Pick<SyncDeps, 'userId' | 'trips' | 'profile' | 'state'> {
@@ -72,6 +72,8 @@ export function startSyncController(options: ControllerOptions): SyncController 
   let failures = 0;
   let lastRun = 0;
   let undoWindow = timing.undoWindow;
+  /** What the server refused is sent again when the app starts and when the traveler asks. */
+  let retryRefused = true;
 
   const online = () => typeof navigator === 'undefined' || navigator.onLine;
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -91,7 +93,9 @@ export function startSyncController(options: ControllerOptions): SyncController 
     timer = setTimeout(() => void run(), delay);
   };
 
-  const retry = () => {
+  const retry = (kind?: RemoteErrorKind | null) => {
+    // Missing tables or an expired sign-in do not fix themselves in seconds.
+    if (kind === 'setup' || kind === 'auth') return schedule(timing.retryMax);
     failures += 1;
     schedule(Math.min(timing.retryFirst * 2 ** (failures - 1), timing.retryMax));
   };
@@ -100,11 +104,17 @@ export function startSyncController(options: ControllerOptions): SyncController 
     let last: SyncReport | undefined;
     await withLock(lifetime.signal, async () => {
       for (let i = 0; i < MAX_PASSES; i++) {
+        const refusedToo = retryRefused;
+        retryRefused = false;
         const report = await syncOnce({
           ...deps,
           remote,
           signal: lifetime.signal,
           undoWindowMs: undoWindow,
+          retryRefused: refusedToo,
+        }).catch((error: unknown) => {
+          retryRefused ||= refusedToo;
+          throw error;
         });
         onReport(report);
         last = report;
@@ -113,7 +123,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
     });
     const report = last;
     if (lifetime.signal.aborted || !report) return false;
-    const { failure: problem, wakeInMs, unreadable, rejected } = report;
+    const { failure: problem, wakeInMs, unreadable, rejected, refusal } = report;
     if (wakeInMs !== null) schedule(wakeInMs + 100);
     onStatus({
       state: problem ? 'error' : 'synced',
@@ -121,10 +131,11 @@ export function startSyncController(options: ControllerOptions): SyncController 
       lastSyncedAt: state.account(userId).lastSyncedAt ?? null,
       unreadable,
       rejected,
+      refusal,
       ...counts(),
     });
     // Still unsettled after several passes: back off, so that nothing can make this spin.
-    if (problem || report.again) retry();
+    if (problem || report.again) retry(problem?.kind);
     else failures = 0;
     return !problem;
   }
@@ -141,9 +152,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
           : 'Could not sync your trips.';
       onStatus({ state: 'error', error: message, ...counts() });
     }
-    // Missing tables or an expired sign-in do not fix themselves in seconds.
-    if (kind === 'setup' || kind === 'auth') schedule(timing.retryMax);
-    else retry();
+    retry(kind);
     return false;
   }
 
@@ -229,7 +238,10 @@ export function startSyncController(options: ControllerOptions): SyncController 
   schedule(0);
 
   return {
-    sync: () => run(),
+    sync() {
+      retryRefused = true;
+      return run();
+    },
     async flush(ms) {
       if (pendingChanges(deps) === 0) return 0;
       undoWindow = 0;

@@ -113,7 +113,9 @@ function describe(feature: OsmFeature) {
   return tag ? describeTag(tag[0], tag[1], feature.tags) : undefined;
 }
 
-const NUMBER_FIRST = new Set(['US', 'GB', 'CA', 'AU', 'NZ', 'IE', 'FR']);
+const NUMBER_FIRST = new Set(
+  'AU CA FR GB HK IE NZ US AS BL GF GP GU MF MP MQ NC NF PF PM PR RE VI WF YT'.split(' '),
+);
 
 function streetAddress({ address }: OsmFeature): string | undefined {
   const { street, housenumber, countryCode } = address;
@@ -559,6 +561,14 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     return details;
   }
 
+  const prefetch: PlacesProvider['prefetch'] = (placeIds, { languageCode, signal } = {}) => {
+    const refs = placeIds.flatMap((placeId) => {
+      const [, type, id] = OSM_ID.exec(placeId) ?? [];
+      return type && id ? [`${type}/${id}`] : [];
+    });
+    return data.nominatimPrefetch(refs, primaryLanguage(languageCode) ?? 'en', signal);
+  };
+
   function toSuggestion(feature: OsmFeature): AutocompleteSuggestion[] {
     const { address } = feature;
     const street = streetAddress(feature);
@@ -658,6 +668,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     content: 'full',
     searchText,
     getDetails,
+    prefetch,
     autocomplete,
     // photos are direct Wikimedia addresses, so there is nothing to resolve
     resolvePhoto: () => Promise.resolve(null),

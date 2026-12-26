@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { editWithUndo } from '../../components/trip/undo.ts';
 import { Collapsible, EmptyState } from '../../components/ui/index.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import { useCapabilities } from '../../lib/config.ts';
@@ -14,7 +15,7 @@ import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
-import { allStops, type Stop } from '../../lib/trip/selectors.ts';
+import { allStops, placesOf, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { AlternativesDialog } from './AlternativesDialog.tsx';
 import { RefineDialog } from './RefineDialog.tsx';
@@ -30,7 +31,6 @@ import {
   groupByDay,
   hoursState,
   needsAttention,
-  placesOf,
   travelState,
   verdictOf,
   type Item,
@@ -39,7 +39,6 @@ import { useCachedHolidays, useHoursOfStopsToMove } from './health/useContextDat
 import { roughDays } from './weather/conditions.ts';
 import { Verification } from './health/Verification.tsx';
 import { focusIsLost } from './shared/focus.ts';
-import { editWithUndo } from './shared/undo.ts';
 import { useTripWeather } from './weather/useTripWeather.ts';
 
 type Opened =

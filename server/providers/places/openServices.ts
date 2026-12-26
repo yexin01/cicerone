@@ -11,6 +11,7 @@ import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
 import type { ProviderContext } from '../context.ts';
+import { ownCountryCode } from '../facts/territories.ts';
 import { paceFor, type Pace } from '../pace.ts';
 import { isOutage, NotAskedError, upstreamStatus } from '../upstream.ts';
 import { abortable } from './common.ts';
@@ -27,6 +28,10 @@ export interface OpenService {
   cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
   /** Files what came along with another answer, so that it need not be asked for again. */
   remember(key: string, value: unknown): Promise<void>;
+  /** Those of the keys that have no answer on file. */
+  unknown(keys: readonly string[]): Promise<string[]>;
+  /** Runs a request in this service's queue without filing its answer. */
+  request<T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T>;
 }
 
 function createService(ctx: ProviderContext, name: string, pace: Pace): OpenService {
@@ -92,6 +97,11 @@ function createService(ctx: ProviderContext, name: string, pace: Pace): OpenServ
 
   return {
     remember: (key, value) => ctx.cache.set(`open:${name}:${key}`, value, DAY_SECONDS),
+    async unknown(keys) {
+      const filed = await Promise.all(keys.map((key) => ctx.cache.get(`open:${name}:${key}`)));
+      return keys.filter((_, i) => filed[i] === undefined);
+    },
+    request: (signal, task) => abortable(enqueue(task, signal), signal),
     async cached<T>(key: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
       throwIfAborted(signal);
       const cacheKey = `open:${name}:${key}`;
@@ -156,6 +166,7 @@ export interface OsmAddress {
   county?: string;
   state?: string;
   country?: string;
+  /** ISO 3166-1; territories have their own, unlike in OpenStreetMap. */
   countryCode?: string;
 }
 
@@ -255,7 +266,7 @@ function fromPhoton({ geometry, properties: p }: z.infer<typeof PhotonFeature>):
       county: p.county,
       state: p.state,
       country: p.country,
-      countryCode: p.countrycode?.toUpperCase(),
+      countryCode: ownCountryCode(p.countrycode, { lat, lng }),
     },
     level: p.type,
     boundingBox: box(south, west, north, east),
@@ -308,7 +319,7 @@ function fromNominatim(item: z.infer<typeof NominatimItem>, language: string): O
       county: address.county,
       state: address.state,
       country: address.country,
-      countryCode: address.country_code?.toUpperCase(),
+      countryCode: ownCountryCode(address.country_code, { lat: item.lat, lng: item.lon }),
     },
     level: item.addresstype,
     boundingBox: box(south, west, north, east),
@@ -388,6 +399,8 @@ export interface OpenData {
   ): Promise<OsmFeature[]>;
   /** One object by its `ref`, or `null` when Nominatim does not list it. */
   nominatimLookup(ref: string, language: string, signal?: AbortSignal): Promise<OsmFeature | null>;
+  /** Files the answers to many such lookups with one request for each fifty of them. */
+  nominatimPrefetch(refs: readonly string[], language: string, signal?: AbortSignal): Promise<void>;
   overpass(query: string, signal?: AbortSignal): Promise<OsmFeature[]>;
   cities(params: URLSearchParams, signal?: AbortSignal): Promise<City[]>;
   city(id: string, language: string | undefined, signal?: AbortSignal): Promise<City | null>;
@@ -405,6 +418,11 @@ const base = (value: string | undefined, fallback: string, endpoint?: RegExp) =>
  * behind them, so they get the least; an Overpass query may itself take ten seconds.
  */
 const TIMEOUTS = { photon: 4_000, openMeteo: 4_000, nominatim: 6_000, overpass: 15_000 };
+
+/** Objects that Nominatim looks up in one request. */
+const LOOKUPS_AT_ONCE = 50;
+/** "way/123" as Nominatim writes it: "W123". */
+const osmId = (ref: string) => `${ref.charAt(0).toUpperCase()}${ref.slice(ref.indexOf('/') + 1)}`;
 
 /** What the public servers of OpenStreetMap ask for. */
 const POLITE: Pace = { concurrency: 1, minIntervalMs: 1000, maxWaiting: 40 };
@@ -483,10 +501,23 @@ function createOpenData(ctx: ProviderContext): OpenData {
       }),
     nominatimLookup: (ref, language, signal) =>
       nominatim.cached(`${language} ${ref}`, signal, async () => {
-        const osm_ids = `${ref.charAt(0).toUpperCase()}${ref.slice(ref.indexOf('/') + 1)}`;
-        const [found] = await nominatimCall('lookup', { osm_ids }, language, signal);
+        const [found] = await nominatimCall('lookup', { osm_ids: osmId(ref) }, language, signal);
         return found ?? null;
       }),
+    async nominatimPrefetch(refs, language, signal) {
+      const keyOf = (ref: string) => `${language} ${ref}`;
+      const wanted = new Map([...new Set(refs)].map((ref) => [keyOf(ref), ref]));
+      const missing = (await nominatim.unknown([...wanted.keys()])).map((key) => wanted.get(key) ?? '');
+      // a single one gains nothing
+      for (let i = 0; i < missing.length - 1; i += LOOKUPS_AT_ONCE) {
+        const some = missing.slice(i, i + LOOKUPS_AT_ONCE);
+        const found = await nominatim.request(signal, () =>
+          nominatimCall('lookup', { osm_ids: some.map(osmId).join(',') }, language, signal),
+        );
+        const byRef = new Map(found.map((feature) => [feature.ref, feature]));
+        await Promise.all(some.map((ref) => nominatim.remember(keyOf(ref), byRef.get(ref) ?? null)));
+      }
+    },
     overpass: (query, signal) =>
       overpass.cached(query, signal, async () => {
         const data = await getJson(overpassUrl, {

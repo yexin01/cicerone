@@ -4,7 +4,8 @@ import { addDays, dayOfWeek, formatDate, isValidDate } from '../../../shared/eng
 
 const SATURDAY = 6;
 
-export const isMonth = (value: string): boolean => /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+/** A month of this millennium: a year that is still being typed (0002, 0020) is none. */
+export const isMonth = (value: string): boolean => /^2\d{3}-(0[1-9]|1[0-2])$/.test(value);
 
 export const monthOf = (date: string): string => date.slice(0, 7);
 
@@ -24,25 +25,27 @@ export function upcomingMonths(today: string, count = 12): string[] {
 export const formatMonth = (month: string, locale?: string): string =>
   formatDate(`${month}-01`, locale, { month: 'long', year: 'numeric' });
 
+const saturdayFrom = (day: string): string => addDays(day, (SATURDAY - dayOfWeek(day) + 7) % 7);
+
 /**
- * The first day to plan when only the month is known: a Saturday from its second week on, and at
- * least a week away. `null` for a month that is over.
+ * The first day to plan when only the month is known: at least a week away if the month allows it,
+ * on a Saturday, best from its second week on, as long as the whole trip then stays in the month.
+ * `null` for a month that is over.
  */
-export function flexibleStart(month: string, today: string): string | null {
+export function flexibleStart(month: string, today: string, days = 1): string | null {
   if (!isMonth(month)) return null;
+  const first = `${month}-01`;
   const last = addDays(`${nextMonth(month)}-01`, -1);
   const tomorrow = addDays(today, 1);
   if (last < tomorrow) return null;
-  const secondWeek = `${month}-08`;
   const inAWeek = addDays(today, 7);
-  const saturdays: string[] = [];
-  for (let day = `${month}-01`; day <= last; day = addDays(day, 1)) {
-    if (dayOfWeek(day) === SATURDAY) saturdays.push(day);
-  }
+  const earliest = inAWeek > last ? tomorrow : inAWeek > first ? inAWeek : first;
+  const latest = addDays(last, 1 - days);
+  const secondWeek = `${month}-08`;
   return (
-    saturdays.find((day) => day >= secondWeek && day >= inAWeek) ??
-    saturdays.find((day) => day >= tomorrow) ??
-    tomorrow
+    [saturdayFrom(earliest > secondWeek ? earliest : secondWeek), saturdayFrom(earliest)].find(
+      (day) => day <= latest,
+    ) ?? earliest
   );
 }
 

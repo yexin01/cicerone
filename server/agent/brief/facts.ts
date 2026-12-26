@@ -14,6 +14,7 @@ import {
 } from '../../../shared/schemas.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
+import { inNorthernCyprus, NORTHERN_CYPRUS, ownCountryCode } from '../../providers/facts/territories.ts';
 import type { AppDeps, CountryFacts, FxRate, PublicHoliday } from '../../types.ts';
 import { byQualifiers, firstPlace, isCitable, matchKey, pickGeocode, qualifiersOf } from './common.ts';
 import { attempt } from './deadline.ts';
@@ -58,7 +59,9 @@ export async function locate(deps: AppDeps, req: BriefRequest, signal: AbortSign
   const full = req.destination.trim();
   const first = firstPlace(full);
   const asked = /^[a-z]{2}$/i.test(req.countryCode ?? '') ? req.countryCode?.toUpperCase() : undefined;
-  if (asked && req.location) return { name: first, countryCode: asked, location: req.location };
+  if (asked && req.location) {
+    return { name: first, countryCode: ownCountryCode(asked, req.location), location: req.location };
+  }
 
   // one budget for both tries; a trip through several cities rarely geocodes as one string
   const found = await attempt(deps.logger, 'geocoding', BUDGET_MS.geocode, signal, async (s) => {
@@ -71,11 +74,18 @@ export async function locate(deps: AppDeps, req: BriefRequest, signal: AbortSign
     return undefined;
   });
   const known = LatLngSchema.safeParse(found?.location);
-  const code = asked ?? found?.countryCode?.toUpperCase();
+  const location = req.location ?? (known.success ? known.data : undefined);
+  let code = asked ?? found?.countryCode?.toUpperCase();
+  if (code && location) code = ownCountryCode(code, location);
+  // a whole country is known by its name, even when no map answers
+  if (!found && !code) {
+    code = (await attempt(deps.logger, 'facts', BUDGET_MS.facts, signal, () => deps.facts.findCountry(full)))
+      ?.code;
+  }
   return {
     name: found?.name || first,
     countryCode: code && /^[A-Z]{2}$/.test(code) ? code : undefined,
-    location: req.location ?? (known.success ? known.data : undefined),
+    location,
   };
 }
 
@@ -186,26 +196,38 @@ export async function gatherFacts(
   const { logger, events: eventSource } = deps;
   const home = /^[a-z]{3}$/i.test(homeCurrency ?? '') ? homeCurrency?.toUpperCase() : undefined;
 
+  const zoneLookup = location
+    ? attempt(logger, 'timezone', BUDGET_MS.timeZone, signal, (s) => deps.geocoding.timeZone(location, s))
+    : Promise.resolve(undefined);
+  // the only place where the side of a line within one country decides the money and the numbers
+  const northernCyprus =
+    location && countryCode === 'CY'
+      ? zoneLookup.then((zone) => inNorthernCyprus(zone, location))
+      : Promise.resolve(false);
+
   const money = async () => {
     if (!countryCode) return {};
-    const country = await attempt(logger, 'facts', BUDGET_MS.facts, signal, () =>
+    const listed = await attempt(logger, 'facts', BUDGET_MS.facts, signal, () =>
       deps.facts.country(countryCode),
     );
-    const code = country?.currencyCode;
+    if (!listed) return {};
+    const country: CountryFacts = (await northernCyprus) ? { ...listed, ...NORTHERN_CYPRUS } : listed;
+    const code = country.currencyCode;
     const fx =
       code && home && code !== home
         ? await attempt(logger, 'fx', BUDGET_MS.facts, signal, (s) =>
             deps.facts.fx({ base: home, quote: code, signal: s }),
           )
         : undefined;
-    return { country: country ?? undefined, fx };
+    return { country, fx };
   };
 
   const [{ country, fx }, holidays, events, zone] = await Promise.all([
     money(),
     countryCode && window
-      ? attempt(logger, 'holidays', BUDGET_MS.facts, signal, (s) =>
-          deps.facts.holidays({ countryCode, ...window, signal: s }),
+      ? attempt(logger, 'holidays', BUDGET_MS.facts, signal, async (s) =>
+          // the list is the one of the Republic
+          (await northernCyprus) ? null : deps.facts.holidays({ countryCode, ...window, signal: s }),
         )
       : undefined,
     eventSource && window
@@ -213,15 +235,11 @@ export async function gatherFacts(
           eventSource.search({ city: place.name, countryCode, location, ...window, limit: 20, signal: s }),
         )
       : undefined,
-    location
-      ? attempt(logger, 'timezone', BUDGET_MS.timeZone, signal, (s) => deps.geocoding.timeZone(location, s))
-      : undefined,
+    zoneLookup,
   ]);
 
-  // a country with one zone needs no lookup
+  // a country's only zone is right by definition; the lookup by coordinate errs on small islands
   const onlyZone = country?.timeZones?.length === 1 ? country.timeZones[0] : undefined;
-  const onDates = window && holidays ? holidaysWithin(holidays, window) : [];
-  const whatsOn = window && events ? eventsWithin(events, window) : [];
   const side = country?.drivingSide;
 
   return {
@@ -229,12 +247,13 @@ export async function gatherFacts(
     countryName: text(country?.name),
     currency: country ? currencyOf(country, home, fx) : undefined,
     languages: list(country?.languages),
-    timeZone: spansZones(destination, country) ? undefined : [zone ?? undefined, onlyZone].find(isTimeZone),
+    timeZone: spansZones(destination, country) ? undefined : [onlyZone, zone ?? undefined].find(isTimeZone),
     plugTypes: list(country?.plugTypes),
     voltage: text(country?.voltage),
     drivingSide: side === 'left' || side === 'right' ? side : undefined,
     emergencyNumber: text(country?.emergencyNumber),
-    holidays: onDates.length > 0 ? onDates : undefined,
-    events: whatsOn.length > 0 ? whatsOn : undefined,
+    // an empty list says that there are none, a missing one that nobody knows
+    holidays: window && holidays ? holidaysWithin(holidays, window) : undefined,
+    events: window && events ? eventsWithin(events, window) : undefined,
   };
 }

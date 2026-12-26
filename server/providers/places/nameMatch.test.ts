@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { closestName, isCalled, nameSimilarity, normalizeName, SAME_NAME, SAME_PLACE } from './nameMatch.ts';
+import {
+  closestName,
+  isCalled,
+  isNamedIn,
+  nameSimilarity,
+  normalizeName,
+  SAME_NAME,
+  SAME_PLACE,
+} from './nameMatch.ts';
 
 describe('normalizeName', () => {
   it('drops accents, case and punctuation', () => {
@@ -116,4 +124,32 @@ describe('nameSimilarity', () => {
 it('hears what a place is called', () => {
   expect(isCalled('Gare du Nord', 'station')).toBe(true);
   expect(isCalled('Santa Maria Novella', 'station')).toBe(false);
+});
+
+describe('isNamedIn', () => {
+  it.each([
+    ['Colosseo di notte', 'Colosseum'],
+    ['コロッセオ (Colosseum)', 'Colosseum'],
+    ['Vatican Museums and Sistine Chapel', 'Vatican Museums'],
+    ['Morning stroll through Villa Borghese', 'Villa Borghese'],
+    ['Guided tour of the Sagrada Família', 'Basílica de la Sagrada Família'],
+    ['Skip-the-line visit to the Uffizi', 'Uffizi Gallery'],
+    ['Photo stop at Ponte Vecchio', 'Ponte Vecchio'],
+    ["Coffee at Sant'Eustachio", "Sant'Eustachio Il Caffè"],
+  ])('finds the place in a title that says more: %s', (title, place) => {
+    expect(isNamedIn(title, place)).toBe(true);
+  });
+
+  it.each([
+    ['Lunch', 'Colosseum'],
+    ['Tower of London', 'Tower Bridge'],
+    ['Trattoria Maria', 'Trattoria Mario'],
+    ['New Town Hall', 'Old Town Hall'],
+    ['Hotel Colosseum', 'Colosseum'],
+    ['Colosseum Gift Shop', 'Colosseum'],
+    ['Coffee near the Pantheon', 'Pantheon'],
+    ['Central Park Zoo', 'Central Park'],
+  ])('does not take another place for it: %s is not %s', (title, place) => {
+    expect(isNamedIn(title, place)).toBe(false);
+  });
 });

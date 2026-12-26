@@ -6,7 +6,7 @@
 
 import { dateTimeFormat } from '../intl.ts';
 import type { OpeningHours } from '../schemas.ts';
-import { MINUTES_PER_DAY, addDays, dayOfWeek, formatTime, isValidDate } from './time.ts';
+import { MINUTES_PER_DAY, dayOfWeek, formatTime, isValidDate } from './time.ts';
 
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 
@@ -46,7 +46,7 @@ function weeklyPeriods(hours: OpeningHours): Array<{ start: number; end: number 
   });
 }
 
-function mergeIntervals(intervals: MinuteInterval[]): MinuteInterval[] {
+function mergeIntervals(intervals: ReadonlyArray<Readonly<MinuteInterval>>): MinuteInterval[] {
   const sorted = [...intervals].sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
   const merged: MinuteInterval[] = [];
   for (const interval of sorted) {
@@ -57,13 +57,16 @@ function mergeIntervals(intervals: MinuteInterval[]): MinuteInterval[] {
   return merged;
 }
 
-/**
- * When the place is open during that calendar day, clipped to 0..1440. Includes the tail of an
- * opening that started the previous day.
- */
-export function openIntervalsForDate(hours: OpeningHours, date: string): MinuteInterval[] {
+interface Weekday {
+  /** Clipped to 0..1440, with the tail of an opening that started the day before. */
+  today: readonly MinuteInterval[];
+  /** The same followed by the next day's, counted on from 1440. */
+  onward: readonly MinuteInterval[];
+}
+
+function openingsOn(hours: OpeningHours, weekday: number): MinuteInterval[] {
   if (isAlwaysOpen(hours)) return [{ startMin: 0, endMin: MINUTES_PER_DAY }];
-  const dayStart = dayOfWeek(date) * MINUTES_PER_DAY;
+  const dayStart = weekday * MINUTES_PER_DAY;
   const intervals: MinuteInterval[] = [];
   for (const { start, end } of weeklyPeriods(hours)) {
     // The week is a circle: a Saturday night opening reaches into Sunday.
@@ -76,6 +79,36 @@ export function openIntervalsForDate(hours: OpeningHours, date: string): MinuteI
   return mergeIntervals(intervals);
 }
 
+/** Worked out once per place: planning a trip asks for the same week many thousands of times. */
+const weeks = new WeakMap<OpeningHours, Weekday[]>();
+
+function weekdayOf(hours: OpeningHours, date: string): Weekday {
+  let week = weeks.get(hours);
+  if (!week) {
+    const days = Array.from({ length: 7 }, (_, weekday) => openingsOn(hours, weekday));
+    week = days.map((today, i) => {
+      const next = (days[(i + 1) % 7] ?? []).map((interval) => ({
+        startMin: interval.startMin + MINUTES_PER_DAY,
+        endMin: interval.endMin + MINUTES_PER_DAY,
+      }));
+      return { today, onward: mergeIntervals([...today, ...next]) };
+    });
+    weeks.set(hours, week);
+  }
+  return week[dayOfWeek(date)]!;
+}
+
+/**
+ * When the place is open during that calendar day, clipped to 0..1440. Includes the tail of an
+ * opening that started the previous day.
+ */
+export function openIntervalsForDate(
+  hours: OpeningHours,
+  date: string,
+): ReadonlyArray<Readonly<MinuteInterval>> {
+  return weekdayOf(hours, date).today;
+}
+
 /** Whether a visit of `durationMin` starting at `startMin` on `date` fits the opening hours. */
 export function checkOpen(
   hours: OpeningHours | undefined,
@@ -86,13 +119,8 @@ export function checkOpen(
   if (!hours || !isValidDate(date) || !Number.isFinite(startMin)) return { status: 'unknown' };
   if (isAlwaysOpen(hours)) return { status: 'open' };
 
-  const today = openIntervalsForDate(hours, date);
-  const tomorrow = openIntervalsForDate(hours, addDays(date, 1)).map((i) => ({
-    startMin: i.startMin + MINUTES_PER_DAY,
-    endMin: i.endMin + MINUTES_PER_DAY,
-  }));
-  const intervals = mergeIntervals([...today, ...tomorrow]);
-  const current = intervals.find((i) => i.startMin <= startMin && startMin < i.endMin);
+  const { today, onward } = weekdayOf(hours, date);
+  const current = onward.find((i) => i.startMin <= startMin && startMin < i.endMin);
 
   if (!current) {
     const result: OpenCheck = { status: 'closed' };

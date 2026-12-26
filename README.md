@@ -90,9 +90,8 @@ server adds it only when both Google keys are set. `vercel.json` cannot depend o
 and always carries it: remove it there if you do not use a Google map.
 
 **Set daily quota caps in Google Cloud.** The app limits requests, route elements and checked stops
-per client address and per server instance, but one import of a map file or link list can still make
-about 50 place lookups, and the photo endpoint (global mode only) is billed and cannot require
-sign-in.
+per client address and per server instance, but one import of a long list can still make about 25
+place lookups, and the photo endpoint (global mode only) is billed and cannot require sign-in.
 
 `GOOGLE_MAPS_EEA` follows your **billing account's** country, not your visitors'. In the European
 mode, only place ids and positions come from Google's place search: names are not compared, so a
@@ -116,8 +115,7 @@ Supabase.
 ### Optional extras
 
 Live web answers use Google Search grounding when the Gemini key allows it
-(`GEMINI_SEARCH_GROUNDING`, on by default). `GEMINI_MAPS_GROUNDING=1` also lets the assistant use
-Google Maps grounding. Each of these adds one more thing:
+(`GEMINI_SEARCH_GROUNDING`, on by default). Each of these adds one more thing:
 
 | Set                                        | Adds                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
@@ -137,13 +135,20 @@ Google Maps grounding. Each of these adds one more thing:
 The rate limiter believes the `x-real-ip` header, which the included server and Vercel write
 themselves. Do not serve the API from anything that passes a client's own header through.
 
+**Whoever can open the site spends your Gemini key.** By default one visitor can start 15 plans in ten
+minutes and send 30 AI requests a minute (`RATE_LIMIT_PER_MINUTE`), and every server instance counts for
+itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
+in the Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
+
 ## Upgrading from the old version
 
 - **Rotate your Gemini key.** The previous version compiled it into the JavaScript sent to every
   visitor, so treat it as public.
 - Trips saved in the browser are picked up automatically. The Supabase `travels` table is kept and
-  extended by the migrations. They **replace every earlier access policy** on `travels` and
-  `profiles` with "your own rows only", so back up first and re-add any extra policy you need.
+  extended by the migrations. They **replace every earlier access policy** on `travels` with "your
+  own rows only", so back up first and re-add any extra policy you need.
+- Until the migrations have run, people can sign in (their old password still works) and open the
+  trips in their account, but nothing new is synced and there are no short links. The app says so.
 
 ## Development
 
@@ -190,7 +195,6 @@ These come from the providers' terms; this is a description, not legal advice.
 - Booking and map links are built from documented URL formats and may change.
 - Opening hours from OpenStreetMap are weekly patterns; holidays may differ.
 - The rate limit and caches live in one server instance.
-- The database sets no size limit on what a signed-in user stores, and an attached PDF is limited by
-  size (3 MB), not by page count, so a long one costs more model tokens.
+- An attached PDF is limited by size (3 MB), not by page count, so a long one costs more model tokens.
 - Inside the assistant, place names from OpenStreetMap and your own profile text reach the model
   as plain text; the assistant can only propose changes, which you approve.

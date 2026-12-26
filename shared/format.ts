@@ -60,3 +60,8 @@ export function formatDistance(meters: number, units: 'metric' | 'imperial' = 'm
   if (value < 995) return `${value < 100 ? Math.round(value) : Math.round(value / 10) * 10} m`;
   return `${oneDecimal(value / 1000)} km`;
 }
+
+/** "1 traveler", "3 travelers". */
+export function countLabel(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}

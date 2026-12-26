@@ -1,18 +1,18 @@
 /** The one dialog that can be open over the timeline. */
 
-import { lazy } from 'react';
+import { toastWithUndo } from '../../../components/trip/undo.ts';
+import { DialogUnavailable, onDemand } from '../../../components/ui/index.ts';
 import { AlternativesDialog, RefineDialog } from '../../trip-tools/index.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
-import { toastWithUndo, type ActionHost, type ItineraryActions } from '../actions.ts';
+import type { ActionHost, ItineraryActions } from '../actions.ts';
 import type { Panel } from '../context.ts';
 import { locate } from '../model/drag.ts';
-import { Unavailable } from './Unavailable.tsx';
 import { dialogChunks } from './dialogChunks.ts';
 
-const unavailable = () => ({ default: Unavailable });
-const AddStopDialog = lazy(() => dialogChunks.add().catch(unavailable));
-const MoveStopDialog = lazy(() => dialogChunks.move().catch(unavailable));
-const FindPlaceDialog = lazy(() => dialogChunks.match().catch(unavailable));
+const views = { Unavailable: DialogUnavailable };
+const AddStopDialog = onDemand(() => dialogChunks.add().then((m) => m.default), views);
+const MoveStopDialog = onDemand(() => dialogChunks.move().then((m) => m.default), views);
+const FindPlaceDialog = onDemand(() => dialogChunks.match().then((m) => m.default), views);
 
 export interface PanelsProps extends ActionHost {
   tripId: string;
@@ -58,14 +58,14 @@ export function Panels({ tripId, trip, panel, actions, announce, focus, onClose 
           onChoose={(patch) => {
             const title = locate(trip, panel.activityId)?.activity.title ?? 'the stop';
             onClose();
-            const ok = actions.apply(
+            const done = actions.apply(
               [{ op: 'update_activity', activityId: panel.activityId, patch }],
               `Set the place for ${title}`,
             );
-            if (!ok) return;
+            if (!done) return;
             announce(`${title} is matched to a place.`);
             focus([`title:${panel.activityId}`]);
-            toastWithUndo(tripId, `Set the place for ${title}`);
+            if (done === 'changed') toastWithUndo(tripId, `Set the place for ${title}`);
           }}
           onClose={onClose}
         />

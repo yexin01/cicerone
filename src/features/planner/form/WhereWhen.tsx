@@ -2,6 +2,7 @@ import { DateInput, Field, SegmentedControl, Select, Stepper } from '../../../co
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { formatMonth, formatStay, monthOf, upcomingMonths } from '../dates.ts';
 import { addDays } from '../../../../shared/engine/time.ts';
+import { MAX_TRIP_DAYS } from '../../../../shared/schemas.ts';
 import { DestinationField } from './DestinationField.tsx';
 import type { FormApi } from './formApi.ts';
 
@@ -9,8 +10,18 @@ export function WhereWhen({ form }: { form: FormApi }) {
   const { draft, value, today, errors, change } = form;
   const flexible = draft.dateMode === 'month';
   const months = upcomingMonths(today);
-  if (draft.month && !months.includes(draft.month)) months.unshift(draft.month);
+  if (draft.month && !months.includes(draft.month)) months.push(draft.month);
+  months.sort();
   const stay = formatStay(value.startDate, draft.days);
+  // each way of saying when starts from what the other one said
+  const setMode = (dateMode: typeof draft.dateMode) => {
+    if (dateMode === 'exact') {
+      const theirs = draft.startDate && monthOf(draft.startDate) === draft.month;
+      return change({ dateMode, ...(theirs ? {} : { startDate: value.startDate }) });
+    }
+    const theirs = draft.startDate >= today ? monthOf(draft.startDate) : draft.month;
+    return change({ dateMode, month: theirs || monthOf(addDays(today, 30)) });
+  };
 
   return (
     <>
@@ -26,14 +37,7 @@ export function WhereWhen({ form }: { form: FormApi }) {
             label="Dates"
             className="self-start"
             value={draft.dateMode}
-            onValueChange={(dateMode) =>
-              change({
-                dateMode,
-                ...(dateMode === 'month' && !draft.month
-                  ? { month: monthOf(draft.startDate || addDays(today, 30)) }
-                  : {}),
-              })
-            }
+            onValueChange={setMode}
             options={[
               { value: 'exact', label: 'Exact dates' },
               { value: 'month', label: 'A rough month' },
@@ -60,7 +64,7 @@ export function WhereWhen({ form }: { form: FormApi }) {
             <Stepper
               label="Days"
               min={1}
-              max={30}
+              max={MAX_TRIP_DAYS}
               value={draft.days}
               onValueChange={(days) => change({ days })}
             />
