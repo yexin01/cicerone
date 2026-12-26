@@ -148,18 +148,31 @@ export function datesIn(text: string): Set<string> {
 
 /* Times ----------------------------------------------------------------------------------------- */
 
+/** American tickets print "8:10p" without the m. */
 const CLOCK =
-  /(?<![\d:.])(\d{1,2})(?:(?:[:.]| ?h ?| uhr )([0-5]\d)(?!\d)(?: ?([ap])\.? ?m\b\.?)?| ?([ap])\.? ?m\b\.?| ?(?:h|uhr)(?![\p{L}\d]))/giu;
+  /(?<![\d:.])(\d{1,2})(?:(?:[:.]| ?h ?| uhr )([0-5]\d)(?!\d)(?: ?([ap])\.? ?m\b\.?|([ap])(?![\p{L}\d]))?| ?([ap])\.? ?m\b\.?| ?(?:h|uhr)(?![\p{L}\d]))/giu;
+/** "10時30分", "9시 30분", "3点": hours and minutes in words. "2時間" is how long it takes. */
+const EAST_ASIAN_CLOCK = /(\d{1,2}) ?[時时點点시](?![間间간])(?: ?(\d{1,2}) ?[分분])?/g;
+/** The half of the day stands in front: "午後3時15分", "下午 2:05", "오후 9시". */
+const AFTERNOON = /(?:午後|下午|오후) ?$/;
 /** "08:10+1", "8:10 am (+1 day)"; but not the start of a phone number. */
 const DAYS_LATER = /^ ?(?:uhr|h)?\.? ?\(?(?:[dtj] ?)?\+ ?([1-3])(?![\d:]| ?\(?\d{3})/i;
 
 /** Every time of day the text writes, as 24-hour HH:MM, with the days it is marked to be later. */
 function readTimes(source: string): { time: string; later: number }[] {
-  const text = source.normalize('NFKC').replace(/\s+/g, ' ');
+  const text = source
+    .normalize('NFKC')
+    .replace(
+      EAST_ASIAN_CLOCK,
+      (_, hour: string, minute: string = '0') => `${hour}:${minute.padStart(2, '0')}`,
+    )
+    .replace(/\s+/g, ' ');
   return Array.from(text.matchAll(CLOCK)).flatMap(
-    ({ index, 0: { length }, 1: hour, 2: minute, 3: a, 4: b }) => {
+    ({ index, 0: { length }, 1: hour, 2: minute, 3: a, 4: short, 5: b }) => {
       const later = Number(DAYS_LATER.exec(text.slice(index + length, index + length + 16))?.[1] ?? 0);
-      const half = (a ?? b)?.toLowerCase();
+      const half =
+        (a ?? short ?? b)?.toLowerCase() ??
+        (AFTERNOON.test(text.slice(Math.max(0, index - 3), index)) ? 'p' : undefined);
       const [h, m] = [Number(hour), Number(minute ?? 0)];
       const onDial = h >= 1 && h <= 12;
       const hours = [

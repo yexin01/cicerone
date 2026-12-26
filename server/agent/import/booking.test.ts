@@ -648,6 +648,14 @@ describe('evidence', () => {
     expect(timesIn('flight AZ 1730 in 2027').size).toBe(0);
   });
 
+  it('reads the short clock of American tickets and the clock words of East Asia', () => {
+    const american = timesIn('Depart BWI 8:10p Arrive MCO 10:35p, back 6:05a');
+    expect([...american]).toEqual(expect.arrayContaining(['20:10', '22:35', '06:05']));
+    expect(american.has('08:10')).toBe(false);
+    const words = timesIn('東京 10時30分発 → 京都 午後3時, 오전 9시 30분, 下午 2:05, 所要2時間');
+    expect([...words].sort()).toEqual(['09:30', '10:30', '14:05', '15:00']);
+  });
+
   it('stays quick on hostile text', () => {
     const started = performance.now();
     for (const text of [
