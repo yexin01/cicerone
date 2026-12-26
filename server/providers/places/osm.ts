@@ -13,7 +13,7 @@ import { clip } from '../../lib/prompt.ts';
 import type { PlaceAutocomplete, PlaceDetailLevel, PlacesProvider, PlaceTextSearch } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
 import { isAbortError, primaryLanguage, webUrl } from './common.ts';
-import { bestSimilarity, normalizeName, SAME_PLACE } from './nameMatch.ts';
+import { closestName, isCalled, normalizeName, SAME_NAME, SAME_PLACE } from './nameMatch.ts';
 import { parseOsmOpeningHours } from './openingHours.ts';
 import { openData, type City, type OsmFeature } from './openServices.ts';
 import {
@@ -25,7 +25,15 @@ import {
   whereInQuery,
   type PlaceCategory,
 } from './osmTypes.ts';
-import { boxAround, countryName, FAR_METERS, isPlausibleMatch, MAX_METERS, splitQuery } from './proximity.ts';
+import {
+  areaMatches,
+  boxAround,
+  countryName,
+  FAR_METERS,
+  isPlausibleMatch,
+  MAX_METERS,
+  splitQuery,
+} from './proximity.ts';
 import { timeZoneAt } from './timeZone.ts';
 import { WIKIPEDIA_ATTRIBUTION, wikipediaInfo, type WikipediaInfo } from './wikipedia.ts';
 
@@ -51,8 +59,34 @@ const LARGEST_AREA_METERS = 60_000;
 const FEW = 3;
 /** Languages the public Photon server can answer in; it uses local names for the rest. */
 const PHOTON_LANGUAGES = new Set(['en', 'de', 'fr']);
-/** Features that are areas or roads: a search means them only when it names them exactly. */
+/** Features that are areas or roads: a search means them only when it says their whole name. */
 const AREA_KEYS = new Set(['place', 'boundary', 'highway']);
+/** This close to the middle of a town, a place is in it, whatever its address says. */
+const IN_TOWN_METERS = 10_000;
+
+/** Things called after the sight next to them, which nobody goes to see. */
+const NO_STOPS =
+  /^(public_transport=(?!station$)|railway=(stop|platform|\w+_stop|\w+_entrance|switch|signal|\w*crossing)$|highway=(bus_stop|platform|elevator|motorway|\w+_(link|junction|signals)|services?|rest_area|track|construction|proposed)|amenity=(\w*parking|(bicycle|car|motorcycle|boat)_|taxi|atm$|toilets|fuel|charging_|post_box|vending_|waste_|recycling|bench|shelter))/;
+const STATIONS =
+  /^(railway=(station|halt)|public_transport=station|amenity=(bus_station|ferry_terminal)|aerialway=|aeroway=)/;
+/** Ways that people walk for their own sake. */
+const WALKED = /^highway=(pedestrian|footway|path|steps|living_street|cycleway)$/;
+/** So many of these share half their name with something else that it is mere chance. */
+const BUSINESS =
+  /^(shop|office|craft|healthcare)=|^building=yes$|^tourism=(hotel|hostel|motel|guest_house|apartment|chalet)$|^amenity=(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|pharmacy|bank|clinic|doctors|dentist|veterinary|school|kindergarten|driving_school|post_office)$/;
+const SAME_BUSINESS = 0.75;
+
+const tagOf = ({ tagKey, tagValue }: OsmFeature) => `${tagKey}=${tagValue}`;
+
+/** Whether somebody asking for this name can mean the feature, and not what it is called after. */
+function isMeant(feature: OsmFeature, name: string, score: number): boolean {
+  const tag = tagOf(feature);
+  if (NO_STOPS.test(tag)) return false;
+  if (STATIONS.test(tag)) return isCalled(name, 'station');
+  if (feature.tagKey !== 'highway' || isCalled(name, 'street', 'square')) return true;
+  // the Champs-Élysées is a road as well; only Nominatim tells which ones are known
+  return (score === 1 && WALKED.test(tag)) || Boolean(feature.tags.wikidata ?? feature.tags.wikipedia);
+}
 
 /** Where people travel to that is no town. The city table lists few of these. */
 const REGION_TAGS = [
@@ -223,23 +257,42 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
 
   /** Drops results that are in the wrong place or, when verifying a name, not that place. */
   function relevant(features: OsmFeature[], q: PlaceTextSearch, query: string, limit: number) {
-    const { name } = splitQuery(query);
+    const { name, area, region } = splitQuery(query);
+    const { near, radiusMeters } = q;
     const byType = limit > 2 && categoryForQuery(query) !== undefined;
     const verifying = limit <= 2;
     const scored = features.flatMap((feature) => {
-      if (!feature.name) return [];
-      const score = byType ? 0 : bestSimilarity(name, feature.names);
-      if (feature.tagKey && AREA_KEYS.has(feature.tagKey) && score < 1) return [];
-      const plausible = isPlausibleMatch(
-        { location: feature.location, areas: areasOf(feature) },
-        { query, near: q.near, radiusMeters: q.radiusMeters, verifying },
-      );
-      if (!plausible || (verifying && score < SAME_PLACE)) return [];
-      const distance = q.near ? haversineMeters(q.near, feature.location) : 0;
-      return [{ feature, score: score >= SAME_PLACE ? score : 0, distance }];
+      const { location, address } = feature;
+      const areas = areasOf(feature);
+      const isPlausible = isPlausibleMatch({ location, areas }, { query, near, radiusMeters, verifying });
+      if (!feature.name || !isPlausible) return [];
+      const distance = near ? haversineMeters(near, location) : 0;
+      const isInTown = near !== undefined && distance <= IN_TOWN_METERS;
+      const isThere = isInTown || (area ? areaMatches(area, areas) : !near);
+      // elsewhere the name of its own town tells a place from the one meant: "Duomo di Prato"
+      const town = isThere ? [address.city, address.state, address.country] : [];
+      const known = { types: describe(feature)?.types, areas: [area, region, ...town] };
+      const closest = byType ? { score: 0 } : closestName(name, feature.names, known);
+      if (AREA_KEYS.has(feature.tagKey ?? '') && closest.score < SAME_NAME) return [];
+      const isBusiness = BUSINESS.test(tagOf(feature));
+      const isIt =
+        closest.score >= (isBusiness ? SAME_BUSINESS : SAME_PLACE) && isMeant(feature, name, closest.score);
+      return [{ feature, closest, score: isIt ? closest.score : 0, distance, isBusiness, isThere }];
     });
-    scored.sort((a, b) => b.score - a.score || (verifying ? a.distance - b.distance : 0));
-    return scored.map((s) => s.feature);
+    if (!verifying) return scored.sort((a, b) => b.score - a.score).map((s) => s.feature);
+
+    const only = (list: typeof scored, isBetter: (found: (typeof scored)[number]) => boolean) =>
+      list.some(isBetter) ? list.filter(isBetter) : list;
+    let found = scored.filter((s) => s.score > 0);
+    found = only(found, (s) => s.isThere);
+    // what only shares words with the name is no answer next to a place that has it
+    found = only(found, (s) => s.score >= SAME_NAME);
+    // a pin tells which one is meant; without it a church is, and not the café that is called after it
+    if (radiusMeters) found.sort((a, b) => a.distance - b.distance);
+    else found = only(found, (s) => !s.isBusiness);
+    return found
+      .sort((a, b) => b.score - a.score)
+      .map(({ feature, closest }) => ({ ...feature, name: closest.name }));
   }
 
   /** What a query such as "museums in Florence" names after the kind of place, if it can be found. */
@@ -254,7 +307,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       const found = await data.nominatimSearch(params, primaryLanguage(q.languageCode) ?? 'en', signal);
       const area = found.find(
         (f) =>
-          bestSimilarity(name, f.names) === 1 && (!near || haversineMeters(near, f.location) <= MAX_METERS),
+          closestName(name, f.names).score === 1 &&
+          (!near || haversineMeters(near, f.location) <= MAX_METERS),
       );
       if (!area) return undefined;
       const { location: center, boundingBox: box } = area;

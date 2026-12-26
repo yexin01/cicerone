@@ -93,6 +93,113 @@ describe('searchText', () => {
     expect(found.map((p) => p.id)).toEqual(['osm:relation/1834818']);
   });
 
+  describe('looks a name up among all that is called after it', () => {
+    const florence = { lat: 43.7698, lng: 11.2556 };
+    const at = (
+      id: number,
+      name: string,
+      tag: string,
+      { city = 'Florence', lat = 43.773, lng = 11.25 } = {},
+    ) => {
+      const [osm_key, osm_value] = tag.split('=');
+      const where = { city, state: 'Tuscany', country: 'Italy', countrycode: 'IT' };
+      return fx.photonFeature(lng, lat, { osm_type: 'N', osm_id: id, osm_key, osm_value, name, ...where });
+    };
+    const inPrato = { city: 'Prato', lat: 43.882, lng: 11.0977 };
+
+    it.each<[string, ReturnType<typeof at>[], number[]]>([
+      [
+        'Santa Maria Novella, Florence',
+        [
+          at(1, 'Santa Maria Novella', 'highway=bus_stop'),
+          at(2, 'Santa Maria Novella', 'amenity=parking'),
+          at(3, 'Firenze Santa Maria Novella', 'railway=station'),
+          at(4, 'Hotel Santa Maria Novella', 'tourism=hotel'),
+          at(5, 'Santa Maria Novella', 'shop=perfumery'),
+          at(6, 'Basilica of Santa Maria Novella', 'building=church'),
+        ],
+        [6],
+      ],
+      [
+        'Santa Maria Novella Station, Florence',
+        [
+          at(1, 'Santa Maria Novella', 'building=church'),
+          at(2, 'Firenze Santa Maria Novella', 'railway=station'),
+        ],
+        [2],
+      ],
+      ['Duomo, Florence', [at(1, 'Duomo di Prato', 'building=cathedral', inPrato)], []],
+      [
+        'Duomo, Florence',
+        [
+          at(1, 'Duomo di Prato', 'building=cathedral', inPrato),
+          at(2, 'Duomo di Firenze', 'building=cathedral'),
+        ],
+        [2],
+      ],
+      [
+        'San Lorenzo, Florence',
+        [
+          at(1, 'San Lorenzo', 'amenity=place_of_worship', inPrato),
+          at(2, 'San Lorenzo', 'amenity=restaurant'),
+          at(3, 'Basilica di San Lorenzo', 'amenity=place_of_worship'),
+        ],
+        [3],
+      ],
+      [
+        'Trattoria San Lorenzo, Florence',
+        [
+          at(1, 'San Lorenzo', 'amenity=restaurant'),
+          at(2, 'Basilica di San Lorenzo', 'amenity=place_of_worship'),
+        ],
+        [1],
+      ],
+      // the name of a shop or a street that only shares a word with it
+      ['Mercato Centrale, Florence', [at(1, 'Farmacia Mercato Centrale', 'amenity=pharmacy')], []],
+      ['Cavour, Florence', [at(1, 'Via Cavour', 'highway=pedestrian')], []],
+      ['Via Cavour, Florence', [at(1, 'Via Camillo Cavour', 'highway=residential')], []],
+      ['Via Cavour, Florence', [at(1, 'Via Cavour', 'highway=residential')], [1]],
+    ])('%s', async (query, candidates, expected) => {
+      const { places } = setup(
+        byHost({ 'photon.komoot.io': fx.photonAnswer(...candidates), 'nominatim.openstreetmap.org': [] }),
+      );
+      const found = await settle(places.searchText({ query, near: florence, limit: 2 }));
+      expect(found.map((p) => p.id)).toEqual(expected.map((id) => `osm:node/${id}`));
+    });
+
+    it('takes what is closest to a pin, whatever it is', async () => {
+      const { places } = setup(
+        byHost({
+          'photon.komoot.io': fx.photonAnswer(
+            at(1, 'San Lorenzo', 'amenity=place_of_worship', { lat: 43.7749, lng: 11.2542 }),
+            at(2, 'San Lorenzo', 'amenity=restaurant', { lat: 43.7763, lng: 11.2551 }),
+          ),
+        }),
+      );
+      const pin = { lat: 43.7762, lng: 11.255 };
+      const search = { query: 'San Lorenzo', near: pin, radiusMeters: 500, limit: 1 };
+      const found = await settle(places.searchText(search));
+      expect(found.map((p) => p.id)).toEqual(['osm:node/2']);
+    });
+  });
+
+  it('answers under the name that was asked for', async () => {
+    const museum = {
+      ...fx.nominatimPantheon,
+      osm_id: 77,
+      type: 'museum',
+      namedetails: { name: 'Nijntjemuseum', 'name:en': 'Miffy Museum', old_name: 'Dick Brunahuis' },
+    };
+    const { places } = setup(
+      byHost({ 'photon.komoot.io': fx.photonAnswer(), 'nominatim.openstreetmap.org': [museum] }),
+    );
+    // whoever asked compares the names once more
+    const asked = async (query: string) =>
+      (await settle(places.searchText({ query, near: rome, limit: 1 }))).map((p) => p.name);
+    await expect(asked('Nijntjemuseum')).resolves.toEqual(['Nijntjemuseum']);
+    await expect(asked('Miffy Museum')).resolves.toEqual(['Miffy Museum']);
+  });
+
   it('asks Nominatim when Photon has nothing that fits', async () => {
     const { places, sent } = setup(
       byHost({

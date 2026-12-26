@@ -25,7 +25,8 @@ export function splitQuery(query: string): { name: string; area?: string; region
   return { name, area: context[0], region: context.length > 1 ? context.at(-1) : undefined };
 }
 
-function areaMatches(area: string, areas: readonly (string | undefined)[]): boolean {
+/** Whether one of `areas` is the one asked for. */
+export function areaMatches(area: string, areas: readonly (string | undefined)[]): boolean {
   const haystack = new Set(areas.flatMap((a) => (a ? normalizeName(a).split(' ') : [])));
   const wanted = normalizeName(area).split(' ').filter(Boolean);
   const telling = wanted.filter((word) => word.length >= 3 && !VAGUE.has(word));
