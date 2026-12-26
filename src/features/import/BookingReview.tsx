@@ -208,7 +208,11 @@ function DateMismatch({
   if (!day || fit === 'same') return null;
   const [starts, arrives, first] =
     role === 'arrival' ? ['starts', 'arrives', 'first'] : ['ends', 'leaves', 'last'];
-  const when = form.date ? spokenDate(form.date) : `after ${spokenDate(form.item?.departDate ?? '')}`;
+  // of a landing without a date, only the day it left is known
+  const left = spokenDate(form.item?.departDate ?? '');
+  const when = form.date
+    ? `${arrives} ${spokenDate(form.date)}`
+    : `${form.time ? 'arrives after' : 'leaves'} ${left}`;
   const [unused, anyway] =
     fit === 'apart'
       ? [`It is not used as your ${role}.`, `Use it as your ${role} anyway`]
@@ -218,7 +222,7 @@ function DateMismatch({
   return (
     <Callout tone="warning">
       <p>
-        Your trip {starts} {spokenDate(day)}, and this {arrives} {when}. {form.anyDay ? '' : unused}
+        Your trip {starts} {spokenDate(day)}, and this {when}. {form.anyDay ? '' : unused}
       </p>
       {anyway ? (
         <Checkbox
