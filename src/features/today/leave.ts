@@ -38,7 +38,8 @@ interface TravelRequest {
   preferences?: TravelPreferences | undefined;
 }
 
-function estimate(from: LatLng, to: LatLng, preferences: TravelPreferences | undefined) {
+/** A journey by one of the traveler's own ways of getting around, from the straight-line distance. */
+export function estimate(from: LatLng, to: LatLng, preferences: TravelPreferences | undefined) {
   const modes: TravelMode[] = preferences?.transportModes?.length
     ? [...new Set<TravelMode>([...preferences.transportModes, 'walk'])]
     : ['walk', 'transit', 'drive'];

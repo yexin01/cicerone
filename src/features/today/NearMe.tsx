@@ -34,6 +34,7 @@ import type {
 } from '../../../shared/schemas.ts';
 import { PlaceCard } from '../places/index.ts';
 import { applyChange, type Change } from './actions.ts';
+import { movedText } from './format.ts';
 import { planInsert } from './replan.ts';
 import type { TodayLocation } from './useTodayLocation.ts';
 
@@ -146,7 +147,9 @@ export function NearMe({
     const walk = estimateTravel('walk', meters(place) ?? 0).durationMinutes;
     const insertion = planInsert(trip, dayNumber, activity, freeFrom + walk, booked, preferences);
     if (!insertion) {
-      toast.info('There is no room for it in what is left of today.');
+      toast.info('There is no room for it now', {
+        description: 'It would push a stop that is booked, locked or a journey.',
+      });
       return;
     }
     const change = applyChange(
@@ -154,6 +157,7 @@ export function NearMe({
       insertion.ops,
       'Add a nearby place',
       `Added to today at ${insertion.time}.`,
+      movedText(insertion.shifts),
     );
     if (change) onApplied(change);
   };

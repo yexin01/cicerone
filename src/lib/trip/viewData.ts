@@ -72,6 +72,8 @@ export interface LegApplyOptions {
   editedDays?: ReadonlyArray<number>;
   /** Replace legs that are already there. */
   force?: boolean;
+  /** Fill in the journeys and leave every time as it is. */
+  keepTimes?: boolean;
 }
 
 /**
@@ -158,7 +160,9 @@ export function applyLegFacts(
       if (first === -1) first = i;
       return withLeg(from, leg);
     });
-    return first === -1 ? day : retimeAfterLegs({ ...day, activities }, first, options);
+    if (first === -1) return day;
+    const filled = { ...day, activities };
+    return options.keepTimes ? filled : retimeAfterLegs(filled, first, options);
   });
 }
 

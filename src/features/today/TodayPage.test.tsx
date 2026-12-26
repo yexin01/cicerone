@@ -214,6 +214,56 @@ describe('during the trip', () => {
     expect(day()).toEqual(['duomo 09:00', 'uffizi 14:30']);
   });
 
+  it('re-times around two bookings that are already tight, and moves neither', async () => {
+    const user = userEvent.setup();
+    const leg = (minutes: number) => ({
+      options: [
+        {
+          id: 'walk',
+          mode: 'walk' as const,
+          label: 'Walk',
+          durationMinutes: minutes,
+          source: 'osrm' as const,
+        },
+      ],
+      selectedOptionId: 'walk',
+    });
+    create(
+      withFirstDay(([duomo, lunch, uffizi]) => [
+        { ...duomo!, leg: leg(5) },
+        { ...sampleActivity({ id: 'badia', time: '11:00', title: 'Badia', type: 'culture' }), leg: leg(10) },
+        { ...lunch!, bookingRequired: true, leg: leg(20) },
+        // Ten minutes less than the walk from lunch takes.
+        { ...uffizi!, time: '13:40', bookingRequired: true },
+      ]),
+    );
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: 'Running late or changed plans' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
+    await user.click(sheet.getByRole('button', { name: '15 min' }));
+    await user.click(sheet.getByRole('button', { name: 'Apply new times' }));
+    expect(day()).toEqual(['duomo 09:00', 'badia 11:15', 'lunch 12:30', 'uffizi 13:40']);
+  });
+
+  it('moves nothing when a journey turns out longer: it says when to leave', async () => {
+    server.use(
+      http.post(url(API_PATHS.routesLegs), async ({ request }) => {
+        const { legs } = (await request.json()) as { legs: Array<{ id: string }> };
+        const option = { id: 'walk', mode: 'walk', label: 'Walk', durationMinutes: 75, source: 'osrm' };
+        return HttpResponse.json({
+          legs: legs.map(({ id }) => ({ id, options: [option] })),
+          provider: 'osrm',
+        });
+      }),
+    );
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T11:00:00Z'); // 13:00, lunch until 13:30
+    expect(await next().findByText('Leave by 13:15', {}, { timeout: 5000 })).toBeVisible();
+    expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
+  });
+
   it('carries the rest of the day over when the traveler is done', async () => {
     const user = userEvent.setup();
     create();
@@ -225,6 +275,26 @@ describe('during the trip', () => {
     expect(day(2)).toHaveLength(4);
     await user.click(screen.getByRole('button', { name: 'Undo change' }));
     expect(day()).toHaveLength(3);
+    expect(day(2)).toHaveLength(2);
+  });
+
+  it('says which stops the next day has no room for, and leaves them', async () => {
+    const user = userEvent.setup();
+    const base = sampleItinerary();
+    const full = sampleActivity({
+      id: 'hike',
+      time: '09:00',
+      title: 'Hike',
+      type: 'nature',
+      durationMinutes: 700,
+    });
+    create({ ...base, days: [base.days[0]!, { ...base.days[1]!, activities: [full] }] });
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: "I'm done for today" }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Done for today?' }));
+    expect(dialog.getAllByText(/^No room on .*, so it stays on today's plan\.$/)).toHaveLength(1);
+    await user.click(dialog.getByRole('button', { name: 'Move 1 stop to the next day' }));
+    expect(day()).toEqual(['duomo 09:00', 'lunch 12:30']);
     expect(day(2)).toHaveLength(2);
   });
 
