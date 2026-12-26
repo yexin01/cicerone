@@ -266,7 +266,7 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
     } else {
       ui.clearSelection();
       setExtraKey(key);
-      if (pin.kind === 'preview' && preview) ui.setPreviewPlaces({ ...preview, activeId: pin.place.id });
+      if (pin.kind === 'preview' && preview) ui.setPreviewPlaces({ ...preview, activeId: pin.place?.id });
     }
     if (via === 'keyboard') setFocusCard(true);
   };
