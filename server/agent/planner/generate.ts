@@ -441,14 +441,13 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
     totalBudget: chooseBudget(request.budget, f.proposedBudget, plannedCost(f.itinerary)),
   };
   const namesOf = (days: readonly DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
-  const days = budgeted.days.map((day) => {
-    const told = withTrueWords(day, {
+  const days = budgeted.days.map((day) =>
+    withTrueWords(day, {
       then: namesOf(f.drafted.filter((d) => d.dayNumber === day.dayNumber)),
       now: [day],
       title: dayTitle(day.dayNumber, day.city ?? request.destination),
-    });
-    return day.activities.length === 0 && !told.summary ? { ...told, summary: 'Left free.' } : told;
-  });
+    }),
+  );
   const { title, summary } = withTrueWords(budgeted, {
     then: namesOf(f.drafted),
     now: days,
