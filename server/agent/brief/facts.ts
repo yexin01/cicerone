@@ -32,6 +32,7 @@ export const BUDGET_MS = {
 /** Longest stretch looked up: trips are at most 30 days, and a huge range only costs provider calls. */
 const MAX_WINDOW_DAYS = 62;
 const MAX_EVENTS = 8;
+const MAX_OTHER_COUNTRIES = 6;
 
 export interface TripWindow {
   start: string;
@@ -177,6 +178,38 @@ function currencyOf(
     symbol: text(country.currencySymbol),
     ...(rate && home ? { rate: rate.rate, homeCurrency: home, rateDate: text(rate.date) } : {}),
   };
+}
+
+/** The facts of the countries the model says the destination covers besides `main`. */
+export async function factsAcrossBorders(
+  deps: AppDeps,
+  codes: string[] | undefined,
+  main: string | undefined,
+  signal: AbortSignal,
+): Promise<NonNullable<DestinationBrief['otherCountries']>> {
+  const others = [...new Set((codes ?? []).map((code) => code.trim().toUpperCase()))]
+    .filter((code) => /^[A-Z]{2}$/.test(code) && code !== main)
+    .slice(0, MAX_OTHER_COUNTRIES);
+  const found = await Promise.all(
+    others.map((code) =>
+      attempt(deps.logger, 'facts', BUDGET_MS.facts, signal, () => deps.facts.country(code)),
+    ),
+  );
+  return found.flatMap((country) => {
+    const countryName = text(country?.name);
+    if (!country || !countryName) return [];
+    const code = text(country.currencyCode);
+    return [
+      {
+        countryCode: country.code,
+        countryName,
+        currency: code ? { code, name: text(country.currencyName) } : undefined,
+        plugTypes: list(country.plugTypes),
+        drivingSide: country.drivingSide,
+        emergencyNumber: text(country.emergencyNumber),
+      },
+    ];
+  });
 }
 
 /** A whole country with several zones has no one local time. */
