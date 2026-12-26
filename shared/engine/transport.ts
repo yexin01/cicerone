@@ -209,7 +209,10 @@ export function getSelectedOption(leg: TravelLeg | undefined): TransportOption |
   return leg.options.find((o) => o.id === leg.selectedOptionId) ?? pickDefaultOption(leg.options);
 }
 
+/** What a journey nobody has looked up yet is taken for. */
+export const UNKNOWN_LEG_MINUTES = 15;
+
 /** Travel time from this activity to the next one, or `fallback` when no leg is known. */
-export function legMinutes(activity: Activity, fallback = 15): number {
+export function legMinutes(activity: Activity, fallback = UNKNOWN_LEG_MINUTES): number {
   return getSelectedOption(activity.leg)?.durationMinutes ?? fallback;
 }

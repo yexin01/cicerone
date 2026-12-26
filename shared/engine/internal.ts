@@ -60,6 +60,16 @@ export function dinnerIndex(activities: ReadonlyArray<Activity>): number {
   return activities.findIndex((a, i) => isNightOwl(a.type) && (starts[i] ?? 0) >= EVENING);
 }
 
+/**
+ * Whether nothing but a dinner or another evening out is planned, so that the day ahead of it is still
+ * free. A journey or an arrival in the evening says that it is not.
+ */
+export function isFreeByDay(activities: ReadonlyArray<Activity>): boolean {
+  const [first] = activities;
+  if (!first || first.type === 'transport' || first.type === 'logistics') return false;
+  return (timelineStarts(activities)[0] ?? 0) >= EVENING;
+}
+
 /** Index at which an activity asked to start at `time` keeps the list in timeline order. */
 export function indexByTime(activities: ReadonlyArray<Activity>, time: string, type: ActivityType): number {
   let minutes = tryParseTime(time) ?? 0;

@@ -10,7 +10,7 @@
 
 import { ItineraryOpSchema } from '../ops.ts';
 import type { ActivityPatch, ItineraryOp, NewActivity } from '../ops.ts';
-import type { Activity, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
+import type { Activity, ActivityType, DayPlan, Itinerary, TravelPreferences } from '../schemas.ts';
 import { countLabel, formatDuration, formatMoney } from '../format.ts';
 import { newId } from '../id.ts';
 import { mergePreferences } from '../personalization.ts';
@@ -20,12 +20,13 @@ import {
   clearStaleLegs,
   dinnerIndex,
   indexByTime,
+  isFreeByDay,
   isTimeBound,
   nextActivityIds,
   quoted,
   timelineStarts,
 } from './internal.ts';
-import { retimeDay, slotOnDay } from './schedule.ts';
+import { isFixedActivity, retimeDay, slotOnDay } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
   addDays,
@@ -36,7 +37,7 @@ import {
   roundUpMinutes,
   tryParseTime,
 } from './time.ts';
-import { legMinutes } from './transport.ts';
+import { UNKNOWN_LEG_MINUTES, legMinutes } from './transport.ts';
 import { ARRIVAL_BUFFER_MINUTES, ENGINE_WARNING_CODES } from './validate.ts';
 
 export interface ApplyOpsOptions {
@@ -188,12 +189,19 @@ function dropStaleWarnings(
 
 /**
  * Where a new stop goes when the operation names neither a position nor a time: a night out at the end,
- * everything else ahead of any past-midnight stops, and a sight ahead of dinner.
+ * everything else ahead of any past-midnight stops, and a sight ahead of dinner, unless the table is
+ * booked and there is no time left before it.
  */
-function appendIndex(activities: Activity[], added: NewActivity): number {
+function appendIndex(state: State, day: DayState, added: NewActivity): number {
+  const { activities } = day;
   if (added.type === 'nightlife') return activities.length;
   const dinner = isTimeBound(added) ? -1 : dinnerIndex(activities);
-  if (dinner !== -1) return dinner;
+  const table = activities[dinner];
+  if (table) {
+    const start = tryParseTime(provisionalTime(state, day, dinner, added.type)) ?? 0;
+    const there = start + added.durationMinutes + UNKNOWN_LEG_MINUTES;
+    if (!isFixedActivity(table) || there <= timeOf(table)) return dinner;
+  }
   const tail = timelineStarts(activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   return tail === -1 ? activities.length : tail;
 }
@@ -225,12 +233,14 @@ function emptyDayStart(state: State, day: DayState): string | undefined {
 }
 
 /** A plausible provisional time for an activity the scheduler has yet to place. */
-function provisionalTime(state: State, day: DayState, index: number): string {
+function provisionalTime(state: State, day: DayState, index: number, type: ActivityType): string {
   const { activities } = day;
   const previous = activities[index - 1];
   if (previous)
     return formatTime(roundUpMinutes(timeOf(previous) + previous.durationMinutes + legMinutes(previous), 5));
-  return activities[0]?.time ?? emptyDayStart(state, day) ?? '09:00';
+  const [first] = activities;
+  if (first && (type === 'nightlife' || !isFreeByDay(activities))) return first.time;
+  return emptyDayStart(state, day) ?? '09:00';
 }
 
 function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity' }>): void {
@@ -241,7 +251,7 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     throw new OpError(`An activity with id ${proposed} already exists.`);
   }
   const list = day.activities;
-  let index = appendIndex(list, op.activity);
+  let index = appendIndex(state, day, op.activity);
   if (op.afterActivityId !== undefined) {
     const after = list.findIndex((a) => a.id === op.afterActivityId);
     if (after === -1) throw new OpError(`The activity to insert after is not on day ${op.dayNumber}.`);
@@ -258,7 +268,8 @@ function addActivity(state: State, op: Extract<ItineraryOp, { op: 'add_activity'
     id = generate();
   if (idExists(state, id)) throw new OpError('Could not create a unique id for the new activity.');
 
-  const activity = buildActivity(op.activity, id, op.activity.time ?? provisionalTime(state, day, index));
+  const time = op.activity.time ?? provisionalTime(state, day, index, op.activity.type);
+  const activity = buildActivity(op.activity, id, time);
   day.activities = [...list.slice(0, index), activity, ...list.slice(index)];
   day.displaced.add(id);
   state.added.add(id);
@@ -635,6 +646,7 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {
           notBefore[activity.id] = original.activity.time;
+          starts.push(original.start);
         } else if (activity.timeChosen) givenUp.add(activity.id);
       }
     } else if (requested !== original.activity.time) return;
@@ -647,13 +659,19 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
   // Late-night stops say when the evening ends, not when the day begins.
   const sameDay = starts.filter((start) => start < MINUTES_PER_DAY);
   const earliest = sameDay.length > 0 ? Math.min(...sameDay) : Math.min(...starts) - MINUTES_PER_DAY;
-  const dayStart = Number.isFinite(earliest)
-    ? formatTime(earliest)
-    : (emptyDayStart(state, day) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00');
+  // Something new ahead of an evening out has the free day to itself.
+  const [first] = list;
+  const residents = list.filter((a) => wasHere.has(a.id));
+  const free = first && first !== residents[0] && first.type !== 'nightlife' && isFreeByDay(residents);
+  let dayStart: string;
+  if (free) dayStart = notBefore[first.id] ?? emptyDayStart(state, day) ?? '09:00';
+  else if (Number.isFinite(earliest)) dayStart = formatTime(earliest);
+  else dayStart = emptyDayStart(state, day) ?? list.find((a) => originals.has(a.id))?.time ?? '09:00';
 
-  // Closing gaps on a day that begins in the small hours would pull the daytime into the night.
-  if ((tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {
-    for (const activity of list) {
+  // Closing gaps would pull the daytime into the night on a day that begins in the small hours, and the
+  // evening into the day that was free.
+  if (free || (tryParseTime(dayStart) ?? 0) < SMALL_HOURS_END) {
+    for (const activity of free ? residents : list) {
       const original = originalOf(activity.id);
       if (original) notBefore[activity.id] ??= original.activity.time;
     }

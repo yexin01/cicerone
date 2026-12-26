@@ -289,6 +289,19 @@ describe('insertActivityAtBestSlot', () => {
     expect(last.warnings).toEqual({});
   });
 
+  it('uses the day before an evening that is already planned', () => {
+    const plan = day([act('dinner', '19:30', { type: 'food', isLocked: true })]);
+    const result = insertActivityAtBestSlot(plan, withoutTime(act('new', '00:00')));
+    expect(ids(result.day)).toEqual(['new', 'dinner']);
+    expect(times(result.day)).toEqual(['09:00', '19:30']);
+    // Not when the traveler only gets there in the evening.
+    const late = day([act('arrival', '18:30', { type: 'logistics' })]);
+    expect(ids(insertActivityAtBestSlot(late, withoutTime(act('new', '00:00'))).day)).toEqual([
+      'arrival',
+      'new',
+    ]);
+  });
+
   it('ends the day with a night out, wherever the bar is', () => {
     const list = [
       at('museum', '10:00', 0),
