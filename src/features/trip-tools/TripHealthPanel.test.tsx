@@ -4,9 +4,10 @@ import { http, HttpResponse } from 'msw/http';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { API_PATHS, VerifyRequestSchema, type ActivityCheck } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
-import { useTripsStore } from '../../lib/stores/trips.ts';
+import { tripWarningsOf, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { revalidate } from '../../lib/trip/itinerary.ts';
+import { warningCounts } from '../../lib/trip/labels.ts';
 import {
   createQueryWrapper,
   resetDataLayer,
@@ -107,6 +108,16 @@ describe('TripHealthPanel', () => {
     useTripsStore.getState().undo('trip-florence');
     expect(timeOf('lunch')).toBe('09:30');
     expect(useTripsStore.getState().canUndo('trip-florence')).toBe(false);
+  });
+
+  it('lists as many findings as the tab and the header count', () => {
+    // A clash with a locked stop is one sentence under two codes.
+    const id = createTrip({ duomo: { durationMinutes: 240 }, lunch: { isLocked: true } });
+    panel();
+    const section = within(screen.getByRole('region', { name: 'To fix and check' }));
+    const { attention } = warningCounts(tripWarningsOf(useTripsStore.getState().trips[id]));
+    expect(section.getAllByText(/^(Problem|Warning):/)).toHaveLength(attention);
+    expect(section.getAllByText(/starts at 12:30 while "Duomo" runs until 13:00/)).toHaveLength(1);
   });
 
   it('selects and focuses the stop a problem belongs to', async () => {

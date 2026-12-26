@@ -15,7 +15,7 @@ import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
-import { allStops, type Stop } from '../../lib/trip/selectors.ts';
+import { allStops, placesOf, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { AlternativesDialog } from './AlternativesDialog.tsx';
 import { RefineDialog } from './RefineDialog.tsx';
@@ -31,7 +31,6 @@ import {
   groupByDay,
   hoursState,
   needsAttention,
-  placesOf,
   travelState,
   verdictOf,
   type Item,
