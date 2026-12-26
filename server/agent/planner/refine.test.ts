@@ -249,7 +249,13 @@ describe('refineTrip: scope and checks', () => {
         ...d,
         activities: d.activities.map((a) =>
           a.title === 'Roman Forum'
-            ? { ...a, title: 'Secret Garden', place: undefined, verification: 'unverified', warnings: [doubt] }
+            ? {
+                ...a,
+                title: 'Secret Garden',
+                place: undefined,
+                verification: 'unverified',
+                warnings: [doubt],
+              }
             : a,
         ),
       })),
