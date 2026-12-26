@@ -84,6 +84,33 @@ describe('add_activity', () => {
     expect(find(result.itinerary, 'v')?.verification).toBe('verified');
   });
 
+  it('keeps the doubt about a place that may not be the one meant', () => {
+    const activity = {
+      ...gelato,
+      place: { provider: 'osm' as const, id: 'x' },
+      verification: 'ambiguous' as const,
+    };
+    const added = apply([{ op: 'add_activity', dayNumber: 2, activityId: 'v', activity }]);
+    const replaced = apply([{ op: 'replace_activity', activityId: 'uffizi', activity }]);
+    const { place, verification } = activity;
+    const updated = apply([{ op: 'update_activity', activityId: 'uffizi', patch: { place, verification } }]);
+    expect(find(added.itinerary, 'v')?.verification).toBe('ambiguous');
+    expect(find(replaced.itinerary, 'uffizi')?.verification).toBe('ambiguous');
+    expect(find(updated.itinerary, 'uffizi')?.verification).toBe('ambiguous');
+  });
+
+  it('confirms no stop that comes without a place', () => {
+    const activity = { ...gelato, verification: 'verified' as const };
+    const added = apply([{ op: 'add_activity', dayNumber: 2, activityId: 'v', activity }]);
+    expect(find(added.itinerary, 'v')?.verification).toBe('unverified');
+    const claimed = apply(
+      [{ op: 'update_activity', activityId: 'v', patch: { verification: 'verified' } }],
+      {},
+      added.itinerary,
+    );
+    expect(find(claimed.itinerary, 'v')?.verification).toBe('unverified');
+  });
+
   it('clears the leg that pointed at the old neighbour', () => {
     const result = apply([{ op: 'add_activity', dayNumber: 1, afterActivityId: 'uffizi', activity: gelato }]);
     expect(find(result.itinerary, 'uffizi')?.leg).toBeUndefined();

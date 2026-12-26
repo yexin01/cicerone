@@ -160,6 +160,7 @@ function asNewActivity(activity: Activity, itinerary: AlternativesRequest['itine
     priceDetail: activity.priceDetail,
     coordinates: activity.coordinates,
     place: activity.place,
+    ...(activity.verification === 'ambiguous' ? { verification: 'ambiguous' } : {}),
     tags: activity.tags,
     why: activity.why && clip(activity.why, 400),
     tips: activity.tips,

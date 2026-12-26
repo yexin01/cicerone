@@ -10,6 +10,7 @@ import {
   failingPlaces,
   fakePlaces,
   live,
+  near,
   plan,
   romePlaces,
   scriptedModel,
@@ -85,6 +86,20 @@ describe('suggestAlternatives', () => {
       }),
     ]);
     expect(JSON.stringify(result.alternatives)).not.toMatch(/evil|€5/);
+  });
+
+  it('says so when the place may be another one, before and after the swap', async () => {
+    const greek = {
+      provider: 'osm' as const,
+      id: 'greek',
+      name: 'Κολοσσαίο',
+      location: near(0.002, 0.002),
+      types: ['museum'],
+    };
+    const places = { ...fakePlaces(romePlaces()), searchText: () => Promise.resolve([greek]) };
+    const result = await swaps([stop('Hall of Wonders')], { places });
+    const applied = applyOps(trip, result.alternatives[0]?.ops ?? []);
+    expect(stopNamed(applied.itinerary, 'Hall of Wonders').verification).toBe('ambiguous');
   });
 
   it('returns an empty list when nothing holds up', async () => {
