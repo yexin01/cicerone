@@ -1,9 +1,9 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode, useEffect, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatStreamEventSchema } from '../../../shared/api.ts';
-import { chatStream, sseResponse, setupMswServer } from '../../test/msw/server.ts';
+import { chatStream, controlledStream, sseResponse, setupMswServer } from '../../test/msw/server.ts';
 import type { SseOptions } from '../../test/msw/server.ts';
 import { streamChat } from './endpoints.ts';
 import type { ChatEvent } from './endpoints.ts';
@@ -173,6 +173,44 @@ describe('postSSE', () => {
     await vi.advanceTimersByTimeAsync(90_000);
     await expect(result).resolves.toMatchObject({ code: 'timeout' });
     vi.useRealTimers();
+  });
+
+  describe('after the page slept, as it does behind another app', () => {
+    /** The clock moves on and nothing runs, then what is overdue does. */
+    const sleep = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      await vi.advanceTimersByTimeAsync(90_000);
+    };
+    /** A stream that has said something. */
+    const start = async () => {
+      vi.useFakeTimers();
+      const stream = controlledStream();
+      server.use(http.post('*/api/chat', () => stream.response()));
+      const onEvent = vi.fn();
+      const result = run(onEvent).catch((cause: unknown) => cause);
+      await vi.waitFor(() => expect(stream.requested()).toBe(true));
+      stream.send(delta('one'));
+      await vi.waitFor(() => expect(onEvent).toHaveBeenCalled());
+      return { stream, result };
+    };
+    afterEach(() => vi.useRealTimers());
+
+    it('reads what arrived meanwhile before it gives up', async () => {
+      const { stream, result } = await start();
+      await sleep(5 * 60_000);
+      stream.send(done);
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(result).resolves.toMatchObject({ event: done });
+    });
+
+    it('still gives up on a stream that has died, and soon', async () => {
+      const { result } = await start();
+      await sleep(5 * 60_000);
+      // late once more, as timers of a tab in the background are
+      vi.setSystemTime(Date.now() + 60_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(result).resolves.toMatchObject({ code: 'timeout' });
+    });
   });
 
   it('works when StrictMode mounts the consumer twice', async () => {
