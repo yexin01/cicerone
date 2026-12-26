@@ -41,8 +41,13 @@ describe('ErrorBoundary with ErrorScreen', () => {
     expect(screen.getByText('Fine')).toBeInTheDocument();
   });
 
-  it('explains a failed code download', () => {
-    const error = new TypeError('Failed to fetch dynamically imported module: /assets/x.js');
+  it.each([
+    ['Chromium', 'Failed to fetch dynamically imported module: https://x.test/assets/x.js'],
+    ['Firefox', 'error loading dynamically imported module: https://x.test/assets/x.js'],
+    ['Safari', 'Importing a module script failed.'],
+    ['Vite, for a page with styles of its own', 'Unable to preload CSS for /assets/PrintPage-x.css'],
+  ])('explains a failed download of a page (%s)', (_says, message) => {
+    const error = new TypeError(message);
     expect(isChunkLoadError(error)).toBe(true);
     render(boundary(error));
     expect(screen.getByRole('heading', { name: 'Cicerone needs a reload' })).toBeInTheDocument();

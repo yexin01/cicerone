@@ -5,7 +5,6 @@ const isRunning = (state: ReturnType<typeof useGenerationStore.getState>): boole
   Object.values(state.refinements).some((run) => run.status === 'running');
 
 /** Whether a trip is being planned or re-planned right now. Such a run ends with the page. */
-export const isPlanningNow = (): boolean => isRunning(useGenerationStore.getState());
 export const usePlanningNow = (): boolean => useGenerationStore(isRunning);
 
 /**

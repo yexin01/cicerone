@@ -24,6 +24,14 @@ describe('resolveClientIp', () => {
     expect(resolveClientIp({ forwardedFor: null, trustedHops: 1 })).toBe('unknown');
   });
 
+  it('knows a visitor again whose port the proxy wrote down as well', () => {
+    const from = (forwardedFor: string) =>
+      resolveClientIp({ forwardedFor, socketAddress: '10.0.0.3', trustedHops: 1 });
+    expect(from('198.51.100.7:50001')).toBe('198.51.100.7');
+    expect(from('[2001:db8::1]:50001')).toBe('2001:db8::1');
+    expect(from('2001:db8::1')).toBe('2001:db8::1');
+  });
+
   it('bounds the length of the key', () => {
     expect(resolveClientIp({ socketAddress: 'x'.repeat(200), trustedHops: 0 })).toHaveLength(64);
   });
