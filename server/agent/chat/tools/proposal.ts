@@ -66,7 +66,9 @@ const ModelActivity = z.object({
   description: z.string().max(2000).optional(),
   location: z.string().max(300).optional().describe('Area or address in words'),
   durationMinutes: Duration,
-  time: TimeSchema.optional().describe('HH:MM; omit to let the scheduler place it'),
+  time: TimeSchema.optional().describe(
+    'HH:MM. Always give one for a meal or an evening out; without one a stop starts right after the one before',
+  ),
   estimatedCost: Cost.optional().describe('For the whole party, trip currency'),
   tips: Tips.optional(),
   why: z.string().max(400).optional().describe('Why it suits this traveler'),
