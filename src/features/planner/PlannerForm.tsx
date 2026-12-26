@@ -256,8 +256,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
         }}
         noValidate
         aria-label="Trip details"
-        // Keeps a focused field clear of the button pinned to the bottom of a phone screen.
-        className="flex flex-col gap-4 max-md:[&_:is(a,button,input,select,textarea)]:scroll-mb-40"
+        className="flex flex-col gap-4"
       >
         {notice}
         {unfinished ? (
@@ -366,6 +365,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
           <p className="text-sm font-medium text-danger">Check the highlighted fields above.</p>
         ) : null}
 
+        {/* the attribute keeps messages and the focused field clear of it on a phone (index.css) */}
         <div
           data-pinned-button=""
           className="max-md:sticky max-md:bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] max-md:z-10 max-md:-mx-4 max-md:border-t max-md:border-border max-md:bg-background/95 max-md:px-4 max-md:py-3 max-md:backdrop-blur-md"
