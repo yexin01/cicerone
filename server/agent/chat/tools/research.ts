@@ -92,11 +92,8 @@ async function grounded(turn: Turn, question: string, run: ToolRun): Promise<Too
 
 async function searched(turn: Turn, question: string, run: ToolRun): Promise<ToolResult> {
   const search = turn.deps.search;
-  if (!search) {
-    return turn.deps.env.geminiSearchGrounding
-      ? { error: 'Live web search is not available right now. Say that you cannot check this.' }
-      : { error: 'web search is not configured' };
-  }
+  if (!search)
+    return { error: 'Live web search is not available right now. Say that you cannot check this.' };
   const destination = turn.req.itinerary?.destination ?? '';
   const found = await search.search({
     query: oneLine(`${question} ${destination}`, 380),
