@@ -62,7 +62,7 @@ export function loadEnv(source: Source = process.env): Env {
   const autocomplete = read('GOOGLE_PLACES_AUTOCOMPLETE')?.toLowerCase() ?? 'auto';
   const autocompleteFlag = parseFlag(autocomplete);
   if (autocomplete !== 'auto' && autocompleteFlag === undefined) {
-    problems.push('GOOGLE_PLACES_AUTOCOMPLETE must be auto, 1 or 0. Taken as auto.');
+    problems.push('GOOGLE_PLACES_AUTOCOMPLETE must be auto, on or off. Taken as auto.');
   }
 
   const vercelHost = read('VERCEL_PROJECT_PRODUCTION_URL', 'VERCEL_URL');

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isGoogleMode, isSupabaseConfigured, loadEnv } from './env.ts';
 
@@ -142,6 +143,16 @@ describe('loadEnv', () => {
     expect(loadEnv({ GOOGLE_PLACES_AUTOCOMPLETE: 'ON' }).googlePlacesAutocomplete).toBe('on');
     expect(loadEnv({ GOOGLE_PLACES_AUTOCOMPLETE: '0' }).googlePlacesAutocomplete).toBe('off');
     expect(loadEnv({ GOOGLE_PLACES_AUTOCOMPLETE: 'x' }).googlePlacesAutocomplete).toBe('auto');
+  });
+
+  it('reads what .env.example explains, and nothing else', () => {
+    const read = new Set(['PORT', 'TRUST_PROXY']); // by the standalone server
+    const note = (_env: object, name: string | symbol) => void read.add(String(name));
+    loadEnv(new Proxy({}, { get: note }));
+    const example = readFileSync('.env.example', 'utf8');
+    const explained = new Set(example.match(/\b(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|PORT)\b/g));
+    // Vercel sets its own
+    expect([...read].filter((name) => !name.startsWith('VERCEL')).sort()).toEqual([...explained].sort());
   });
 
   it('needs both Maps keys for Google mode, and no demo mode', () => {
