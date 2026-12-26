@@ -340,6 +340,34 @@ describe('replace_activity', () => {
   });
 });
 
+describe('a new price', () => {
+  const priced = () =>
+    trip([[act('a', '09:00', { estimatedCost: 0, priceDetail: { category: 'free', amount: 0 } })]]);
+  const cost = (estimatedCost: number, source = priced()) =>
+    find(
+      applyOps(source, [{ op: 'update_activity', activityId: 'a', patch: { estimatedCost } }]).itinerary,
+      'a',
+    );
+
+  it('ends what was said about the old one', () => {
+    expect(cost(12)).toMatchObject({ estimatedCost: 12 });
+    expect(cost(12)).not.toHaveProperty('priceDetail');
+  });
+
+  it('keeps the page to book on', () => {
+    const source = priced();
+    source.days[0]!.activities[0]!.priceDetail = {
+      category: 'free',
+      description: 'Free on Sundays',
+      bookingLink: 'https://museum.example/tickets',
+    };
+    expect(cost(12, source)?.priceDetail).toEqual({
+      category: 'paid',
+      bookingLink: 'https://museum.example/tickets',
+    });
+  });
+});
+
 describe('move_activity', () => {
   it('moves to another day and reschedules both', () => {
     const result = apply([{ op: 'move_activity', activityId: 'uffizi', toDayNumber: 2 }]);

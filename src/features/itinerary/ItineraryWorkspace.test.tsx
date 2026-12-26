@@ -341,6 +341,28 @@ describe('editing', () => {
     expect(activity('duomo')).not.toHaveProperty('actualCost');
   });
 
+  it('takes a 0 for free and an empty field for "no idea"', async () => {
+    const { user } = await open(variant({ duomo: { estimatedCost: 0 } }));
+    const costOf = async (title: string, typed: string) => {
+      await user.click(inStop(title).getByRole('button', { name: `Edit ${title}` }));
+      const form = within(screen.getByRole('form', { name: `Edit ${title}` }));
+      const field = form.getByLabelText('Estimate (EUR)');
+      const shown = (field as HTMLInputElement).value;
+      await user.clear(field);
+      if (typed) await user.type(field, typed);
+      await user.click(form.getByRole('button', { name: 'Save' }));
+      return shown;
+    };
+    expect(await costOf('Duomo', '0')).toBe('');
+    expect(inStop('Duomo').getByRole('button', { name: /^Change cost/ })).toHaveTextContent('Free');
+    // A new price ends what was said about the old one.
+    expect(await costOf('Duomo', '12')).toBe('0');
+    expect(activity('duomo')).toMatchObject({ estimatedCost: 12 });
+    expect(activity('duomo')).not.toHaveProperty('priceDetail');
+    expect(await costOf('Duomo', '')).toBe('12');
+    expect(inStop('Duomo').queryByRole('button', { name: /^Change cost/ })).not.toBeInTheDocument();
+  });
+
   it('says so when a stop cannot start at the time asked for', async () => {
     const { user } = await open();
     await user.click(inStop('Trattoria Mario').getByRole('button', { name: /^Change time/ }));

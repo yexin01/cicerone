@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { editWithUndo } from '../../../components/trip/undo.ts';
 import { Button, Collapsible, Input } from '../../../components/ui/index.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
-import { dayForDate, destinationNow } from '../../../lib/trip/selectors.ts';
+import { dayForDate, destinationNow, isPriceKnown } from '../../../lib/trip/selectors.ts';
 import { parseLocalizedNumber } from '../../../../shared/currency.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { formatMoney } from '../../../../shared/format.ts';
@@ -110,7 +110,7 @@ function Row({
       <span className="min-w-0 flex-1">
         <span className="block break-words">{activity.title}</span>
         <span className="tabular block text-caption text-muted-foreground">
-          {activity.estimatedCost === undefined
+          {!isPriceKnown(activity)
             ? 'No estimate'
             : activity.estimatedCost === 0
               ? 'Estimated as free'

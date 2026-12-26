@@ -59,6 +59,10 @@ export function findStop(itinerary: Itinerary, activityId: string): Stop | undef
 export const claimsAPlace = (type: ActivityType): boolean =>
   !['blocked', 'transport', 'logistics', 'custom'].includes(type);
 
+/** Whether anybody has said what it costs. What is free says so; a bare 0 only means "no idea". */
+export const isPriceKnown = (stop: Partial<Pick<Activity, 'estimatedCost' | 'priceDetail'>>): boolean =>
+  (stop.estimatedCost ?? 0) > 0 || stop.priceDetail?.category === 'free';
+
 /** The stops that are looked up: those that claim a place, and the traveler's own with a place chosen. */
 export const placeStops = (itinerary: Itinerary): Stop[] =>
   allStops(itinerary).filter((s) => s.activity.place !== undefined || claimsAPlace(s.activity.type));
