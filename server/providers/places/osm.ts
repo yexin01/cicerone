@@ -383,7 +383,8 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       if (q.radiusMeters) params.set('bbox', viewbox(q.near, q.radiusMeters));
     }
     for (const tag of category?.tags ?? []) params.append('osm_tag', tag.replace('=', ':'));
-    return data.photonSearch(params, q.signal);
+    // more than a name to check: a person is searching
+    return data.photonSearch(params, q.signal, limit > 2);
   }
 
   async function nominatim(q: PlaceTextSearch, query: string, limit: number) {
@@ -453,10 +454,10 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     };
   }
 
-  async function lookup(type: string, id: string, language: string, signal?: AbortSignal) {
+  async function lookup(type: string, id: string, language: string, first: boolean, signal?: AbortSignal) {
     let failure: unknown;
     try {
-      const found = await data.nominatimLookup(`${type}/${id}`, language, signal);
+      const found = await data.nominatimLookup(`${type}/${id}`, language, signal, first);
       if (found) return found;
     } catch (err) {
       if (isAbortError(err) || signal?.aborted) throw err;
@@ -519,7 +520,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     }
     const id = OSM_ID.exec(placeId);
     if (!id) return null;
-    const feature = await lookup(id[1]!, id[2]!, language, opts.signal);
+    const feature = await lookup(id[1]!, id[2]!, language, opts.level === 'full', opts.signal);
     if (!feature) return null;
 
     const { tags } = feature;
@@ -603,7 +604,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
       params.set('lon', String(q.near.lng));
     }
     for (const tag of tags) params.append('osm_tag', tag);
-    return (await data.photonSearch(params, q.signal)).flatMap(toSuggestion);
+    return (await data.photonSearch(params, q.signal, true)).flatMap(toSuggestion);
   }
 
   /** Towns and countries from the city table, and from the map the regions that it does not list. */
