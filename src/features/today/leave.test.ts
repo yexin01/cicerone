@@ -25,4 +25,9 @@ describe('travelTo', () => {
     // Still at home in London: nobody sets off for lunch in Florence on foot or by bus.
     expect(travel({ lat: 51.5, lng: -0.12 }, walk)).toMatchObject({ from: 'previous', minutes: 12 });
   });
+
+  it('supposes no car nobody spoke of', () => {
+    const acrossTown = { lat: 43.8, lng: 11.2547 };
+    expect(travel(acrossTown, walk)).toMatchObject({ from: 'here', mode: 'transit' });
+  });
 });

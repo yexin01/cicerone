@@ -10,7 +10,7 @@ import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { TIME_BOUND } from '../../../shared/engine/ops.ts';
 import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
-import { pickDefaultOption } from '../../../shared/engine/transport.ts';
+import { legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
   DayPlan,
@@ -141,6 +141,7 @@ export function applyLegFacts(
   facts: ReadonlyMap<string, LegFact>,
   options: LegApplyOptions,
 ): Itinerary {
+  const preferences = legPreferences(options.preferences, itinerary.logistics.arrival.type);
   return mapDays(itinerary, (day) => {
     let first = -1;
     const activities = day.activities.map((from, i) => {
@@ -150,7 +151,7 @@ export function applyLegFacts(
       if (!to || !fact || (!options.force && !needsLeg(from))) return from;
 
       const choice = options.choices?.[choiceKey(from.id, to.id)];
-      const leg = legFrom(from.leg, fact, choice, options.preferences);
+      const leg = legFrom(from.leg, fact, choice, preferences);
       if (!leg || isEqual(from.leg, leg)) return from;
       if (first === -1) first = i;
       return withLeg(from, leg);

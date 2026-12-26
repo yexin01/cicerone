@@ -170,6 +170,15 @@ function fastest(options: TransportOption[]): TransportOption | undefined {
   );
 }
 
+/**
+ * What to offer first when a walk is too long. A traveler who named no modes has probably not got a
+ * car, unless they arrive in one.
+ */
+export function legPreferences(preferences: TravelPreferences, arrivalType?: string): TravelPreferences {
+  if (preferences.transportModes?.length) return preferences;
+  return { ...preferences, transportModes: [arrivalType === 'car' ? 'drive' : 'transit'] };
+}
+
 /** Short walk first, then the traveler's preferred modes in order, otherwise the fastest. */
 export function pickDefaultOption(
   options: TransportOption[],

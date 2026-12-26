@@ -188,7 +188,9 @@ function knownFrom(itinerary: Itinerary, preferences: TravelPreferences | undefi
       const planned = follows ? getSelectedOption(from.leg) : undefined;
       if (planned) return planned.durationMinutes;
       const estimated =
-        from.coordinates && to.coordinates ? estimate(from.coordinates, to.coordinates, preferences) : null;
+        from.coordinates && to.coordinates
+          ? estimate(from.coordinates, to.coordinates, itinerary, preferences)
+          : null;
       return estimated?.minutes ?? DEFAULT_TRAVEL;
     },
     untouched: (from, to) => {
