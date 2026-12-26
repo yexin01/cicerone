@@ -688,6 +688,8 @@ export const ImportBookingResponseSchema = z.object({
   kind: z.enum(['flight', 'train', 'bus', 'hotel', 'rental', 'activity', 'mixed', 'unknown']),
   /** Human-readable list of what was extracted, for the confirmation step. */
   found: z.array(z.string()).default([]),
+  /** What to check before saving: a cancelled booking, dates that can be read two ways, ... */
+  cautions: z.array(z.string()).optional(),
   /** The same findings part by part, for a review that can edit them. Absent when there are none. */
   items: z.array(ImportBookingItemSchema).optional(),
   /** Booking or confirmation code, as printed. */
