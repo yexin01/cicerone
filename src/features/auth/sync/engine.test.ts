@@ -528,6 +528,24 @@ describe('a write whose answer never came', () => {
     expect(laptop.titles()).toEqual(['Two days in Florence']);
     expect(phone.titles()).toEqual(['Two days in Florence']);
   });
+
+  it('a deletion that was undone keeps both versions if another device filled the row meanwhile', async () => {
+    const { laptop, phone, id } = await twoDevices();
+    laptop.rename(id, 'Edited on the laptop');
+    await laptop.sync();
+    const { restore } = laptop.trips.getState().deleteTrip(id);
+    await unanswered(laptop, 'deleteTrip');
+    restore();
+    // The phone was offline: its version knows nothing of the laptop's edit.
+    phone.rename(id, 'Edited on the phone');
+    await phone.sync();
+    for (const device of [laptop, phone, laptop]) await device.sync();
+    for (const device of [laptop, phone]) {
+      expect(device.titles()).toHaveLength(2);
+      expect(device.titles().join()).toContain('Edited on the laptop');
+      expect(device.titles().join()).toContain('Edited on the phone');
+    }
+  });
 });
 
 describe('changes that do not touch each other', () => {

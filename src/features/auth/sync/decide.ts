@@ -71,8 +71,11 @@ export function settledLink(
   // Its id was made up here, so the first upload did arrive, and another device went on from it.
   const first = link ? undefined : mine[0];
   if (first) return { ...first, version: '', state: 'live' };
-  if (print === undefined || link?.rowId !== row.rowId || link.print !== print) return link;
-  return { ...link, version: row.version };
+  if (print === undefined || link?.rowId !== row.rowId) return link;
+  if (link.print === print) return { ...link, version: row.version };
+  // A deletion sent from here may have emptied the row before another device filled it again.
+  const emptied = link.version !== row.version && mine.some((s) => s.deletedAt !== undefined);
+  return emptied ? { ...link, state: 'deleted' } : link;
 }
 
 export function isDirty(local: DecisionInput['local'], link: TripLink | null): boolean {
