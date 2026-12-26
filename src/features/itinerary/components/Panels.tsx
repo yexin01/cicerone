@@ -1,5 +1,6 @@
 /** The one dialog that can be open over the timeline. */
 
+import { useState } from 'react';
 import { toastWithUndo } from '../../../components/trip/undo.ts';
 import { DialogUnavailable, onDemand } from '../../../components/ui/index.ts';
 import { AlternativesDialog, RefineDialog } from '../../trip-tools/index.ts';
@@ -75,13 +76,29 @@ export function Panels({ tripId, trip, panel, actions, announce, focus, onClose 
         <AlternativesDialog tripId={tripId} activityId={panel.activityId} open onOpenChange={onOpenChange} />
       );
     case 'refine':
-      return (
-        <RefineDialog
-          tripId={tripId}
-          {...(panel.dayNumber === undefined ? {} : { dayNumber: panel.dayNumber })}
-          open
-          onOpenChange={onOpenChange}
-        />
-      );
+      return <RefinePanel tripId={tripId} dayNumber={panel.dayNumber} focus={focus} onClose={onClose} />;
   }
+}
+
+function RefinePanel({
+  tripId,
+  dayNumber,
+  focus,
+  onClose,
+}: Pick<PanelsProps, 'tripId' | 'focus' | 'onClose'> & { dayNumber: number | undefined }) {
+  // Read before the dialog takes the focus, as the dialog itself does to hand it back.
+  const [opener] = useState(() => document.activeElement);
+  return (
+    <RefineDialog
+      tripId={tripId}
+      {...(dayNumber === undefined ? {} : { dayNumber })}
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        onClose();
+        // An empty day that has been planned no longer has the button this was opened with.
+        if (dayNumber !== undefined && !opener?.isConnected) focus([`plan:${dayNumber}`, `day:${dayNumber}`]);
+      }}
+    />
+  );
 }

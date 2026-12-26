@@ -67,6 +67,23 @@ test.describe('on a first visit', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
+  test('on a phone its last message does not cover the button that plans', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await welcome(page).getByRole('button', { name: 'Skip for now' }).click();
+    await page.getByRole('link', { name: 'Plan a trip' }).click();
+    const message = page.getByRole('listitem').filter({ hasText: /^Setup skipped/ });
+    const plan = page.getByRole('button', { name: 'Plan my trip' });
+    await expect(message).toBeVisible();
+    await expect(plan).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const [above, below] = await Promise.all([message.boundingBox(), plan.boundingBox()]);
+        return !!above && !!below && above.y + above.height <= below.y;
+      })
+      .toBe(true);
+  });
+
   test('a shared trip opens without being interrupted', async ({ page, newTraveler }) => {
     await planTrip(page);
     const link = await shareLink(page);

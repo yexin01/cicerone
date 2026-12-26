@@ -29,7 +29,8 @@ export async function mapLimit<T, R>(
 }
 
 export interface Queue {
-  run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+  /** `first` goes ahead of everything that is not, but leaves every second turn to what waits. */
+  run<T>(fn: () => Promise<T>, signal?: AbortSignal, first?: boolean): Promise<T>;
 }
 
 /**
@@ -38,13 +39,17 @@ export interface Queue {
  */
 export function createQueue(opts: { concurrency: number; minIntervalMs: number }): Queue {
   const concurrency = Math.max(1, opts.concurrency);
-  const waiting: (() => void)[] = [];
+  const ahead: (() => void)[] = [];
+  const behind: (() => void)[] = [];
+  // a steady stream of urgent tasks must not shut out the others
+  let othersTurn = false;
+  const next = () => (ahead.length > 0 && !(othersTurn && behind.length > 0) ? ahead : behind);
   let active = 0;
   let lastStart = Number.NEGATIVE_INFINITY;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const pump = () => {
-    if (timer !== undefined || active >= concurrency || waiting.length === 0) return;
+    if (timer !== undefined || active >= concurrency || next().length === 0) return;
     const wait = lastStart + opts.minIntervalMs - Date.now();
     if (wait > 0) {
       timer = setTimeout(() => {
@@ -53,7 +58,9 @@ export function createQueue(opts: { concurrency: number; minIntervalMs: number }
       }, wait);
       return;
     }
-    const start = waiting.shift();
+    const line = next();
+    othersTurn = line === ahead;
+    const start = line.shift();
     active++;
     lastStart = Date.now();
     start?.();
@@ -61,14 +68,15 @@ export function createQueue(opts: { concurrency: number; minIntervalMs: number }
   };
 
   return {
-    run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    run<T>(fn: () => Promise<T>, signal?: AbortSignal, first = false): Promise<T> {
+      const waiting = first ? ahead : behind;
       return new Promise<T>((resolve, reject) => {
         if (signal?.aborted) return reject(abortedError(signal.reason));
         const onAbort = () => {
           const index = waiting.indexOf(start);
           if (index < 0) return;
           waiting.splice(index, 1);
-          if (waiting.length === 0) {
+          if (next().length === 0) {
             clearTimeout(timer);
             timer = undefined;
           }

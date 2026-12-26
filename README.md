@@ -149,6 +149,8 @@ in the Vercel Firewall or your proxy, and give the key a budget alert and a quot
   own rows only", so back up first and re-add any extra policy you need.
 - Until the migrations have run, people can sign in (their old password still works) and open the
   trips in their account, but nothing new is synced and there are no short links. The app says so.
+  What they change meanwhile waits in their browser and is sent afterwards. The order of deploying and
+  migrating does not matter: a first version that is still open can go on saving its trips.
 
 ## Development
 

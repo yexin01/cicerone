@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createMemoryCache } from '../../lib/cache.ts';
 import { createHttp } from '../../lib/http.ts';
 import { createLogger } from '../../lib/logger.ts';
-import { testEnv } from '../../testing.ts';
+import { cpuTimer, testEnv } from '../../testing.ts';
 import { WebFetchError, type Env } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
 import { html, redirect, serve } from './__fixtures__/server.ts';
@@ -341,11 +341,11 @@ describe('hosted reader', () => {
 
   it('strips addresses from markdown in linear time', () => {
     expect(plainFromMarkdown('[a](http://x) and https://y.example/z <http://w>')).toBe('a and    ');
-    const started = performance.now();
+    const spent = cpuTimer();
     plainFromMarkdown('['.repeat(200_000));
     plainFromMarkdown('[a]('.repeat(50_000));
     plainFromMarkdown('!['.repeat(100_000));
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 });
 

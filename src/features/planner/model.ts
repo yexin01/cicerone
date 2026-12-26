@@ -187,9 +187,10 @@ function preferencesFor({ overrides, travelers }: PlannerDraft, profile: Travele
   if (overrides.companions === undefined) {
     // Children on the profile come along unless the trip says who is going.
     if (preferences.kidsAges?.length) preferences.companions ??= 'family';
-    // How someone usually travels does not hold for a trip with another number of people.
-    const usual = overrides.kidsAges === undefined;
-    if (usual && travelers !== undefined && !fits(preferences, travelers)) delete preferences.companions;
+    // How someone usually travels does not hold for a trip with another number of people. Children
+    // typed for this trip are kept: the form says that they do not add up.
+    const typed = preferences.companions === 'family' && overrides.kidsAges !== undefined;
+    if (!typed && travelers !== undefined && !fits(preferences, travelers)) delete preferences.companions;
   }
   if (preferences.companions !== 'family') delete preferences.kidsAges;
   return preferences;
@@ -279,7 +280,15 @@ export function chooseCompanions(
 /* ------------------------------------------------------------------ */
 
 export type FieldName =
-  'destination' | 'startDate' | 'month' | 'budget' | 'kidsAges' | 'dayEnd' | 'mustSee' | 'notes';
+  | 'destination'
+  | 'startDate'
+  | 'month'
+  | 'budget'
+  | 'kidsAges'
+  | 'dayEnd'
+  | 'departure'
+  | 'mustSee'
+  | 'notes';
 export type FormErrors = Partial<Record<FieldName, string>>;
 
 /** What a request has room for. The notes leave some of it for the sentence about flexible dates. */
@@ -340,6 +349,10 @@ export function validate(draft: PlannerDraft, value: Effective, today: string): 
     }
   }
   if (!endsAfterStart(value)) errors.dayEnd = 'The day should end after it starts.';
+  const { arrival, departure } = draft;
+  if (draft.days === 1 && arrival.time && departure.time && departure.time <= arrival.time) {
+    errors.departure = 'You leave before you arrive. Change a time, or add a day.';
+  }
   return errors;
 }
 

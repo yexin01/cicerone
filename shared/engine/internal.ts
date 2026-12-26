@@ -8,10 +8,10 @@ import { MINUTES_PER_DAY, tryParseTime } from './time.ts';
 
 /** Starts before this may be the tail of the previous evening rather than the morning. */
 export const SMALL_HOURS_END = 5 * 60;
-const EVENING = 18 * 60;
+export const EVENING = 18 * 60;
 
 /** Whether a stop of this type in the small hours is a late one, not an early one. */
-const isNightOwl = (type: ActivityType) => type === 'nightlife' || type === 'food';
+export const isNightOwl = (type: ActivityType) => type === 'nightlife' || type === 'food';
 
 /**
  * Where each activity starts on the day's timeline, in minutes. `HH:MM` cannot say "tomorrow", so the

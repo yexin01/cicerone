@@ -25,14 +25,18 @@ export function DayHeader({
   day,
   currency,
   headingId,
+  over,
 }: {
   day: DayPlan;
   currency: string;
   headingId: string;
+  over: boolean;
 }) {
   const { tripId, editable, actions, open, units } = useTimeline();
   const [editing, setEditing] = useState(false);
   const n = day.dayNumber;
+  // What is over cannot be planned again, and a day with nothing on it offers to be planned below.
+  const replannable = editable && !over && day.activities.length > 0;
   const color = dayColor(n);
   const stats = dayStats(day);
 
@@ -74,12 +78,14 @@ export function DayHeader({
             <MenuItem icon={<Pencil aria-hidden="true" />} onSelect={() => setEditing(true)}>
               Edit title and summary
             </MenuItem>
-            <MenuItem
-              icon={<WandSparkles aria-hidden="true" />}
-              onSelect={() => open({ kind: 'refine', dayNumber: n })}
-            >
-              Re-plan this day
-            </MenuItem>
+            {replannable ? (
+              <MenuItem
+                icon={<WandSparkles aria-hidden="true" />}
+                onSelect={() => open({ kind: 'refine', dayNumber: n })}
+              >
+                Re-plan this day
+              </MenuItem>
+            ) : null}
             <MenuSeparator />
             <MenuItem
               danger
@@ -145,8 +151,8 @@ export function DayHeader({
         </ul>
       ) : null}
 
-      {editable ? (
-        <div className="-ml-2 flex flex-wrap gap-1 empty:hidden">
+      {replannable ? (
+        <div className="-ml-2 flex flex-wrap gap-1">
           {day.activities.length > 1 ? <OptimizeDayButton tripId={tripId} dayNumber={n} /> : null}
           <Button
             size="sm"

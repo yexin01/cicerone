@@ -3,6 +3,7 @@
  * the name matching that decides whether a provider's result is the place we asked for.
  */
 import { clip } from '../../lib/prompt.ts';
+import { nameSimilarity, SAME_NAME, SAME_PLACE } from '../../providers/places/nameMatch.ts';
 
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 const HTML_TAG = /<\/?[a-z!][^<>]*>/gi;
@@ -135,88 +136,54 @@ const GENERIC = set(
     'street via rua old town city historic national central grand new royal saint st san santa sant',
 );
 
-function commonPrefix(a: string, b: string): number {
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  return i;
-}
-
-/** Tolerates plurals, inflection and near-spellings ("vatican" / "vaticani"). */
-function sameWord(a: string, b: string): boolean {
-  if (a === b) return true;
-  const short = Math.min(a.length, b.length);
-  const long = Math.max(a.length, b.length);
-  if (short >= 5 && long - short <= 3 && commonPrefix(a, b) >= short - 1) return true;
-  if (short < 5 || a.length !== b.length) return false;
-  let differences = 0;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differences++;
-  return differences <= 1;
-}
-
-function identity(name: string, ignore: ReadonlySet<string>): string[] {
+/** A name without the words that identify nothing: articles, verbs and what its whole area shares. */
+function telling(name: string, ignore?: ReadonlySet<string>): string[] {
   const all = words(name).filter((w) => !STOPWORDS.has(w));
-  const specific = all.filter((w) => !GENERIC.has(w) && !ignore.has(w));
+  const own = all.filter((w) => !ignore?.has(w));
+  return own.length > 0 ? own : all;
+}
+
+/** The words that tell one place from another; all of them when none does, as in "Old Town Square". */
+function identity(name: string): string[] {
+  const all = telling(name);
+  const specific = all.filter((w) => !GENERIC.has(w));
   return specific.length > 0 ? specific : all;
 }
 
-const coverage = (of: string[], by: string[]) =>
-  of.length === 0 ? 0 : of.filter((w) => by.some((other) => sameWord(w, other))).length / of.length;
+const LATIN = /\p{Script=Latin}/u;
 
-function bigrams(text: string): string[] {
-  const joined = text.replaceAll(' ', '');
-  return Array.from({ length: Math.max(0, joined.length - 1) }, (_, i) => joined.slice(i, i + 2));
-}
-
-function dice(a: string, b: string): number {
-  const left = bigrams(a);
-  const right = bigrams(b);
-  if (left.length === 0 || right.length === 0) return a === b ? 1 : 0;
-  const pool = [...right];
-  let common = 0;
-  for (const pair of left) {
-    const at = pool.indexOf(pair);
-    if (at < 0) continue;
-    common++;
-    pool.splice(at, 1);
-  }
-  return (2 * common) / (left.length + right.length);
-}
+/** The lower of both directions: "Armando al Pantheon" says more than "Pantheon", and is another place. */
+const likeness = (a: string, b: string, areas: readonly string[] = []) =>
+  Math.min(nameSimilarity(a, b, { areas }), nameSimilarity(b, a, { areas }));
 
 export interface NameMatch {
   /** 0..1, for ranking candidates. */
   score: number;
   match: boolean;
-  /** Every distinctive word of each name appears in the other. */
+  /** Neither name says more than the other. */
   whole: boolean;
   /** The two names use different scripts, so they cannot be compared. */
   incomparable: boolean;
 }
 
-const LATIN = /\p{Script=Latin}/u;
-
 /**
- * Whether a provider's `found` name is the place we asked for. `ignore` holds words shared by
- * everything in the area (the city's name), which identify nothing.
+ * Whether a provider's `found` name is the place we asked for, by the rule the map provider itself goes
+ * by. `ignore` holds words shared by everything in the area (the city's name), which identify nothing.
  */
 export function matchNames(
   wanted: string,
   found: string,
   ignore: ReadonlySet<string> = new Set(),
 ): NameMatch {
-  [wanted, found] = [asName(wanted), asName(found)];
   if (LATIN.test(wanted) !== LATIN.test(found)) {
     return { score: 0, match: false, whole: false, incomparable: true };
   }
-  const a = identity(wanted, ignore);
-  const b = identity(found, ignore);
-  const forward = coverage(a, b);
-  const backward = coverage(b, a);
-  const similar = dice(nameKey(wanted), nameKey(found));
-  const covered = Math.max(forward, backward);
+  const areas = [...ignore];
+  const score = nameSimilarity(wanted, found, { areas });
   return {
-    score: 0.5 * covered + 0.25 * forward + 0.25 * similar,
-    match: covered >= 0.6 || similar >= 0.65,
-    whole: forward === 1 && backward === 1,
+    score,
+    match: score >= SAME_PLACE,
+    whole: likeness(wanted, found, areas) >= SAME_NAME,
     incomparable: false,
   };
 }
@@ -227,25 +194,50 @@ export function matchNames(
  */
 const asName = (text: string) => text.slice(0, 200);
 
-/** The same distinctive words, or all but the same spelling: "Uffizi" and "Uffizi Gallery". */
-export function samePlaceName(a: string, b: string, ignore: ReadonlySet<string> = new Set()): boolean {
+const LETTERS: Record<string, string> = { k: 'c', w: 'v', ł: 'l', ø: 'o', đ: 'd', æ: 'a', œ: 'o', ı: 'i' };
+/** The first letter, which two spellings of a word share: "Köln" and "Cologne", "Łódź" and "Lodz". */
+const initial = (word: string) => LETTERS[word.charAt(0)] ?? word.charAt(0);
+
+/** Capitals have a National Gallery next to their National Museum, and both are places to see. */
+const NATIONAL = /\bna[tcz]ional/i;
+const GALLERY = /gall?er[iy]/i;
+
+/**
+ * Whether two names are of one place: "Uffizi" and "Uffizi Gallery", but not "Rialto Bridge" and
+ * "Rialto Market". Where one has no word of its own ("Old Town Square"), every word counts.
+ */
+export function samePlaceName(a: string, b: string, ignore?: ReadonlySet<string>): boolean {
   [a, b] = [asName(a), asName(b)];
   if (nameKey(a) === nameKey(b)) return true;
-  if (LATIN.test(a) !== LATIN.test(b)) return false;
-  const left = identity(a, ignore);
-  const right = identity(b, ignore);
-  return (coverage(left, right) === 1 && coverage(right, left) === 1) || dice(nameKey(a), nameKey(b)) >= 0.85;
+  const [left, right] = [telling(a, ignore), telling(b, ignore)];
+  if (left.length > 0 && left.join(' ') === right.join(' ')) return true;
+  if (![left, right].every((list) => list.some((w) => !GENERIC.has(w)))) return false;
+  // most pairs have nothing in common, and a long trip with many imports has tens of thousands of them
+  const initials = new Set(left.map(initial));
+  if (!right.some((w) => initials.has(initial(w)))) return false;
+  if (NATIONAL.test(a) && NATIONAL.test(b) && GALLERY.test(a) !== GALLERY.test(b)) return false;
+  return likeness(a, b, [...(ignore ?? [])]) >= SAME_PLACE;
 }
+
+/** Whether two names are of one town: "Florence" and "Firenze", but not "Florence" and its cathedral. */
+function sameTownName(a: string, b: string): boolean {
+  const [left = '', right = ''] = [a, b].map((name) => name.replace(/\b(?:city|town)\b/gi, ' '));
+  return nameSimilarity(left, right) >= SAME_NAME && nameSimilarity(right, left) >= SAME_NAME;
+}
+
+const partsOf = (title: string) =>
+  [title, ...title.split(/\s+(?:and|&|\+)\s+|\s*[,(–—]\s*/i)].filter((part) => part !== '');
 
 /**
  * Whether a stop titled `title` is, or includes, the place: "Colosseum and Roman Forum". A shared word
  * is not enough, or "Armando al Pantheon" would count as the Pantheon.
  */
-export function includesPlaceName(title: string, wanted: string, ignore?: ReadonlySet<string>): boolean {
-  const name = asName(title);
-  const parts = [name, ...name.split(/\s+(?:and|&|\+)\s+|\s*[,(–—]\s*/i)];
-  return parts.some((part) => part !== '' && samePlaceName(part, wanted, ignore));
-}
+export const includesPlaceName = (title: string, wanted: string, ignore?: ReadonlySet<string>): boolean =>
+  partsOf(asName(title)).some((part) => samePlaceName(part, wanted, ignore));
+
+/** Whether an address or the places of a day include the town: "Via dei Neri 1, Florence". */
+export const includesTown = (text: string, town: string): boolean =>
+  partsOf(asName(text)).some((part) => sameTownName(part, asName(town)));
 
 const KEEPING =
   /\b(?:keep|leave|except|besides|other than|don'?t|do not|never|without (?:changing|moving|touching))\b/i;
@@ -263,7 +255,7 @@ function naming(sentences: readonly string[]): (title: string) => boolean {
   return (title) => {
     const name = asName(title);
     const parts = [name, name.split(/\s(?:and|&|-|–)\s|[(:,]/i)[0] ?? name].map((part) => {
-      const wanted = identity(part, new Set());
+      const wanted = identity(part);
       return { wanted, distinctive: wanted.some((w) => !GENERIC.has(w)), key: nameKey(part) };
     });
     return read.some(({ said, key }) =>

@@ -42,11 +42,16 @@ export function StayFields({
           );
         }}
       />
-      <Field label="Address" optional>
+      <Field label="Address" optional hint="Finds your stay on the map when its name is not enough.">
         <Input
           maxLength={300}
           value={stay.address}
-          onChange={(event) => onChange({ ...stay, address: event.target.value }, false)}
+          onChange={(event) => {
+            const { coordinates, ...words } = stay;
+            // without a place, the position was found by the address that is being changed
+            const position = stay.place && coordinates ? { coordinates } : {};
+            onChange({ ...words, ...position, address: event.target.value }, false);
+          }}
         />
       </Field>
     </>

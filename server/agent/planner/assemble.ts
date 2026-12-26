@@ -13,7 +13,7 @@ import type {
   PlaceSummary,
   TravelPreferences,
 } from '../../../shared/schemas.ts';
-import { mapLimit } from '../../lib/concurrency.ts';
+import { createQueue, mapLimit } from '../../lib/concurrency.ts';
 import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
 import { stageClock } from './async.ts';
 import { travelDayWindow, type TripRequest } from './context.ts';
@@ -24,12 +24,33 @@ import type { StopType } from './llmSchemas.ts';
 import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
 import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
-import { includesPlaceName, isPlaceholderName, nameKey, words } from './text.ts';
+import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
 
 /** A must-visit, looked up before the model is asked anything. */
 export interface Wish {
   name: string;
   resolution: Resolution;
+}
+
+/** Looks up a drafted stop; asked again for the same one, it gives the same answer. */
+export type LookUpStop = (stop: Proposal, day: DraftDay) => Promise<Resolution>;
+
+/**
+ * The lookups of a run, a few at a time, whoever asks for them. A stop can be asked for as soon as its
+ * day is drafted, long before anybody needs the answer.
+ */
+export function createStopLookup(findStop: FindStop, signal: AbortSignal): LookUpStop {
+  const queue = createQueue({ concurrency: CAPS.lookupConcurrency, minIntervalMs: 0 });
+  const answers = new Map<Proposal, Promise<Resolution>>();
+  return (stop, day) => {
+    const known = answers.get(stop);
+    if (known) return known;
+    const answer = queue.run(() => findStop(stop, day), signal);
+    // whoever needs the answer hears of a failure; a run that ends before does not
+    answer.catch(() => undefined);
+    answers.set(stop, answer);
+    return answer;
+  };
 }
 
 export interface AssembleContext {
@@ -38,6 +59,7 @@ export interface AssembleContext {
   resolver: Resolver;
   findArea: FindArea;
   findStop: FindStop;
+  lookUp: LookUpStop;
   money: PlanMoney;
   signal: AbortSignal;
   /** Called as drafted stops come back from the places service. */
@@ -158,7 +180,7 @@ export async function assembleDays(
   wishes: Wish[],
 ): Promise<Assembled> {
   const { request, resolver, findArea, money, signal } = ctx;
-  let { destination, findStop } = ctx;
+  let { destination, findStop, lookUp } = ctx;
   const notes: string[] = [];
   /** Stops left out, grouped by why, so that the summary stays short. */
   const dropped = new Map<string, Set<string>>();
@@ -168,15 +190,12 @@ export async function assembleDays(
   const proposals = drafted.flatMap((day) => day.stops.map((proposal) => ({ day, proposal })));
   const lookAll = (progress?: AssembleContext['onChecked']) => {
     let done = 0;
-    return mapLimit(
-      proposals,
-      CAPS.lookupConcurrency,
-      async ({ day, proposal }) => {
-        const resolution = await findStop(proposal, day);
+    return Promise.all(
+      proposals.map(async ({ day, proposal }) => {
+        const resolution = await lookUp(proposal, day);
         await progress?.(++done, proposals.length);
         return { day, proposal, resolution };
-      },
-      signal,
+      }),
     );
   };
   let lookups = await lookAll(ctx.onChecked);
@@ -186,6 +205,7 @@ export async function assembleDays(
     // the map may know another place by the name the traveler typed: go by the cities the plan names
     destination = unplaced(destination);
     findStop = tripStopFinder(resolver, findArea, destination);
+    lookUp = createStopLookup(findStop, signal);
     lookups = await lookAll();
   }
 
@@ -323,10 +343,10 @@ function plannedStop(out: Assembled, wish: Wish, ignore: ReadonlySet<string>): A
  * wishes, and Florence is no stop of a day in Florence.
  */
 function visitsTown(out: Assembled, { name, resolution }: Wish): boolean {
-  if (out.days.some((day) => includesPlaceName(day.city ?? '', name))) return true;
+  if (out.days.some((day) => includesTown(day.city ?? '', name))) return true;
   const place = resolution.status === 'matched' ? resolution.place : undefined;
   const isTown = !place || place.types?.some((type) => type === 'locality' || type.startsWith('place='));
-  return isTown === true && allStops(out.days).some((a) => a.place && includesPlaceName(a.location, name));
+  return isTown === true && allStops(out.days).some((a) => a.place && includesTown(a.location, name));
 }
 
 /** The day a missing must-visit fits best: with time to spare, close to what is planned. */

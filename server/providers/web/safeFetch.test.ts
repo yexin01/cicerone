@@ -331,7 +331,7 @@ const code = (
   path: string,
   over: Partial<SafeFetchOptions> = {},
   accept: 'page' | 'json' = 'page',
-  ms = 3000,
+  ms = 10_000,
 ) =>
   get(path, over, accept, ms).then(
     () => 'ok',

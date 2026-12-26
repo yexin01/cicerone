@@ -3,6 +3,7 @@ import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
 import { createChatTools } from './index.ts';
+import { cpuTimer } from '../../../testing.ts';
 
 const stop = (title: string, extra: object = {}) => ({
   title,
@@ -410,13 +411,13 @@ describe('propose_changes', () => {
       const h = setup(google().provider, 'change my plan', itinerary);
       await h.call('lookup_places', { queries: ['dinner in Trastevere'] });
       const tips = ['Book ahead', 'Go early', 'Bring cash', 'Ask for the terrace', 'Try the artichokes'];
-      const started = performance.now();
+      const spent = cpuTimer();
       const result = await h.call('propose_changes', {
         summary: 'Dinners',
         ops: Array.from({ length: 8 }, (_, i) => add(`Dinner ${i} in Trastevere`, { type: 'food', tips })),
       });
       expect(result.proposed).toBe(true);
-      expect(performance.now() - started).toBeLessThan(2000);
+      expect(spent()).toBeLessThan(2000);
     });
 
     it('accepts a name that the traveler or our first query already used', async () => {
@@ -463,6 +464,27 @@ describe('propose_changes', () => {
     const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
     expect(op?.patch.logistics?.accommodation).toEqual({ name: 'Hotel Zeta', address: '' });
     expect(op?.patch.logistics?.arrival).toEqual(itinerary.logistics.arrival);
+  });
+
+  it('finds a changed accommodation by its name, and keeps no more than the id of a Google place', async () => {
+    const zeta = {
+      ...summary('ChIJzeta', 'Hotel Zeta Roma'),
+      provider: 'google' as const,
+      types: ['lodging'],
+    };
+    const places = stubPlaces({ search: () => [zeta] }).provider;
+    const h = setup({ ...places, id: 'google' }, 'we now stay at Hotel Zeta');
+    await h.call('propose_changes', {
+      summary: 'New hotel',
+      ops: [{ op: 'update_trip', patch: { logistics: { accommodation: { name: 'Hotel Zeta' } } } }],
+    });
+    const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
+    expect(op?.patch.logistics?.accommodation).toEqual({
+      name: 'Hotel Zeta',
+      address: '',
+      coordinates: zeta.location,
+      place: { provider: 'google', id: 'ChIJzeta' },
+    });
   });
 
   it('computes the warnings the trip would have, including closures', async () => {

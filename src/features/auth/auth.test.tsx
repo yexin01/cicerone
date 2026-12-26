@@ -499,6 +499,38 @@ describe('when the server requires a sign-in', () => {
     expect(dialog).toHaveTextContent(/asks you to sign in before it plans/);
   });
 
+  it('offers it again when the session was ended on another device', async () => {
+    withAccounts({ authRequired: true });
+    supabase.restore(session());
+    supabase.auth.refreshSession.mockResolvedValue({
+      error: { status: 400, code: 'refresh_token_not_found' },
+    });
+    server.use(http.post(url(API_PATHS.tripsParse), refused));
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-in'));
+    await act(() => call(API_PATHS.tripsParse, {}).catch(() => {}));
+    expect(await screen.findByRole('dialog', { name: 'Sign in to Cicerone' })).toBeInTheDocument();
+    expect(syncState.read().active).toBeNull();
+  });
+
+  it.each([
+    ['the session could be renewed', null],
+    ['the sign-in service is down', { status: 503, name: 'AuthRetryableFetchError' }],
+    ['the sign-in service is busy', { status: 429, code: 'over_request_rate_limit' }],
+    ['another tab renewed it meanwhile', { status: 409, name: 'AuthRefreshDiscardedError' }],
+  ])('keeps the traveler signed in when %s', async (_, error) => {
+    withAccounts({ authRequired: true });
+    supabase.restore(session());
+    supabase.auth.refreshSession.mockResolvedValue({ error });
+    server.use(http.post(url(API_PATHS.tripsParse), refused));
+    renderApp();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('signed-in'));
+    await act(() => call(API_PATHS.tripsParse, {}).catch(() => {}));
+    await waitFor(() => expect(supabase.auth.refreshSession).toHaveBeenCalledOnce());
+    expect(useAuthStore.getState()).toMatchObject({ status: 'signed-in', prompt: false });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
   it('stays quiet for background requests', async () => {
     withAccounts({ authRequired: true });
     server.use(http.get(url(API_PATHS.health), refused));

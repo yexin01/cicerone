@@ -32,6 +32,22 @@ export const boundedFetch =
     }
   };
 
+/**
+ * Without a session, or while it cannot be renewed, the library signs requests with the public key. The
+ * tables then look empty, as if everything in the account had been deleted. Such a request fails here
+ * instead, like one without a connection.
+ */
+export const signedFetch =
+  (publicKey: string, send: typeof fetch): typeof fetch =>
+  (input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    const table = pathname.includes('/rest/v1/') && !pathname.includes('/rest/v1/rpc/');
+    const stranger = `Bearer ${publicKey}`;
+    const bearer = new Headers(init?.headers).get('Authorization') ?? stranger;
+    if (table && bearer === stranger) return Promise.reject(new TypeError('No session.'));
+    return send(input, init);
+  };
+
 let cached: { key: string; client: Promise<SupabaseClient> } | null = null;
 
 export function loadSupabase({ url, anonKey }: SupabaseConfig): Promise<SupabaseClient> {
@@ -45,7 +61,7 @@ export function loadSupabase({ url, anonKey }: SupabaseConfig): Promise<Supabase
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },
-      global: { fetch: boundedFetch(REQUEST_TIMEOUT_MS) },
+      global: { fetch: signedFetch(anonKey, boundedFetch(REQUEST_TIMEOUT_MS)) },
       // Retrying is the sync's job, with backoff.
       db: { retry: false },
     }),

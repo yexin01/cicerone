@@ -88,6 +88,8 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
     streaming && last?.kind !== 'text' && !(last?.kind === 'tool' && last.status === 'running');
   const empty = status === 'done' && !hasAnswer(reply);
   const proposes = reply.parts.some((part) => part.kind === 'proposal' && part.proposalId);
+  // Asking again helps against a refusal too, once the traveler has signed in.
+  const askAgain = reply.error?.retryable !== false || reply.error.code === 'unauthorized';
 
   return (
     <li aria-label="Cicerone" className="flex min-w-0 flex-col gap-2.5">
@@ -156,11 +158,7 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
         <Callout
           tone="danger"
           title="No reply this time"
-          action={
-            onRetry && reply.error?.retryable !== false ? (
-              <Retry onRetry={onRetry} wait={wait} label="Try again" />
-            ) : undefined
-          }
+          action={onRetry && askAgain ? <Retry onRetry={onRetry} wait={wait} label="Try again" /> : undefined}
         >
           {reply.error?.message ?? 'The reply was cut short.'}
         </Callout>

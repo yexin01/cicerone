@@ -21,6 +21,10 @@ export function effectivePreferences(req: ChatRequest): TravelPreferences {
 /** The units the whole app shows this traveler: miles and °F, or kilometers and °C. */
 export const isImperial = (req: ChatRequest): boolean => req.profile?.units === 'imperial';
 
+/** Whether anything can look things up on the web: Google Search with the model, or a search service. */
+export const canSearchWeb = ({ env, search }: AppDeps): boolean =>
+  env.geminiSearchGrounding || search !== null;
+
 const RULES = [
   'Use your tools for anything factual or current: places, opening hours, travel times, weather, closures, strikes, events and prices. If a tool cannot tell, say that you do not know.',
   'You know of this trip only what is shown below. Where it says "not known", or that the stops of a day are not listed, say so or ask; never guess. The stops of a day are always listed while the traveler has that day open.',
@@ -57,6 +61,11 @@ export function systemPrompt(deps: AppDeps, req: ChatRequest, history: ChatHisto
   if (deps.places.id === 'google' && deps.places.content === 'full') {
     rules.push(
       'Never copy a place name or address from a lookup result into a proposed change. Write titles and text in your own words, and search for a particular place by its name before adding it.',
+    );
+  }
+  if (!canSearchWeb(deps)) {
+    rules.push(
+      'You cannot search the web. Say so when asked about strikes, closures, events or current prices.',
     );
   }
   if (!req.itinerary) rules.push('No trip is open, so you cannot propose changes to one.');

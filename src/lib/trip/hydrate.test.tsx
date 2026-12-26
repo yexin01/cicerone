@@ -458,6 +458,90 @@ describe('a stop that an edit has changed', () => {
   });
 });
 
+describe('a stay that was typed in', () => {
+  const soon = { timeout: EDIT_CHECK_DEBOUNCE_MS + 2000 };
+  const position = { lat: 43.7687, lng: 11.2531 };
+  const place = { provider: 'osm' as const, id: 'osm:node/7', name: 'Hotel Arno' };
+  const stayOf = (id: string) => trips().trips[id]!.logistics.accommodation;
+
+  function openTrip(name = '') {
+    const { logistics } = sampleItinerary();
+    const id = create(
+      sampleItinerary({
+        verifiedAt: '2026-05-01T00:00:00Z',
+        logistics: { ...logistics, accommodation: { name, address: '' } },
+      }),
+    );
+    return { id, ...renderHook(() => useTripHydration(id), { wrapper: StrictMode }) };
+  }
+
+  /** What was asked about, by the stay's name; only `Hotel Arno` is on the map. */
+  function onlyArno(wait: () => Promise<void> = () => Promise.resolve()) {
+    const asked: Array<[name: string, activityIds: string[] | undefined, stay: boolean | undefined]> = [];
+    server.use(
+      http.post(url(API_PATHS.tripsVerify), async ({ request }) => {
+        const { itinerary, activityIds, stay } = VerifyRequestSchema.parse(await request.json());
+        const { name } = itinerary.logistics.accommodation;
+        asked.push([name, activityIds, stay]);
+        await wait();
+        const found = name === place.name ? { stayCoordinates: position, stayPlace: place } : {};
+        return HttpResponse.json({
+          ...verifyResponse(itinerary),
+          checks: [],
+          verifiedAt: undefined,
+          ...found,
+        });
+      }),
+    );
+    return asked;
+  }
+
+  const stayAt = (id: string, name: string, address = '') =>
+    act(() => {
+      const logistics = { ...trips().trips[id]!.logistics, accommodation: { name, address } };
+      trips().applyOps(id, [{ op: 'update_trip', patch: { logistics } }], { source: 'user' });
+    });
+
+  it('is looked for once it is known, without a step to undo', async () => {
+    const asked = onlyArno();
+    const { id } = openTrip();
+    stayAt(id, 'Hotel Arno', 'Lungarno 1');
+    await waitFor(() => expect(stayOf(id).coordinates).toEqual(position), soon);
+    expect(stayOf(id)).toEqual({ name: 'Hotel Arno', address: 'Lungarno 1', coordinates: position, place });
+    expect(asked).toEqual([['Hotel Arno', [], true]]);
+    expect(trips().trips[id]?.verifiedAt).toBe('2026-05-01T00:00:00Z');
+    expect(trips().history[id]?.past).toHaveLength(1);
+    act(() => void trips().undo(id));
+    act(() => void trips().redo(id));
+    expect(stayOf(id).coordinates).toEqual(position);
+  });
+
+  it('is asked about once when nobody knows it, and not at all when the trip is just opened', async () => {
+    const asked = onlyArno();
+    const { id } = openTrip('Casa Nostra');
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toEqual([]);
+    stayAt(id, 'Casa Mia');
+    await waitFor(() => expect(asked).toEqual([['Casa Mia', [], true]]), soon);
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toHaveLength(1);
+    expect(stayOf(id).coordinates).toBeUndefined();
+  });
+
+  it('gets no position that was found for another one', async () => {
+    const hold = gate();
+    const asked = onlyArno(() => hold.promise);
+    const { id } = openTrip();
+    stayAt(id, 'Hotel Arno');
+    await waitFor(() => expect(asked).toHaveLength(1), soon);
+    stayAt(id, 'Casa Mia');
+    hold.release();
+    await waitFor(() => expect(asked).toHaveLength(2), soon);
+    await delay(100);
+    expect(stayOf(id)).toEqual({ name: 'Casa Mia', address: '' });
+  });
+});
+
 describe('stored trips', () => {
   it('does not verify a trip that is over, but still fills in its journeys', async () => {
     vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));

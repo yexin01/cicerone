@@ -4,14 +4,8 @@
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
 import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
-import type {
-  ActivityWarning,
-  DailyWeather,
-  DayPlan,
-  Itinerary,
-  LatLng,
-  TripLogistics,
-} from '../../../shared/schemas.ts';
+import { countLabel } from '../../../shared/format.ts';
+import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
@@ -20,7 +14,13 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { countryName } from '../../providers/places/proximity.ts';
 import { CITY_RADIUS_METERS, createAreaFinder, middleOf } from './areas.ts';
-import { assembleDays, findWishes, type Assembled, type AssembleContext } from './assemble.ts';
+import {
+  assembleDays,
+  createStopLookup,
+  findWishes,
+  type Assembled,
+  type AssembleContext,
+} from './assemble.ts';
 import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
@@ -32,14 +32,7 @@ import {
   travelModes,
   type TripRequest,
 } from './context.ts';
-import {
-  draftDays,
-  draftOutline,
-  hasFreeTime,
-  type DraftContext,
-  type DraftDay,
-  type TripOutline,
-} from './draft.ts';
+import { draftDays, draftOutline, hasFreeTime, type DraftContext, type DraftDay } from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
@@ -58,12 +51,11 @@ import { judge } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
-import { createResolver, readStay, tripStopFinder, type Resolver } from './resolve.ts';
+import { createResolver, tripStopFinder } from './resolve.ts';
 import { fileStop } from './schedule.ts';
+import { locateStay } from './stay.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
-
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 
@@ -118,12 +110,31 @@ function createRouter(legs: LegBook, signal: AbortSignal) {
     );
 }
 
+/** How much of the drafting is over once the outline is there. The days are written side by side. */
+const OUTLINE_PART = 0.4;
+
 export async function generateTrip(
   deps: AppDeps,
   req: GenerateRequest,
   emit: PlanEmit,
   signal: AbortSignal,
   limits: Limits = LIMITS,
+): Promise<void> {
+  const run = new AbortController();
+  try {
+    await planTrip(deps, req, emit, AbortSignal.any([signal, run.signal]), limits);
+  } finally {
+    // a run that failed may have lookups under way that nobody waits for
+    run.abort();
+  }
+}
+
+async function planTrip(
+  deps: AppDeps,
+  req: GenerateRequest,
+  emit: PlanEmit,
+  signal: AbortSignal,
+  limits: Limits,
 ): Promise<void> {
   const llm = requireLlm(deps);
   const within = runClock(limits.runMs);
@@ -134,6 +145,8 @@ export async function generateTrip(
     throw new AppError('bad_request', 'Tell us where you want to go.');
   }
   const dates = dateRange(input.startDate, input.durationDays);
+  // a trip into the year 10000 has days that no calendar here can hold
+  requireRealDates(dates);
   const lang = languageCode(preferences);
   const { stage, progress, waiting } = stageEvents(emit, signal);
   const lookups = {
@@ -160,12 +173,15 @@ export async function generateTrip(
   };
   const currency = request.currency ?? currencyOf(research) ?? 'EUR';
   const money = { travelers: request.travelers, currency };
+  const findStop = tripStopFinder(resolver, findArea, destination);
+  const lookUp = createStopLookup(findStop, signal);
   const assembling: AssembleContext = {
     request,
     destination,
     resolver,
     findArea,
-    findStop: tripStopFinder(resolver, findArea, destination),
+    findStop,
+    lookUp,
     money,
     signal,
   };
@@ -179,11 +195,20 @@ export async function generateTrip(
   );
   if (wishes.length > 0) {
     const found = wishes.filter((w) => w.resolution.status === 'matched').length;
-    await progress(`Found ${found} of ${count(wishes.length, 'place')} you named`);
+    await progress(`Found ${found} of ${countLabel(wishes.length, 'place')} you named`);
   }
 
+  // a few lookups, one after another: they are done by the time the days are written
+  const staying = locateStay(deps, resolver, input.logistics.accommodation, {
+    destination: destination.places[0]?.name ?? destination.name,
+    near: destination.center,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(limits.wishesMs)]),
+  });
+  // a run that fails before anyone waits for it leaves nothing behind
+  staying.catch(() => undefined);
+
   const drafting: DraftContext = { llm, request, research, currency, dates, limits, within, signal };
-  const draft: TripOutline = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
+  const draft = await stage('draft', `Drafting ${countLabel(dates.length, 'day')}`, async () => {
     const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
       draftOutline(drafting),
     );
@@ -192,18 +217,26 @@ export async function generateTrip(
       title: outline.title,
       days: outline.days.map(({ dayNumber, date, title }) => ({ dayNumber, date, title })),
     });
-    const days = await draftDays(drafting, outline, (day) =>
-      progress(`Drafted day ${day.dayNumber}: ${day.title}`),
-    );
+    await progress('Filling in each day', OUTLINE_PART);
+    let drafted = 0;
+    const days = await draftDays(drafting, outline, (day) => {
+      // the free map services take a request a second: this day is looked up while others are written
+      for (const stop of day.stops) void lookUp(stop, day);
+      drafted += 1;
+      const done = OUTLINE_PART + (1 - OUTLINE_PART) * (drafted / outline.days.length);
+      return progress(`Drafted day ${day.dayNumber}: ${day.title}`, done);
+    });
     return { ...outline, days };
   });
 
   const proposed = draft.days.reduce((sum, d) => sum + d.stops.length, 0);
-  const plan = await stage('verify', `Checking ${count(proposed, 'stop')} against real places`, () => {
+  const plan = await stage('verify', `Checking ${countLabel(proposed, 'stop')} against real places`, () => {
     // free map services answer about once a second, so say how far along it is
     const step = Math.max(2, Math.ceil(proposed / 6));
     const onChecked = async (done: number, total: number) => {
-      if (done % step === 0 && done < total) await progress(`Checked ${done} of ${total} places`);
+      if (done % step === 0 && done < total) {
+        await progress(`Checked ${done} of ${total} places`, done / total);
+      }
     };
     return assembleDays({ ...assembling, onChecked }, draft.days, wishes);
   });
@@ -215,7 +248,7 @@ export async function generateTrip(
     );
   }
   const confirmed = allStops(plan.days).filter((a) => a.place).length;
-  await progress(`Confirmed ${confirmed} of ${count(allStops(plan.days).length, 'stop')}`);
+  await progress(`Confirmed ${confirmed} of ${countLabel(allStops(plan.days).length, 'stop')}`);
   const where = await whereabouts(
     deps,
     { destination: plan.destination, findArea, timeZone: research.timeZone },
@@ -238,7 +271,8 @@ export async function generateTrip(
   );
   const route = createRouter(legs, signal);
   const rules = planRules(request, plan);
-  const stay: LatLng | undefined = input.logistics.accommodation.coordinates;
+  const accommodation = await staying;
+  const stay = accommodation.coordinates;
   /** A day in another city starts and ends there, wherever the trip's one hotel is. */
   const inOrder = (day: DayPlan) => {
     const middle = middleOf(day);
@@ -260,7 +294,7 @@ export async function generateTrip(
     totalBudget: request.budget ?? 0,
     currency,
     days,
-    logistics: await freshStay(deps, resolver, input.logistics),
+    logistics: { ...input.logistics, accommodation },
     wishlist: input.wishlist ?? [],
     startDate: input.startDate,
     durationDays: input.durationDays,
@@ -274,6 +308,9 @@ export async function generateTrip(
   };
   const notes = [...plan.notes];
   if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
+  if (!destination.sure && !destination.center && confirmed === 0) {
+    notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
+  }
   /** What the repairs did, by stop: of several notes about the same one, the last is true. */
   let repairs = new Map<string, string>();
 
@@ -299,7 +336,7 @@ export async function generateTrip(
     const problems = findProblems(current, rules, request.budget !== undefined);
     const ms = within(limits.repairMs, limits.afterVerifyMs);
     if (problems.length > 0 && ms >= limits.leastModelMs) {
-      await progress(`Fixing ${count(problems.length, 'problem')} code could not solve`);
+      await progress(`Fixing ${countLabel(problems.length, 'problem')} code could not solve`);
       const verify: VerifyStop = (proposal, day) =>
         plan.findStop(proposal, { city: day.city ?? '', date: day.date });
       const fix = await repairWithModel(current, problems, {
@@ -344,10 +381,9 @@ export async function generateTrip(
   const finished = await stage('finalize', 'Putting your trip together', async () => {
     const ms = within(limits.finishMs);
     const extra = <T>(work: (s: AbortSignal) => Promise<T>) => tolerate(work, undefined, ms, signal);
-    const [weather, coverImageUrl, model] = await Promise.all([
+    const [weather, coverImageUrl] = await Promise.all([
       extra((s) => forecast(deps, itinerary, limits.researchMs, s)),
       extra((s) => coverImage(deps, destination, lang?.slice(0, 2), limits.researchMs, s)),
-      extra(async () => (await llm.describe()).smart),
     ]);
     return finalize(deps, {
       itinerary,
@@ -358,7 +394,7 @@ export async function generateTrip(
       proposedBudget: draft.proposedBudget,
       weather: weather ?? research.weather,
       coverImageUrl,
-      model,
+      model: draft.model,
     });
   });
 
@@ -368,7 +404,7 @@ export async function generateTrip(
     itinerary: finished.itinerary,
     changeSummary: clip(
       [
-        `Planned ${count(stops, 'stop')} over ${count(dates.length, 'day')}.`,
+        `Planned ${countLabel(stops, 'stop')} over ${countLabel(dates.length, 'day')}.`,
         ...new Set([...notes, ...repairs.values()]),
       ].join(' '),
       1200,
@@ -385,23 +421,6 @@ export async function generateTrip(
   });
 }
 
-/**
- * `verifiedAt` will also date a Google hotel's position, so it is read again like every other place,
- * or left out.
- */
-async function freshStay(
-  deps: AppDeps,
-  resolver: Resolver,
-  logistics: TripLogistics,
-): Promise<TripLogistics> {
-  if (logistics.accommodation.place?.provider !== 'google') return logistics;
-  const position = await readStay(deps, resolver, logistics.accommodation);
-  const accommodation = { ...logistics.accommodation };
-  delete accommodation.coordinates;
-  if (position) accommodation.coordinates = position;
-  return { ...logistics, accommodation };
-}
-
 const currencyOf = (research: Research) => {
   const code = research.country?.currencyCode?.toUpperCase();
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
@@ -416,8 +435,8 @@ interface Finalize {
   drafted: DraftDay[];
   proposedBudget: number | undefined;
   weather: Map<string, DailyWeather>;
-  /** The model that wrote the plan, when the provider can say. */
-  model: string | undefined;
+  /** The model that wrote the plan. */
+  model: string;
   coverImageUrl: string | undefined;
 }
 

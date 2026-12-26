@@ -56,7 +56,6 @@ export { onDemand, type OnDemandViews } from './onDemand.tsx';
 export { Dialog, type DialogProps } from './Dialog.tsx';
 export { DialogUnavailable } from './DialogUnavailable.tsx';
 export { Sheet, type SheetProps } from './Sheet.tsx';
-export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog.tsx';
 export { ConfirmHost } from './ConfirmHost.tsx';
 export { confirm, type ConfirmOptions } from './confirm.ts';
 export { Popover, type PopoverProps } from './Popover.tsx';

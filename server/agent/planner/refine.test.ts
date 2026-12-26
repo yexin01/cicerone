@@ -162,6 +162,35 @@ describe('refineTrip: locks and must-sees', () => {
     expect(titlesOf(result.itinerary)[0]).toContain('Trevi Fountain');
   });
 
+  it.each([
+    ['a new stop without a day', edit('add', null, { stop: stop('Capitoline Museums') }), 'which day'],
+    [
+      'a new stop on a day the trip does not have',
+      edit('add', null, { dayNumber: 3, stop: stop('Capitoline Museums') }),
+      'which day',
+    ],
+    ['a stop that is not in the trip', edit('remove', 'act-99'), 'not in the trip'],
+    ['no stop at all', edit('retime', null, { startTime: '18:00' }), 'not in the trip'],
+  ])('says what is wrong with an edit for %s, and lets the model try again', async (_what, bad, reason) => {
+    const good = edit('add', null, { dayNumber: 2, stop: stop('Capitoline Museums') });
+    const { deps, prompts } = editing([bad], [good]);
+    const result = await refine({ itinerary: trip, instruction: 'one more museum' }, { deps });
+    expect(prompts[1]).toContain(reason);
+    expect(titlesOf(result.itinerary)[1]).toContain('Capitoline Museums');
+
+    const { deps: stubborn } = editing([bad]);
+    const refused = await refine({ itinerary: trip, instruction: 'one more museum' }, { deps: stubborn });
+    expect(refused.itinerary).toEqual(trip);
+    expect(refused.changeSummary).toContain(reason);
+  });
+
+  it('does not leave a stop on its day in silence when it cannot go to the one asked for', async () => {
+    const { deps } = editing([edit('move', idOf('Trevi Fountain'), { dayNumber: 7 })]);
+    const result = await refine({ itinerary: trip, instruction: 'Trevi on day 7' }, { deps });
+    expect(result.itinerary).toEqual(trip);
+    expect(result.changeSummary).toBe('No changes were made. This trip has no day 7.');
+  });
+
   it('asks no third time', async () => {
     const itinerary = withFlags('Trevi Fountain', { isLocked: true });
     const { deps, calls } = editing([edit('remove', idOf('Trevi Fountain'))]);
@@ -244,6 +273,28 @@ describe('refineTrip: scope and checks', () => {
     expect(moved).toMatchObject({ id: idOf('Trevi Fountain'), userNotes: 'Meet Anna here' });
     expect(titlesOf(result.itinerary).flat()).toHaveLength(titlesOf(trip).flat().length);
     expect(result.changeSummary).toContain('Moved Trevi Fountain from day 1 to day 2.');
+  });
+
+  it('does not take a stop for its neighbor of nearly the same name', async () => {
+    const places = fakePlaces([
+      ...romePlaces(),
+      { name: 'Trevi Market', location: near(0.003) },
+      { name: 'Piazza Corvo', location: near(0.002, 0.002) },
+    ]);
+    const { llm } = editing([
+      edit('remove', idOf('Trevi Fountain')),
+      edit('add', null, { dayNumber: 1, stop: stop('Trevi Market') }),
+      edit('add', null, { dayNumber: 2, stop: stop('Piazza Corvo') }),
+    ]);
+    const { itinerary, changeSummary } = await refine(
+      { itinerary: trip, instruction: 'swap the fountain for the market, and add the square' },
+      { deps: testDeps({ llm, places }) },
+    );
+    const titles = titlesOf(itinerary).flat();
+    expect(titles).not.toContain('Trevi Fountain');
+    expect(titles).toContain('Trevi Market');
+    expect(titles).toContain('Piazza Corvo');
+    expect(changeSummary).not.toContain('already in the trip');
   });
 
   it('keeps no title or sentence about a stop that has left the day', async () => {

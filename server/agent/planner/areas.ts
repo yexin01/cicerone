@@ -124,6 +124,9 @@ const describe = (found: GeocodeResult | undefined) => cleanName(found?.displayN
 /** What people write between two destinations, in some of the languages that share our alphabet. */
 const BETWEEN = /\s*(?:[;:&+/|]|→|->)\s*|\s+(?:[-–—]|and|then|to|und|et|y|e)\s+/i;
 
+/** "Rome and Florence", but also "Bosnia and Herzegovina": only the map can tell those apart. */
+export const namesSeveral = (destination: string): boolean => BETWEEN.test(destination);
+
 const partsOf = (text: string, by: RegExp | string) =>
   text
     .split(by)

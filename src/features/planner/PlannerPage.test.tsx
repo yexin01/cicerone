@@ -47,7 +47,8 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/plan');
   // only the calendar is frozen; timers run as usual
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+  // local noon: the form counts from the traveler's own date
+  vi.setSystemTime(new Date(2026, 4, 1, 12));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -126,9 +127,28 @@ describe('the planner form', () => {
     await user.keyboard('Rom');
     // the list may also offer the text as typed; the first row is the suggestion
     await screen.findAllByRole('option', { name: /Rom/ });
-    await user.keyboard('{ArrowDown}{Enter}{Enter}');
+    await user.keyboard('{ArrowDown}{Enter}');
+    submit().focus();
+    await user.keyboard('{Enter}');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.input.destinationPlace?.placeId).toBe('osm:node/1');
+  });
+
+  it('does not take Enter in a box with suggestions for the start of a plan', async () => {
+    const sent = planning();
+    const { user } = open();
+    await ready();
+    await user.type(destination(), 'Rom{Enter}');
+    await screen.findAllByRole('option', { name: /Rom/ });
+    await user.keyboard('{Enter}');
+    await user.keyboard('{ArrowDown}{Enter}{Enter}');
+    expect(screen.queryByRole('heading', { name: /^Planning/ })).not.toBeInTheDocument();
+    expect(destination()).toHaveFocus();
+    expect(sent).toEqual([]);
+
+    // in a plain box it does what it does in every form
+    await user.type(screen.getByRole('textbox', { name: /Budget/ }), '900{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
   });
 
   it('starts from the profile and lets one trip differ without changing it', async () => {
@@ -487,6 +507,28 @@ describe('planning', () => {
     await user.dblClick(submit());
     await requested(stream);
     expect(sent).toHaveLength(1);
+  });
+
+  it('does not plan a trip of one day that is left before it is reached', async () => {
+    const sent = planning();
+    const { user } = open();
+    const days = screen.getByRole('spinbutton', { name: 'Days' });
+    await user.clear(days);
+    await user.type(days, '1');
+    await user.click(screen.getByRole('button', { name: /Getting there and away/ }));
+    fireEvent.change(screen.getByLabelText(/^Arrival time/), { target: { value: '18:00' } });
+    fireEvent.change(screen.getByLabelText(/^Departure time/), { target: { value: '10:00' } });
+    // an answer that is refused is on screen, whatever was folded away
+    await user.click(screen.getByRole('button', { name: /Getting there and away/ }));
+    await ask(user);
+    const departure = await screen.findByLabelText(/^Departure time/);
+    expect(departure).toHaveFocus();
+    expect(departure).toHaveAccessibleDescription(/before you arrive/);
+    expect(sent).toEqual([]);
+
+    fireEvent.change(departure, { target: { value: '22:00' } });
+    await user.click(submit());
+    await waitFor(() => expect(sent).toHaveLength(1));
   });
 
   it('can be cancelled, keeping the details and saving nothing', async () => {

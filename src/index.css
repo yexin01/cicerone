@@ -582,7 +582,11 @@
 @media (max-width: 767.98px) {
   :root:has([data-tabbar]) {
     --toast-offset: var(--tabbar-height);
-    scroll-padding-bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(var(--toast-offset) + env(safe-area-inset-bottom, 0px));
+  }
+  /* the same for a large button that is pinned above the tab bar */
+  :root:has([data-pinned-button]) {
+    --toast-offset: calc(var(--tabbar-height) + 4.25rem);
   }
 }
 
