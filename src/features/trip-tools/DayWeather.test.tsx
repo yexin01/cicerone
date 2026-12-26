@@ -119,6 +119,12 @@ describe('DayWeather', () => {
     expect(screen.getByRole('button', { name: 'Ask Cicerone to plan around the heat' })).toBeVisible();
   });
 
+  it('makes nothing up about a sky the service did not describe', async () => {
+    answering({ condition: 'unknown' });
+    show();
+    expect(await screen.findByText('Conditions unknown')).toBeVisible();
+  });
+
   it('is a small line without controls in the narrow form', async () => {
     answering({ condition: 'rain', precipProbability: 80 });
     show({ compact: true, narrow: true });
