@@ -98,6 +98,25 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(stopNamed(itinerary, 'Capitoline Museums').estimatedCost).toBe(0);
   });
 
+  it('takes a must-see for what it is: a bath is no bar, and a market no lunch', async () => {
+    const places = [
+      { name: 'Terme di Roma', location: near(0.003), types: ['public_bath', 'amenity=public_bath'] },
+      { name: 'Campo Mercato', location: near(0.004), types: ['market', 'food', 'amenity=marketplace'] },
+      { name: 'Gran Museo', location: near(0.005), types: ['tourist_attraction', 'cafe', 'museum'] },
+    ];
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Pantheon')]])),
+      places: fakePlaces([...romePlaces(), ...places]),
+    });
+    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo';
+    const { itinerary } = await plan({ durationDays: 1, mustVisit }, { deps });
+    expect(stopNamed(itinerary, 'Terme di Roma').type).toBe('leisure');
+    expect(stopNamed(itinerary, 'Campo Mercato').type).toBe('shopping');
+    expect(stopNamed(itinerary, 'Gran Museo').type).toBe('culture');
+    // nothing of it is an evening out
+    expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
+  });
+
   it('cuts an overloaded day to something that fits, keeping the must-see', async () => {
     const names = romePlaces()
       .map((p) => p.name)

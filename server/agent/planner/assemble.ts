@@ -10,6 +10,7 @@ import type {
   LatLng,
   OpeningHours,
   PlaceDetails,
+  PlaceSummary,
   TravelPreferences,
 } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
@@ -20,7 +21,7 @@ import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
-import { tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
+import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
 import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
 import { includesPlaceName, isPlaceholderName, nameKey, words } from './text.ts';
@@ -114,14 +115,23 @@ function withoutStrays<T extends { day: DraftDay; resolution: Resolution }>(look
   });
 }
 
-const kindOfPlace = (types: readonly string[] = []): StopType => {
-  const has = (...wanted: string[]) => types.some((t) => wanted.some((w) => t.includes(w)));
-  if (has('night_club', 'bar', 'pub')) return 'nightlife';
-  if (has('restaurant', 'cafe', 'food', 'bakery')) return 'food';
-  if (has('park', 'viewpoint', 'natural', 'garden', 'beach')) return 'nature';
-  if (has('shopping', 'market', 'store', 'shop')) return 'shopping';
-  return 'culture';
-};
+/** What the types of a place make of it; the first that fits counts. */
+const KINDS: [StopType, RegExp][] = [
+  ['culture', kindWords('museum|gallery|church|temple|shrine|castle|palace|monument|theat(?:er|re)')],
+  // somewhere to look around, though people eat there too
+  ['shopping', kindWords('market|marketplace|bazaar')],
+  ['nightlife', kindWords('night_club|nightclub|bar|pub')],
+  ['food', kindWords('restaurant|cafe|coffee|food|bakery')],
+  ['leisure', kindWords('bath|spa|sauna|hot_spring|(?:theme|amusement|water)_park|zoo|aquarium')],
+  ['nature', kindWords('park|viewpoint|natural|garden|beach')],
+  ['shopping', kindWords('shopping|store|shop|mall')],
+];
+
+function kindOfPlace(place: PlaceSummary | undefined): StopType {
+  const kindOf = (types: readonly string[]) =>
+    KINDS.find(([, words]) => types.some((t) => words.test(t)))?.[0];
+  return (place?.primaryType && kindOf([place.primaryType])) || kindOf(place?.types ?? []) || 'culture';
+}
 
 /** Why a real place still cannot go into this traveler's plan. */
 export function unsuitable(
@@ -366,7 +376,7 @@ function addMissingWishes(
         {
           name: wish.name,
           query: wish.name,
-          type: kindOfPlace(place?.types),
+          type: kindOfPlace(place),
           durationMinutes: 90,
           indoor: true,
           mustBook: false,
