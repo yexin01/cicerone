@@ -188,6 +188,14 @@ describe('text files', () => {
     });
   });
 
+  it('reads a list that Excel saved in the old Windows encoding', async () => {
+    const bytes = Uint8Array.from('Name\nCafé de Flore\nMünster', (c) => c.charCodeAt(0));
+    expect((await readTextFile(new File([bytes], 'list.csv'))).text).toBe('Name\nCafé de Flore\nMünster');
+    // one broken character in a file that is fine otherwise
+    const cut = new File(['Café, Münster ', Uint8Array.of(0xc3)], 'cut.csv');
+    expect((await readTextFile(cut)).text).toBe('Café, Münster \uFFFD');
+  });
+
   it('refuses what has no text in it', async () => {
     await expect(readTextFile(new File([''], 'a.txt'))).rejects.toThrow('empty');
     await expect(readTextFile(new File(['PK\u0003\u0004\u0000\u0000'], 'a.txt'))).rejects.toThrow('not text');

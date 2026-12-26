@@ -66,6 +66,13 @@ function readAs(file: Blob, how: 'text' | 'dataUrl' | 'buffer'): Promise<string 
   });
 }
 
+/** The text of a file. Spreadsheets on Windows still save a plain CSV in the encoding of old. */
+async function textOf(file: Blob): Promise<string> {
+  const text = await readAs(file, 'text');
+  const garbled = text.includes('\uFFFD') && !/[\u0080-\uFFFC]/.test(text);
+  return garbled ? new TextDecoder('windows-1252').decode(await readAs(file, 'buffer')) : text;
+}
+
 export interface TextFile {
   text: string;
   /** Said when only part of a large file is sent. */
@@ -182,7 +189,7 @@ export async function readTextFile(file: File, near?: LatLng): Promise<TextFile>
       'That file is too large to read here. Export a shorter list and add that instead.',
     );
   }
-  const text = (await readAs(file, 'text')).replace(/^\uFEFF/, '').trim();
+  const text = (await textOf(file)).replace(/^\uFEFF/, '').trim();
   if (!text) throw new AttachmentError('That file is empty.');
   if (text.slice(0, 4000).includes('\u0000')) {
     throw new AttachmentError('That file is not text, so there is nothing to read in it.');
