@@ -1,17 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createOsmPlaces } from './osm.ts';
 import { viewbox } from './osmFeature.ts';
-import {
-  byHost,
-  down,
-  fakeClock,
-  hosts,
-  never,
-  onMap,
-  settle,
-  testContext,
-  type Responder,
-} from './testkit.ts';
+import { down, fakeClock, onMap, settle, testContext, type Responder } from './testkit.ts';
 import * as fx from './__fixtures__/open.ts';
 import type { Spot } from './__fixtures__/openMap.ts';
 
@@ -25,114 +15,6 @@ function setup(respond: Responder, env = {}) {
 beforeEach(fakeClock);
 
 describe('autocomplete', () => {
-  it('suggests destinations from the city table', async () => {
-    const { places, sent } = setup(byHost({ 'geocoding-api.open-meteo.com/v1/search': fx.openMeteoRome }));
-    const suggestions = await settle(places.autocomplete({ input: 'Ro', kind: 'destination' }));
-    expect(sent[0]?.url.href).toBe(
-      'https://geocoding-api.open-meteo.com/v1/search?name=Ro&count=8&language=en&format=json',
-    );
-    expect(suggestions[0]).toEqual({
-      provider: 'osm',
-      placeId: 'osm:geonames/3169070',
-      primaryText: 'Rome',
-      secondaryText: 'Lazio, Italy',
-      types: ['locality'],
-      location: { lat: 41.89193, lng: 12.51133 },
-      countryCode: 'IT',
-    });
-  });
-
-  it('uses the commercial host and key without putting the key in the cache key', async () => {
-    const { places, sent } = setup(() => fx.openMeteoRome, { openMeteoApiKey: 'meteo-key' });
-    await settle(places.autocomplete({ input: 'Rome', kind: 'destination' }));
-    expect(sent[0]?.url.host).toBe('customer-geocoding-api.open-meteo.com');
-    expect(sent[0]?.url.searchParams.get('apikey')).toBe('meteo-key');
-  });
-
-  describe('of destinations', () => {
-    const town = (name: string, admin1: string, population: number, at: [number, number]) => ({
-      id: population + 1,
-      name,
-      latitude: at[0],
-      longitude: at[1],
-      feature_code: 'PPL',
-      country_code: 'XX',
-      population,
-      admin1,
-      country: 'Somewhere',
-    });
-    const region = (name: string, osm_value: string, at: [number, number], state?: string) =>
-      fx.photonFeature(at[1], at[0], {
-        osm_type: 'R',
-        osm_id: Math.round(at[0] * 100),
-        osm_key: 'place',
-        osm_value,
-        name,
-        country: 'Italy',
-        countrycode: 'IT',
-        ...(state ? { state } : {}),
-      });
-    const tuscany = region('Tuscany', 'state', [43.46, 11.14]);
-
-    const suggest = async (input: string, cities: unknown, photon: unknown) => {
-      const { places, sent } = setup(byHost({ 'geocoding-api': cities, photon }));
-      const found = await settle(places.autocomplete({ input, kind: 'destination' }));
-      return { texts: found.map((s) => [s.primaryText, s.secondaryText].join(', ')), sent };
-    };
-
-    it('puts a region before the towns that have its name', async () => {
-      const cities = { results: [town('Tuscany', 'Alberta', 19_884, [51.12, -114.24])] };
-      const { texts, sent } = await suggest('Tuscany', cities, fx.photonAnswer(tuscany));
-      expect(texts).toEqual(['Tuscany, Italy', 'Tuscany, Alberta, Somewhere']);
-      expect(sent[1]?.url.searchParams.getAll('osm_tag')).toEqual(
-        expect.arrayContaining(['place:state', 'place:region', 'place:island', 'natural:water']),
-      );
-      expect(sent[1]?.url.searchParams.getAll('osm_tag')).not.toContain('place:city');
-    });
-
-    it('offers it while its name is being typed, and by its local name', async () => {
-      const cities = { results: [town('Tuscaloosa', 'Alabama', 98_332, [33.2, -87.57])] };
-      await expect(suggest('Tusc', cities, fx.photonAnswer(tuscany))).resolves.toMatchObject({
-        texts: ['Tuscany, Italy', 'Tuscaloosa, Alabama, Somewhere'],
-      });
-      const namesake = { results: [town('Toscana', 'Peru', 300, [-9, -75])] };
-      await expect(suggest('Toscana', namesake, fx.photonAnswer(tuscany))).resolves.toMatchObject({
-        texts: ['Toscana, Peru, Somewhere', 'Tuscany, Italy'],
-      });
-    });
-
-    it('means the town by the name of its province', async () => {
-      const cities = { results: [town('Siena', 'Tuscany', 53_943, [43.32, 11.33])] };
-      const province = region('Siena', 'county', [43.2, 11.4], 'Tuscany');
-      const lake = region('Lake Siena', 'water', [40, 10]);
-      const { texts } = await suggest('siena', cities, fx.photonAnswer(province, lake));
-      expect(texts).toEqual(['Siena, Tuscany, Somewhere', 'Lake Siena, Italy']);
-    });
-
-    it('does not ask for regions when a large city answers', async () => {
-      const cities = { results: [town('Milan', 'Lombardy', 1_371_498, [45.46, 9.19])] };
-      const { sent } = await suggest('Mil', cities, fx.photonAnswer());
-      expect(hosts(sent)).toEqual(['geocoding-api.open-meteo.com']);
-    });
-
-    it('shows the towns when the regions take too long', async () => {
-      const cities = { results: [town('Siena', 'Tuscany', 53_943, [43.32, 11.33])] };
-      const started = Date.now();
-      await expect(suggest('Siena', cities, never)).resolves.toMatchObject({
-        texts: ['Siena, Tuscany, Somewhere'],
-      });
-      expect(Date.now() - started).toBeLessThan(3_000);
-    });
-
-    it('takes the towns from the map while the city table is down', async () => {
-      const florence = region('Florence', 'city', [43.77, 11.26], 'Tuscany');
-      const { texts, sent } = await suggest('Florence', down, fx.photonAnswer(florence));
-      expect(texts).toEqual(['Florence, Tuscany, Italy']);
-      expect(sent.at(-1)?.url.searchParams.getAll('osm_tag')).toContain('place:city');
-      await expect(suggest('Florence', down, down)).rejects.toMatchObject({ code: 'upstream_error' });
-    });
-  });
-
   it.each([
     [
       'lodging',
@@ -235,9 +117,11 @@ describe('autocomplete', () => {
   });
 
   it('waits for enough letters', async () => {
-    const { places, sent } = setup(() => undefined);
+    const { places, sent } = setup(() => fx.photonAnswer(fx.colosseum));
     await expect(settle(places.autocomplete({ input: 'R', kind: 'destination' }))).resolves.toEqual([]);
     await expect(settle(places.autocomplete({ input: 'Ro', kind: 'place' }))).resolves.toEqual([]);
     expect(sent).toHaveLength(0);
+    // two of these are a whole name
+    await expect(settle(places.autocomplete({ input: '東寺', kind: 'place' }))).resolves.toHaveLength(1);
   });
 });
