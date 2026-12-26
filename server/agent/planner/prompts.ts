@@ -305,6 +305,8 @@ export function parsePrompt(args: { text: string; today: string; profile?: Trave
     contract: [
       'Fill in only what the text says or clearly implies; use null or an empty list otherwise.',
       'Never invent dates. Resolve relative dates ("next Friday", "in May") against today, always in the future.',
+      'whenWords: the words of the text that say when the trip is, copied exactly; null, and no dates, when it does not say.',
+      'monthOnly: true when they name just a month or a season ("in May", "this summer"), so that the day is your guess; false when they say more ("late May", "from the 3rd", "at Easter").',
       'budgetAmount is for everyone together and the whole trip: multiply an amount per person or per day.',
       `interests must be chosen from: ${interests}.`,
     ].join(' '),

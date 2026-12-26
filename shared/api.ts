@@ -343,6 +343,8 @@ export type ParseTripRequest = z.infer<typeof ParseTripRequestSchema>;
 
 export const ParseTripResponseSchema = z.object({
   draft: TripInputSchema.partial(),
+  /** The text names a month or a season and no day: `draft.startDate` is some day in it. */
+  monthOnly: z.boolean().optional(),
   /** Names of important fields the text did not specify, e.g. `startDate`. */
   missing: z.array(z.string()).default([]),
   /** At most one or two clarifying questions worth asking. */

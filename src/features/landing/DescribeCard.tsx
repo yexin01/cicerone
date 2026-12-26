@@ -49,7 +49,7 @@ export function DescribeCard() {
       { text: description, today: todayInTimeZone(), profile: getProfileForRequest() },
       {
         onSuccess: (response) => {
-          startFromDescription(response, description);
+          startFromDescription(response);
           toPlanner();
         },
       },
@@ -58,7 +58,7 @@ export function DescribeCard() {
 
   // The text is not lost when it cannot be read: it goes along as the notes of the form.
   const useForm = () => {
-    startFromDescription({ draft: { notes: text.trim() }, missing: [], questions: [] }, text);
+    startFromDescription({ draft: { notes: text.trim() }, missing: [], questions: [] });
     toPlanner();
   };
 

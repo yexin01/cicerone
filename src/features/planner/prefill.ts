@@ -34,50 +34,17 @@ function replaceDraft(next: PlannerDraft, intake: Pick<Intake, 'source' | 'open'
   saveDraft({ ...next, revision, intake: { ...intake, revision, replaced } });
 }
 
-const { raw } = String;
-const MONTHS =
-  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-const DAY_NUMBER = '(?:0?[1-9]|[12]\\d|3[01])';
-/** A number that counts something else: "in May 5 days", "in May 1,500 euros". */
-const NOT_A_COUNT = raw`(?![.,]?\d|(?:\s*(?:-|–|to|or)\s*\d{1,2})?[\s-]*(?:[€$£]|(?:days?|nights?|weeks?|people|persons?|adults?|kids?|child(?:ren)?|friends?|couples?|families|of us|travell?ers?|stars?|euros?|dollars?|pounds?|eur|usd|gbp)\b))`;
-
-/** Words that name a day, not just a part of the year. */
-const DAY = new RegExp(
-  [
-    raw`\b\d{4}-\d{2}-\d{2}\b`,
-    // "10/05", but not "24/7"; "3.5." and "12.07.2027", but not "12.50" or "1.200"
-    raw`(?<![\d.,/])(?!24/7\b)${DAY_NUMBER}/${DAY_NUMBER}(?!\d)`,
-    raw`(?<![\d.,/])${DAY_NUMBER}\.\s?${DAY_NUMBER}\.(?!\d{3}\b)`,
-    // "the 3rd", but not "our 10th anniversary"
-    raw`\b${DAY_NUMBER}(?:st|nd|rd|th)\b(?!\s+(?:birthday|anniversary|century|time|visit|trip|arrondissement|district|floor))`,
-    raw`\b(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`,
-    // "next weekend", but not "a long weekend"
-    raw`(?<!\b(?:an?|long)\s+)\bweekend\b`,
-    raw`\b(?:next week|in \w+ (?:days?|weeks?))\b`,
-    raw`\b${DAY_NUMBER}\s+(?:of\s+)?${MONTHS}\b`,
-    raw`\b${MONTHS}\.?\s+${DAY_NUMBER}\b${NOT_A_COUNT}`,
-  ].join('|'),
-  'i',
-);
-/** "Late May" is not among these: the day the parser picked for it says more than the month does. */
-const LOOSE = new RegExp(
-  raw`\b(?:in|during|around|this|next)\s+(?:${MONTHS}|spring|summer|autumn|fall|winter)\b`,
-  'i',
-);
-
-/** "In May": the parser has to pick a day for it, the form should not pretend that one was said. */
-export const namesOnlyAMonth = (text: string): boolean => LOOSE.test(text) && !DAY.test(text);
-
 const union = (a: readonly string[] | undefined, b: readonly string[]): string[] => [
   ...new Set([...(a ?? []), ...b]),
 ];
 
-export function startFromDescription({ draft, missing, questions }: ParseTripResponse, text: string): void {
+export function startFromDescription({ draft, monthOnly, missing, questions }: ParseTripResponse): void {
   const profile = useProfileStore.getState().profile;
   const next = emptyDraft();
   if (draft.destination) next.destination = { name: draft.destination };
   if (draft.startDate) {
-    if (namesOnlyAMonth(text)) {
+    // a day was picked for "in May": the form does not pretend that it was said
+    if (monthOnly) {
       next.dateMode = 'month';
       next.month = monthOf(draft.startDate);
     } else next.startDate = draft.startDate;
