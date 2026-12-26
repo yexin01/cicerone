@@ -37,9 +37,11 @@ export function StopMenu({ activity, index, count }: { activity: Activity; index
         </IconButton>
       }
     >
-      <MenuItem icon={<MapIcon aria-hidden="true" />} onSelect={() => showOnMap(activity.id)}>
-        Show on map
-      </MenuItem>
+      {activity.coordinates || activity.place ? (
+        <MenuItem icon={<MapIcon aria-hidden="true" />} onSelect={() => showOnMap(activity.id)}>
+          Show on map
+        </MenuItem>
+      ) : null}
       <MenuItem icon={<MessageCircle aria-hidden="true" />} onSelect={() => actions.ask(activity.id)}>
         Ask Cicerone
       </MenuItem>
