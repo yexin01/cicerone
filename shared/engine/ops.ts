@@ -554,15 +554,19 @@ function updateTrip(state: State, op: Extract<ItineraryOp, { op: 'update_trip' }
   state.tripChanged = true;
 }
 
+/** An emptied title is no title. */
 function updateDay(state: State, op: Extract<ItineraryOp, { op: 'update_day' }>): void {
   const day = findDay(state, op.dayNumber);
-  const patch = Object.fromEntries(
-    Object.entries(op.patch).filter(
-      ([key, v]) => v !== undefined && v !== day.plan[key as 'title' | 'summary'],
-    ),
+  const plan = { ...day.plan };
+  const changed = (['title', 'summary'] as const).filter(
+    (key) => op.patch[key] !== undefined && op.patch[key] !== (plan[key] ?? ''),
   );
-  if (Object.keys(patch).length === 0) return;
-  day.plan = { ...day.plan, ...patch };
+  if (changed.length === 0) return;
+  for (const key of changed) {
+    if (op.patch[key]) plan[key] = op.patch[key];
+    else delete plan[key];
+  }
+  day.plan = plan;
   touch(day, false);
 }
 

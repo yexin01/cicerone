@@ -1252,6 +1252,12 @@ export interface TripWarnings {
 
 const NO_WARNINGS: TripWarnings = { trip: [], byActivity: {}, score: 100, count: 0 };
 
+/**
+ * Worked out here from the trip as it is now. The server's copy is from when it answered: with new
+ * fares since, the plan would be over its budget twice, by two amounts.
+ */
+const WORKED_OUT_HERE: ReadonlySet<string> = new Set(['over_budget', 'outside_day_window']);
+
 export function tripWarningsOf(
   trip: Itinerary | undefined,
   server: ActivityWarning[] = [],
@@ -1260,7 +1266,8 @@ export function tripWarningsOf(
   if (!trip) return NO_WARNINGS;
   const result = validateItinerary(trip, { preferences: effectivePreferences(trip, profile) });
   const seen = new Set<string>();
-  const overall = [...result.trip, ...server].filter((w) => {
+  const told = server.filter((w) => !WORKED_OUT_HERE.has(w.code));
+  const overall = [...result.trip, ...told].filter((w) => {
     const key = `${w.code}|${w.message}`;
     return seen.has(key) ? false : Boolean(seen.add(key));
   });

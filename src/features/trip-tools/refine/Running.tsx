@@ -15,20 +15,36 @@ const STAGES: Array<[PlanStage, string]> = [
   ['routes', 'Updating travel times'],
   ['finalize', 'Saving the changes'],
 ];
+/** An empty day has nothing to change yet. */
+const PLANNING: typeof STAGES = [['draft', 'Choosing the stops'], ...STAGES.slice(1)];
 
-export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel: () => void }) {
-  const current = STAGES.find(([id]) => id === run.stage);
+/** The server opens each step with its name, which is on the screen already. */
+const isNews = (message: string) => !STAGES.some(([, title]) => message.startsWith(title));
+
+export function Running({
+  run,
+  unplanned,
+  onCancel,
+}: {
+  run: PlanRun<RefineInput>;
+  unplanned: boolean;
+  onCancel: () => void;
+}) {
+  const label = unplanned ? 'Planning' : 'Re-planning';
+  const steps = unplanned ? PLANNING : STAGES;
+  const current = steps.find(([id]) => id === run.stage);
+  const message = run.messages.at(-1);
   const cancel = useRef<HTMLButtonElement>(null);
   useClaimFocus(cancel);
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="rounded-lg bg-muted p-3 break-words">“{run.request.instruction}”</p>
-      <Progress label="Re-planning" value={Math.round(run.progress * 100)} showValue />
+      <Progress label={label} value={Math.round(run.progress * 100)} showValue />
       <p role="status" className="sr-only">
         {current ? current[1] : 'Starting'}
       </p>
-      <ol aria-label="Re-planning steps" className="flex flex-col gap-2">
-        {STAGES.map(([id, title]) => {
+      <ol aria-label={`${label} steps`} className="flex flex-col gap-2">
+        {steps.map(([id, title]) => {
           const state = run.stages[id];
           const active = state === 'start';
           return (
@@ -57,10 +73,8 @@ export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel
                           : ', waiting'}
                   </span>
                 </span>
-                {active && run.messages.length ? (
-                  <span className="text-caption break-words text-muted-foreground">
-                    {run.messages.at(-1)}
-                  </span>
+                {active && message && isNews(message) ? (
+                  <span className="text-caption break-words text-muted-foreground">{message}</span>
                 ) : null}
               </span>
             </li>

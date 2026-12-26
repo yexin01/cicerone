@@ -22,21 +22,29 @@ export interface Outcome {
 
 export const useOutcomeStore = create<Record<string, Outcome>>()(() => ({}));
 
+/** Nothing is planned yet on the day, or on any day: there is something to plan, not to change. */
+export function isUnplanned(trip: Itinerary, dayNumber: number | undefined): boolean {
+  const days = trip.days.filter((d) => dayNumber === undefined || d.dayNumber === dayNumber);
+  return days.length > 0 && days.every((d) => d.activities.length === 0);
+}
+
 /** Open dialogs per trip. */
 const watching = new Map<string, number>();
 
 /** Stops what is still running, and forgets what has been seen. */
 function leave(tripId: string): void {
   const { refinements, cancel, dismiss } = useGenerationStore.getState();
-  const status = refinements[tripId]?.status;
-  if (status === 'running') {
+  const run = refinements[tripId];
+  if (run?.status === 'running') {
+    const trip = useTripsStore.getState().trips[tripId];
+    const planning = trip && isUnplanned(trip, run.request.dayNumber) ? 'Planning' : 'Re-planning';
     cancel(tripId);
-    toast.info('Re-planning stopped', {
-      id: `refining-${tripId}`,
-      description: 'Your plan is as it was. Open Re-plan to start again.',
-    });
     // A stopped run is kept, so that its wording is there the next time.
-  } else if (status === 'succeeded' || status === 'failed') dismiss(tripId);
+    toast.info(`${planning} stopped`, {
+      id: `refining-${tripId}`,
+      description: 'Your plan is as it was. What you asked for is kept for when you open this again.',
+    });
+  } else if (run?.status === 'succeeded' || run?.status === 'failed') dismiss(tripId);
 }
 
 /** Held by an open dialog. When the last one goes, so does the request behind it. */
