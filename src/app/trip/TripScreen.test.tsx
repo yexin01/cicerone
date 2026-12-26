@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Activity, Itinerary } from '../../../shared/schemas.ts';
 import { setViewport } from '../../components/ui/testing/environment.ts';
 import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
@@ -126,6 +127,27 @@ describe('TripScreen', () => {
     open('booked');
     expect(screen.getByRole('button', { name: /^Trip health: ?1 note$/ })).toBeVisible();
     expect(panelButton('Health')).toHaveAccessibleName('Health');
+  });
+
+  it('calls a plan free of problems only once somebody has looked', () => {
+    const found = (id: string, overrides: Partial<Itinerary>) => {
+      const trip = sampleItinerary({ id, ...overrides });
+      const days = trip.days.map((day) => ({
+        ...day,
+        activities: day.activities.map((a): Activity => ({
+          ...a,
+          place: { provider: 'osm', id: `osm:node/${a.id}` },
+          verification: 'verified',
+        })),
+      }));
+      useTripsStore.getState().createTrip({ ...trip, days });
+      return open(id);
+    };
+    const never = found('never-looked', {});
+    expect(screen.getByRole('button', { name: /^Trip health: ?No problems so far$/ })).toBeVisible();
+    never.unmount();
+    found('looked', { verifiedAt: new Date().toISOString() });
+    expect(screen.getByRole('button', { name: /^Trip health: ?No problems found$/ })).toBeVisible();
   });
 
   it('renames the trip as an undoable edit', async () => {
