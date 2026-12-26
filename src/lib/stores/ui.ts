@@ -1,13 +1,14 @@
 /**
  * View state shared by the itinerary list, the map, the side panels and the chat of the trip
  * workspace. It describes one trip at a time (`resetForTrip`). Only the distance units and the map
- * visibility are persisted; everything else may hold provider content and stays in memory.
+ * visibility are persisted, and the day shown for as long as the tab lives; everything else may hold
+ * provider content and stays in memory.
  */
 
 import { create } from 'zustand';
 import { z } from 'zod';
 import type { LatLng, PlaceRef, PlaceSummary } from '../../../shared/schemas.ts';
-import { browserStorage, parseJson, readItem, watchStorage, writeItem } from './persistence.ts';
+import { browserStorage, parseJson, readItem, tabStorage, watchStorage, writeItem } from './persistence.ts';
 import { useProfileStore } from './profile.ts';
 
 export const UI_STORAGE_KEY = 'cicerone.ui.v1';
@@ -106,6 +107,17 @@ function readPersisted(): z.infer<typeof PersistedSchema> {
   return parsed.success ? parsed.data : { units: null, mapVisible: true };
 }
 
+const DAY_KEY = 'cicerone.day.v1';
+const ShownDaySchema = z.object({ tripId: z.string(), dayNumber: z.number() });
+
+/** A phone drops a page behind another app and loads it again on the way back. */
+function dayShownBefore(tripId: string | null): number | null {
+  const storage = tabStorage();
+  const raw = storage ? readItem(storage, DAY_KEY) : null;
+  const { data } = ShownDaySchema.safeParse(raw ? parseJson(raw) : null);
+  return data?.tripId === tripId ? data.dayNumber : null;
+}
+
 /** Everything that means nothing on another trip. */
 const forNoTrip = () => ({
   selectedDayNumber: null,
@@ -136,10 +148,11 @@ export const useUiStore = create<UiState>()((set, get) => {
     ...readPersisted(),
 
     resetForTrip: (tripId) => {
-      const current = get().tripId;
+      const { tripId: current, selectedDayNumber } = get();
       if (tripId === current) return;
       // Coming from no trip at all, what was just asked for (e.g. a chat question) is kept.
-      set(current === null ? { tripId } : { ...forNoTrip(), tripId });
+      if (current === null) set({ tripId, selectedDayNumber: selectedDayNumber ?? dayShownBefore(tripId) });
+      else set({ ...forNoTrip(), tripId });
     },
     selectDay: (dayNumber) =>
       set((s) =>
@@ -188,6 +201,12 @@ export const useUiStore = create<UiState>()((set, get) => {
 });
 
 watchStorage([UI_STORAGE_KEY], () => useUiStore.setState(readPersisted()));
+
+useUiStore.subscribe(({ tripId, selectedDayNumber: dayNumber }, before) => {
+  if (tripId === null || (tripId === before.tripId && dayNumber === before.selectedDayNumber)) return;
+  const storage = tabStorage();
+  if (storage) writeItem(storage, DAY_KEY, JSON.stringify({ tripId, dayNumber }));
+});
 
 /** For tests and sign-out. */
 export function resetUiStore(): void {
