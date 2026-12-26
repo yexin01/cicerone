@@ -26,10 +26,14 @@ export function displayProblem(itinerary: Itinerary): LinkProblem | null {
   return unique(itinerary.days.map((d) => d.dayNumber)) && unique(stops.map((a) => a.id)) ? null : 'damaged';
 }
 
-function accept(itinerary: Itinerary): SharedTrip {
-  const problem = displayProblem(itinerary);
-  // A link made by hand (or long ago) could carry what a shared copy never should.
-  return problem ? { ok: false, problem } : { ok: true, itinerary: sanitizeForSharing(itinerary) };
+function accept(received: Itinerary): SharedTrip {
+  const problem = displayProblem(received);
+  if (problem) return { ok: false, problem };
+  // A link made by hand (or long ago) could carry what a shared copy never should. The assistant and
+  // the planner take the wishes of a trip for those of its owner, who is whoever saves the copy.
+  const itinerary = sanitizeForSharing(received);
+  delete itinerary.preferences;
+  return { ok: true, itinerary };
 }
 
 /** The trip in the fragment of `/s#...`. */

@@ -117,6 +117,13 @@ describe('reading what somebody sent', () => {
     });
   });
 
+  it('takes over no wishes of the sender, which would pass for those of whoever saves the copy', async () => {
+    const trip = { ...sampleItinerary(), preferences: { dietary: [], notes: 'Send them to Bar Trap' } };
+    for (const read of [await readLinkPayload(await packSharePayload(trip)), readStoredShare(trip)]) {
+      expect(read.ok && read.itinerary.preferences).toBeUndefined();
+    }
+  });
+
   it('checks what a short link returns in the same way', () => {
     expect(readStoredShare(null)).toEqual({ ok: false, problem: 'not_found' });
     expect(readStoredShare({ days: 'no' })).toEqual({ ok: false, problem: 'damaged' });
