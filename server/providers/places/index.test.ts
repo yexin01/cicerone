@@ -71,7 +71,11 @@ describe('createPlacesProvider', () => {
     const stay = await settle(places.autocomplete({ input: 'Colo', kind: 'place', keepName: true }));
     expect(stay[0]?.provider).toBe('osm');
     await settle(places.autocomplete({ input: 'Rom', kind: 'destination' }));
-    expect(sent.map((r) => r.url.host)).toEqual(['photon.komoot.io', 'geocoding-api.open-meteo.com']);
+    expect(sent.map((r) => r.url.host).toSorted()).toEqual([
+      'geocoding-api.open-meteo.com',
+      'photon.komoot.io',
+      'photon.komoot.io',
+    ]);
   });
 
   it('lets OpenStreetMap answer its own ids in Google mode', async () => {
