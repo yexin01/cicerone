@@ -95,6 +95,8 @@ export interface Env {
   authRequired: boolean;
   nodeEnv: 'development' | 'test' | 'production';
   version: string;
+  /** Settings that could not be used as they are, for the log. Names only, never what they hold. */
+  problems: string[];
 }
 
 /** What the sign-in middleware leaves on a request for the handlers after it. */
