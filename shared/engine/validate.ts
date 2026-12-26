@@ -16,13 +16,14 @@ import type {
   OpeningHours,
   TransferType,
   TravelPreferences,
+  TripLogistics,
 } from '../schemas.ts';
 import { formatDistance, formatDuration, formatMoney } from '../format.ts';
 import { mergePreferences, paceSettings } from '../personalization.ts';
 import { computeBudget } from './budget.ts';
 import { estimateTravel, haversineMeters } from './geo.ts';
 import { checkOpen, openIntervalsForDate } from './hours.ts';
-import { quoted, timelineStarts } from './internal.ts';
+import { SMALL_HOURS_END, quoted, timelineStarts } from './internal.ts';
 import { DEFAULT_DAY_START, dayEndMinutes, findFreeSlots } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
@@ -82,6 +83,26 @@ export const DEPARTURE_BUFFER_MINUTES: Readonly<Record<TransferType, number>> = 
   bus: 30,
   car: 15,
 };
+
+/**
+ * When this day's last stop has to be over because of the journey home, and when that leaves, in
+ * minutes of the day. A departure in the small hours belongs to the evening before it.
+ */
+export function departureLimit(
+  { departure }: TripLogistics,
+  dayNumber: number,
+  dayNumbers: readonly number[],
+): { over: number; leaving: number } | null {
+  const time = tryParseTime(normalizeTime(departure.time));
+  if (time === null) return null;
+  const last = Math.max(...dayNumbers);
+  const before = Math.max(...dayNumbers.filter((n) => n < last));
+  const buffer = DEPARTURE_BUFFER_MINUTES[departure.type];
+  // with no evening before it in the trip, the night after the only day is meant
+  const evening = time < SMALL_HOURS_END && dayNumber === (Number.isFinite(before) ? before : last);
+  if (evening) return { over: time + MINUTES_PER_DAY - buffer, leaving: time + MINUTES_PER_DAY };
+  return dayNumber === last ? { over: time - buffer, leaving: time } : null;
+}
 
 /** Activities that are not the planner's choice of venue, so venue checks do not apply. */
 const STRUCTURAL_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
@@ -209,7 +230,7 @@ function checkTravelDays(itinerary: Itinerary, day: DayPlan, items: Timed[], war
   const numbers = itinerary.days.map((d) => d.dayNumber);
   const { arrival, departure } = itinerary.logistics;
   const arrivalAt = day.dayNumber === Math.min(...numbers) ? normalizeTime(arrival.time) : null;
-  const departureAt = day.dayNumber === Math.max(...numbers) ? normalizeTime(departure.time) : null;
+  const home = departureLimit(itinerary.logistics, day.dayNumber, numbers);
 
   for (const { activity, start, end } of items) {
     if (STRUCTURAL_TYPES.has(activity.type)) continue;
@@ -224,16 +245,12 @@ function checkTravelDays(itinerary: Itinerary, day: DayPlan, items: Timed[], war
         });
       }
     }
-    if (departureAt) {
-      const leaving = parseTime(departureAt);
-      const buffer = DEPARTURE_BUFFER_MINUTES[departure.type];
-      if (end > leaving - buffer) {
-        warn(activity.id, {
-          code: 'outside_day_window',
-          severity: end > leaving ? 'error' : 'warn',
-          message: `${quoted(activity.title)} ends at ${clock(end)}, too close to your ${departure.type} at ${departureAt}; allow about ${formatDuration(buffer)}.`,
-        });
-      }
+    if (home && end > home.over) {
+      warn(activity.id, {
+        code: 'outside_day_window',
+        severity: end > home.leaving ? 'error' : 'warn',
+        message: `${quoted(activity.title)} ends at ${clock(end)}, too close to your ${departure.type} at ${clock(home.leaving)}; allow about ${formatDuration(home.leaving - home.over)}.`,
+      });
     }
   }
 }

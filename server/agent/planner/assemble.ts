@@ -330,11 +330,9 @@ function visitsTown(out: Assembled, { name, resolution }: Wish): boolean {
 /** The day a missing must-visit fits best: with time to spare, close to what is planned. */
 function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefined): number | undefined {
   const { request } = ctx;
+  const numbers = out.days.map((d) => d.dayNumber);
   const days = out.days.map((day, i) => {
-    const window = travelDayWindow(request.window, request.input.logistics, {
-      isFirst: i === 0,
-      isLast: i === out.days.length - 1,
-    });
+    const window = travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers);
     const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
     const meters = point && middle ? haversineMeters(point, middle) : 3_000;
     const free = window.end - window.start - day.activities.reduce((sum, a) => sum + a.durationMinutes, 0);

@@ -56,13 +56,10 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
 
-export function planRules(request: TripRequest, plan: Assembled, days: number): Rules {
+export function planRules(request: TripRequest, plan: Assembled): Rules {
+  const numbers = plan.days.map((d) => d.dayNumber);
   return {
-    windowFor: (day) =>
-      travelDayWindow(request.window, request.input.logistics, {
-        isFirst: day.dayNumber === 1,
-        isLast: day.dayNumber === days,
-      }),
+    windowFor: (day) => travelDayWindow(request.window, request.input.logistics, day.dayNumber, numbers),
     hours: (activity) => (activity.place ? plan.hours[activity.place.id] : undefined),
     slots: plan.slots,
     holds: plan.holds,
@@ -229,7 +226,7 @@ export async function generateTrip(
     { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
   const route = createRouter(legs, signal);
-  const rules = planRules(request, plan, dates.length);
+  const rules = planRules(request, plan);
   const stay: LatLng | undefined = input.logistics.accommodation.coordinates;
   /** A day in another city starts and ends there, wherever the trip's one hotel is. */
   const inOrder = (day: DayPlan) => {

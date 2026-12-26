@@ -1,8 +1,9 @@
 /** What a request means once preferences, pace, logistics and imports are read together. */
 import { parseLegacyBudget } from '../../../shared/currency.ts';
-import { ARRIVAL_BUFFER_MINUTES, DEPARTURE_BUFFER_MINUTES } from '../../../shared/engine/validate.ts';
 import {
+  ARRIVAL_BUFFER_MINUTES,
   dayEndMinutes,
+  departureLimit,
   formatTime,
   isValidDate,
   MINUTES_PER_DAY,
@@ -39,9 +40,6 @@ export interface WishedPlace {
   category?: ActivityType;
 }
 
-/** A departure before this is a night flight: nothing fits on that date before it. */
-const NIGHT_DEPARTURE = 5 * 60;
-
 export function dayWindow(preferences: TravelPreferences): DayWindow {
   const pace = paceSettings(preferences.pace);
   let start = tryParseTime(preferences.dayStart) ?? parseTime(pace.dayStart);
@@ -57,19 +55,17 @@ export function dayWindow(preferences: TravelPreferences): DayWindow {
 export function travelDayWindow(
   base: DayWindow,
   logistics: TripLogistics,
-  day: { isFirst: boolean; isLast: boolean },
+  dayNumber: number,
+  dayNumbers: readonly number[],
 ): DayWindow {
   let { start, end } = base;
-  let cutoff = base.cutoff;
-  const arrival = day.isFirst ? normalizeTime(logistics.arrival.time) : null;
-  const departure = day.isLast ? normalizeTime(logistics.departure.time) : null;
+  const arrival = dayNumber === Math.min(...dayNumbers) ? normalizeTime(logistics.arrival.time) : null;
   if (arrival) start = Math.max(start, parseTime(arrival) + ARRIVAL_BUFFER_MINUTES[logistics.arrival.type]);
-  if (departure) {
-    const leaving = parseTime(departure);
-    cutoff = leaving < NIGHT_DEPARTURE ? 0 : leaving - DEPARTURE_BUFFER_MINUTES[logistics.departure.type];
-    end = Math.min(end, cutoff);
-  }
-  return cutoff === undefined ? { start, end } : { start, end, cutoff };
+  const home = departureLimit(logistics, dayNumber, dayNumbers);
+  if (!home) return { ...base, start, end };
+  const cutoff = Math.max(0, home.over);
+  end = Math.min(end, cutoff);
+  return { start, end, cutoff };
 }
 
 /** The window as preferences, so the validator judges a day by the same hours the scheduler used. */

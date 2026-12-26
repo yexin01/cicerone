@@ -417,8 +417,7 @@ function refineRules(
   { frozen, now, replan }: { frozen: ReadonlySet<string>; now?: Moment; replan: boolean },
 ): Rules {
   const base = dayWindow(preferences);
-  const last = original.days.at(-1)?.dayNumber;
-  const first = original.days[0]?.dayNumber;
+  const numbers = original.days.map((d) => d.dayNumber);
   const slots = new Map<string, Slot>();
   const holds = new Map<string, number>();
   for (const activity of checked.days.flatMap((d) => d.activities)) {
@@ -433,10 +432,7 @@ function refineRules(
   const pace = paceSettings(preferences.pace);
   return {
     windowFor: (day) => {
-      const window = travelDayWindow(base, original.logistics, {
-        isFirst: day.dayNumber === first,
-        isLast: day.dayNumber === last,
-      });
+      const window = travelDayWindow(base, original.logistics, day.dayNumber, numbers);
       if (day.date !== now?.date) {
         // the traveler may have planned earlier or later than the usual day
         const starts = timelineStarts(day.activities).flatMap((s) => s ?? []);

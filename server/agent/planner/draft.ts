@@ -49,10 +49,12 @@ const NO_FREE_TIME = 'no free time';
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
-  const window = travelDayWindow(request.window, request.input.logistics, {
-    isFirst: dayNumber === 1,
-    isLast: dayNumber === dates.length,
-  });
+  const window = travelDayWindow(
+    request.window,
+    request.input.logistics,
+    dayNumber,
+    dates.map((_, i) => i + 1),
+  );
   const weather = research.weather.get(date);
   const rain = weather?.precipProbability;
   const holidays = research.holidays.filter((h) => h.date === date).map((h) => clip(h.name, 80));
