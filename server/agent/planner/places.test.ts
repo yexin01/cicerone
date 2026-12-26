@@ -260,7 +260,8 @@ describe('several trips planned at once on one server', () => {
     vi.useRealTimers();
   });
 
-  it('take turns with the free services, and each gets its places confirmed', async () => {
+  /** How many stops of each trip are confirmed when the services take one request a second. */
+  const confirmed = async (trips: number, stops: number) => {
     fakeClock();
     let id = 0;
     const { ctx } = testContext({}, ({ url }) => {
@@ -272,16 +273,28 @@ describe('several trips planned at once on one server', () => {
     });
     const deps = testDeps({ places: createOsmPlaces(ctx) });
     const area = { center: near(0), radiusMeters: 75_000 };
-    const checkTrip = async (trip: string) => {
+    const letters = (n: number) => String.fromCharCode(97 + (n % 26), 97 + Math.floor(n / 26));
+    const checkTrip = async (trip: number) => {
       const resolver = createResolver(deps, { limits: LIMITS, signal: live() });
-      const names = 'Aurora Borealis Celeste Diamante Eterna Fontana Gloriosa Harmonia'.split(' ');
+      const names = Array.from({ length: stops }, (_, i) => `Museo ${letters(i)}ra ${letters(trip)}lto`);
       const found = await mapLimit(names, CAPS.lookupConcurrency, (name) =>
-        resolver.resolve({ name: `${name} ${trip}`, query: `${name} ${trip}, Rome`, area }),
+        resolver.resolve({ name, query: `${name}, Rome`, area }),
       );
       return found.filter((r) => r.status === 'matched').length;
     };
-    const confirmed = await settle(Promise.all(['Alta', 'Bassa', 'Chiara', 'Dolce'].map(checkTrip)));
-    expect(confirmed).toEqual([8, 8, 8, 8]);
+    return settle(Promise.all(Array.from({ length: trips }, (_, trip) => checkTrip(trip))));
+  };
+
+  it('take turns with the free services, and each gets its places confirmed', async () => {
+    expect(await confirmed(4, 8)).toEqual([8, 8, 8, 8]);
+  });
+
+  it('are three weeks in full', async () => {
+    expect(await confirmed(3, 30)).toEqual([30, 30, 30]);
+  });
+
+  it('share what there is when they are too many, and none is left with nothing', async () => {
+    for (const stops of await confirmed(8, 30)) expect(stops).toBeGreaterThan(6);
   });
 });
 
