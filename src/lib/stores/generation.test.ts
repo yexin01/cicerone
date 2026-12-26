@@ -69,6 +69,46 @@ describe('startGeneration', () => {
     expect(runs().generation).toMatchObject({ status: 'succeeded', tripId: id, progress: 1 });
   });
 
+  it('moves on with the work, most of which is writing the days', async () => {
+    const stream = drive(API_PATHS.tripsGenerate);
+    const finished = runs().startGeneration(request);
+    await requested(stream);
+    const seen: number[] = [];
+    const after = async (event: object) => {
+      const { messages } = runs().generation!;
+      stream.send({ message: `event ${seen.length}`, ...event });
+      await vi.waitFor(() => expect(runs().generation!.messages).not.toBe(messages));
+      seen.push(Math.round(runs().generation!.progress * 100));
+    };
+    const stage = (name: string, status = 'done') => ({ type: 'stage', stage: name, status });
+    await after(stage('research'));
+    await after(stage('candidates'));
+    await after(stage('draft', 'start'));
+    await after({ type: 'progress', done: 0.4 });
+    // says nothing about how far it is, or nothing that makes sense
+    await after({ type: 'progress' });
+    await after({ type: 'progress', done: 7 });
+    await after({ type: 'progress', done: 0.7 });
+    await after({ type: 'progress', done: 0.5 });
+    await after(stage('draft'));
+    await after(stage('verify', 'start'));
+    await after({ type: 'progress', done: 0.5 });
+    await after(stage('verify'));
+    await after(stage('routes'));
+    await after(stage('schedule'));
+    await after(stage('finalize'));
+    expect(seen).toEqual(seen.toSorted((a, b) => a - b));
+    const [, , writing, outlined, silent, nonsense, further] = seen;
+    // nothing but the writing itself fills the largest part of the bar
+    expect(writing).toBeLessThan(20);
+    expect(outlined).toBeGreaterThan(writing! + 10);
+    expect([silent, nonsense]).toEqual([outlined, outlined]);
+    expect(further).toBeGreaterThan(outlined! + 10);
+    expect(seen.at(-1)).toBe(99);
+    stream.send({ type: 'result', itinerary: sampleItinerary() });
+    await finished;
+  });
+
   it('sends the traveler profile', async () => {
     useProfileStore.getState().updateProfile({ displayName: 'Sam' });
     let body = '';

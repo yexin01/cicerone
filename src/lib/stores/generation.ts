@@ -109,18 +109,37 @@ const newRun = <R>(request: R, tripId: string | null): PlanRun<R> => ({
 
 const ended = <S extends RunStatus>(status: S) => ({ status, endedAt: new Date().toISOString() });
 
-function progressOf(run: AnyRun, stages: AnyRun['stages']): number {
-  const done = Object.values(stages).filter((s) => s !== 'start').length;
-  const running = Object.values(stages).includes('start') ? 0.5 : 0;
-  const fraction = (done + running) / PlanStageSchema.options.length;
-  return Math.max(run.progress, Math.min(0.99, fraction));
+/** Roughly what part of a run each stage takes. Writing the days is most of it. */
+const SHARE: Readonly<Record<PlanStage, number>> = {
+  research: 0.05,
+  candidates: 0.05,
+  draft: 0.6,
+  verify: 0.18,
+  routes: 0.06,
+  schedule: 0.03,
+  finalize: 0.03,
+};
+/** Of a stage that has not said how far it is: enough to see that it has begun. */
+const BEGUN = 0.1;
+
+function progressOf(run: AnyRun, stages: AnyRun['stages'], done = BEGUN): number {
+  const passed = PlanStageSchema.options.reduce(
+    (sum, stage) => sum + (stages[stage] ? SHARE[stage] * (stages[stage] === 'start' ? done : 1) : 0),
+    0,
+  );
+  return Math.max(run.progress, Math.min(0.99, passed));
 }
 
 const say = (messages: string[], message: string | undefined) =>
   message ? [...messages, message].slice(-MAX_MESSAGES) : messages;
 
 function afterEvent(run: AnyRun, event: PlanProgressEvent): Partial<AnyRun> {
-  if (event.type === 'progress') return { messages: say(run.messages, event.message) };
+  if (event.type === 'progress') {
+    return {
+      messages: say(run.messages, event.message),
+      progress: progressOf(run, run.stages, event.done),
+    };
+  }
   if (event.type === 'outline') return { outline: { title: event.title, days: event.days } };
   if (event.type !== 'stage') return {};
   const stages = { ...run.stages, [event.stage]: event.status };

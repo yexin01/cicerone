@@ -635,6 +635,25 @@ describe('generateTrip: failing providers', () => {
     expect(JSON.stringify(itinerary)).not.toContain('news.example');
   });
 
+  it('says how much of the writing and the checking is done', async () => {
+    const { events } = await plan({ durationDays: 3 });
+    const during = (stage: string) => {
+      const from = events.findIndex((e) => e.type === 'stage' && e.stage === stage && e.status === 'start');
+      const to = events.findIndex((e) => e.type === 'stage' && e.stage === stage && e.status === 'done');
+      return events.slice(from, to).flatMap((e) => (e.type === 'progress' && e.done ? [e.done] : []));
+    };
+    // the outline, then each day as it is written
+    const writing = during('draft');
+    expect(writing).toHaveLength(4);
+    expect(writing.at(-1)).toBe(1);
+    const checking = during('verify');
+    expect(checking.length).toBeGreaterThan(1);
+    for (const steps of [writing, checking]) {
+      expect(steps).toEqual(steps.toSorted((a, b) => a - b));
+      expect(steps.every((done) => done > 0 && done <= 1)).toBe(true);
+    }
+  });
+
   it('keeps talking while a slow model thinks', async () => {
     const inner = createMockLlm(mockHandlers);
     const llm: LlmProvider = {
