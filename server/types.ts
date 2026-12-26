@@ -118,6 +118,8 @@ export interface LlmImage {
 export interface LlmMediaRef {
   fileUri: string;
   mimeType?: string;
+  /** Read only so much of it, from the beginning: a video is billed by its length. */
+  seconds?: number;
 }
 
 export interface LlmMessage {
@@ -445,6 +447,8 @@ export interface GeocodeResult {
   displayName: string;
   location: LatLng;
   countryCode?: string;
+  /** Of an address: a large town has several streets of one name. */
+  postcode?: string;
   /** e.g. `city`, `country`, `poi`. */
   kind?: string;
   placeRef?: { provider: PlaceProviderId; id: string };

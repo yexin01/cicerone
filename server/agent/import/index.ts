@@ -53,6 +53,8 @@ const MAX_SHORT_LINKS = 25;
 const MAX_LISTED = 300;
 /** A page with less text than this was probably not readable by us. */
 const THIN_PAGE = 200;
+/** A video is billed by its length, and hours of it would not be watched in time anyway. */
+const WATCHED_MINUTES = 30;
 
 interface Draft {
   type: WishlistItem['type'];
@@ -241,23 +243,27 @@ const nothing: CheckedExtraction = { tags: [], seeds: [], full: false };
 
 /** Watches a video, within its own time budget. `undefined` falls back to the title and description. */
 async function watch(run: Run, llm: LlmProvider, page: ScrapedPage): Promise<Reading | undefined> {
-  if (!page.videoUrl) return undefined;
+  const { videoUrl } = page;
+  if (!videoUrl) return undefined;
   checkRun(run);
   const patience = AbortSignal.timeout(run.limits.videoMs);
-  try {
-    const answer = await askForPlaces(llm, {
+  const ask = (minutes?: number) =>
+    askForPlaces(llm, {
       purpose: 'import.extract',
       label: 'video details',
       text: materialOf(page),
-      videoUrl: page.videoUrl,
+      video: { fileUri: videoUrl, ...(minutes ? { seconds: minutes * 60 } : {}) },
       signal: AbortSignal.any([run.signal, patience]),
     });
+  try {
+    const answer = await ask(WATCHED_MINUTES).catch((err: unknown) => {
+      // a video that ends earlier may be refused for the part asked for, and is not long
+      if (err instanceof LlmError && err.status === 400) return ask();
+      throw err;
+    });
     const found = checkExtraction(answer.object);
-    return {
-      found,
-      notices:
-        found.seeds.length > 0 ? ['Places were picked up from the video itself: check the names.'] : [],
-    };
+    const seen = `Places were picked up from the video itself (its first ${WATCHED_MINUTES} minutes at most): check the names.`;
+    return { found, notices: found.seeds.length > 0 ? [seen] : [] };
   } catch (err) {
     const outOfPatience = patience.aborted && !run.signal.aborted;
     if (outOfPatience || canDoWithout(err)) return undefined;
