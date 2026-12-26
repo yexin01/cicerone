@@ -8,9 +8,17 @@ import {
   MapPinned,
   Printer,
 } from 'lucide-react';
-import { lazy, Suspense, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useLocation } from 'wouter';
-import { Button, Menu, MenuItem, MenuSeparator, toast } from '../../components/ui/index.ts';
+import {
+  Button,
+  DialogUnavailable,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  onDemand,
+  toast,
+} from '../../components/ui/index.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useDistanceUnits } from '../../lib/stores/ui.ts';
 import { copyText } from './model/clipboard.ts';
@@ -24,10 +32,12 @@ import {
 } from './model/exportFiles.ts';
 import { requestPrint } from './model/printRequest.ts';
 
-const MapsDialog = lazy(() => import('./export/MapsDialog.tsx').then((m) => ({ default: m.MapsDialog })));
-const MapFilesDialog = lazy(() =>
-  import('./export/MapFilesDialog.tsx').then((m) => ({ default: m.MapFilesDialog })),
-);
+const MapsDialog = onDemand(() => import('./export/MapsDialog.tsx').then((m) => m.MapsDialog), {
+  Unavailable: DialogUnavailable,
+});
+const MapFilesDialog = onDemand(() => import('./export/MapFilesDialog.tsx').then((m) => m.MapFilesDialog), {
+  Unavailable: DialogUnavailable,
+});
 
 /** Text in a menu that is not an item; items it explains point at it. */
 function Note({ id, children }: { id: string; children: string }) {
@@ -143,10 +153,8 @@ export function ExportMenu({ tripId }: { tripId: string }) {
               : 'Files and printouts keep your notes and bookings. To send the plan without them, use Share.'}
         </Note>
       </Menu>
-      <Suspense fallback={null}>
-        {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-        {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-      </Suspense>
+      {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
     </>
   );
 }

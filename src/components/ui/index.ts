@@ -57,9 +57,11 @@ export { ErrorState, type ErrorStateProps } from './ErrorState.tsx';
 export { LoadingBlock, type LoadingBlockProps } from './LoadingBlock.tsx';
 export { VisuallyHidden } from './VisuallyHidden.tsx';
 export { Collapsible, type CollapsibleProps } from './Collapsible.tsx';
+export { onDemand, type OnDemandViews } from './onDemand.tsx';
 
 // overlays
 export { Dialog, type DialogProps } from './Dialog.tsx';
+export { DialogUnavailable } from './DialogUnavailable.tsx';
 export { Sheet, type SheetProps } from './Sheet.tsx';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog.tsx';
 export { ConfirmHost } from './ConfirmHost.tsx';
@@ -86,7 +88,7 @@ export { toast, type ToastOptions, type ToastAction, type ToastPromiseMessages }
 export { Tabs, TabList, Tab, TabPanel, type TabsProps, type TabProps, type TabPanelProps } from './Tabs.tsx';
 
 // content from elsewhere
-export { Markdown, type MarkdownProps } from './Markdown.tsx';
+export { MarkdownText } from './MarkdownText.tsx';
 export { SandboxedHtml, type SandboxedHtmlProps } from './SandboxedHtml.tsx';
 export { ExternalLink, type ExternalLinkProps } from './ExternalLink.tsx';
 

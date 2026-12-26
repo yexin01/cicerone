@@ -3,7 +3,6 @@
 import { Redo2, Undo2, WandSparkles } from 'lucide-react';
 import {
   Fragment,
-  Suspense,
   createElement,
   useCallback,
   useEffect,
@@ -418,19 +417,17 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         <WeatherCredit trip={shown} />
       </div>
 
-      <Suspense fallback={null}>
-        {editable && panel ? (
-          <Panels
-            tripId={tripId}
-            trip={trip}
-            panel={panel}
-            actions={actions}
-            announce={announce}
-            focus={focus}
-            onClose={() => setPanel(null)}
-          />
-        ) : null}
-      </Suspense>
+      {editable && panel ? (
+        <Panels
+          tripId={tripId}
+          trip={trip}
+          panel={panel}
+          actions={actions}
+          announce={announce}
+          focus={focus}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
     </div>
   );
 

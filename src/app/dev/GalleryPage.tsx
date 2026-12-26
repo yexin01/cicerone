@@ -47,7 +47,7 @@ import {
   Kbd,
   LinkButton,
   LoadingBlock,
-  Markdown,
+  MarkdownText,
   Menu,
   MenuCheckboxItem,
   MenuItem,
@@ -664,7 +664,7 @@ function Content() {
     <Section title="Content from elsewhere" description="Rendered without trusting it.">
       <Card>
         <CardBody>
-          <Markdown>{markdownSample}</Markdown>
+          <MarkdownText>{markdownSample}</MarkdownText>
         </CardBody>
       </Card>
       <Card>
