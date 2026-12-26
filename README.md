@@ -135,9 +135,9 @@ Live web answers use Google Search grounding when the Gemini key allows it
 The rate limiter believes the `x-real-ip` header, which the included server and Vercel write
 themselves. Do not serve the API from anything that passes a client's own header through.
 
-**Whoever can open the site spends your Gemini key.** By default one visitor can start 15 plans in ten
-minutes and send 30 AI requests a minute (`RATE_LIMIT_PER_MINUTE`), and every server instance counts for
-itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
+**Whoever can open the site spends your Gemini key.** By default one visitor can send 30 AI requests a
+minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages and 30 imports in ten minutes, and
+every server instance counts for itself. Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/`
 in the Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
 
 ## Upgrading from the old version

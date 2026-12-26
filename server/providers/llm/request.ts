@@ -18,8 +18,9 @@ export function toContents(req: Pick<LlmBaseRequest, 'prompt' | 'messages' | 'im
   const messages: LlmMessage[] = req.messages ?? [{ role: 'user', text: req.prompt ?? '' }];
   const attachments: Part[] = [
     ...(req.images ?? []).map(imagePart),
-    ...(req.media ?? []).map(({ fileUri, mimeType }) => ({
+    ...(req.media ?? []).map(({ fileUri, mimeType, seconds }) => ({
       fileData: mimeType ? { fileUri, mimeType } : { fileUri },
+      ...(seconds ? { videoMetadata: { endOffset: `${seconds}s` } } : {}),
     })),
   ];
   const lastUser = messages.findLastIndex((m) => m.role === 'user');

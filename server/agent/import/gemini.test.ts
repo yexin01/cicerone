@@ -63,7 +63,23 @@ describe('imports on the real provider', () => {
     const result = await importFromUrl(deps, { url }, signal);
 
     expect(result.item.places?.map((p) => p.name)).toEqual(['Roscioli']);
-    expect(requests[0]!.contents[0]!.parts).toContainEqual({ fileData: { fileUri: url } });
+    // hours of it would be billed whole, and not be read in time
+    expect(requests[0]!.contents[0]!.parts).toContainEqual({
+      fileData: { fileUri: url },
+      videoMetadata: { endOffset: '1800s' },
+    });
+  });
+
+  it('asks for all of a video that is refused in part, as one shorter than the part may be', async () => {
+    const url = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const answer = json({ places: [{ name: 'Roscioli' }] });
+    const { deps, requests } = setup([apiError(400, 'The video is shorter than the end offset.'), answer], {
+      [url]: { via: 'oembed', videoUrl: url, title: 'Rome food' },
+    });
+    const result = await importFromUrl(deps, { url }, signal);
+
+    expect(result.item.places?.map((p) => p.name)).toEqual(['Roscioli']);
+    expect(requests[1]!.contents[0]!.parts).toContainEqual({ fileData: { fileUri: url } });
   });
 
   it('lets the model open a page only this server could not read', async () => {

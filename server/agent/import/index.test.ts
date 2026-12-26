@@ -344,9 +344,9 @@ describe('links', () => {
     const page = { videoUrl: url, via: 'oembed' as const, title: 'One day in Rome', text: 'One day in Rome' };
     const { deps, model } = setup({}, { [url]: page });
     const result = await importFromUrl(deps, { url }, signal);
-    expect(model.calls[0]?.media).toEqual([{ fileUri: url }]);
+    expect(model.calls[0]?.media).toEqual([{ fileUri: url, seconds: 1800 }]);
     expect(names(result)).toEqual(['Pantheon']);
-    expect(result.notices[0]).toMatch(/from the video/);
+    expect(result.notices[0]).toMatch(/from the video itself \(its first 30 minutes at most\)/);
   });
 
   it.each<LlmErrorCode>(['unsupported', 'upstream', 'invalid_output', 'timeout'])(

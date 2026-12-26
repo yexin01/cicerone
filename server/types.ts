@@ -118,6 +118,8 @@ export interface LlmImage {
 export interface LlmMediaRef {
   fileUri: string;
   mimeType?: string;
+  /** Read only so much of it, from the beginning: a video is billed by its length. */
+  seconds?: number;
 }
 
 export interface LlmMessage {
