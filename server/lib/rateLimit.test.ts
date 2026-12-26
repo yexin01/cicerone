@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import type { AuthEnv } from '../auth.ts';
+import type { AuthEnv } from '../types.ts';
 import { rateLimit } from './rateLimit.ts';
 
-function setup(perMinute: number, maxKeys?: number) {
+function setup(limit: number, maxKeys?: number, windowMs?: number) {
   let time = 1_000_000;
   const app = new Hono<AuthEnv>()
     .use(async (c, next) => {
@@ -11,7 +11,7 @@ function setup(perMinute: number, maxKeys?: number) {
       if (user) c.set('userId', user);
       await next();
     })
-    .use(rateLimit({ perMinute, keyPrefix: 't', now: () => time, maxKeys }))
+    .use(rateLimit({ limit, windowMs, keyPrefix: 't', now: () => time, maxKeys }))
     .get('/', (c) => c.text('ok'));
   const call = async (headers: Record<string, string> = {}) => (await app.request('/', { headers })).status;
   return { app, call, advance: (ms: number) => void (time += ms) };
@@ -37,6 +37,21 @@ describe('rateLimit', () => {
     advance(29_999);
     expect(await call()).toBe(429);
     advance(1);
+    expect(await call()).toBe(200);
+    expect(await call()).toBe(429);
+  });
+
+  it('can look back further than a minute, and says how long to wait in minutes', async () => {
+    const { app, call, advance } = setup(2, undefined, 600_000);
+    await call();
+    advance(120_000);
+    await call();
+    const res = await app.request('/');
+    expect(res.headers.get('retry-after')).toBe('480');
+    expect(await res.json()).toMatchObject({
+      error: { message: 'Too many requests. Try again in 8 minutes.' },
+    });
+    advance(480_000);
     expect(await call()).toBe(200);
     expect(await call()).toBe(429);
   });

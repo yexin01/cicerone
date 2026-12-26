@@ -35,6 +35,26 @@ export function isSafeHttpUrl(url: unknown): boolean {
   }
 }
 
+/** A copied link holds no brackets or quotes, nor the punctuation of scripts without spaces. */
+const LINK = /https?:\/\/[^\s<>"“”„«»[\]{}|\\^`「」『』（）【】《》、。，；：！？]+/gi;
+/** The sentence around a link goes on right behind it. */
+const PUNCTUATION = new Set("'’*,.;:!?…");
+
+function trimLink(text: string): string {
+  // a bracket is part of the link only when it was opened there
+  let loose = text.split(')').length - text.split('(').length;
+  let end = text.length;
+  for (; end > 0; end--) {
+    const last = text[end - 1] as string;
+    if (last === ')' ? loose-- <= 0 : !PUNCTUATION.has(last)) break;
+  }
+  return text.slice(0, end);
+}
+
+/** The links in running text and where each begins, without the punctuation of the sentence. */
+export const linksInText = (text: string): { url: string; index: number }[] =>
+  Array.from(text.matchAll(LINK), (match) => ({ url: trimLink(match[0]), index: match.index }));
+
 export function isValidCoordinates(value: LatLng | undefined): value is LatLng {
   return value !== undefined && Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180;
 }

@@ -72,7 +72,7 @@ export function PrivacySection() {
           <ul className="flex max-h-56 flex-col gap-1 overflow-auto text-sm" tabIndex={0}>
             {pending.map((signal, index) => (
               <li key={`${signal.at}-${index}`} className="break-words">
-                <span className="capitalize">{signal.kind}</span>: {signal.activity?.title ?? signal.text}
+                <span className="capitalize">{signal.kind}</span>: {signal.activity?.title}
               </li>
             ))}
           </ul>

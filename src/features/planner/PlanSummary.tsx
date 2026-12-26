@@ -1,12 +1,36 @@
-import { CircleCheck, Sparkles, TriangleAlert, X } from 'lucide-react';
+import { CircleCheck, CircleDashed, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { Button, ExternalLink, IconButton, SandboxedHtml } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useTrip, useTripWarnings } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { countLabel, warningCounts } from '../../lib/trip/labels.ts';
-import { allStops } from '../../lib/trip/selectors.ts';
+import { placesOf, type Places } from '../../lib/trip/selectors.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import { usePlanReports } from './planning.ts';
+
+/** The check mark is for a plan in which every place was found, not for having looked. */
+function PlacesLine({ places, demo }: { places: Places; demo: boolean }) {
+  const { total, verified, ambiguous } = places;
+  const icon = 'mt-0.5 size-4 shrink-0';
+  const rest = verified > 0 ? 'the others' : total === 1 ? 'it' : 'them';
+  return (
+    <li className="flex items-start gap-2">
+      {verified === total ? (
+        <CircleCheck aria-hidden="true" className={`${icon} text-success`} />
+      ) : verified + ambiguous > 0 ? (
+        <CircleDashed aria-hidden="true" className={`${icon} text-info`} />
+      ) : (
+        <TriangleAlert aria-hidden="true" className={`${icon} text-warning`} />
+      )}
+      <span>
+        {verified} of {countLabel(total, 'stop')} matched to{' '}
+        {demo ? 'the demo’s sample places' : 'real places'}.
+        {ambiguous > 0 ? ` ${ambiguous} located, but the name could not be compared.` : ''}
+        {verified < total ? ` Check ${rest} before you rely on ${rest === 'it' ? 'it' : 'them'}.` : ''}
+      </span>
+    </li>
+  );
+}
 
 /**
  * Shown on a trip that was just planned: what was done, what could be confirmed and what is still
@@ -19,9 +43,7 @@ export function PlanSummary({ tripId }: { tripId: string }) {
   const demo = useCapabilities().mode === 'demo';
   if (!report || !trip) return null;
 
-  const stops = allStops(trip);
-  const confirmed = stops.filter((stop) => stop.activity.verification === 'verified').length;
-  const unconfirmed = stops.length - confirmed;
+  const places = placesOf(trip);
   const sources = report.grounding?.sources.filter((source) => isSafeHttpUrl(source.url)) ?? [];
   const suggestions = report.grounding?.searchEntryPointHtml;
 
@@ -48,16 +70,7 @@ export function PlanSummary({ tripId }: { tripId: string }) {
       </div>
       {report.changeSummary ? <p className="break-words">{report.changeSummary}</p> : null}
       <ul className="flex flex-col gap-1.5">
-        {stops.length > 0 ? (
-          <li className="flex items-start gap-2">
-            <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-            <span>
-              {confirmed} of {countLabel(stops.length, 'stop')} matched to{' '}
-              {demo ? 'the demo’s sample places' : 'real places'}
-              {unconfirmed > 0 ? '. Check the others before you rely on them.' : '.'}
-            </span>
-          </li>
-        ) : null}
+        {places.total > 0 ? <PlacesLine places={places} demo={demo || places.sample} /> : null}
         {attention > 0 ? (
           <li className="flex items-start gap-2">
             <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />

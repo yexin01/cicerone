@@ -1,11 +1,12 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, type InspireRequest, type ParseTripRequest } from '../../../shared/api.ts';
 import type { DestinationIdea } from '../../../shared/schemas.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import {
@@ -88,6 +89,34 @@ describe('describing a trip', () => {
       days: 5,
       intake: { open: [{ field: 'startDate', question: 'When are you going?' }] },
     });
+  });
+
+  it('says so when a pasted text is too long, and cuts nothing off', async () => {
+    const sent = parser(() => HttpResponse.json({}));
+    const { user } = open();
+    await user.click(box());
+    await user.paste('Lisbon and '.repeat(400));
+    expect(box()).toHaveAccessibleDescription(/Shorten this to 1,900 characters. It has 4,399/);
+    await user.click(send());
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue('Lisbon and '.repeat(400));
+    expect(sent).toEqual([]);
+  });
+
+  it('takes no more words while the ones sent are being read', async () => {
+    let answer = (_: Response) => {};
+    server.use(http.post(url(API_PATHS.tripsParse), () => new Promise<Response>((done) => (answer = done))));
+    const { user } = open();
+    await user.type(box(), 'Oslo');
+    await user.click(send());
+    await user.type(box(), ' with two kids');
+    expect(box()).toHaveValue('Oslo');
+    // changing one's mind is one tap away
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.type(box(), ' with two kids');
+    expect(box()).toHaveValue('Oslo with two kids');
+    answer(HttpResponse.json({ draft: { destination: 'Oslo' } }));
+    expect(window.location.pathname).toBe('/');
   });
 
   it('asks for something to read', async () => {
@@ -201,6 +230,20 @@ describe('getting inspired', () => {
     await user.click(screen.getByRole('button', { name: 'Plan this trip: Porto' }));
     expect(window.location.pathname).toBe('/plan');
     expect(draft()).toMatchObject({ destination: { name: 'Porto, Portugal' }, days: 4, budget: '' });
+    // nothing was chosen, so the profile goes on deciding
+    expect(draft()).not.toHaveProperty('currency');
+  });
+
+  it('keeps to the currency that was chosen, also without a budget', async () => {
+    const sent = ideas([idea('Porto', { country: 'Portugal' })]);
+    const { user } = open();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Currency' }), 'MXN');
+    await user.click(screen.getByRole('button', { name: 'Show me ideas' }));
+    await list();
+    expect(sent[0]).toMatchObject({ currency: 'MXN' });
+    expect(sent[0]).not.toHaveProperty('budgetAmount');
+    await user.click(screen.getByRole('button', { name: 'Plan this trip: Porto' }));
+    expect(draft()).toMatchObject({ budget: '', currency: 'MXN' });
   });
 
   it('can be asked again after a failure', async () => {
@@ -248,24 +291,42 @@ describe('what the server can do', () => {
   });
 });
 
+it('says that a plan is ready until its trip is opened or gone', async () => {
+  const { logistics } = sampleItinerary();
+  const input = { destination: 'Rome', startDate: '2026-05-04', durationDays: 2, travelers: 2 };
+  const id = await useGenerationStore
+    .getState()
+    .startGeneration({ input: { ...input, interests: [], logistics } });
+  open();
+  const notice = () => screen.queryByText('Your trip to Rome is ready');
+  expect(notice()).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open trip' })).toHaveAttribute('href', `/trip/${id}`);
+  act(() => void useTripsStore.getState().deleteTrip(id));
+  expect(notice()).not.toBeInTheDocument();
+});
+
+/** A trip of one day, saved at a given moment. */
+const create = (title: string, at: string, date: string) => {
+  vi.setSystemTime(new Date(at));
+  return useTripsStore.getState().createTrip(
+    sampleItinerary({
+      id: title,
+      title,
+      startDate: date,
+      durationDays: 1,
+      days: [{ date, dayNumber: 1, activities: [] }],
+    }),
+  );
+};
+
 it('puts a trip under way and then the latest used first for someone coming back', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  const create = (title: string, at: string, date: string) => {
-    vi.setSystemTime(new Date(at));
-    return useTripsStore.getState().createTrip(
-      sampleItinerary({
-        id: title,
-        title,
-        startDate: date,
-        durationDays: 1,
-        days: [{ date, dayNumber: 1, activities: [] }],
-      }),
-    );
-  };
   const oldest = create('Opened again', '2026-05-01T10:00:00Z', '2026-09-01');
   create('Today', '2026-05-02T10:00:00Z', '2026-05-06');
   create('Middle', '2026-05-03T10:00:00Z', '2026-09-01');
   create('Newest', '2026-05-04T10:00:00Z', '2026-09-01');
+  // over: there is nothing left to plan about it
+  create('Last week', '2026-05-05T10:00:00Z', '2026-04-29');
   vi.setSystemTime(new Date('2026-05-06T10:00:00Z'));
   useTripsStore.getState().touchOpened(oldest);
   open();
@@ -279,5 +340,17 @@ it('puts a trip under way and then the latest used first for someone coming back
     'href',
     `/trip/${oldest}`,
   );
+  vi.useRealTimers();
+});
+
+it('does not ask someone whose trips are all over to continue planning them', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  create('Spring', '2026-03-01T10:00:00Z', '2026-04-10');
+  create('Winter', '2025-12-01T10:00:00Z', '2026-01-10');
+  vi.setSystemTime(new Date('2026-05-06T10:00:00Z'));
+  open();
+  expect(screen.queryByRole('region', { name: 'Continue planning' })).not.toBeInTheDocument();
+  const last = screen.getByRole('region', { name: 'Your last trips' });
+  expect(within(last).getAllByRole('listitem')).toHaveLength(2);
   vi.useRealTimers();
 });

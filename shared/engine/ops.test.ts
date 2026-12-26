@@ -4,6 +4,7 @@ import type { ItineraryOp } from '../ops.ts';
 import type { Itinerary } from '../schemas.ts';
 import { ItinerarySchema } from '../schemas.ts';
 import { applyOps, describeOps, diffItineraries } from './ops.ts';
+import { addDays } from './time.ts';
 
 const base = () =>
   trip([
@@ -463,6 +464,60 @@ describe('update_trip and update_day', () => {
     expect(apply([{ op: 'update_trip', patch: { startDate: 'next week' } }]).errors).toHaveLength(1);
   });
 
+  it('adds empty days at the end, which later operations can fill', () => {
+    const last = base().days.at(-1)!;
+    const result = apply([
+      { op: 'update_trip', patch: { durationDays: 4 } },
+      {
+        op: 'add_activity',
+        dayNumber: 4,
+        activityId: 'g',
+        activity: { title: 'Gelato', type: 'food', durationMinutes: 30 },
+      },
+    ]);
+    expect(result.errors).toEqual([]);
+    expect(result.itinerary.durationDays).toBe(4);
+    expect(result.itinerary.days.slice(0, 2)).toEqual(base().days);
+    expect(result.itinerary.days.map((d) => d.dayNumber)).toEqual([1, 2, 3, 4]);
+    expect(result.itinerary.days.slice(2).map((d) => d.date)).toEqual([
+      addDays(last.date, 1),
+      addDays(last.date, 2),
+    ]);
+    expect(result.itinerary.days[2]!.activities).toEqual([]);
+    expect(stops(result.itinerary, 3)).toEqual(['g@09:00']);
+    expect(result.changedDayNumbers).toEqual([3, 4]);
+  });
+
+  it('cuts the last days off, whatever length the trip claimed to have', () => {
+    const { itinerary, errors } = apply(
+      [{ op: 'update_trip', patch: { durationDays: 1 } }],
+      {},
+      {
+        ...base(),
+        durationDays: 1,
+      },
+    );
+    expect(errors).toEqual([]);
+    expect(itinerary.days).toEqual(base().days.slice(0, 1));
+    expect(diffItineraries(base(), itinerary).removed).toEqual(['boboli']);
+    expect(apply([{ op: 'update_trip', patch: { durationDays: 0 } }]).errors).toHaveLength(1);
+    expect(apply([{ op: 'update_trip', patch: { durationDays: 31 } }]).errors).toHaveLength(1);
+  });
+
+  it('applies new dates and a new length together or not at all', () => {
+    const patch = { startDate: '2026-06-01', durationDays: 3 };
+    const { itinerary } = apply([{ op: 'update_trip', patch }]);
+    expect(itinerary.days.map((d) => d.date)).toEqual(['2026-06-01', '2026-06-02', '2026-06-03']);
+
+    const source = base();
+    source.days[1]!.activities[0]!.isMandatory = true;
+    for (const refused of [patch, { title: 'Florence for a day', durationDays: 1 }]) {
+      const result = apply([{ op: 'update_trip', patch: refused }], { respectLocks: true }, source);
+      expect(result.errors).toHaveLength(1);
+      expect(result.itinerary).toBe(source);
+    }
+  });
+
   it('merges preferences and updates day headings', () => {
     const source = base();
     source.preferences = { pace: 'relaxed', dietary: ['vegan'] };
@@ -479,6 +534,22 @@ describe('update_trip and update_day', () => {
     expect(result.itinerary.days[1]?.title).toBe('Oltrarno');
     expect(result.changedDayNumbers).toEqual([2]);
     expect(result.errors).toHaveLength(1);
+  });
+
+  it('changes nothing when the trip already says so', () => {
+    const source = { ...base(), totalBudget: 500, travelers: 2 };
+    source.preferences = { pace: 'relaxed', dietary: ['vegan'] };
+    const { title, startDate, logistics } = source;
+    const same: ItineraryOp[] = [
+      { op: 'update_trip', patch: { title, startDate, totalBudget: 500, travelers: 2 } },
+      { op: 'update_trip', patch: { logistics: structuredClone(logistics) } },
+      { op: 'update_trip', patch: { preferences: { dietary: ['vegan'] } } },
+      { op: 'update_trip', patch: {} },
+    ];
+    const result = apply(same, {}, source);
+    expect(result.itinerary).toBe(source);
+    expect(result.errors).toEqual([]);
+    expect(apply([{ op: 'update_trip', patch: { preferences: {} } }]).itinerary.preferences).toBeUndefined();
   });
 });
 
@@ -593,6 +664,16 @@ describe('diffItineraries', () => {
     expect(diff.summary).toBe(
       'Added "Gelato"; removed "Lunch at Zeb"; moved "Uffizi Gallery" on Day 2; new times for "Uffizi Gallery".',
     );
+  });
+
+  it('names a new length and new dates', () => {
+    const before = base();
+    const { itinerary: longer } = applyOps(before, [
+      { op: 'update_trip', patch: { durationDays: before.days.length + 1, startDate: '2027-01-04' } },
+    ]);
+    expect(diffItineraries(before, longer).summary).toBe(`Now ${before.days.length + 1} days; new dates.`);
+    const { itinerary: shorter } = applyOps(before, [{ op: 'update_trip', patch: { durationDays: 1 } }]);
+    expect(diffItineraries(before, shorter).summary).toMatch(/^Now 1 day; removed /);
   });
 
   it('matches regenerated activities by title and notices replacements', () => {

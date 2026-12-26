@@ -54,6 +54,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expectProblem(/Blocked script execution in 'about:srcdoc'/);
       const trip = await planTrip(page);
       const found = await violations(page, 'trip');
+      await page.getByRole('button', { name: /^Trip details:/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Trip details' })).toBeVisible();
+      found.push(...(await violations(page, 'trip details')));
+      await page.keyboard.press('Escape');
       for (const view of ['Chat', 'Brief', 'Health', 'Budget', 'Explore', 'Inbox']) {
         await openView(page, view);
         await expect(page.getByRole('complementary', { name: view })).toBeVisible();

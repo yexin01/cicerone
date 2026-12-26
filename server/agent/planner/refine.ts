@@ -13,7 +13,13 @@ import {
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings } from '../../../shared/personalization.ts';
 import { knownTimeZone } from '../../../shared/storage.ts';
-import type { Activity, DayPlan, Itinerary, OpeningHours } from '../../../shared/schemas.ts';
+import type {
+  Activity,
+  DayPlan,
+  Itinerary,
+  OpeningHours,
+  TravelPreferences,
+} from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
@@ -24,6 +30,7 @@ import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   dayWindow,
+  freeTimeIn,
   languageCode,
   legPreferences,
   requireRealDates,
@@ -43,7 +50,7 @@ import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { EditsSchema, type Edit } from './llmSchemas.ts';
 import { askModel } from './model.ts';
-import { refinePrompt } from './prompts.ts';
+import { refinePrompt, type DayFacts } from './prompts.ts';
 import { renderTrip } from './render.ts';
 import { createResolver, createStopFinder, readStay, type FindStop, type Resolver } from './resolve.ts';
 import { fileStop, type Slot } from './schedule.ts';
@@ -82,6 +89,25 @@ export function frozenStops(itinerary: Itinerary, now: Moment): Set<string> {
   return frozen;
 }
 
+/** Days with nothing on them, as many as one answer can fill. The model has to be told what they hold. */
+function emptyDaysOf(
+  { days, logistics }: Itinerary,
+  preferences: TravelPreferences,
+  { dayNumber, now }: { dayNumber?: number; now?: Moment },
+): DayFacts[] {
+  const maxStops = paceSettings(preferences.pace).maxActivitiesPerDay;
+  const numbers = days.map((day) => day.dayNumber);
+  return days
+    .filter((day) => day.activities.length === 0 && (dayNumber === undefined || day.dayNumber === dayNumber))
+    .filter((day) => !now || day.date >= now.date)
+    .slice(0, Math.floor(CAPS.edits / maxStops))
+    .map((day) => {
+      const window = travelDayWindow(dayWindow(preferences), logistics, day.dayNumber, numbers);
+      if (day.date === now?.date) window.start = Math.max(window.start, parseTime(now.time));
+      return { dayNumber: day.dayNumber, date: day.date, freeTime: freeTimeIn(window), maxStops };
+    });
+}
+
 interface Checked {
   days: DayPlan[];
   logistics: Itinerary['logistics'];
@@ -110,19 +136,17 @@ async function refreshPlaces(
       return place && needed && place.provider === deps.places.id ? [{ day, activity, id: place.id }] : [];
     }),
   );
-  await mapLimit(
-    wanted.slice(0, CAPS.verifyActivities),
-    CAPS.lookupConcurrency,
-    async ({ day, activity, id }) => {
-      // a day that keeps its times only needs positions, which spares the slow hours lookup
-      const level = changed.has(day.dayNumber) ? 'planning' : 'basic';
-      const details = await resolver.details(id, activity.title, day.date, level);
-      if (!details) return;
-      fresh.add(id);
-      if (details.openingHours) hours[id] = details.openingHours;
-      if (details.location) coordinates.set(id, details.location);
-    },
-  );
+  const asked = wanted.slice(0, CAPS.verifyActivities);
+  await resolver.prefetch(asked.map(({ id }) => id));
+  await mapLimit(asked, CAPS.lookupConcurrency, async ({ day, activity, id }) => {
+    // a day that keeps its times only needs positions, which spares the slow hours lookup
+    const level = changed.has(day.dayNumber) ? 'planning' : 'basic';
+    const details = await resolver.details(id, activity.title, day.date, level);
+    if (!details) return;
+    fresh.add(id);
+    if (details.openingHours) hours[id] = details.openingHours;
+    if (details.location) coordinates.set(id, details.location);
+  });
   let stay = logistics.accommodation;
   const position = await readStay(deps, resolver, stay);
   if (position && stay.place) {
@@ -256,6 +280,7 @@ export async function refineTrip(
       dayNumber,
       now,
       replan,
+      emptyDays: emptyDaysOf(original, preferences, { dayNumber, now }),
       refused,
       profile: req.profile,
       preferences,

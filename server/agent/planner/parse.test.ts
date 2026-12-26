@@ -39,7 +39,7 @@ describe('parseTripText', () => {
     });
     expect(result.draft).toEqual({ destination: 'Lisbon', startDate: '2027-03-05', durationDays: 3 });
     expect(result.missing).toEqual(['travelers']);
-    expect(result.questions).toEqual(['How many people are travelling?']);
+    expect(result.questions).toEqual(['How many people are traveling?']);
     expect(result.prompt).toContain('"today":"2027-03-01"');
   });
 

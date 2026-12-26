@@ -33,6 +33,20 @@ describe('createLogger', () => {
     expect(lines[0]).toContain('[circular]');
   });
 
+  it('writes stack traces of errors only, not of warnings', () => {
+    const { lines, logger } = capture();
+    const error = new TypeError('fetch failed', { cause: new Error('ENOTFOUND map.example') });
+    logger.error('x', { error });
+    logger.warn('x', { error });
+    const [bug, outage] = lines.map((line) => JSON.parse(line) as { error: unknown });
+    expect(bug).toHaveProperty('error.stack');
+    expect(outage?.error).toEqual({
+      name: 'TypeError',
+      message: 'fetch failed',
+      cause: { name: 'Error', message: 'ENOTFOUND map.example' },
+    });
+  });
+
   it('stays fast on a long path made to look like credentials', () => {
     const started = performance.now();
     redactText(`/api//${':'.repeat(100_000)}`);

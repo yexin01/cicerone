@@ -48,11 +48,14 @@ describe('parseMapsUrl', () => {
     ],
     [
       'https://www.google.com/maps/dir/Rome/Orvieto/Florence/@42.8,11.5,8z',
-      { kind: 'directions', stops: ['Rome', 'Orvieto', 'Florence'] },
+      { kind: 'directions', stops: [{ name: 'Rome' }, { name: 'Orvieto' }, { name: 'Florence' }] },
     ],
     [
       'https://www.google.com/maps/dir/?api=1&origin=Paris&destination=Lyon&waypoints=Dijon%7CBeaune',
-      { kind: 'directions', stops: ['Paris', 'Dijon', 'Beaune', 'Lyon'] },
+      {
+        kind: 'directions',
+        stops: [{ name: 'Paris' }, { name: 'Dijon' }, { name: 'Beaune' }, { name: 'Lyon' }],
+      },
     ],
     ['https://www.google.com/maps/@/data=!3m1!4b1!4m3!11m2!2sAbC123_xyz!3e3', { kind: 'list' }],
     ['https://www.google.com/maps/placelists/list/AbC123', { kind: 'list' }],
@@ -60,12 +63,80 @@ describe('parseMapsUrl', () => {
     ['https://goo.gl/maps/AbCdEf', { kind: 'short' }],
     ['https://g.co/kgs/AbCdEf', { kind: 'short' }],
     ['https://share.google/AbCdEf', { kind: 'short' }],
+    // what the app's short links lead to: a name with its address and Google's id of the place
+    [
+      'https://maps.google.com?q=Trattoria+Da+Enzo+al+29,+Via+dei+Vascellari,+29,+00153+Roma+RM,+Italy&ftid=0x132f61b6532013ad:0x28f1c82e908503c4&entry=gps&g_st=ic',
+      {
+        kind: 'search',
+        name: 'Trattoria Da Enzo al 29',
+        address: 'Via dei Vascellari, 29, 00153 Roma RM, Italy',
+        coordSource: 'feature',
+        cid: '2950359333223072708',
+      },
+    ],
+    [
+      'https://www.google.com/maps/place/Colosseum,+Piazza+del+Colosseo,+1,+00184+Roma+RM/data=!4m2!3m1!1s0x132f61b6532013ad:0x28f1c82e908503c4?utm_source=mstt_1&entry=gps',
+      { kind: 'place', name: 'Colosseum', coordSource: 'feature' },
+    ],
+    // a dropped pin shared from the app
+    [
+      'https://www.google.com/maps/place/20.404420,78.121906/data=!4m6!3m5!1s0!7e2!8m2!3d20.4044204!4d78.1219059?entry=gps',
+      { kind: 'coords', name: undefined, lat: 20.4044204, coordSource: 'pin' },
+    ],
+    [
+      'https://maps.google.com/?q=41.8902,12.4922(Meeting+point)',
+      { kind: 'coords', name: 'Meeting point', lat: 41.8902 },
+    ],
+    // opened from inside a saved list: the place, not the list
+    [
+      'https://www.google.com/maps/place/Senso-ji/@35.7147,139.7966,17z/data=!4m9!1m3!11m2!2sAbC_12!3e2!3m4!1s0x60188ec1a4463df1:0x6c0d289a8292810d!8m2!3d35.7147651!4d139.7966553',
+      { kind: 'place', name: 'Senso-ji', lat: 35.7147651, coordSource: 'pin' },
+    ],
+    // where the map was looking, never the place
+    ['https://maps.google.com/?ll=41.9,12.5&z=17', { kind: 'coords', coordSource: 'viewport', zoom: 17 }],
+    [
+      'https://www.google.com/maps/@?api=1&map_action=map&center=-33.712206,150.311941&zoom=12',
+      { kind: 'coords', coordSource: 'viewport', zoom: 12 },
+    ],
+    ['https://maps.google.com/?q=Da+Enzo&ll=41.9,12.5&z=17', { name: 'Da Enzo', coordSource: 'viewport' }],
+    // satellite views give meters, a view of a continent is no place
+    ['https://www.google.com/maps/place/Petra/@30.3,35.4,946m/', { name: 'Petra', zoom: 17 }],
+    ['https://www.google.com/maps/place/Matool/@32.7,22.1,5205615m/', { name: 'Matool', zoom: 5 }],
+    [
+      'https://www.google.com/maps/d/u/0/viewer?mid=1hkF1issn0oVQDeN4BIrBPp5b5Ek&ll=43.85,141.54&z=17',
+      { kind: 'custom_map' },
+    ],
+    // shared from Google Search
+    [
+      'https://www.google.com/search?sca_esv=1&kgmid=/m/0d5qx&hl=en&q=Trevi+Fountain',
+      { kind: 'search', name: 'Trevi Fountain' },
+    ],
     [
       'https://consent.google.com/ml?continue=https%3A%2F%2Fwww.google.com%2Fmaps%2Fplace%2FLouvre%2F%4048.86%2C2.33%2C17z&gl=FR',
       { kind: 'place', name: 'Louvre' },
     ],
   ])('reads %s', (url, expected) => {
     expect(parseMapsUrl(url)).toMatchObject(expected);
+  });
+
+  it('knows where each stop of a route is when the link says so', () => {
+    const { stops } = parseMapsUrl(
+      'https://www.google.com/maps/dir/My+location/Louvre+Museum,+Paris/48.85,2.35/Notre-Dame/@48.85,2.3,14z/data=!3m1!4b1' +
+        '!4m16!4m15!1m1!4e1!1m5!1m1!1s0x47e671d877937b0f:0xb975fcfa192f84d4!2m2!1d2.337644!2d48.8606111!1m0!1m5!1m1!1s0x47e671e19ff53a01:0x36401da7abfa068d!2m2!1d2.3499021!2d48.8529682!3e2',
+    );
+    expect(stops).toEqual([
+      { name: 'Louvre Museum', address: 'Paris', location: { lat: 48.8606111, lng: 2.337644 } },
+      { name: 'Notre-Dame', address: undefined, location: { lat: 48.8529682, lng: 2.3499021 } },
+    ]);
+    // an encoding that does not line up with the names is not used: a wrong position is worse than none
+    expect(
+      parseMapsUrl(
+        'https://www.google.com/maps/dir/Rome/Orvieto/data=!4m8!4m7!1m5!1m1!1s0x1:0x2!2m2!1d12.5!2d41.9',
+      ).stops,
+    ).toEqual([
+      { name: 'Rome', address: undefined, location: undefined },
+      { name: 'Orvieto', address: undefined, location: undefined },
+    ]);
   });
 
   it('converts degrees, minutes and seconds', () => {
@@ -125,15 +196,25 @@ describe('mapsPage', () => {
       location: undefined,
       placeId: undefined,
     });
-    // merely looking at a spot is not a place
-    expect(pageFor('https://www.google.com/maps/@36,138,5z').mapsPlace).toBeUndefined();
+    // merely looking at a spot is not a place, however close
+    for (const view of ['@36,138,5z', '@41.8902,12.4922,18z', '?ll=41.89,12.49&z=18']) {
+      const page = pageFor(`https://www.google.com/maps/${view}`);
+      expect(page.mapsPlace).toBeUndefined();
+      expect(page.description).toMatch(/does not say which place/);
+    }
+    // a marker is one, even without a name
+    expect(
+      pageFor('https://www.google.com/maps/place//@41.8,12.4,9z/data=!3d41.89!4d12.49').mapsPlace,
+    ).toEqual({
+      name: undefined,
+      location: { lat: 41.89, lng: 12.49 },
+      placeId: undefined,
+    });
   });
 
   it('lists the stops of a route and explains what it cannot read', () => {
-    expect(pageFor('https://www.google.com/maps/dir/Rome/41.9,12.5/Orvieto').structured).toEqual([
-      { '@type': 'Place', name: 'Rome' },
-      { '@type': 'Place', name: 'Orvieto' },
-    ]);
+    expect(pageFor('https://www.google.com/maps/dir/Rome/41.9,12.5/Orvieto').text).toBe('Rome\nOrvieto');
+    expect(pageFor('https://www.google.com/maps/d/viewer?mid=1AbC&ll=1,2&z=9').description).toMatch(/KML/);
     expect(pageFor('https://www.google.com/maps/@/data=!4m3!11m2!2sAbC!3e3').description).toMatch(/Takeout/);
     const nameless = pageFor('https://maps.google.com/?cid=123');
     expect(nameless.mapsPlace).toBeUndefined();

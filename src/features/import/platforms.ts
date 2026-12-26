@@ -6,7 +6,7 @@
 export interface PlatformNote {
   platform: string;
   /** `login_wall`: only a link preview is public, so the caption or a screenshot is what works. */
-  kind: 'login_wall' | 'partial' | 'maps_list';
+  kind: 'login_wall' | 'partial' | 'maps_export';
   message: string;
 }
 
@@ -54,18 +54,31 @@ function parse(url: string): URL | null {
 }
 
 const MAPS_LIST = /\/placelists\/|!11m\d!2s/;
+/** One place opened from a list: its link holds the list too, and reads like any other place. */
+const MAPS_PLACE = /\/maps\/place\/[^@/]/;
+const CUSTOM_MAP = /^\/maps\/d\//;
 
 export function platformNote(url: string): PlatformNote | null {
   const parsed = parse(url);
   if (!parsed) return null;
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (MAPS_LIST.test(url) && /(^|\.)google\./.test(host)) {
-    return {
-      platform: 'Google Maps',
-      kind: 'maps_list',
-      message:
-        'Saved lists cannot be read from a link. Export them with Google Takeout and add the file here, or paste the names.',
-    };
+  if (/(^|\.)google\./.test(host)) {
+    if (CUSTOM_MAP.test(parsed.pathname)) {
+      return {
+        platform: 'Google My Maps',
+        kind: 'maps_export',
+        message:
+          'Custom maps cannot be read from a link. Download the map from its menu (tick “Export as KML”) and add the file here, or paste the names.',
+      };
+    }
+    if (MAPS_LIST.test(url) && !MAPS_PLACE.test(parsed.pathname)) {
+      return {
+        platform: 'Google Maps',
+        kind: 'maps_export',
+        message:
+          'Saved lists cannot be read from a link. Export them with Google Takeout and add the file here, or paste the names.',
+      };
+    }
   }
   const wall = LOGIN_WALLS.find(([pattern]) => pattern.test(host));
   if (wall) {
@@ -87,6 +100,16 @@ export function readLimit(url: string): string | undefined {
   const note = platformNote(url);
   if (!note || note.kind === 'login_wall' || note.platform === 'YouTube') return undefined;
   return note.message;
+}
+
+/** A Google Maps link, short or long. The server finds the place in it, and reads any number at once. */
+export function isMapsLink(url: string): boolean {
+  const { hostname = '', pathname = '' } = parse(url) ?? {};
+  if (/^(?:maps\.app\.goo\.gl|share\.google)$/.test(hostname)) return true;
+  if (/^goo\.gl\/maps\/|^g\.co\/kgs\//.test(`${hostname}${pathname}`)) return true;
+  return (
+    /^maps\.google\./.test(hostname) || (/^(?:www\.)?google\./.test(hostname) && /^\/maps\b/.test(pathname))
+  );
 }
 
 export const isLoginWalled = (url: string): boolean => platformNote(url)?.kind === 'login_wall';

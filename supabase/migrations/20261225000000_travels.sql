@@ -135,9 +135,19 @@ begin
 end
 $$;
 
--- Deleting an account deletes its trips. NOT VALID: rows whose user is already gone stay as they are.
+-- Deleting an account deletes its trips; without "cascade" the trips keep the account from being
+-- deleted at all. NOT VALID: rows whose user is already gone stay as they are.
 do $$
+declare
+  existing record;
 begin
+  for existing in
+    select conname from pg_constraint
+    where conrelid = 'public.travels'::regclass and contype = 'f'
+      and confrelid = 'auth.users'::regclass and confdeltype <> 'c'
+  loop
+    execute format('alter table public.travels drop constraint %I', existing.conname);
+  end loop;
   if not exists (
     select 1 from pg_constraint
     where conrelid = 'public.travels'::regclass and contype = 'f' and confrelid = 'auth.users'::regclass

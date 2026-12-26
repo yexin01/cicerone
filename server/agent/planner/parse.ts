@@ -134,7 +134,7 @@ const QUESTIONS = [
   ['destination', 'Where would you like to go?'],
   ['startDate', 'When does the trip start?'],
   ['durationDays', 'How many days do you have?'],
-  ['travelers', 'How many people are travelling?'],
+  ['travelers', 'How many people are traveling?'],
 ] as const;
 
 export async function parseTripText(

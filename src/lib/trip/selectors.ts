@@ -9,7 +9,7 @@ import {
   todayInTimeZone,
   tryParseTime,
 } from '../../../shared/engine/time.ts';
-import type { Activity, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, ActivityType, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 
 export const DAY_COLOR_COUNT = 8;
 
@@ -50,6 +50,48 @@ export function stopsForDay(itinerary: Itinerary, dayNumber: number): Stop[] {
 
 export function findStop(itinerary: Itinerary, activityId: string): Stop | undefined {
   return allStops(itinerary).find((s) => s.activity.id === activityId);
+}
+
+/**
+ * Whether a stop of this type stands for a place someone might go to. A note, a transfer or a
+ * blocked hour is not a claim about the world.
+ */
+export const claimsAPlace = (type: ActivityType): boolean =>
+  !['blocked', 'transport', 'logistics', 'custom'].includes(type);
+
+/** The stops that are looked up: those that claim a place, and the traveler's own with a place chosen. */
+export const placeStops = (itinerary: Itinerary): Stop[] =>
+  allStops(itinerary).filter((s) => s.activity.place !== undefined || claimsAPlace(s.activity.type));
+
+export interface Places {
+  total: number;
+  verified: number;
+  /** Located, but the name could not be compared. */
+  ambiguous: number;
+  /** Where the matched places come from. */
+  sources: string[];
+  /** All of them are the demo's made-up places, which nobody should take for real ones. */
+  sample: boolean;
+}
+
+const PROVIDER_NAMES = {
+  google: 'Google Maps',
+  osm: 'OpenStreetMap',
+  wikipedia: 'Wikipedia',
+  mock: 'demo data',
+} as const;
+
+/** How many of the stops are known to be real places, and from whom. */
+export function placesOf(itinerary: Itinerary): Places {
+  const stops = placeStops(itinerary);
+  const providers = new Set(stops.flatMap((s) => (s.activity.place ? [s.activity.place.provider] : [])));
+  return {
+    total: stops.length,
+    verified: stops.filter((s) => s.activity.verification === 'verified').length,
+    ambiguous: stops.filter((s) => s.activity.verification === 'ambiguous').length,
+    sources: [...providers].map((provider) => PROVIDER_NAMES[provider]),
+    sample: providers.size === 1 && providers.has('mock'),
+  };
 }
 
 function neighbour(itinerary: Itinerary, activityId: string, offset: number): Stop | undefined {

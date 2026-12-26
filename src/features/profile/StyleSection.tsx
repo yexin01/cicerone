@@ -191,7 +191,7 @@ export function StyleSection() {
           autoGrow
           rows={3}
           maxLength={NOTES_MAX}
-          placeholder="e.g. travelling with an older parent or a dog; no early trains"
+          placeholder="e.g. traveling with an older parent or a dog; no early trains"
           value={notes.value}
           onChange={(event) => notes.change(event.target.value)}
           onBlur={notes.blur}

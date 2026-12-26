@@ -66,7 +66,7 @@ export type FindArea = (query: string, near?: LatLng, limit?: number) => Promise
 /** The geocoder for one run. After repeated failures, or too long a time in all, it is left alone. */
 export function createAreaFinder(
   deps: AppDeps,
-  { limits, signal, languageCode, left }: LookupOptions,
+  { limits, signal, languageCode, left = () => Infinity }: LookupOptions,
 ): FindArea {
   const clock = busyClock(() => limits.geocodeStageMs);
   const asked = new Map<string, Promise<GeocodeResult[]>>();

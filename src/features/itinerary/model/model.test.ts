@@ -10,7 +10,7 @@ import { addStopOp, clearDay, copyOf, moveStep } from './edits.ts';
 import { fixFor, rankWarnings } from './fixes.ts';
 import { durationChoices, parseAmount } from './input.ts';
 import { guessType } from './newStop.ts';
-import { previewMarks } from './preview.ts';
+import { previewMarks, previewedDays } from './preview.ts';
 import { relativeTime } from './relativeTime.ts';
 import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
 
@@ -386,6 +386,19 @@ describe('suggested changes', () => {
     expect(marks.new?.[0]).toMatchObject({ kind: 'added' });
     expect(ghosts[1]).toEqual([{ activity: day1(before).activities[1], after: 'duomo' }]);
     expect(changedDays).toEqual([1, 2]);
+  });
+
+  it('keeps showing the stops of a day that would go', () => {
+    const before = trip();
+    const { itinerary } = applyOps(before, [{ op: 'update_trip', patch: { durationDays: 1 } }]);
+    const days = previewedDays(before, itinerary);
+    expect(days.map((day) => [day.dayNumber, day.activities.length])).toEqual([
+      [1, itinerary.days[0]!.activities.length],
+      [2, 0],
+    ]);
+    const { ghosts, changedDays } = previewMarks(before, itinerary, diffItineraries(before, itinerary));
+    expect(ghosts[2]?.map((ghost) => ghost.activity.id)).toEqual(before.days[1]!.activities.map((a) => a.id));
+    expect(changedDays).toEqual([2]);
   });
 });
 

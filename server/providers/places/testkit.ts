@@ -18,6 +18,16 @@ export interface Sent {
 /** A JSON value, a ready `Response`, or `undefined` for a request the test did not expect. */
 export type Responder = (request: Sent) => unknown;
 
+/** A service that takes the request and never answers. */
+export const never = () => new Promise<never>(() => {});
+
+/** Like a real `fetch`, which rejects with the reason as soon as its signal aborts. */
+const orAborted = <T>(work: Promise<T>, signal: AbortSignal | null | undefined) =>
+  new Promise<T>((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+    work.then(resolve, reject);
+  });
+
 export function recordingFetch(respond: Responder) {
   const sent: Sent[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -29,7 +39,7 @@ export function recordingFetch(respond: Responder) {
     };
     init?.signal?.throwIfAborted();
     sent.push(request);
-    const reply = await respond(request);
+    const reply = await orAborted(Promise.resolve(respond(request)), init?.signal);
     init?.signal?.throwIfAborted();
     if (reply instanceof Response) return reply;
     if (reply === undefined) return new Response('unexpected request', { status: 501 });
@@ -51,9 +61,14 @@ export function testContext(env: Partial<Env>, respond: Responder) {
   return { ctx, sent };
 }
 
-/** Call before the work under test, so that the one-request-per-second queues do not really wait. */
+/** Call before the work under test, so that queues and time limits do not really wait. */
 export function fakeClock() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date(TEST_NOW) });
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+    return controller.signal;
+  });
 }
 
 /** Lets queued requests run by moving the fake clock forward until `work` settles. */

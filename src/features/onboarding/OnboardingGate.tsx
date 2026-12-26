@@ -52,11 +52,18 @@ export function OnboardingGate() {
   useEffect(() => {
     if (reviewNote !== 'due' || !NOTE_PAGES.includes(path)) return;
     patchState({ reviewNote: 'shown' });
-    toast.info('Your travel profile has a new home. Check what Cicerone knows about you.', {
-      id: 'profile-review',
-      duration: 12_000,
-      action: { label: 'Review profile', onClick: () => navigate('/profile') },
-    });
+    // someone with nothing but trips from before has no profile to check
+    const known = hasProfileContent(useProfileStore.getState().profile);
+    toast.info(
+      known
+        ? 'Your travel profile has a new home. Check what Cicerone knows about you.'
+        : 'New: tell Cicerone how you like to travel, and its plans fit you better.',
+      {
+        id: 'profile-review',
+        duration: 12_000,
+        action: { label: known ? 'Review profile' : 'Set up profile', onClick: () => navigate('/profile') },
+      },
+    );
   }, [reviewNote, path, navigate]);
 
   if (!open) return null;

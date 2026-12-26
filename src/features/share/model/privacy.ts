@@ -55,6 +55,19 @@ export function paidSummary({ paid, budget }: PrivateContents): string {
   return `${has} Estimates are always included.`;
 }
 
+/** What the plan as text tells about its owner, all of which a link leaves out unless asked. */
+export function privateInText(trip: Itinerary): string[] {
+  const { references, stay, paid, budget } = privateContents(trip);
+  const notes = trip.days.some((day) => day.activities.some((a) => a.userNotes?.trim()));
+  return [
+    references > 0 ? 'booking references' : '',
+    stay ? 'where you stay' : '',
+    notes ? 'your notes' : '',
+    paid > 0 ? 'what you paid' : '',
+    budget ? 'your budget' : '',
+  ].filter(Boolean);
+}
+
 /** For the recipient: which private things the sender chose to include. */
 export function includedPrivately(shared: Itinerary): string[] {
   const found = privateContents(shared);

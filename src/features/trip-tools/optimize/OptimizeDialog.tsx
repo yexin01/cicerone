@@ -3,13 +3,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
 import { useMemo } from 'react';
+import { editWithUndo } from '../../../components/trip/undo.ts';
 import { Button, Callout, Dialog, LoadingBlock, cn } from '../../../components/ui/index.ts';
 import { getMatrix } from '../../../lib/api/endpoints.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { DayPlan, Itinerary, TravelMode } from '../../../../shared/schemas.ts';
-import { editWithUndo } from '../shared/undo.ts';
 import { dayMode, evaluateOrder, locatedIndexes, matrixForDay, type OrderRow } from './evaluate.ts';
 
 const MODES: Record<TravelMode, string> = {

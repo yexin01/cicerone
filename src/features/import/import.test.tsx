@@ -114,10 +114,10 @@ describe('reviewing before saving', () => {
     await user().click(within(await review()).getByRole('button', { name: 'Save to wishlist' }));
     expect(trip()?.wishlist).toHaveLength(2);
 
-    // the confirmation of the first save
-    await user().click(screen.getAllByRole('button', { name: 'Undo' })[0]!);
-    expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1', 'imp-2']);
-    expect(screen.getByText('Something changed since, so this was not undone')).toBeVisible();
+    // one confirmation, and it is about the second save
+    await user().click(screen.getByRole('button', { name: 'Undo' }));
+    expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1']);
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 
   it('puts the places into the plan on the days that suit them, in one undo step', async () => {
@@ -137,6 +137,27 @@ describe('reviewing before saving', () => {
 
     act(() => void useTripsStore.getState().undo('trip-florence'));
     expect(trip()?.days.flatMap((day) => day.activities)).toHaveLength(5);
+  });
+
+  it('shows a long list in part, with what is far from the trip unticked and last', async () => {
+    const places = [
+      { name: 'Ramen counter', location: { lat: 35.68, lng: 139.76 } },
+      ...Array.from({ length: 45 }, (_, i) => ({ name: `Stop ${i}`, location: { lat: 43.77, lng: 11.25 } })),
+    ];
+    server.use(http.post(url(API_PATHS.importText), () => answer({ places })));
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    const card = await review();
+    const rows = () => within(card).getAllByRole('checkbox', { name: /^(Stop|Ramen)/ });
+    expect(rows()).toHaveLength(40);
+    expect(rows()[0]).toHaveAccessibleName('Stop 0');
+    expect(within(card).getByRole('checkbox', { name: 'All (45 of 46 chosen)' })).toBeVisible();
+
+    await user().click(within(card).getByRole('button', { name: 'Show all 46' }));
+    expect(rows()).toHaveLength(46);
+    expect(rows().at(-1)).toHaveAccessibleName('Ramen counter');
+    expect(rows().at(-1)).not.toBeChecked();
+    expect(card).toHaveTextContent('Far from this trip');
   });
 
   it('lets an unmatched place be matched by hand', async () => {

@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setViewport } from '../../components/ui/testing/environment.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import {
@@ -47,6 +48,18 @@ describe('TripScreen', () => {
   it('says so when the trip does not exist', () => {
     open('nope');
     expect(screen.getByRole('heading', { level: 1, name: 'We could not find that trip' })).toBeVisible();
+  });
+
+  it('counts the plan that made a trip as seen once the trip is open', async () => {
+    const runs = useGenerationStore.getState;
+    const { logistics } = sampleItinerary();
+    const input = { destination: 'Rome', startDate: '2026-05-04', durationDays: 2, travelers: 2 };
+    const id = await runs().startGeneration({ input: { ...input, interests: [], logistics } });
+    const other = open('trip-rome');
+    expect(runs().generation?.status).toBe('succeeded');
+    other.unmount();
+    open(id);
+    expect(runs().generation).toBeNull();
   });
 
   it('carries nothing over from another trip', async () => {

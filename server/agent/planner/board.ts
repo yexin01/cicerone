@@ -66,7 +66,7 @@ const pair = (from: Activity, to: Activity | undefined) =>
 export function createLegBook(
   deps: AppDeps,
   travel: TravelContext,
-  { limits, left, signal }: Omit<LookupOptions, 'languageCode'>,
+  { limits, left = () => Infinity, signal }: Omit<LookupOptions, 'languageCode'>,
 ): LegBook {
   const clock = busyClock(() => limits.routeStageMs);
   const ms = () => Math.min(clock.left(limits.routingMs), left());
