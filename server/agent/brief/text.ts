@@ -32,7 +32,7 @@ const SENTENCE_END =
 const sentences = (text: string) => text.split(SENTENCE_END).filter((s) => s.trim());
 
 const TEMPERATURE =
-  /-?\d+\s*(?:°|º|℃|℉|degrees?\b)|\b\d{1,2}\s?C\b|\b(?:[3-9]\d|1[01]\d)\s?F\b|\d\s*(?:-|–|to)\s*-?\d+\s*[CF]\b/;
+  /(?<!\d)\d+\s*(?:°|º|℃|℉|degrees?\b)|\b\d{1,2}\s?C\b|\b(?:[3-9]\d|1[01]\d)\s?F\b|\d\s*(?:-|–|to)\s*-?\d+\s*[CF]\b/;
 const WEATHER_WORDS = 'rain|showers?|snow|storms?|sunshine|temperatures?|heatwave|humidity|weather';
 const FORECAST = new RegExp(
   [
