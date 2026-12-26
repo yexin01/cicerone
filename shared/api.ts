@@ -270,7 +270,11 @@ export type PlanStreamEvent = z.infer<typeof PlanStreamEventSchema>;
 /* POST /api/trips/verify : re-check places, hours and feasibility     */
 /* ------------------------------------------------------------------ */
 
-export const VerifyRequestSchema = z.object({ itinerary: ItinerarySchema });
+export const VerifyRequestSchema = z.object({
+  itinerary: ItinerarySchema,
+  /** Only these stops are looked up and reported; the rest of the trip is context. Default all. */
+  activityIds: z.array(z.string()).max(1000).optional(),
+});
 export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
 
 export const ActivityCheckSchema = z.object({
