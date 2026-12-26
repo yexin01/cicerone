@@ -116,6 +116,15 @@ describe('quarantined extraction', () => {
     expect(short.notices.join(' ')).not.toMatch(/first part/);
   });
 
+  it.each([
+    ['오늘은 경복궁을 보고 광장시장에서 빈대떡을 먹었다.', ['경복궁', '광장시장']],
+    ['午前中に清水寺へ行き、錦市場で昼ごはん。', ['清水寺', '錦市場']],
+  ])('finds the names in a sentence that joins words: %s', async (text, places) => {
+    const { llm } = stubLlm(() => extraction(places.map((name) => ({ name }))));
+    const result = await importFromText(setup({ llm }).deps, { text }, signal);
+    expect(names(result)).toEqual(places);
+  });
+
   it('keeps only places the material mentions, whatever the model claims', async () => {
     const { llm } = stubLlm(() =>
       extraction([

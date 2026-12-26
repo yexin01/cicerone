@@ -106,6 +106,7 @@ describe('text files', () => {
     expect(kind('places.KML')).toBe('places');
     expect(kind('saved.csv', 'text/csv')).toBe('places');
     expect(kind('map.kmz')).toBe('kmz');
+    expect(kind('takeout-20260301.zip', 'application/x-zip-compressed')).toBe('zip');
     expect(kind('a.pdf')).toBe('pdf');
     expect(kind('photo.heic')).toBe('image');
     expect(kind('movie.mp4', 'video/mp4')).toBe('unsupported');
@@ -185,6 +186,14 @@ describe('text files', () => {
       expect(text).toContain('>Place 399<');
       expect(notice).toContain('only the 300 of its 400 places closest to your trip');
     });
+  });
+
+  it('reads a list that Excel saved in the old Windows encoding', async () => {
+    const bytes = Uint8Array.from('Name\nCafé de Flore\nMünster', (c) => c.charCodeAt(0));
+    expect((await readTextFile(new File([bytes], 'list.csv'))).text).toBe('Name\nCafé de Flore\nMünster');
+    // one broken character in a file that is fine otherwise
+    const cut = new File(['Café, Münster ', Uint8Array.of(0xc3)], 'cut.csv');
+    expect((await readTextFile(cut)).text).toBe('Café, Münster \uFFFD');
   });
 
   it('refuses what has no text in it', async () => {

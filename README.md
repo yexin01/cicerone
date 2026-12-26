@@ -121,7 +121,7 @@ Live web answers use Google Search grounding when the Gemini key allows it
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
 | `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` | web search for research, and live answers when grounding is off or unavailable |
 | `TICKETMASTER_API_KEY`                     | concerts, sport and other events during the trip                               |
-| `JINA_API_KEY`                             | higher limits for reading pages that cannot be fetched directly                |
+| `JINA_API_KEY`                             | reading pages that need JavaScript, through Jina Reader, which gets their link |
 | `OPEN_METEO_API_KEY`                       | Open-Meteo's commercial service                                                |
 
 ## Deploy

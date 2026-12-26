@@ -30,10 +30,10 @@ export class AttachmentError extends Error {
   override name = 'AttachmentError';
 }
 
-export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'unsupported';
+export type AttachmentKind = 'image' | 'places' | 'pdf' | 'kmz' | 'zip' | 'unsupported';
 
 export const ACCEPTED_FILES =
-  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md';
+  'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.kml,.kmz,.gpx,.geojson,.json,.csv,.txt,.md,.zip';
 
 const extensionOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif', 'bmp', 'avif']);
@@ -42,6 +42,7 @@ const TEXT_EXTENSIONS = new Set(['kml', 'gpx', 'geojson', 'json', 'csv', 'tsv', 
 export function attachmentKind(file: { name: string; type: string }): AttachmentKind {
   const extension = extensionOf(file.name);
   if (extension === 'kmz' || file.type === 'application/vnd.google-earth.kmz') return 'kmz';
+  if (extension === 'zip' || /zip/.test(file.type)) return 'zip';
   if (extension === 'pdf' || file.type === 'application/pdf') return 'pdf';
   if (TEXT_EXTENSIONS.has(extension)) return 'places';
   if (IMAGE_EXTENSIONS.has(extension) || file.type.startsWith('image/')) return 'image';
@@ -63,6 +64,13 @@ function readAs(file: Blob, how: 'text' | 'dataUrl' | 'buffer'): Promise<string 
     else if (how === 'dataUrl') reader.readAsDataURL(file);
     else reader.readAsArrayBuffer(file);
   });
+}
+
+/** The text of a file. Spreadsheets on Windows still save a plain CSV in the encoding of old. */
+async function textOf(file: Blob): Promise<string> {
+  const text = await readAs(file, 'text');
+  const garbled = text.includes('\uFFFD') && !/[\u0080-\uFFFC]/.test(text);
+  return garbled ? new TextDecoder('windows-1252').decode(await readAs(file, 'buffer')) : text;
 }
 
 export interface TextFile {
@@ -181,7 +189,7 @@ export async function readTextFile(file: File, near?: LatLng): Promise<TextFile>
       'That file is too large to read here. Export a shorter list and add that instead.',
     );
   }
-  const text = (await readAs(file, 'text')).replace(/^\uFEFF/, '').trim();
+  const text = (await textOf(file)).replace(/^\uFEFF/, '').trim();
   if (!text) throw new AttachmentError('That file is empty.');
   if (text.slice(0, 4000).includes('\u0000')) {
     throw new AttachmentError('That file is not text, so there is nothing to read in it.');
