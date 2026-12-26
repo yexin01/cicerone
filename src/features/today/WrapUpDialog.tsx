@@ -5,7 +5,7 @@ import { Button, Checkbox, Dialog } from '../../components/ui/index.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import type { Itinerary, TravelPreferences } from '../../../shared/schemas.ts';
 import { applyChange, type Change } from './actions.ts';
-import { followingDay, type DayStop } from './dayModel.ts';
+import { followingDay, staysOnDay, type DayStop } from './dayModel.ts';
 import { clockText, heldText, shiftText } from './format.ts';
 import { planWrapUp } from './replan.ts';
 import { useOpeningHours } from './useOpeningHours.ts';
@@ -41,13 +41,14 @@ export function WrapUpDialog({
     [trip, dayNumber, chosen, booked, hours, preferences],
   );
 
-  const asked = open.filter((s) => !s.fixed && chosen.has(s.activity.id));
+  const asked = open.filter((s) => !staysOnDay(s.fixed) && chosen.has(s.activity.id));
   const count = next ? Object.keys(plan?.arrivals ?? {}).length : asked.length;
   const noun = count === 1 ? 'stop' : 'stops';
   const label = next ? `Move ${count} ${noun} to the next day` : `Take ${count} ${noun} off today`;
 
   const goesTo = (stop: DayStop): string | undefined => {
-    if (!next || !asked.includes(stop)) return undefined;
+    if (!asked.includes(stop)) return stop.fixed && heldText(stop.fixed);
+    if (!next) return undefined;
     const arrival = plan?.arrivals[stop.activity.id];
     const date = formatDate(next.date);
     if (!arrival) return `No room on ${date}, so it stays on today's plan.`;
@@ -94,15 +95,14 @@ export function WrapUpDialog({
       }
     >
       <div className="flex flex-col gap-3">
-        {open.length === 0 ? <p>Everything on today's plan is ticked off. Well done.</p> : null}
         <ul className="flex flex-col gap-1">
           {open.map((stop) => (
             <li key={stop.activity.id}>
               <Checkbox
                 label={`${clockText(stop.start)} ${stop.activity.title}`}
-                description={stop.fixed ? heldText(stop.fixed) : goesTo(stop)}
-                disabled={Boolean(stop.fixed)}
-                checked={!stop.fixed && chosen.has(stop.activity.id)}
+                description={goesTo(stop)}
+                disabled={staysOnDay(stop.fixed)}
+                checked={asked.includes(stop)}
                 onCheckedChange={(on) =>
                   setChosen((now) => {
                     const set = new Set(now);

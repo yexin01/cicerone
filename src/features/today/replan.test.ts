@@ -887,11 +887,15 @@ describe('done for today', () => {
   });
 
   it('leaves booked and locked stops where they are', () => {
-    const result = wrap({ itinerary: patched(1, 'uffizi', { bookingRequired: true }) });
-    expect(result.itinerary.days[0]!.activities.map((a) => `${a.id} ${a.time}`)).toEqual([
-      'duomo 09:00',
-      'uffizi 14:30',
-    ]);
+    for (const held of [
+      { bookedIds: new Set(['uffizi']) },
+      { itinerary: patched(1, 'uffizi', { isLocked: true }) },
+    ]) {
+      expect(timesOf(wrap(held).itinerary)).toEqual(['duomo 09:00', 'uffizi 14:30']);
+    }
+    // One that needs a booking nobody has made is held by nothing.
+    const toBook = wrap({ itinerary: patched(1, 'uffizi', { bookingRequired: true }) });
+    expect(timesOf(toBook.itinerary)).toEqual(['duomo 09:00']);
   });
 
   it('removes them on the last day, and only the ones chosen', () => {

@@ -245,23 +245,19 @@ export function RetimeSheet({
           </div>
         ) : null}
 
-        {open.length === 0 ? (
-          <Callout tone="info">Everything today is ticked off, so there is nothing to re-time.</Callout>
-        ) : (
-          <Field label="Start with" hint="The stops after it move as far as they need to.">
-            <Select
-              value={startId}
-              onValueChange={(value) => {
-                setPicked(value);
-                setChoices({});
-              }}
-              options={open.map((s) => ({
-                value: s.activity.id,
-                label: `${s.activity.time} ${s.activity.title}`,
-              }))}
-            />
-          </Field>
-        )}
+        <Field label="Start with" hint="The stops after it move as far as they need to.">
+          <Select
+            value={startId}
+            onValueChange={(value) => {
+              setPicked(value);
+              setChoices({});
+            }}
+            options={open.map((s) => ({
+              value: s.activity.id,
+              label: `${s.activity.time} ${s.activity.title}`,
+            }))}
+          />
+        </Field>
 
         {startStop?.fixed ? (
           <Callout tone="warning">

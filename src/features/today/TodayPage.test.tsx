@@ -302,6 +302,34 @@ describe('during the trip', () => {
     expect(day(2)).toHaveLength(2);
   });
 
+  it('carries over a stop nobody has booked yet, if the traveler asks for it', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: "I'm done for today" }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Done for today?' }));
+    const uffizi = dialog.getByRole('checkbox', { name: '14:30 Uffizi' });
+    expect(uffizi).not.toBeChecked();
+    await user.click(uffizi);
+    await user.click(dialog.getByRole('button', { name: 'Move 2 stops to the next day' }));
+    expect(day()).toEqual(['duomo 09:00']);
+    expect(day(2)).toHaveLength(4);
+  });
+
+  it('has nothing to re-time or carry over once every stop is skipped', async () => {
+    const user = userEvent.setup();
+    create(withFirstDay((list) => list.slice(0, 1)));
+    open('2026-05-04T07:30:00Z');
+    await user.click(plan().getByRole('button', { name: 'Skip Duomo' }));
+    for (const name of ['Running late or changed plans', "I'm done for today"]) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+      await user.click(screen.getByRole('button', { name }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+  });
+
   it('says which stops the next day has no room for, and leaves them', async () => {
     const user = userEvent.setup();
     const base = sampleItinerary();
