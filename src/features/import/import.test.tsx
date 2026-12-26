@@ -309,7 +309,7 @@ describe('when reading fails', () => {
     ['blocked_url', 400, 'That address cannot be opened'],
     ['bad_request', 400, 'That could not be read'],
     ['too_large', 413, 'That is too much in one go'],
-    ['rate_limited', 429, 'Too many imports for the moment'],
+    ['rate_limited', 429, 'The limit is reached for now'],
     ['llm_not_configured', 503, 'Reading this needs the AI model'],
     ['provider_unavailable', 503, 'The service is unavailable right now'],
     ['upstream_error', 502, 'That could not be fetched'],
@@ -326,6 +326,24 @@ describe('when reading fails', () => {
     show(<ImportInbox />);
     await readNotes();
     expect(await screen.findByRole('alert')).toHaveTextContent(title);
+  });
+
+  it('tells a full minute from an AI quota that is used up', async () => {
+    const limits = [
+      { error: { code: 'rate_limited', message: 'The AI quota of this site is used up for now.' } },
+      { error: { code: 'rate_limited', message: 'Too many requests.', retryAfterSeconds: 40 } },
+    ];
+    server.use(
+      http.post(url(API_PATHS.importText), () => HttpResponse.json(limits.shift(), { status: 429 })),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The AI quota of this site is used up for now.',
+    );
+    await user().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Too many imports for the moment')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 40 seconds.');
   });
 
   it('tries again on request, and keeps the failure to itself', async () => {
