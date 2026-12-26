@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { boundedFetch } from './client.ts';
+import { boundedFetch, signedFetch } from './client.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -48,5 +48,21 @@ describe('requests to Supabase', () => {
 
     answer(null, { status: 204 });
     await expect(boundedFetch(1000)('https://project.example')).resolves.toMatchObject({ status: 204 });
+  });
+
+  it('never ask the tables as a stranger, to whom they look empty', async () => {
+    const send = vi.fn<typeof fetch>(() => Promise.resolve(new Response('[]')));
+    const ask = (path: string, bearer: string) =>
+      signedFetch('public-key', send)(`https://project.example${path}`, {
+        headers: new Headers({ Authorization: `Bearer ${bearer}` }),
+      });
+    await expect(ask('/rest/v1/travels?select=id', 'public-key')).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+
+    await ask('/rest/v1/travels?select=id', 'a-session');
+    // Signing in, and opening a shared trip, need no session.
+    await ask('/auth/v1/token', 'public-key');
+    await ask('/rest/v1/rpc/get_shared_travel', 'public-key');
+    expect(send).toHaveBeenCalledTimes(3);
   });
 });
