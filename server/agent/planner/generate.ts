@@ -308,6 +308,9 @@ async function planTrip(
   };
   const notes = [...plan.notes];
   if (!someTime) notes.push('Your arrival and departure leave no time for plans.');
+  if (!destination.sure && !destination.center && confirmed === 0) {
+    notes.push(`We could not find ${request.destination} on the map. Check how it is spelled.`);
+  }
   /** What the repairs did, by stop: of several notes about the same one, the last is true. */
   let repairs = new Map<string, string>();
 

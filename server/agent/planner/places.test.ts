@@ -482,6 +482,30 @@ describe('what a provider returns is not taken on trust', () => {
   });
 });
 
+describe('a destination that is not on the map', () => {
+  const nowhere = { ...testDeps().geocoding, geocode: () => Promise.resolve([]) };
+  const planned = (places: PlacesProvider) => {
+    const llm = scriptedModel(drafts([[stop('Old Harbor Museum'), stop('Hill Fort')]]));
+    const deps = testDeps({ llm, places, geocoding: nowhere });
+    return plan({ destination: 'Qwertyville' }, { deps });
+  };
+
+  it('is named as the reason why nothing in the plan could be checked', async () => {
+    const { itinerary, changeSummary } = await planned(fakePlaces([]));
+    expect(itinerary.center).toBeUndefined();
+    expect(changeSummary).toBe(
+      'Planned 2 stops over 1 day. We could not find Qwertyville on the map. Check how it is spelled.',
+    );
+  });
+
+  it('is no reason for anything when its places were found', async () => {
+    const found = ['Old Harbor Museum', 'Hill Fort'].map((name, i) => ({ name, location: near(i / 100, 0) }));
+    const { itinerary, changeSummary } = await planned(fakePlaces(found));
+    expect(itinerary.center).toBeDefined();
+    expect(changeSummary).toBe('Planned 2 stops over 1 day.');
+  });
+});
+
 describe('research from the encyclopaedia and the guide', () => {
   async function research(sections: Record<string, string>, destination = 'Rome') {
     const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));

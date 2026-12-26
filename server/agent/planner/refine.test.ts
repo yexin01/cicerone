@@ -162,6 +162,35 @@ describe('refineTrip: locks and must-sees', () => {
     expect(titlesOf(result.itinerary)[0]).toContain('Trevi Fountain');
   });
 
+  it.each([
+    ['a new stop without a day', edit('add', null, { stop: stop('Capitoline Museums') }), 'which day'],
+    [
+      'a new stop on a day the trip does not have',
+      edit('add', null, { dayNumber: 3, stop: stop('Capitoline Museums') }),
+      'which day',
+    ],
+    ['a stop that is not in the trip', edit('remove', 'act-99'), 'not in the trip'],
+    ['no stop at all', edit('retime', null, { startTime: '18:00' }), 'not in the trip'],
+  ])('says what is wrong with an edit for %s, and lets the model try again', async (_what, bad, reason) => {
+    const good = edit('add', null, { dayNumber: 2, stop: stop('Capitoline Museums') });
+    const { deps, prompts } = editing([bad], [good]);
+    const result = await refine({ itinerary: trip, instruction: 'one more museum' }, { deps });
+    expect(prompts[1]).toContain(reason);
+    expect(titlesOf(result.itinerary)[1]).toContain('Capitoline Museums');
+
+    const { deps: stubborn } = editing([bad]);
+    const refused = await refine({ itinerary: trip, instruction: 'one more museum' }, { deps: stubborn });
+    expect(refused.itinerary).toEqual(trip);
+    expect(refused.changeSummary).toContain(reason);
+  });
+
+  it('does not leave a stop on its day in silence when it cannot go to the one asked for', async () => {
+    const { deps } = editing([edit('move', idOf('Trevi Fountain'), { dayNumber: 7 })]);
+    const result = await refine({ itinerary: trip, instruction: 'Trevi on day 7' }, { deps });
+    expect(result.itinerary).toEqual(trip);
+    expect(result.changeSummary).toBe('No changes were made. This trip has no day 7.');
+  });
+
   it('asks no third time', async () => {
     const itinerary = withFlags('Trevi Fountain', { isLocked: true });
     const { deps, calls } = editing([edit('remove', idOf('Trevi Fountain'))]);
