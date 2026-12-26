@@ -570,6 +570,7 @@ async function attachPlaces(
       Object.assign(stay, { place: found.place, coordinates: found.coordinates });
   };
 
+  await resolver.prefetch(draft.placements.flatMap(({ known }) => known?.id ?? []));
   const [matches] = await Promise.all([
     mapLimit(draft.placements, 3, find, signal),
     draft.stay?.name ? findStay(draft.stay) : undefined,
