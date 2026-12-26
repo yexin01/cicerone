@@ -8,12 +8,14 @@ export function TransferFields({
   legend,
   noun,
   value,
+  timeError,
   onChange,
 }: {
   legend: string;
   /** "Arrival" or "Departure", to name each field on its own. */
   noun: string;
   value: DraftTransfer;
+  timeError?: string | undefined;
   onChange: (value: DraftTransfer) => void;
 }) {
   // A new time or station is not the booked one any more, so its pinned position goes.
@@ -29,7 +31,7 @@ export function TransferFields({
             options={TRANSFER_OPTIONS}
           />
         </Field>
-        <Field label={`${noun} time`} optional className="w-40">
+        <Field label={`${noun} time`} optional error={timeError} className="w-40">
           <TimeInput value={value.time} onValueChange={(time) => set({ time })} />
         </Field>
         <Field label={`${noun} airport or station`} optional className="min-w-48 flex-1">
