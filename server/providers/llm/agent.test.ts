@@ -16,6 +16,7 @@ import {
   script,
   setup,
   textReply,
+  type Outcome,
   type Recorded,
 } from './__fixtures__/fakeGemini.ts';
 
@@ -512,18 +513,96 @@ describe('failures and cancellation', () => {
     expect(requests[2]!.contents).toEqual(requests[1]!.contents);
   });
 
-  // its thought signatures go back with every step, and another model may refuse them
-  it.each([
-    ['missing', () => notFound('gemini-helium'), 'upstream', 1],
-    ['overloaded', () => apiError(503), 'overloaded', 3],
-    ['out of quota', () => apiError(429, 'x', [quotaFailure('9', 'PerDayPerModel')]), 'rate_limited', 1],
-  ])('does not change model in the middle of a conversation (%s)', async (_name, failure, code, attempts) => {
-    let calls = 0;
-    const { llm, requests } = setup(() => (calls++ === 0 ? rome() : failure()));
+  /** The first step of `rome`, then what each model says to the rest of the conversation. */
+  const afterRome = (answers: Record<string, () => Outcome>) => {
+    let steps = 0;
+    return ({ model }: Recorded) => (steps++ === 0 ? rome() : (answers[model]?.() ?? textReply('ok')));
+  };
+
+  it.each<[string, () => Outcome, number]>([
+    ['missing', () => notFound('gemini-helium'), 1],
+    ['overloaded', () => apiError(503), 3],
+    ['out of quota for the day', () => apiError(429, 'x', [quotaFailure('9', 'PerDayPerModel')]), 1],
+  ])('lets another model go on when the one of a conversation is %s', async (_name, failure, attempts) => {
+    const { llm, requests } = setup(afterRome({ 'gemini-helium': failure }));
+    const events = await collect(llm.runAgent(run()));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'ok', model: 'gemini-4-hydrogen', steps: 2 });
+    expect(requests.map((r) => r.model)).toEqual([
+      ...Array.from({ length: 1 + attempts }, () => 'gemini-helium'),
+      'gemini-4-hydrogen',
+    ]);
+  });
+
+  it('gives each model only its own thought signatures', async () => {
+    const theirs: Part[] = [
+      { text: 'planning', thought: true, thoughtSignature: 'sig-thought' },
+      { text: 'One moment. ', thoughtSignature: 'sig-text' },
+      callPart('get_weather', { city: 'Rome' }, 'c1', 'sig-call'),
+      callPart('search_places', { query: 'museum' }, 'c2'),
+      { text: '', thoughtSignature: 'sig-tail' },
+    ];
+    const own = [callPart('get_weather', { city: 'Ostia' }, 'c3', 'sig-own')];
+    const missing = notFound('gemini-helium');
+    const { llm, requests } = setup(script(reply(theirs), missing, reply(own), textReply('ok')));
+
+    await collect(llm.runAgent(run()));
+
+    expect(requests.map((r) => r.model)).toEqual([
+      'gemini-helium',
+      'gemini-helium',
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen',
+    ]);
+    const [, sameModel, taken, afterwards] = requests.map((r) => r.contents);
+    expect(sameModel![1]).toEqual({ role: 'model', parts: theirs });
+    // the API refuses a call without a signature, and has this one for calls it did not make itself
+    const placeholder = 'skip_thought_signature_validator';
+    const stripped = {
+      role: 'model',
+      parts: [
+        { text: 'One moment. ' },
+        callPart('get_weather', { city: 'Rome' }, 'c1', placeholder),
+        callPart('search_places', { query: 'museum' }, 'c2'),
+      ],
+    };
+    expect(taken![1]).toEqual(stripped);
+    expect(taken![2]).toEqual(sameModel![2]);
+    expect(afterwards![1]).toEqual(stripped);
+    expect(afterwards![3]).toEqual({ role: 'model', parts: own });
+  });
+
+  it('says what happened to its own model when no other can go on', async () => {
+    const refused = () => apiError(400, 'Invalid thought signature.');
+    const { llm, requests } = setup(
+      afterRome({
+        'gemini-helium': () => apiError(503),
+        'gemini-4-hydrogen': refused,
+        'gemini-3.5-flash-lite': refused,
+      }),
+    );
     const { error } = await outcome(llm, run());
-    expect(error).toMatchObject({ code });
-    const models = Array.from({ length: 1 + attempts }, () => 'gemini-helium');
-    expect(requests.map((r) => r.model)).toEqual(models);
+    expect(error).toMatchObject({ code: 'overloaded', retryable: true });
+    // which is no reason to leave the others alone
+    expect(requests.map((r) => r.model).slice(4)).toEqual(['gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+    await outcome(llm, run());
+    expect(requests.map((r) => r.model).slice(6, 7)).toEqual(['gemini-4-hydrogen']);
+  });
+
+  it('asks a silent model a second time before another one goes on with its conversation', async () => {
+    vi.useFakeTimers();
+    let answers = 0;
+    const { llm, requests } = setup(({ model }) => {
+      if (model !== 'gemini-4-neon') return textReply('ok');
+      return ++answers === 1 ? rome() : 'hang';
+    });
+    const result = collect(llm.runAgent(run({ tier: 'smart', thinking: 'low' })));
+    await vi.advanceTimersByTimeAsync(14_900);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(requests.map((r) => r.model)).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-neon']);
+    expect(requests[2]!.contents).toEqual(requests[1]!.contents);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', model: 'gemini-4-carbon' });
   });
 
   const quota = (id: string, delay: string) => apiError(429, 'x', [quotaFailure('5', id), retryInfo(delay)]);
@@ -540,23 +619,12 @@ describe('failures and cancellation', () => {
     expect(new Set(requests.map((r) => r.model)).size).toBe(1);
   });
 
-  it('does not start a wait that cannot end in time', async () => {
-    const { llm, requests } = setup(script(rome(), quota('PerMinute', '300s')));
-    const { error } = await outcome(llm, run({ tier: 'smart' }));
-    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
-    expect(requests).toHaveLength(2);
-  });
-
-  it('invites another try when only the model of this conversation is out for the day', async () => {
-    const usedUp = quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '20s');
-    const { llm, requests } = setup(script(rome(), usedUp, rome(), textReply('ok')));
-    const { error } = await outcome(llm, run());
-    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
-    await collect(llm.runAgent(run()));
-    const [first, second, third, fourth] = requests.map((r) => r.model);
-    expect(second).toBe(first);
-    expect(third).not.toBe(first);
-    expect(fourth).toBe(third);
+  it('does not sit out one that lasts longer than the turn', async () => {
+    const limit = () => quota('PerMinute', '300s');
+    const { llm, requests } = setup(afterRome({ 'gemini-4-neon': limit }));
+    const events = await collect(llm.runAgent(run({ tier: 'smart' })));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', model: 'gemini-4-carbon' });
+    expect(requests).toHaveLength(3);
   });
 
   it.each([

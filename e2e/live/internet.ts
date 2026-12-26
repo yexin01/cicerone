@@ -265,7 +265,7 @@ async function model({ pathname }: URL, body: string): Promise<Response> {
     const supportedGenerationMethods = ['generateContent', 'countTokens'];
     return answer({ models: MODELS.map((id) => ({ name: `models/${id}`, supportedGenerationMethods })) });
   }
-  const [, id = '', method] = /\/models\/([^:]+):(\w+)/.exec(pathname) ?? [];
+  const [, id = ''] = /\/models\/([^:]+):streamGenerateContent$/.exec(pathname) ?? [];
   const failure = (code: number, status: string, message: string) =>
     answer({ error: { code, status, message } }, code);
   if (!MODELS.includes(id)) return failure(404, 'NOT_FOUND', `models/${id} is not found.`);
@@ -295,7 +295,6 @@ async function model({ pathname }: URL, body: string): Promise<Response> {
     usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
     modelVersion: id,
   };
-  if (method === 'generateContent') return answer(reply);
   return new Response(`data: ${JSON.stringify(reply)}\r\n\r\n`, {
     headers: { 'content-type': 'text/event-stream' },
   });

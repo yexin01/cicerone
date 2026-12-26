@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import type { Env, LlmProvider } from '../../types.ts';
+import type { Env, LlmProvider, LlmToolDef } from '../../types.ts';
 import { collect, testContext } from './__fixtures__/fakeGemini.ts';
 import { createGeminiProvider } from './gemini.ts';
 
@@ -51,7 +51,7 @@ function provider(env: Partial<Env> = {}) {
 
 describe('on the wire', () => {
   it('posts to the stable API with the key in a header', async () => {
-    replies.push(respond(200, answer([{ text: 'Ciao' }])));
+    replies.push(sse(answer([{ text: 'Ciao' }])));
     const { llm } = provider();
 
     const result = await llm.generateText({ tier: 'fast', system: 'Be brief.', prompt: 'Hello' });
@@ -59,7 +59,7 @@ describe('on the wire', () => {
     expect(result).toMatchObject({ text: 'Ciao', model: 'gemini-helium', usage: { totalTokens: 6 } });
     const [request] = sent;
     expect(request!.url.href).toBe(
-      'https://generativelanguage.googleapis.com/v1/models/gemini-helium:generateContent',
+      'https://generativelanguage.googleapis.com/v1/models/gemini-helium:streamGenerateContent?alt=sse',
     );
     expect(request!.headers.get('x-goog-api-key')).toBe('test-gemini-key');
     expect(request!.body).toEqual({
@@ -71,13 +71,14 @@ describe('on the wire', () => {
 
   it('sends the response schema, and moves to v1beta to add Search', async () => {
     replies.push(
-      respond(200, answer([{ text: '{"a":"b"}' }])),
-      respond(200, answer([{ text: '{"a":"b"}' }])),
+      // a long object comes in pieces that are no JSON by themselves
+      sse(answer([{ text: '{"a":' }], { finishReason: undefined }), answer([{ text: '"b"}' }])),
+      sse(answer([{ text: '{"a":"b"}' }])),
     );
     const { llm } = provider();
     const request = { tier: 'fast' as const, prompt: 'x', schema: z.object({ a: z.string() }) };
 
-    await llm.generateObject(request);
+    expect(await llm.generateObject(request)).toMatchObject({ object: { a: 'b' } });
     await llm.generateObject({ ...request, grounding: { googleSearch: true } });
 
     const schema = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] };
@@ -85,15 +86,14 @@ describe('on the wire', () => {
       responseMimeType: 'application/json',
       responseJsonSchema: schema,
     });
-    expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:generateContent');
-    expect(sent[1]!.url.pathname).toBe('/v1beta/models/gemini-helium:generateContent');
+    expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:streamGenerateContent');
+    expect(sent[1]!.url.pathname).toBe('/v1beta/models/gemini-helium:streamGenerateContent');
     expect(sent[1]!.body.tools).toEqual([{ googleSearch: {} }]);
   });
 
   it('sends attachments and grounding tools, and reads the grounding back', async () => {
     replies.push(
-      respond(
-        200,
+      sse(
         answer([{ text: 'The Pantheon.' }], {
           groundingMetadata: {
             groundingChunks: [{ web: { uri: 'https://pantheon.example', title: 'Pantheon' } }],
@@ -118,7 +118,7 @@ describe('on the wire', () => {
       maxOutputTokens: 900,
     });
 
-    expect(sent[0]!.url.pathname).toBe('/v1beta/models/gemini-helium:generateContent');
+    expect(sent[0]!.url.pathname).toBe('/v1beta/models/gemini-helium:streamGenerateContent');
     expect(sent[0]!.body).toMatchObject({
       contents: [
         {
@@ -141,31 +141,30 @@ describe('on the wire', () => {
     expect(result.searchEntryPointHtml).toBe('<div></div>');
   });
 
+  const call = {
+    functionCall: { name: 'lookup', args: { q: 'Rome' }, id: 'abc' },
+    thoughtSignature: 'c2lnbmF0dXJl',
+  };
+  const lookup: LlmToolDef<{ q: string }> = {
+    name: 'lookup',
+    description: 'Looks up.',
+    parameters: z.object({ q: z.string() }),
+    execute: () => Promise.resolve({ found: true }),
+  };
+  const conversation = {
+    tier: 'smart' as const,
+    messages: [{ role: 'user' as const, text: 'hi' }],
+    tools: [lookup],
+  };
+
   it('streams a tool round and sends signatures and results back', async () => {
-    const call = {
-      functionCall: { name: 'lookup', args: { q: 'Rome' }, id: 'abc' },
-      thoughtSignature: 'c2lnbmF0dXJl',
-    };
     replies.push(
       sse(answer([{ text: 'Let me look. ' }], { finishReason: undefined }), answer([call])),
       sse(answer([{ text: 'Done.' }])),
     );
     const { llm } = provider();
 
-    const events = await collect(
-      llm.runAgent({
-        tier: 'smart',
-        messages: [{ role: 'user', text: 'hi' }],
-        tools: [
-          {
-            name: 'lookup',
-            description: 'Looks up.',
-            parameters: z.object({ q: z.string() }),
-            execute: () => Promise.resolve({ found: true }),
-          },
-        ],
-      }),
-    );
+    const events = await collect(llm.runAgent(conversation));
 
     expect(events.map((e) => e.type)).toEqual([
       'text-delta',
@@ -200,13 +199,31 @@ describe('on the wire', () => {
     ]);
   });
 
+  it('hands a conversation to another model without the signatures of the first', async () => {
+    replies.push(
+      sse(answer([call])),
+      failure(404, 'models/gemini-4-neon is not found.'),
+      sse(answer([{ text: 'Done.' }])),
+    );
+    const { llm } = provider();
+
+    const events = await collect(llm.runAgent(conversation));
+
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'Done.', model: 'gemini-4-carbon' });
+    expect(sent[2]!.url.pathname).toBe('/v1/models/gemini-4-carbon:streamGenerateContent');
+    expect((sent[2]!.body.contents as unknown[])[1]).toEqual({
+      role: 'model',
+      parts: [{ ...call, thoughtSignature: 'skip_thought_signature_validator' }],
+    });
+  });
+
   it('reads the error bodies the SDK passes on', async () => {
     replies.push(
       failure(404, 'models/gemini-4-neon is not found.'),
       failure(429, 'Quota exceeded, limit: 0', [
         { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaValue: '0' }] },
       ]),
-      respond(200, answer([{ text: 'third time' }])),
+      sse(answer([{ text: 'third time' }])),
     );
     const { llm } = provider();
     expect(await llm.generateText({ tier: 'smart', prompt: 'x' })).toMatchObject({ model: 'gemini-helium' });
@@ -223,11 +240,11 @@ describe('on the wire', () => {
       code: 'overloaded',
     });
     expect(sent.map((request) => request.url.pathname)).toEqual([
-      '/v1/models/gemini-helium:generateContent',
-      '/v1/models/gemini-helium:generateContent',
-      '/v1/models/gemini-4-hydrogen:generateContent',
-      '/v1/models/gemini-4-hydrogen:generateContent',
-      '/v1/models/gemini-3.5-flash-lite:generateContent',
+      '/v1/models/gemini-helium:streamGenerateContent',
+      '/v1/models/gemini-helium:streamGenerateContent',
+      '/v1/models/gemini-4-hydrogen:streamGenerateContent',
+      '/v1/models/gemini-4-hydrogen:streamGenerateContent',
+      '/v1/models/gemini-3.5-flash-lite:streamGenerateContent',
       '/v1/models',
     ]);
   });

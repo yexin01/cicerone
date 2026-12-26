@@ -93,7 +93,7 @@ export function defineTool<S extends z.ZodType>(def: {
 
 /** Look-ups allowed in one reply across all tools. */
 export const MAX_LOOKUPS = 20;
-/** From then on a reply makes do with what it has: each look-up costs another turn of the model as well. */
+/** How long a reply may go on looking things up: each round costs another turn of the model as well. */
 export const LOOKUP_MS = 45_000;
 export const MAX_RESULT_CHARS = 9_000;
 
@@ -172,14 +172,15 @@ async function runGuarded(
 
 /** The tools as the LLM provider runs them. Call once per turn: the budget lives in the closure. */
 export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmToolDef[] {
-  const started = Date.now();
   const calls = new Map<string, number>();
   const made = new Map<string, Promise<ToolResult>>();
   let lookups = 0;
+  // from the first one on: what the model took to begin is no reason to answer without looking
+  let lookingSince = Infinity;
 
   /** The answer to a call once the reply has done enough of its kind. */
   const refuse = (tool: ChatTool): ToolResult | undefined => {
-    const isLate = tool.lookup && Date.now() - started > LOOKUP_MS;
+    const isLate = tool.lookup && Date.now() - lookingSince > LOOKUP_MS;
     const isMany = (calls.get(tool.name) ?? 0) >= tool.maxCalls || (tool.lookup && lookups >= MAX_LOOKUPS);
     if (!isLate && !isMany) return undefined;
     if (!tool.lookup) return { error: 'Too many calls in this reply. Answer with what you already have.' };
@@ -208,7 +209,10 @@ export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmTo
       const refused = refuse(tool);
       if (refused) return refused;
       calls.set(tool.name, (calls.get(tool.name) ?? 0) + 1);
-      if (tool.lookup) lookups += 1;
+      if (tool.lookup) {
+        lookups += 1;
+        lookingSince = Math.min(lookingSince, Date.now());
+      }
 
       const work = runGuarded(turn, tool, args.data, emit, ctx.signal);
       made.set(key, work);

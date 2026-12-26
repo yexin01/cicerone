@@ -107,6 +107,9 @@ describe('the tool runner', () => {
       tool(ok, { name: 'change', lookup: false }),
       tool(ok, { name: 'note', lookup: false }),
     );
+    // the model may have been slow to begin
+    await vi.advanceTimersByTimeAsync(2 * LOOKUP_MS);
+    expect(await t.call({ n: 0 })).toEqual({ ok: true });
     await vi.advanceTimersByTimeAsync(LOOKUP_MS);
     expect(await t.call({ n: 1 })).toEqual({ ok: true });
     await vi.advanceTimersByTimeAsync(1);

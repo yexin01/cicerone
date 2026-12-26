@@ -83,7 +83,7 @@ describe('streaming', () => {
       thoughtsTokenCount: 3,
       totalTokenCount: 18 + candidatesTokenCount,
     });
-    const { llm, requests } = setup(() => [
+    const { llm } = setup(() => [
       chunk([{ text: 'thinking about it', thought: true }], { usage: usage(0) }),
       chunk([{ text: 'It ' }], { usage: usage(1) }),
       chunk([{ text: 'opens ' }], { groundingMetadata: { groundingChunks: [first!] } }),
@@ -96,7 +96,6 @@ describe('streaming', () => {
 
     const events = await collect(llm.streamText(ask));
 
-    expect(requests[0]!.stream).toBe(true);
     expect(events.slice(0, -1)).toEqual([
       { type: 'text-delta', text: 'It ' },
       { type: 'text-delta', text: 'opens ' },

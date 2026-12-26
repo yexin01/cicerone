@@ -1,5 +1,5 @@
 /**
- * `LlmProvider` on the Gemini Developer API (`generateContent` / `generateContentStream`).
+ * `LlmProvider` on the Gemini Developer API (`generateContentStream`).
  *
  * Model choice, retries and timeouts live in `turn.ts`, the tool loop in `agent.ts`. This file maps
  * each provider method onto model turns and writes one log line per call, without prompts or outputs.
@@ -23,9 +23,9 @@ import { createGenAiClient, type GeminiClientLike } from './client.ts';
 import { classify, Failure, requestedTools, toLlmError } from './errors.ts';
 import { parseJsonReply } from './json.ts';
 import { createModelSelector, supportsStructuredGrounding } from './models.ts';
-import { assertMedia, baseConfig, groundingTools, toContents } from './request.ts';
+import { assertMedia, baseConfig, groundingTools, historyFor, toContents, type Said } from './request.ts';
 import { toGeminiSchema, type JsonSchema } from './schema.ts';
-import { createTurnRunner, type CallStats, type CompletedTurn, type TurnSpec } from './turn.ts';
+import { createTurnRunner, patienceFor, type CallStats, type CompletedTurn, type TurnSpec } from './turn.ts';
 
 export type { GeminiClientLike };
 
@@ -144,6 +144,7 @@ export function createGeminiProvider(
       tier: req.tier,
       signal: req.signal,
       streamed,
+      patienceMs: patienceFor(req),
       stats,
       traits: {
         grounding: requestedTools(req.grounding),
@@ -168,7 +169,7 @@ export function createGeminiProvider(
     assertAllowed(req);
     const schema = toGeminiSchema(req.schema);
     const { tools, toolConfig } = groundingTools(req);
-    let contents = toContents(req);
+    const said: Said[] = toContents(req).map((content) => ({ content }));
     let native = !refusedSchemas.has(req.schema);
     let fellBack = false;
     let model: string | undefined;
@@ -182,6 +183,7 @@ export function createGeminiProvider(
             tier: req.tier,
             signal: req.signal,
             streamed: false,
+            patienceMs: patienceFor(req),
             model,
             stats,
             traits: {
@@ -199,7 +201,7 @@ export function createGeminiProvider(
               }
               const system = [req.system, native ? '' : schemaAsText(schema)].filter(Boolean).join('\n\n');
               return {
-                contents,
+                contents: historyFor(candidate, said),
                 config: {
                   ...baseConfig({ ...req, system }, candidate, tools.length > 0),
                   responseMimeType: 'application/json',
@@ -237,11 +239,10 @@ export function createGeminiProvider(
         throw new LlmError('invalid_output', 'The AI model did not return data in the expected format.');
       }
       repairs++;
-      contents = [
-        ...contents,
-        { role: 'model', parts: turn.parts },
-        repairMessage(checked.problem, turn.finishReason === FinishReason.MAX_TOKENS),
-      ];
+      said.push(
+        { content: { role: 'model', parts: turn.parts }, by: model },
+        { content: repairMessage(checked.problem, turn.finishReason === FinishReason.MAX_TOKENS) },
+      );
     }
   }
 
