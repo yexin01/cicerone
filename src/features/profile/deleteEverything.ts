@@ -11,8 +11,10 @@ import { PROFILE_STORAGE_KEY, useProfileStore } from '../../lib/stores/profile.t
 import { clearBriefData } from '../brief/index.ts';
 import { CHAT_STORAGE_KEY, clearChatHistory } from '../chat/index.ts';
 import { clearImportData } from '../import/index.ts';
+import { clearLandingData } from '../landing/forget.ts';
 import { haltLearning, patchState, readState, restoreProfileData } from '../onboarding/index.ts';
 import { clearAllRecents } from '../places/index.ts';
+import { clearPlannerData } from '../planner/forget.ts';
 import { clearTodayData } from '../today/index.ts';
 
 /** How long a deletion can be taken back. */
@@ -33,8 +35,6 @@ export function offerUndoDelete(undo: () => void): void {
   expiry = window.setTimeout(dropUndoDelete, UNDO_MS);
 }
 
-/** Forms half filled in, kept by the planner and the start page. */
-const DRAFT_KEYS = ['cicerone.planner.v1', 'cicerone.landing.v1'];
 /** What the store set aside when it could not read the profile: still the traveler's data. */
 const CORRUPT_KEY = `${PROFILE_STORAGE_KEY}.corrupt`;
 
@@ -64,15 +64,22 @@ export async function deleteEverything(): Promise<() => void> {
   const { profile, pendingSignals, suggestions, contradicted, rejected, persistError } =
     useProfileStore.getState();
   const newer = persistError?.kind === 'newer_version';
-  const keys = [CHAT_STORAGE_KEY, CORRUPT_KEY, ...DRAFT_KEYS, ...(newer ? [PROFILE_STORAGE_KEY] : [])];
+  const keys = [CHAT_STORAGE_KEY, CORRUPT_KEY, ...(newer ? [PROFILE_STORAGE_KEY] : [])];
   const kept = keys.map((key) => [key, read(key)] as const);
   const before = readState();
 
   // first, so that other tabs drop their requests before they see the empty profile
   patchState({ wipedAt: Date.now() });
   clearChatHistory();
-  const restoreOthers = [clearAllRecents(), clearImportData(), clearBriefData(), clearTodayData()];
-  for (const key of [CORRUPT_KEY, ...DRAFT_KEYS]) write(key, null);
+  const restoreOthers = [
+    clearAllRecents(),
+    clearImportData(),
+    clearBriefData(),
+    clearTodayData(),
+    clearPlannerData(),
+    clearLandingData(),
+  ];
+  write(CORRUPT_KEY, null);
   // a store never writes over data from a newer version of the app, so take it out directly
   if (newer) {
     write(PROFILE_STORAGE_KEY, null);

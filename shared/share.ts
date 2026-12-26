@@ -8,7 +8,7 @@
 
 import lzString from 'lz-string';
 import { ItinerarySchema } from './schemas.ts';
-import type { Activity, ActivityType, Itinerary, TripLogistics } from './schemas.ts';
+import type { Activity, ActivityType, Itinerary, TravelLeg, TripLogistics } from './schemas.ts';
 import { haversineMeters } from './engine/geo.ts';
 import { isValidDate } from './engine/time.ts';
 import { isSafeHttpUrl } from './links.ts';
@@ -36,14 +36,18 @@ const STAY_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
   'leisure',
 ]);
 const STAY_RADIUS_METERS = 150;
+/** This close it is the hotel's own breakfast room, whatever the stop is called. */
+const SAME_BUILDING_METERS = 30;
 const STAY_WORDS = /\b(check[\s-]?(in|out)|hotel|hostel|apartment|accommodation|luggage)\b/i;
 /** A "check-in" that is about the journey, not the stay. */
 const JOURNEY_WORDS = /\b(flight|airport|train|ferry|bus)\b/i;
 /** Accommodation "names" too common to search for in other text. */
 const GENERIC_STAY =
   /^((the|our|my)\s+)?(hotel|hostel|home|house|apartment|flat|airbnb|b&b|inn|resort|guest ?house|accommodation|place|friends?|family)$/i;
+/** What a stay is, said before or after its name: "Hotel Artemide", "Artemide Hotel". */
+const KIND_OF_STAY = String.raw`h[oô]tel|hostel|inn|suites|apartments?|residence|guest ?house|pensi[oó]n|resort|lodge|villa|albergo|ryokan|riad`;
 const STREET_WORDS =
-  /\b(via|viale|piazza|street|road|avenue|lane|rue|boulevard|calle|avenida|carrer|rua|platz)\b|stra(ß|ss)e|gasse\b/i;
+  /\b(via|viale|corso|vicolo|piazza|street|road|avenue|lane|rue|quai|boulevard|calle|avenida|carrer|rua|platz|ulica|utca|sokak|caddesi)\b|(stra(ß|ss)e|gasse|straat|gracht|gatan|gade|vej)\b|улица|проспект|οδός|شارع|ถนน|ซอย|丁目|番地|[路街巷通]|대로/i;
 
 /**
  * Letters and digits, six digits, or three or more hyphenated groups (not an ISO date). Anything
@@ -59,8 +63,9 @@ const LABELLED_CODE = new RegExp(
   String.raw`${BOOKING_WORD}(?:\s+(?:ref(?:erence)?|number|no|code|id)\b\.?|\s*[:#])[\s:#]*${CODE}`,
   'gi',
 );
-/** Record locators can be all letters. */
-const PNR = /\bPNR\b[\s:#]*[A-Z0-9]{6}\b/g;
+/** Record locators can be all letters, also in the notes that the import of a booking writes. */
+const PNR =
+  /\bPNR\b[\s:#]*[A-Z0-9]{6}\b|\b[Bb]ooking\s+(?:[Rr]ef(?:erence)?\b\.?|[Nn]umber|[Cc]ode)[\s:#]*[A-Z0-9][A-Z0-9-]{3,}\b/g;
 /** "flight AZ610", "Train FR 9612". Public transit line numbers are left alone. */
 const NUMBERED_TRAVEL =
   /\b([Ff]light|FLIGHT|[Tt]rain|TRAIN)\s+(?:(?:[Nn]o\.?|[Nn]umber|#)\s*)?(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])[\s-]?\d{1,5}\b/g;
@@ -74,10 +79,67 @@ const PRIVATE_PARAM =
 const MAX_NEEDLE_LENGTH = 200;
 const MAX_REFERENCE_NEEDLES = 50;
 
+/**
+ * A letter or digit that would make a match part of a longer word. Chinese, Japanese, Korean and Thai
+ * set names between other words without a space, so there no neighbor speaks against a match.
+ */
+const WORD_CHAR = String.raw`(?![\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\p{scx=Thai}])[\p{L}\p{N}]`;
+const wholeWords = (pattern: string, flags = 'giu') =>
+  new RegExp(`(?<!${WORD_CHAR})${pattern}(?!${WORD_CHAR})`, flags);
+
+const escaped = (text: string) => text.replace(/[$()*+.?[\\\]^{|}/]/g, '\\$&');
+
 /** Whole-word search for user-written text, whatever its spacing. */
-function needle(text: string, flags = 'giu'): RegExp {
-  const pattern = text.replace(/[$()*+.?[\\\]^{|}/]/g, '\\$&').replace(/\s+/g, '\\s+');
-  return new RegExp(String.raw`(?<![\p{L}\p{N}])${pattern}(?![\p{L}\p{N}])`, flags);
+const needle = (text: string, flags?: string) => wholeWords(escaped(text).replace(/\s+/g, '\\s+'), flags);
+
+/** Latin, Greek and Cyrillic letters with a mark, listed under the plain letter. */
+const MARKED = new Map([
+  ['o', 'øØ'],
+  ['l', 'łŁ'],
+  ['d', 'đĐ'],
+  ['i', 'ı'],
+]);
+for (const [first, last] of [
+  [0xc0, 0x24f],
+  [0x386, 0x3ce],
+  [0x400, 0x45f],
+  [0x1e00, 0x1eff],
+] as const) {
+  for (let code = first; code <= last; code++) {
+    const letter = String.fromCharCode(code);
+    const plain = letter.normalize('NFD').charAt(0).toLowerCase();
+    if (plain !== letter.toLowerCase()) MARKED.set(plain, (MARKED.get(plain) ?? '') + letter);
+  }
+}
+
+/**
+ * Whole-word search for a name however it is written. People and models drop accents, swap hyphens
+ * for spaces and curl apostrophes, and "Hotel Regina" gives away as much as "Hôtel Régina".
+ */
+function nameNeedle(name: string): RegExp {
+  const pattern = name
+    .normalize('NFC')
+    .replace(/\s*(['’‘ʼ´`])\s*/g, '$1')
+    .replace(/ss|ß|[\s\p{Pd}]+|./giu, (part) => {
+      if (/^(ss|ß)$/i.test(part)) return '(?:ss|ß)';
+      if (/^[\s\p{Pd}]/u.test(part)) return String.raw`[\s\p{Pd}]+`;
+      if (/['’‘ʼ´`]/.test(part)) return String.raw`[\s'’‘ʼ´` + '`]{0,3}';
+      if (/[.,]/.test(part)) return '[.,]?';
+      if (part === '&') return '(?:&|and)';
+      const plain = part.normalize('NFD').charAt(0).toLowerCase();
+      const marked = MARKED.get(plain);
+      return marked ? `[${plain}${marked}]\\p{M}*` : escaped(part);
+    });
+  return wholeWords(pattern);
+}
+
+/** A name, and the same the other way round: "Artemide Hotel", "22 Via Nazionale". */
+function waysToSay(value: string): string[] {
+  const plain = value.replace(/^the\s+/i, '');
+  const movable = String.raw`\S*\d\S*|${KIND_OF_STAY}`;
+  const [, first, rest] = new RegExp(`^(${movable})\\s+(.+)$`, 'iu').exec(plain) ?? [];
+  const [, start, last] = new RegExp(`^(.+)\\s+(${movable})$`, 'iu').exec(plain) ?? [];
+  return [value, plain, first ? `${rest} ${first}` : '', last ? `${last} ${start}` : ''].filter(Boolean);
 }
 
 /** Booking references and flight numbers, also as they tend to be re-typed ("AZ 610"). */
@@ -138,29 +200,37 @@ function createRedactor(itinerary: Itinerary): Redactor {
     value.length <= MAX_NEEDLE_LENGTH &&
     !GENERIC_STAY.test(value) &&
     !cities.has(value.toLowerCase());
-  const name = accommodation.name.trim();
-  const address = accommodation.address.trim();
-  // An address that is only a neighbourhood is not searched for: it would blank the whole plan.
-  const exact = /\d/.test(address) || STREET_WORDS.test(address);
+  const { place } = accommodation;
+  const names = [accommodation.name, place?.name ?? ''].map((name) => name.trim());
+  const addresses = [accommodation.address, place?.address ?? '']
+    .map((address) => address.trim())
+    // An address that is only a neighborhood is not searched for: it would blank the whole plan.
+    .filter((address) => /\d/.test(address) || STREET_WORDS.test(address));
   // The first part if it names a street or a number, and any later part that does both ("Hotel X,
   // Via Roma 1").
-  const streets = address
-    .split(/[,;\n]/)
-    .map((part) => part.trim())
-    .filter((part, i) =>
-      i === 0 ? /\d/.test(part) || STREET_WORDS.test(part) : /\d/.test(part) && STREET_WORDS.test(part),
-    )
-    .slice(0, 3);
-  const stay = [...(exact ? [address] : []), ...streets, name]
+  const streets = addresses.flatMap((address) =>
+    address
+      .split(/[,;\n]/)
+      .map((part) => part.trim())
+      .filter((part, i) =>
+        i === 0 ? /\d/.test(part) || STREET_WORDS.test(part) : /\d/.test(part) && STREET_WORDS.test(part),
+      )
+      .slice(0, 3),
+  );
+  // the longest first, so that no part of an address is left over
+  const stay = [...new Set([...addresses, ...[...streets, ...names].filter(distinctive).flatMap(waysToSay)])]
     .filter(distinctive)
-    .map((value) => needle(value));
+    .sort((a, b) => b.length - a.length)
+    .map(nameNeedle);
   const references = [arrival.reference, departure.reference].flatMap((r) =>
     r?.trim() ? referenceNeedles(r.trim()) : [],
   );
-  const mentions = (value: string, patterns: RegExp[]) => patterns.some((p) => value.search(p) !== -1);
+  const mentions = (value: string, patterns: RegExp[]) =>
+    patterns.some((p) => value.normalize('NFC').search(p) !== -1);
 
   const text = (value: string, travel = false): string => {
-    let result = value;
+    const composed = value.normalize('NFC');
+    let result = composed;
     for (const pattern of stay) {
       result = result.replace(pattern, (_match, offset: number, whole: string) => {
         // Only the few characters before matter; scanning the whole prefix each time is quadratic.
@@ -169,10 +239,12 @@ function createRedactor(itinerary: Itinerary): Redactor {
         return /(^|[.!?]\s+)$/.test(before) ? 'The accommodation' : 'the accommodation';
       });
     }
+    // its name and its address, one after the other
+    result = result.replace(/\b(the accommodation)(?:,? the accommodation\b)+/gi, '$1');
     for (const pattern of [...references, LABELLED_CODE, PNR]) result = result.replace(pattern, '');
     result = result.replace(NUMBERED_TRAVEL, '$1');
     if (travel) result = result.replace(BARE_TRAVEL_NUMBER, '');
-    return result === value ? value : tidy(result);
+    return result === composed ? value : tidy(result);
   };
 
   const exposes = (url: string): boolean => {
@@ -189,15 +261,16 @@ function createRedactor(itinerary: Itinerary): Redactor {
   };
 
   const atStay = (activity: Activity): boolean => {
-    const { place, coordinates, type, title, location } = activity;
-    if (place && accommodation.place && place.id === accommodation.place.id) return true;
+    const { coordinates, type, title, location, description } = activity;
+    if (place && activity.place?.id === place.id) return true;
     if (mentions(title, stay) || mentions(location, stay)) return true;
     if (type === 'logistics' && STAY_WORDS.test(title) && !JOURNEY_WORDS.test(title)) return true;
+    if (!coordinates || !accommodation.coordinates) return false;
+    const away = haversineMeters(coordinates, accommodation.coordinates);
+    if (away <= SAME_BUILDING_METERS) return true;
     return (
-      STAY_TYPES.has(type) &&
-      coordinates !== undefined &&
-      accommodation.coordinates !== undefined &&
-      haversineMeters(coordinates, accommodation.coordinates) <= STAY_RADIUS_METERS
+      away <= STAY_RADIUS_METERS &&
+      (STAY_TYPES.has(type) || STAY_WORDS.test(title) || mentions(description, stay))
     );
   };
 
@@ -224,10 +297,27 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
   const sources = (list: Itinerary['sources']) =>
     list?.filter((s) => link(s.url)).map((s) => defined({ ...s, title: text(s.title) }));
 
-  const activity = (a: Activity): Activity => {
+  const route = ({ selectedOptionId, options }: TravelLeg): TravelLeg => ({
+    ...defined({ selectedOptionId }),
+    // Route geometry is view-time data.
+    options: options.map((option) => {
+      const kept = { ...option };
+      delete kept.polyline;
+      return defined({ ...kept, label: text(kept.label), summary: optional(kept.summary) });
+    }),
+  });
+
+  const activity = (a: Activity, index: number, day: Activity[]): Activity => {
     const stay = redactor?.atStay(a) ?? false;
+    const next = day[index + 1];
+    const toStay = next !== undefined && (redactor?.atStay(next) ?? false);
+    // How far it is from a few known places says where the stay is as well as its address does.
+    const leg = stay || toStay ? undefined : a.leg && route(a.leg);
     const travel = a.type === 'transport' || a.type === 'logistics';
     const price = a.priceDetail;
+    // Tags can say what the traveler needs ("vegan", "step-free") and are shown nowhere. The weather
+    // check reads these two.
+    const setting = (a.tags ?? []).filter((tag) => /^(in|out)door$/i.test(tag.trim()));
     return defined({
       id: a.id,
       time: a.time,
@@ -252,18 +342,10 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
       coordinates: stay ? undefined : a.coordinates,
       place: stay ? undefined : a.place,
       verification: stay ? undefined : a.verification,
-      leg: a.leg && {
-        ...defined({ selectedOptionId: a.leg.selectedOptionId }),
-        // Route geometry is view-time data, and would give away where the party starts from.
-        options: a.leg.options.map((option) => {
-          const kept = { ...option };
-          delete kept.polyline;
-          return defined({ ...kept, label: text(kept.label), summary: optional(kept.summary) });
-        }),
-      },
+      leg,
       userNotes: includeNotes ? optional(a.userNotes) : undefined,
       imageUrl: stay ? undefined : link(a.imageUrl),
-      tags: a.tags,
+      tags: setting.length > 0 ? setting : undefined,
       why: includeNotes ? optional(a.why) : undefined,
       tips: a.tips?.map((tip) => text(tip)).filter(Boolean),
       bookingRequired: a.bookingRequired,
@@ -339,8 +421,13 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
 /* Link payloads                                                       */
 /* ------------------------------------------------------------------ */
 
+/** The first format, compressed by lz-string. */
 const PREFIX = 'c1.';
-/** Longest payload `decodeSharePayload` reads. */
+/** Compressed by what browsers have built in: less than half as long, and with a checksum. */
+const DEFLATED = 'd1.';
+/** Apps that make a link clickable tend to leave out a hyphen at its end, so none ends in one. */
+const LAST = 'x';
+/** Longest payload that is read. */
 export const MAX_SHARE_PAYLOAD_LENGTH = 200_000;
 /** Largest trip, as JSON characters, a payload may expand to. */
 export const MAX_SHARE_JSON_LENGTH = 600_000;
@@ -431,13 +518,67 @@ function compact(itinerary: Itinerary): unknown {
   };
 }
 
+const linkJson = (itinerary: Itinerary) => JSON.stringify(compact(sanitizeForSharing(itinerary)));
+
 /**
- * URL-safe, versioned encoding of a trip for a link. Pass the result of `toShareable`: this removes
- * Google content, but it does not redact private details.
+ * The first encoding of a trip for a link, and still the one of browsers that cannot compress. Pass
+ * the result of `toShareable`: this removes Google content, but does not redact private details.
  */
 export function encodeSharePayload(itinerary: Itinerary): string {
-  const json = JSON.stringify(compact(sanitizeForSharing(itinerary)));
-  return PREFIX + lzString.compressToEncodedURIComponent(json);
+  return PREFIX + lzString.compressToEncodedURIComponent(linkJson(itinerary));
+}
+
+/** Everything that comes out of a (de)compression stream, or `null` if it is more than `maxBytes`. */
+async function pipe(
+  input: Uint8Array<ArrayBuffer>,
+  stream: CompressionStream | DecompressionStream,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const writer = stream.writable.getWriter();
+  const feed = async () => {
+    // Little by little: a kilobyte can expand to a megabyte, and the reader decides when it is enough.
+    for (let at = 0; at < input.length; at += 1024) await writer.write(input.subarray(at, at + 1024));
+    await writer.close();
+  };
+  // Broken input fails the reading side too, which is where it is dealt with.
+  feed().catch(() => undefined);
+  const readable: ReadableStream<Uint8Array> = stream.readable;
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    size += next.value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(next.value);
+  }
+  const output = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, at);
+    at += chunk.length;
+  }
+  return output;
+}
+
+/**
+ * URL-safe, versioned encoding of a trip for a link. As with `encodeSharePayload`, pass the result of
+ * `toShareable`.
+ */
+export async function packSharePayload(itinerary: Itinerary): Promise<string> {
+  try {
+    const json = new TextEncoder().encode(linkJson(itinerary));
+    const packed = (await pipe(json, new CompressionStream('deflate'), Infinity)) ?? new Uint8Array();
+    let binary = '';
+    for (let at = 0; at < packed.length; at += 8192) {
+      binary += String.fromCharCode(...packed.subarray(at, at + 8192));
+    }
+    return DEFLATED + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') + LAST;
+  } catch {
+    return encodeSharePayload(itinerary);
+  }
 }
 
 const safeImage = (url: string | undefined) =>
@@ -470,35 +611,60 @@ function dropUnsafeUrls(itinerary: Itinerary): Itinerary {
   return itinerary;
 }
 
-/** The trip in a link payload, or `null` if it is not one, is damaged or is too large. */
-export function decodeSharePayload(payload: string): Itinerary | null {
-  if (typeof payload !== 'string' || payload.length > 3 * MAX_SHARE_PAYLOAD_LENGTH) return null;
-  let text = payload.replace(/[\r\n\t]/g, '').trimStart();
-  // Some apps percent-encode "+" and "$" when they pass a link on.
-  if (text.includes('%')) {
-    try {
-      text = decodeURIComponent(text);
-    } catch {
-      return null;
-    }
-  }
-  if (!text.startsWith(PREFIX) || text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
-  // Query string parsing turns "+" into a space. Anything after the end marker is ignored.
-  const json = inflate(text.slice(PREFIX.length).replace(/ /g, '+'), MAX_SHARE_JSON_LENGTH);
-  if (json === null) return null;
-  let raw: unknown;
+/** A payload as it was written: some apps wrap long links or percent-encode them when passing them on. */
+function cleanPayload(payload: string): string | null {
+  if (payload.length > 3 * MAX_SHARE_PAYLOAD_LENGTH) return null;
+  const text = payload.replace(/[\r\n\t]/g, '').trimStart();
+  if (!text.includes('%')) return text;
   try {
-    raw = JSON.parse(json);
+    return decodeURIComponent(text);
   } catch {
     return null;
   }
+}
+
+/** A trip from outside, checked and without addresses that could run code. `null` if it is none. */
+export function readSharedTrip(raw: unknown): Itinerary | null {
   const itinerary = ItinerarySchema.safeParse(raw).data;
   if (!itinerary) return null;
   const dates = [...itinerary.days.map((d) => d.date), itinerary.startDate ?? '2000-01-01'];
   return dates.every(isValidDate) ? dropUnsafeUrls(itinerary) : null;
 }
 
-/** Characters in `baseUrl` + one separator (such as `#`) + the payload. */
-export function estimateShareUrlLength(itinerary: Itinerary, baseUrl: string): number {
-  return baseUrl.length + (/[#=]$/.test(baseUrl) ? 0 : 1) + encodeSharePayload(itinerary).length;
+function readJson(json: string | null): Itinerary | null {
+  if (json === null || json.length > MAX_SHARE_JSON_LENGTH) return null;
+  try {
+    return readSharedTrip(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a link's fragment holds a trip, rather than a place on the page to jump to. */
+export const isSharePayload = (fragment: string) =>
+  fragment.startsWith(PREFIX) || fragment.startsWith(DEFLATED);
+
+/** The trip in a payload of the first format, or `null` if it is damaged or too large. */
+export function decodeSharePayload(payload: string): Itinerary | null {
+  const text = cleanPayload(payload);
+  if (!text?.startsWith(PREFIX) || text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
+  // Query string parsing turns "+" into a space. Anything after the end marker is ignored.
+  return readJson(inflate(text.slice(PREFIX.length).replace(/ /g, '+'), MAX_SHARE_JSON_LENGTH));
+}
+
+/** The trip in a payload of any format, or `null` if it is not one, is damaged or is too large. */
+export async function unpackSharePayload(payload: string): Promise<Itinerary | null> {
+  const text = cleanPayload(payload);
+  if (!text?.startsWith(DEFLATED)) return decodeSharePayload(payload);
+  if (text.length > MAX_SHARE_PAYLOAD_LENGTH) return null;
+  // Whatever stands behind the last letter came along by mistake: a bracket, a full stop, "_".
+  const data = /^([\w-]+)x[-_]*(?![\w-])/.exec(text.slice(DEFLATED.length))?.[1];
+  if (!data) return null;
+  try {
+    const packed = Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const bytes = await pipe(packed, new DecompressionStream('deflate'), 3 * MAX_SHARE_JSON_LENGTH);
+    return readJson(bytes && new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
 }

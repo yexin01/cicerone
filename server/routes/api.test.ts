@@ -1,5 +1,5 @@
 /** Every JSON route in demo mode, plus what the app adds around them. */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 import {
   AlternativesResponseSchema,
@@ -226,8 +226,15 @@ describe('details and behaviour', () => {
     });
     const res = await app.request(API_PATHS.config);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    const config = PublicConfigSchema.parse(await res.json());
-    expect(config.models).toEqual({ smart: 'mock-smart', fast: 'mock-fast' });
+    expect(PublicConfigSchema.parse(await res.json())).toMatchObject({ mode: 'mock', version: '2.0.0' });
+  });
+
+  it('answers the configuration without asking the model service anything', async () => {
+    const deps = createTestDeps();
+    const unanswered = vi.fn(() => new Promise<never>(() => {}));
+    const slow = createApp({ ...deps, llm: { ...deps.llm!, describe: unanswered } });
+    expect((await slow.request(API_PATHS.config)).status).toBe(200);
+    expect(unanswered).not.toHaveBeenCalled();
   });
 
   it('marks place and route answers as not cacheable', async () => {
@@ -392,6 +399,20 @@ describe('around the routes', () => {
     for (let i = 0; i < 9; i++) {
       expect((await limited.request(API_PATHS.health, { headers })).status).toBe(200);
     }
+  });
+
+  it('allows only a few whole plans in ten minutes, and everything else goes on', async () => {
+    const limited = createApp(createTestDeps({ env: { rateLimitPerMinute: 6 } }));
+    const headers = { 'x-forwarded-for': '203.0.113.8' };
+    // the body is not even looked at once the allowance is spent
+    const post = (path: string) => limited.request(path, postJson({}, headers));
+    expect((await post(API_PATHS.tripsGenerate)).status).toBe(400);
+    expect((await post(API_PATHS.tripsRefine)).status).toBe(400);
+    expect((await post(API_PATHS.tripsGenerate)).status).toBe(400);
+    const refused = await post(API_PATHS.tripsRefine);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(500);
+    expect((await post(API_PATHS.inspire)).status).toBe(200);
   });
 
   it('asks for sign-in on model routes when required', async () => {

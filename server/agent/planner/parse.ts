@@ -34,6 +34,30 @@ const within = (value: number | null, min: number, max: number) =>
     ? Math.min(max, Math.round(value))
     : undefined;
 
+const NUMBER = /\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)|\d+(?:[.,'’]\d+)*/g;
+const THOUSANDS = /^\s*(?:k|thousand|grand|mille|mila|mil|tausend|duizend|tusen)\b/i;
+/** Amounts written in words, or in digits this does not read. */
+const IN_WORDS =
+  /\b(?:hundred|thousand|cent|cento|cien|cientos|mille|mil|hundert|tausend)\b|[百千万천만]|[^\d\P{Nd}]/iu;
+
+/** The numbers of a text, "1.500" read as 1500 and as 1.5. */
+const numbersIn = (text: string) =>
+  [...text.matchAll(NUMBER)].flatMap((found) => {
+    const times = THOUSANDS.test(text.slice(found.index + found[0].length)) ? 1000 : 1;
+    const decimal = found[0].replace(/[.,](\d+)$/, '#$1');
+    return [found[0], decimal].map(
+      (written) => Number(written.replace(/[^\d#]/g, '').replace('#', '.')) * times,
+    );
+  });
+
+/** Whether the text says this amount: as it is, per person or per day, or as a range around it. */
+function saysAmount(text: string, amount: number, people = 1, days = 1): boolean {
+  const said = numbersIn(text).flatMap((n) => [n, n * people, n * days, n * people * days]);
+  const below = said.some((n) => n <= amount * 1.01 && n >= amount / 2);
+  const above = said.some((n) => n >= amount * 0.99 && n <= amount * 2);
+  return (below && above) || IN_WORDS.test(text);
+}
+
 const known = (values: readonly string[], options: readonly { id: string }[]) => {
   const ids = new Set<string>(options.map((o) => o.id));
   return [
@@ -73,7 +97,12 @@ export function toDraft(parsed: Parsed, text: string, today: string): ParseTripR
 
   const budget = parsed.budgetAmount;
   // an amount the text never mentions was made up
-  if (typeof budget === 'number' && Number.isFinite(budget) && budget > 0 && /\d|\p{N}/u.test(text)) {
+  if (
+    typeof budget === 'number' &&
+    Number.isFinite(budget) &&
+    budget > 0 &&
+    saysAmount(text, budget, travelers, days)
+  ) {
     draft.budgetAmount = Math.round(budget);
     const currency = parsed.currency?.trim().toUpperCase();
     if (currency && /^[A-Z]{3}$/.test(currency)) draft.currency = currency;
@@ -105,7 +134,7 @@ const QUESTIONS = [
   ['destination', 'Where would you like to go?'],
   ['startDate', 'When does the trip start?'],
   ['durationDays', 'How many days do you have?'],
-  ['travelers', 'How many people are travelling?'],
+  ['travelers', 'How many people are traveling?'],
 ] as const;
 
 export async function parseTripText(

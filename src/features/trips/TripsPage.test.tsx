@@ -1,16 +1,41 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act as update, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { v1Trip } from '../../../shared/__fixtures__/v1-trip.ts';
+import { API_PATHS } from '../../../shared/api.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
-import { resetDataLayer, sampleItinerary } from '../../test/msw/server.ts';
+import {
+  createTestQueryClient,
+  publicConfig,
+  resetDataLayer,
+  sampleItinerary,
+  setupMswServer,
+  url,
+} from '../../test/msw/server.ts';
+import type { Session } from '../auth/index.ts';
+import { useCloudStore } from '../auth/runtime.ts';
+import { IDLE_STATUS } from '../auth/sync/status.ts';
 import { TripsPage } from './index.ts';
+
+const account = vi.hoisted((): { session: Session } => ({
+  session: { status: 'signed-out', user: null },
+}));
+vi.mock('../auth/index.ts', async (original) => ({
+  ...(await original<object>()),
+  useSession: () => account.session,
+}));
+
+const server = setupMswServer();
 
 beforeEach(() => {
   resetDataLayer();
+  account.session = { status: 'signed-out', user: null };
+  useCloudStore.setState(IDLE_STATUS, true);
   window.history.replaceState(null, '', '/trips');
 });
 afterEach(() => {
@@ -22,8 +47,10 @@ function open() {
   const user = userEvent.setup();
   const view = render(
     <StrictMode>
-      <TripsPage />
-      <Toaster />
+      <QueryClientProvider client={createTestQueryClient()}>
+        <TripsPage />
+        <Toaster />
+      </QueryClientProvider>
     </StrictMode>,
   );
   return { user, ...view };
@@ -50,6 +77,65 @@ it('invites planning or restoring when there is nothing', () => {
   expect(screen.getByText('No trips yet')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Plan a trip' })).toHaveAttribute('href', '/plan');
   expect(screen.getByRole('button', { name: 'Restore a backup' })).toBeVisible();
+});
+
+describe('with accounts', () => {
+  const withAccounts = () => {
+    const base = publicConfig('openData');
+    server.use(
+      http.get(url(API_PATHS.config), () =>
+        HttpResponse.json({
+          ...base,
+          features: { ...base.features, supabase: true },
+          supabase: { url: 'https://accounts.test', anonKey: 'anon' },
+        }),
+      ),
+    );
+  };
+  const signIn = () => {
+    account.session = { status: 'signed-in', user: { id: 'u1' } };
+  };
+  const sync = (patch: object) => update(() => useCloudStore.setState(patch));
+
+  it('tells someone who is signed out that their trips may be in the account', async () => {
+    withAccounts();
+    open();
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+    expect(screen.getByText(/Signed in before\?/)).toBeVisible();
+  });
+
+  it('does not call the list empty before the account has answered', async () => {
+    withAccounts();
+    signIn();
+    open();
+    sync({ state: 'syncing' });
+    expect(screen.queryByText('No trips yet')).not.toBeInTheDocument();
+    expect(screen.getByText('Getting the trips in your account')).toBeVisible();
+
+    sync({ state: 'error', error: 'The account could not be reached.' });
+    expect(screen.queryByText('No trips yet')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('The account could not be reached.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+
+    sync({ state: 'offline', error: null });
+    expect(screen.getByRole('alert')).toHaveTextContent(/offline/);
+
+    sync({ state: 'synced', lastSyncedAt: '2026-05-01T12:00:00Z' });
+    expect(screen.getByText('No trips yet')).toBeVisible();
+    // nor is it called unknown when only the latest check failed
+    sync({ state: 'error', error: 'The account could not be reached.' });
+    expect(screen.getByText('No trips yet')).toBeVisible();
+  });
+
+  it('says where the trips are', () => {
+    add({ title: 'Florence' });
+    const view = open();
+    expect(screen.getByText(/^Saved in this browser\. A backup/)).toBeVisible();
+    view.unmount();
+    signIn();
+    open();
+    expect(screen.getByText(/^Saved in this browser and in your account\./)).toBeVisible();
+  });
 });
 
 describe('covers', () => {
@@ -229,6 +315,20 @@ describe('backups', () => {
     await restore(user, file([v1Trip]));
     expect(await screen.findByText('Nothing new to restore')).toBeInTheDocument();
     expect(titles()).toEqual(['Roman Holiday']);
+  });
+
+  it('brings back a backup of any size this browser could have written', async () => {
+    const day = { date: '2026-05-04', dayNumber: 1, activities: [] };
+    const many = Array.from({ length: 620 }, (_, i) => ({
+      ...v1Trip,
+      id: `trip-${i}`,
+      title: `Trip ${i}`,
+      startDate: '2026-05-04',
+      days: [day],
+    }));
+    const { user } = open();
+    await restore(user, file(many));
+    expect(await screen.findByText('Restored 620 trips')).toBeInTheDocument();
   });
 
   it.each([

@@ -11,15 +11,16 @@ interface Guide {
   safetyTips: string[];
   etiquette: string[];
   phrases: [phrase: string, translation: string, pronunciation: string][];
+  phrasesLanguage?: string;
   bestAreas: [name: string, why: string][];
 }
 
 const GUIDES: Record<string, Guide> = {
   rome: {
     summary:
-      'Rome layers ancient ruins, baroque squares and long lunches into a very walkable centre. These notes come from demo mode.',
+      'Rome layers ancient ruins, baroque squares and long lunches into a very walkable center. These notes come from demo mode.',
     tipping: 'Service is usually included; rounding up for good service is appreciated.',
-    transportTips: ['Walk the historic centre.', 'Validate bus and tram tickets when you board.'],
+    transportTips: ['Walk the historic center.', 'Validate bus and tram tickets when you board.'],
     safetyTips: ['Watch your bag on crowded buses and around the main sights.'],
     etiquette: ['Cover shoulders and knees in churches.', 'Greet shopkeepers when you walk in.'],
     phrases: [
@@ -27,6 +28,7 @@ const GUIDES: Record<string, Guide> = {
       ['Grazie', 'Thank you', 'GRAHT-syeh'],
       ['Il conto, per favore', 'The bill, please', 'eel KON-toh pehr fah-VOH-reh'],
     ],
+    phrasesLanguage: 'it',
     bestAreas: [
       ['Monti', 'Lively lanes within reach of the ancient sites.'],
       ['Trastevere', 'Cobbled streets and plenty of places to eat.'],
@@ -47,6 +49,7 @@ const GUIDES: Record<string, Guide> = {
       ['Obrigado / obrigada', 'Thank you', 'oh-bree-GAH-doo / oh-bree-GAH-dah'],
       ['A conta, por favor', 'The bill, please', 'ah KON-tah poor fah-VOR'],
     ],
+    phrasesLanguage: 'pt',
     bestAreas: [
       ['Baixa and Chiado', 'Central, flat in places and well connected.'],
       ['Alfama', 'Old lanes and fado houses on the hillside.'],
@@ -64,6 +67,7 @@ const GUIDES: Record<string, Guide> = {
       ['Arigatō gozaimasu', 'Thank you very much', 'ah-ree-GAH-toh go-zai-mahs'],
       ['O-kaikei onegaishimasu', 'The bill, please', 'oh-KAI-kay oh-neh-GAI-shee-mahs'],
     ],
+    phrasesLanguage: 'ja-Latn',
     bestAreas: [
       ['Shinjuku', 'Very well connected, busy late into the night.'],
       ['Asakusa', 'A calmer base with an older feel.'],
@@ -79,7 +83,7 @@ function genericGuide(name: string): Guide {
     safetyTips: ['Keep valuables close in crowded places.'],
     etiquette: ['Greet before asking a question.', 'Dress modestly at places of worship.'],
     phrases: [],
-    bestAreas: [['Historic centre', 'Most sights are within walking distance.']],
+    bestAreas: [['Historic center', 'Most sights are within walking distance.']],
   };
 }
 
@@ -126,6 +130,7 @@ function compose(input: Partial<ComposeInput>): Draft {
       translation,
       pronunciation,
     })),
+    phrasesLanguage: guide.phrasesLanguage,
     packing: packingFor(input),
     bestAreas: guide.bestAreas.map(([name, why]) => ({ name, why })),
     entryNote:

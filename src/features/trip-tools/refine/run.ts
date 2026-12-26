@@ -8,8 +8,8 @@ import { create } from 'zustand';
 import { toast } from '../../../components/ui/index.ts';
 import { useGenerationStore, type RefineInput } from '../../../lib/stores/generation.ts';
 import { useTripsStore } from '../../../lib/stores/trips.ts';
+import { revisionOf } from '../../../lib/trip/undo.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
-import { revisionOf } from '../shared/undo.ts';
 
 export interface Outcome {
   /** The run it belongs to. */

@@ -10,8 +10,9 @@ import {
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
 import { oneLine, words } from '../text.ts';
-import { dayCenter, findStop, tripCenter } from '../trip.ts';
+import { findStop, tripCenter } from '../trip.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
+import { placeInView } from './where.ts';
 
 const NearSchema = z.union([
   z.enum(['trip_center', 'selected_activity', 'user', 'accommodation']),
@@ -32,30 +33,26 @@ const Parameters = z.object({
 });
 
 /** The point a search starts from, with a note when the one asked for is not available. */
-export function anchorFor(turn: Turn, near: Near | undefined): { point?: LatLng; note?: string } {
-  const { itinerary, context } = turn.req;
+export async function anchorFor(
+  turn: Turn,
+  near: Near | undefined,
+  signal: AbortSignal,
+): Promise<{ point?: LatLng; note?: string }> {
   if (typeof near === 'object') return { point: near };
+  if (!near) return { point: await placeInView(turn, signal) };
 
-  const selected = context?.selectedActivityId
-    ? findStop(itinerary, context.selectedActivityId)?.activity.coordinates
-    : undefined;
-  const wanted = {
-    selected_activity: selected,
+  const { itinerary, context } = turn.req;
+  const asked = {
+    selected_activity: findStop(itinerary, context?.selectedActivityId ?? '')?.activity.coordinates,
     user: context?.userLocation,
     accommodation: itinerary?.logistics.accommodation.coordinates,
     trip_center: tripCenter(itinerary),
-  };
-  if (near) {
-    const point = wanted[near];
-    if (point) return { point };
-    const missing = near.replaceAll('_', ' ');
-    return {
-      point: wanted.trip_center ?? context?.userLocation,
-      note: `The ${missing} position is not known; searched around the trip instead.`,
-    };
-  }
-  const selectedDay = itinerary?.days.find((d) => d.dayNumber === context?.selectedDayNumber);
-  return { point: selected ?? dayCenter(selectedDay) ?? wanted.trip_center ?? context?.userLocation };
+  }[near];
+  if (asked) return { point: asked };
+  const point = await placeInView(turn, signal);
+  if (near === 'trip_center') return { point };
+  const missing = near.replaceAll('_', ' ');
+  return { point, note: `The ${missing} position is not known; searched around the trip instead.` };
 }
 
 const nameKey = (name: string) => words(name).join(' ');
@@ -69,6 +66,9 @@ function inTrip(turn: Turn, place: PlaceSummary, label: string): boolean {
   const key = nameKey(label);
   return key !== '' && stops.some((a) => nameKey(a.title) === key);
 }
+
+/** For all searches of a call, less than the call itself may take: what was found by then is shown. */
+const SEARCH_MS = 15_000;
 
 export function lookupPlacesTool(turn: Turn): ChatTool {
   const { places: provider } = turn.deps;
@@ -97,8 +97,9 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
       const more = queries.length > 2 ? ` and ${queries.length - 2} more` : '';
       return `Looking up ${shown.join(', ')}${more}`;
     },
-    run: async ({ queries, near, type, openNow, limit = 3 }, { signal, emit }) => {
-      const anchor = anchorFor(turn, near);
+    run: async ({ queries, near, type, openNow, limit = 3 }, { signal: caller, emit }) => {
+      const anchor = await anchorFor(turn, near, caller);
+      const signal = AbortSignal.any([caller, AbortSignal.timeout(SEARCH_MS)]);
       let failures = 0;
       const found = await mapLimit(
         queries,
@@ -110,17 +111,18 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
               near: anchor.point,
               type,
               openNow,
-              limit,
+              // asked for one or two, a provider looks for a place of that name: no "pharmacy nearby"
+              limit: Math.max(3, limit),
               signal,
             });
             return { query, results: results.slice(0, limit) };
           } catch {
-            throwIfAborted(signal);
+            throwIfAborted(caller);
             failures += 1;
             return { query, results: [] as PlaceSummary[] };
           }
         },
-        signal,
+        caller,
       );
       if (failures === queries.length) return { error: 'Place search is not available right now.' };
 
@@ -155,6 +157,9 @@ export function lookupPlacesTool(turn: Turn): ChatTool {
               ...(reference || !kind ? {} : { type: oneLine(kind, 40) }),
               ...(anchor.point && place.location
                 ? { distanceMeters: Math.round(haversineMeters(anchor.point, place.location) / 10) * 10 }
+                : {}),
+              ...(place.businessStatus?.startsWith('closed_')
+                ? { closed: place.businessStatus.slice('closed_'.length) }
                 : {}),
               inTrip: inTrip(turn, place, label),
             },

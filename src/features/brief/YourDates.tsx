@@ -64,7 +64,11 @@ function Holidays({ trip, brief }: { trip: Itinerary; brief: DestinationBrief })
     <div className="flex flex-col gap-1.5">
       <h4 className={heading}>Public holidays</h4>
       {impacts.length === 0 ? (
-        <p className="text-muted-foreground">No public holidays found for your dates.</p>
+        <p className="text-muted-foreground">
+          {brief.holidays
+            ? 'No public holidays on your dates.'
+            : 'Public holidays could not be checked. Look them up before you go: shops, banks and museums can be closed.'}
+        </p>
       ) : (
         <ul className="flex flex-col gap-2">
           {impacts.map((holiday) => (
@@ -156,14 +160,14 @@ function Events({
 }) {
   const capabilities = useCapabilities();
   const events = brief.events ?? [];
+  // without a listing to ask, "none found" would be news of a search that never took place
+  if (events.length === 0 && !(capabilities.status === 'ready' && capabilities.events)) return null;
   return (
     <div className="flex flex-col gap-1.5">
       <h4 className={heading}>What is on</h4>
       {events.length === 0 ? (
         <p className="text-muted-foreground">
-          {capabilities.status === 'ready' && !capabilities.events
-            ? 'Event listings are not available in this configuration.'
-            : 'No events found for your dates.'}
+          {brief.events ? 'No events found for your dates.' : 'Events could not be checked this time.'}
         </p>
       ) : (
         <ul className="flex flex-col divide-y divide-border">

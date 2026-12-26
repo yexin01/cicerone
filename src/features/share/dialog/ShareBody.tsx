@@ -1,13 +1,36 @@
-import { useMemo, useState } from 'react';
-import { Collapsible, useMediaQuery } from '../../../components/ui/index.ts';
+import { useEffect, useState } from 'react';
+import { Collapsible, LoadingBlock, useMediaQuery } from '../../../components/ui/index.ts';
 import { useTrip, useTripMeta } from '../../../lib/stores/trips.ts';
+import type { Itinerary } from '../../../../shared/schemas.ts';
 import type { ShareOptions } from '../../../../shared/share.ts';
 import { privateContents } from '../model/privacy.ts';
-import { buildShareLink } from '../model/shareLink.ts';
+import { buildShareLink, type ShareLink } from '../model/shareLink.ts';
 import { CloudSection } from './CloudSection.tsx';
 import { LinkSection } from './LinkSection.tsx';
 import { PrivacyChoices } from './PrivacyChoices.tsx';
 import { SharePreview } from './SharePreview.tsx';
+
+interface MadeLink {
+  trip: Itinerary;
+  options: ShareOptions;
+  link: ShareLink;
+}
+
+/** The last link made. Making one takes a moment, so it may still be that of the choices before. */
+function useMadeLink(trip: Itinerary | undefined, options: ShareOptions): MadeLink | null {
+  const [made, setMade] = useState<MadeLink | null>(null);
+  useEffect(() => {
+    if (!trip) return;
+    let wanted = true;
+    void buildShareLink(trip, options, window.location.origin).then((link) => {
+      if (wanted) setMade({ trip, options, link });
+    });
+    return () => {
+      wanted = false;
+    };
+  }, [trip, options]);
+  return made;
+}
 
 export function ShareBody({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
@@ -15,14 +38,17 @@ export function ShareBody({ tripId }: { tripId: string }) {
   // Private things are off every time: nothing is included because it was once before.
   const [options, setOptions] = useState<ShareOptions>({});
   const wide = useMediaQuery('(min-width: 1024px)');
-  const link = useMemo(
-    () => (trip ? buildShareLink(trip, options, window.location.origin) : null),
-    [trip, options],
-  );
-  if (!trip || !link) return null;
+  const made = useMadeLink(trip, options);
+  if (!trip) return null;
 
   const found = privateContents(trip);
-  const preview = <SharePreview trip={link.shared} stayHidden={found.stay && !options.includeLogistics} />;
+  // A link with other choices than those on screen is not offered, not even for a moment.
+  const link = made?.trip === trip && made.options === options ? made.link : null;
+  const preview = made ? (
+    <SharePreview trip={made.link.shared} stayHidden={found.stay && !made.options.includeLogistics} />
+  ) : (
+    <LoadingBlock label="Preparing the preview" />
+  );
 
   return (
     <div className="flex flex-col gap-6 text-sm lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:items-start">

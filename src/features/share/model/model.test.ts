@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeSharePayload, MAX_SHARE_PAYLOAD_LENGTH } from '../../../../shared/share.ts';
+import { encodeSharePayload, MAX_SHARE_PAYLOAD_LENGTH, packSharePayload } from '../../../../shared/share.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 import { decodeLink, googleTrip, hugeTrip, PRIVATE, privateTrip } from '../testing/trips.ts';
 import { downloadFile, REVOKE_AFTER_MS } from './download.ts';
@@ -12,65 +12,78 @@ import {
   shareableFile,
 } from './exportFiles.ts';
 import { fileName, fileSlug } from './fileName.ts';
-import { cachedEmergencyNumber, printableUrl } from './print.ts';
+import { knownEmergencyNumber, printableUrl } from './print.ts';
 import { buildShareLink } from './shareLink.ts';
-import { readLinkPayload, readStoredShare } from './sharedTrip.ts';
+import { MAX_STORED_LENGTH, readLinkPayload, readStoredShare } from './sharedTrip.ts';
 
 const ORIGIN = 'https://app.example';
 
-function link(trip = privateTrip(), options = {}) {
-  const made = buildShareLink(trip, options, ORIGIN);
+async function link(trip = privateTrip(), options = {}) {
+  const made = await buildShareLink(trip, options, ORIGIN);
   if (made.status !== 'ready') throw new Error('expected a link');
   return made;
 }
 
 describe('what a link carries', () => {
-  it('leaves every private thing out unless its choice is on', () => {
-    const { url } = link();
-    const sent = JSON.stringify(decodeLink(url));
+  it('leaves every private thing out unless its choice is on', async () => {
+    const received = await decodeLink((await link()).url);
+    const sent = JSON.stringify(received);
     for (const secret of Object.values(PRIVATE)) expect(sent).not.toContain(String(secret));
-    expect(decodeLink(url)?.days.flatMap((d) => d.activities)).toHaveLength(5);
+    expect(received?.days.flatMap((d) => d.activities)).toHaveLength(5);
   });
 
   it.each<[string, ReadonlyArray<string | number>]>([
     ['includeLogistics', [PRIVATE.stay, PRIVATE.address, PRIVATE.reference]],
     ['includeNotes', [PRIVATE.note, PRIVATE.brief]],
     ['includeCosts', [PRIVATE.paid, PRIVATE.budget]],
-  ])('%s adds its own things and no others', (option, expected) => {
-    const sent = JSON.stringify(decodeLink(link(privateTrip(), { [option]: true }).url));
+  ])('%s adds its own things and no others', async (option, expected) => {
+    const { url } = await link(privateTrip(), { [option]: true });
+    const sent = JSON.stringify(await decodeLink(url));
     for (const secret of Object.values(PRIVATE)) {
       expect(sent.includes(String(secret)), String(secret)).toBe(expected.includes(secret));
     }
   });
 
-  it('is exactly what the preview shows, after the round trip through the address', () => {
-    const made = link(privateTrip(), { includeNotes: true });
-    expect(made.url.startsWith(`${ORIGIN}/s#c1.`)).toBe(true);
-    expect(decodeLink(made.url)).toEqual(made.shared);
+  it('is exactly what the preview shows, after the round trip through the address', async () => {
+    const made = await link(privateTrip(), { includeNotes: true });
+    expect(made.url.startsWith(`${ORIGIN}/s#d1.`)).toBe(true);
+    expect(await decodeLink(made.url)).toEqual(made.shared);
   });
 
-  it('never carries map data from Google', () => {
-    const sent = JSON.stringify(decodeLink(link(googleTrip(), { includeLogistics: true }).url));
+  it('never carries map data from Google', async () => {
+    const { url } = await link(googleTrip(), { includeLogistics: true });
+    const sent = JSON.stringify(await decodeLink(url));
     expect(sent).not.toContain('43.7731');
     expect(sent).not.toContain('Name from Google');
     expect(sent).toContain('Duomo');
   });
 
-  it('is not offered when the trip cannot fit in one', () => {
-    expect(buildShareLink(hugeTrip(), {}, ORIGIN).status).toBe('too_large');
+  it('is not offered when the trip cannot fit in one, and says whether a short link can', async () => {
+    const huge = hugeTrip();
+    const made = await buildShareLink(huge, {}, ORIGIN);
+    expect(made).toMatchObject({ status: 'too_large', fits: true });
+    expect(readStoredShare(made.shared)).toMatchObject({ ok: true });
+
+    const [day] = huge.days;
+    const days = Array.from({ length: 101 }, (_, i) => ({ ...day!, dayNumber: i + 1, activities: [] }));
+    const endless = await buildShareLink({ ...huge, days }, {}, ORIGIN);
+    expect(endless).toMatchObject({ status: 'too_large', fits: false });
+    expect(readStoredShare(endless.shared)).toEqual({ ok: false, problem: 'too_large' });
   });
 });
 
 describe('reading what somebody sent', () => {
-  const payload = () => encodeSharePayload(sampleItinerary());
+  const old = () => encodeSharePayload(sampleItinerary());
 
-  it('accepts a whole link', () => {
-    expect(readLinkPayload(payload())).toMatchObject({ ok: true });
+  it('accepts a whole link, also one made before links got shorter', async () => {
+    expect(await readLinkPayload(await packSharePayload(sampleItinerary()))).toMatchObject({ ok: true });
+    expect(await readLinkPayload(old())).toMatchObject({ ok: true });
   });
 
-  it.each([
-    ['cut short', () => payload().slice(0, 80)],
-    ['altered', () => `c1.${payload().slice(40)}`],
+  it.each<[string, () => string | Promise<string>]>([
+    ['cut short', async () => (await packSharePayload(sampleItinerary())).slice(0, 80)],
+    ['old and cut short', () => old().slice(0, 80)],
+    ['altered', () => `c1.${old().slice(40)}`],
     ['not a link at all', () => 'hello'],
     ['empty', () => ''],
     [
@@ -79,26 +92,26 @@ describe('reading what somebody sent', () => {
         const trip = sampleItinerary();
         const [first, second] = trip.days[0]?.activities ?? [];
         if (first && second) second.id = first.id;
-        return encodeSharePayload(trip);
+        return packSharePayload(trip);
       },
     ],
-  ])('rejects a payload that is %s', (_, make) => {
-    expect(readLinkPayload(make())).toEqual({ ok: false, problem: 'damaged' });
+  ])('rejects a payload that is %s', async (_, make) => {
+    expect(await readLinkPayload(await make())).toEqual({ ok: false, problem: 'damaged' });
   });
 
-  it('rejects one too long to decode, without trying', () => {
-    expect(readLinkPayload(`c1.${'a'.repeat(MAX_SHARE_PAYLOAD_LENGTH)}`)).toEqual({
+  it('rejects one too long to decode, without trying', async () => {
+    expect(await readLinkPayload(`d1.${'a'.repeat(MAX_SHARE_PAYLOAD_LENGTH)}`)).toEqual({
       ok: false,
       problem: 'too_large',
     });
   });
 
-  it('rejects a trip with more days than any screen can hold', () => {
+  it('rejects a trip with more days than any screen can hold', async () => {
     const trip = sampleItinerary();
     const day = trip.days[0];
     if (!day) throw new Error('no day');
     const days = Array.from({ length: 101 }, (_, i) => ({ ...day, dayNumber: i + 1, activities: [] }));
-    expect(readLinkPayload(encodeSharePayload({ ...trip, days }))).toEqual({
+    expect(await readLinkPayload(await packSharePayload({ ...trip, days }))).toEqual({
       ok: false,
       problem: 'too_large',
     });
@@ -109,6 +122,11 @@ describe('reading what somebody sent', () => {
     expect(readStoredShare({ days: 'no' })).toEqual({ ok: false, problem: 'damaged' });
     const read = readStoredShare(googleTrip());
     expect(read.ok && JSON.stringify(read.itinerary)).not.toContain('Name from Google');
+    const unsafe = sampleItinerary();
+    unsafe.sources = [{ title: 'x', url: 'javascript:alert(1)' }];
+    expect(JSON.stringify(readStoredShare(unsafe))).not.toContain('javascript');
+    const heavy = { ...sampleItinerary(), summary: 'a'.repeat(MAX_STORED_LENGTH) };
+    expect(readStoredShare(heavy)).toEqual({ ok: false, problem: 'too_large' });
   });
 });
 
@@ -133,10 +151,10 @@ describe('file names', () => {
 });
 
 describe('export files', () => {
-  it('has the right name and type for each format', () => {
+  it('has the right name and type for each format', async () => {
     const trip = sampleItinerary();
     const files = [
-      calendarFile(trip),
+      await calendarFile(trip),
       geoFile(trip, 'gpx'),
       geoFile(trip, 'kml'),
       geoFile(trip, 'geojson'),
@@ -161,11 +179,22 @@ describe('export files', () => {
     expect(JSON.parse(files[5]?.content ?? '')).toMatchObject({ id: 'trip-florence' });
   });
 
-  it('keeps Google locations out of every file, and counts the stops map files lose', () => {
+  it('gives a calendar entry the time zone of its city, on a trip over several', async () => {
+    const trip = sampleItinerary({ timeZone: 'Europe/London', startDate: '2026-05-04' });
+    const [first, second] = trip.days[0]?.activities ?? [];
+    if (!first || !second) throw new Error('no stops');
+    Object.assign(first, { time: '09:00', place: undefined, coordinates: { lat: 51.5007, lng: -0.1246 } });
+    Object.assign(second, { time: '15:00', place: undefined, coordinates: { lat: 48.8566, lng: 2.3522 } });
+    const { content } = await calendarFile(trip);
+    expect(content).toMatch(/DTSTART;TZID=Europe\/London:\d{8}T090000/);
+    expect(content).toMatch(/DTSTART;TZID=Europe\/Paris:\d{8}T150000/);
+  });
+
+  it('keeps Google locations out of every file, and counts the stops map files lose', async () => {
     // checked a moment ago, so the positions are still good to keep in this browser, not in a file
     const trip = { ...googleTrip(), verifiedAt: new Date().toISOString() };
     const files = [
-      calendarFile(trip),
+      await calendarFile(trip),
       geoFile(trip, 'gpx'),
       geoFile(trip, 'kml'),
       geoFile(trip, 'geojson'),
@@ -243,14 +272,29 @@ describe('print helpers', () => {
       brief: { destination, summary: '', emergencyNumber, sources: [] },
     });
     expect(
-      cachedEmergencyNumber(
+      knownEmergencyNumber(
         [
           [['brief', 'Rome', 'IT'], brief('Rome', '111')],
           [['brief', 'Florence', 'IT'], brief('Florence', '112')],
         ],
+        undefined,
         trip,
       ),
     ).toBe('112');
-    expect(cachedEmergencyNumber([[['brief', 'Florence', 'IT'], { nonsense: true }]], trip)).toBeUndefined();
+    const nonsense = [[['brief', 'Florence', 'IT'], { nonsense: true }]] as const;
+    expect(knownEmergencyNumber(nonsense, undefined, trip)).toBeUndefined();
+  });
+
+  it('takes it from the briefing kept for the trip, unless that was about another place', () => {
+    const kept = (destination: string, countryCode?: string) => ({
+      savedAt: '2026-05-01T00:00:00Z',
+      signature: '',
+      brief: { destination, countryCode, summary: '', emergencyNumber: '112', sources: [] },
+    });
+    const trip = sampleItinerary({ countryCode: 'IT' });
+    expect(knownEmergencyNumber([], kept('Florence', 'IT'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence'), trip)).toBe('112');
+    expect(knownEmergencyNumber([], kept('Florence', 'US'), trip)).toBeUndefined();
+    expect(knownEmergencyNumber([], kept('Rome', 'IT'), trip)).toBeUndefined();
   });
 });

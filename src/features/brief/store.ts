@@ -18,8 +18,8 @@ import type { BriefResponse } from '../../../shared/api.ts';
 import { DestinationBriefSchema } from '../../../shared/schemas.ts';
 
 export const BRIEF_STORAGE_KEY = 'cicerone.brief.v1';
-/** A brief is a few kilobytes; only the most recently opened trips are kept. */
-const MAX_TRIPS = 12;
+/** A brief is a few kilobytes and can be fetched again: only those of the last trips opened are kept. */
+const MAX_BRIEFS = 12;
 export const MAX_ITEM_LENGTH = 120;
 const MAX_ITEMS = 200;
 
@@ -34,6 +34,8 @@ const SavedBriefSchema = z.object({
   savedAt: z.string(),
   /** What was asked for; a saved copy of another destination or other dates is not shown. */
   signature: z.string(),
+  /** The whole question, see `briefQuestion`; the copy stands in for an answer to that one only. */
+  question: z.string().optional().catch(undefined),
   advice: z.enum(['written', 'unavailable']).optional(),
   brief: DestinationBriefSchema,
 });
@@ -44,6 +46,8 @@ const EntrySchema = z.object({
   items: z.array(PackingItemSchema).catch([]),
   /** Suggestions already put on the list once, so that a removed one does not come back. */
   offered: z.array(z.string()).catch([]),
+  /** The signature of the brief that made them. */
+  offeredFor: z.string().optional().catch(undefined),
   updatedAt: z.number().catch(0),
 });
 export type BriefEntry = z.infer<typeof EntrySchema>;
@@ -69,8 +73,13 @@ interface BriefState {
   trips: Record<string, BriefEntry>;
   /** The last change could not be written to the device. */
   unsaved: boolean;
-  keep: (tripId: string, signature: string, response: BriefResponse, at: string) => void;
-  offer: (tripId: string, suggestions: readonly string[]) => void;
+  keep: (
+    tripId: string,
+    asked: { signature: string; question?: string | undefined },
+    response: BriefResponse,
+    at: string,
+  ) => void;
+  offer: (tripId: string, signature: string, suggestions: readonly string[]) => void;
   addItem: (tripId: string, text: string) => void;
   setPacked: (tripId: string, id: string, packed: boolean) => void;
   renameItem: (tripId: string, id: string, text: string) => void;
@@ -85,6 +94,44 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, MAX_ITEM_LENGTH);
 const same = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 
+/** Says how an item is, not what it is. */
+const FILLER =
+  /^(?:the|and|your|comfortable|comfy|sturdy|good|small|compact|foldable|portable|reusable|refillable|travel)$/;
+/** What the forecast changes: worth its own item, whatever is on the list. */
+const WEATHER = /^(?:rain|rainproof|waterproof|snow|warm|winter|thermal|sun)$/;
+
+/** The words that say what an item is: "Comfortable shoes for the hills" is about "shoe". */
+function gist(text: string): string[] {
+  const name = text.toLocaleLowerCase().split(/\s(?:for|with|to|in)\s|\s[-–—]\s|[,:;(]/)[0] ?? '';
+  const words = (name.match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? [])
+    .filter((word) => !FILLER.test(word))
+    .map((word) => word.replace(/s$/, ''));
+  return words.length > 0 ? [...new Set(words)] : [text.toLocaleLowerCase()];
+}
+
+/**
+ * Whether what is known already covers another item. The advice is worded anew each time it is
+ * written, and "Walking shoes" must not join "Comfortable walking shoes".
+ */
+function covers(known: string[], words: string[]): boolean {
+  if (words.some((word) => WEATHER.test(word) && !known.includes(word))) return false;
+  const shared = words.filter((word) => known.includes(word)).length;
+  return (
+    shared === Math.min(known.length, words.length) || 2 * shared >= known.length + words.length - shared
+  );
+}
+
+/** The latest briefs, and every packing list: nobody can fetch that one again. */
+function worthKeeping(trips: Record<string, BriefEntry>): Record<string, BriefEntry> {
+  const newest = Object.entries(trips).sort(([, a], [, b]) => b.updatedAt - a.updatedAt);
+  return Object.fromEntries(
+    newest.flatMap(([id, entry], i): [string, BriefEntry][] => {
+      if (i < MAX_BRIEFS) return [[id, entry]];
+      return entry.items.length > 0 ? [[id, { ...entry, saved: undefined }]] : [];
+    }),
+  );
+}
+
 export const useBriefStore = create<BriefState>()((set, get) => {
   const change = (tripId: string, edit: (entry: BriefEntry) => BriefEntry) => {
     // Another tab may have written since; after a failed write, memory is the newer copy.
@@ -93,11 +140,7 @@ export const useBriefStore = create<BriefState>()((set, get) => {
     const next = edit(current);
     if (next === current) return;
     trips[tripId] = { ...next, updatedAt: Date.now() };
-    const kept = Object.fromEntries(
-      Object.entries(trips)
-        .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-        .slice(0, MAX_TRIPS),
-    );
+    const kept = worthKeeping(trips);
     const storage = browserStorage();
     const error = storage
       ? writeItem(storage, BRIEF_STORAGE_KEY, JSON.stringify({ trips: kept }))
@@ -111,12 +154,13 @@ export const useBriefStore = create<BriefState>()((set, get) => {
     trips: read(),
     unsaved: false,
 
-    keep: (tripId, signature, response, at) => {
+    keep: (tripId, { signature, question }, response, at) => {
       // An answer written from web search results may only be shown, not kept.
       if (response.grounding) return;
       const saved: SavedBrief = {
         savedAt: at,
         signature,
+        ...(question ? { question } : {}),
         ...(response.advice ? { advice: response.advice } : {}),
         brief: response.brief,
       };
@@ -131,29 +175,42 @@ export const useBriefStore = create<BriefState>()((set, get) => {
       });
     },
 
-    offer: (tripId, suggestions) =>
+    offer: (tripId, signature, suggestions) =>
       change(tripId, (entry) => {
-        const fresh = [...new Set(suggestions.map(clean))].filter(
-          (text) => text !== '' && !entry.offered.some((o) => same(o, text)),
-        );
-        if (fresh.length === 0) return entry;
-        const added = fresh
-          .filter((text) => !entry.items.some((item) => same(item.text, text)))
-          .map((text) => ({ id: newId(), text, packed: false }));
+        // Suggestions for other dates or another place go; what the traveler ticked or typed stays.
+        const moved = entry.offeredFor !== undefined && entry.offeredFor !== signature;
+        const gone = moved
+          ? entry.items.filter((item) => !item.packed && entry.offered.some((o) => same(o, item.text)))
+          : [];
+        const items = entry.items.filter((item) => !gone.includes(item));
+        const offered = entry.offered.filter((o) => !gone.some((item) => same(item.text, o)));
+        const known = [...offered, ...items.map((item) => item.text)].map(gist);
+        const fresh = [...new Set(suggestions.map(clean))].filter((text) => {
+          const words = gist(text);
+          return text !== '' && !known.some((other) => covers(other, words));
+        });
+        if (fresh.length === 0 && gone.length === 0 && entry.offeredFor === signature) return entry;
+        const added = fresh.map((text) => ({ id: newId(), text, packed: false }));
         return {
           ...entry,
-          items: [...entry.items, ...added].slice(0, MAX_ITEMS),
-          offered: [...entry.offered, ...fresh],
+          items: [...items, ...added].slice(0, MAX_ITEMS),
+          offered: [...offered, ...fresh],
+          offeredFor: signature,
         };
       }),
 
     addItem: (tripId, text) => {
       const value = clean(text);
       if (value === '') return;
-      items(tripId, (list) =>
-        list.some((item) => same(item.text, value))
-          ? list
-          : [...list, { id: newId(), text: value, packed: false }].slice(0, MAX_ITEMS),
+      change(tripId, (entry) =>
+        entry.items.some((item) => same(item.text, value))
+          ? entry
+          : {
+              ...entry,
+              items: [...entry.items, { id: newId(), text: value, packed: false }].slice(0, MAX_ITEMS),
+              // from now on it is the traveler's own, even if it was a suggestion once
+              offered: entry.offered.filter((o) => !same(o, value)),
+            },
       );
     },
     setPacked: (tripId, id, packed) =>
@@ -194,6 +251,7 @@ function joined(before: BriefEntry, since: BriefEntry): BriefEntry {
     saved: since.saved ?? before.saved,
     items: [...before.items, ...added].slice(0, MAX_ITEMS),
     offered: [...new Set([...before.offered, ...since.offered])],
+    offeredFor: since.offeredFor ?? before.offeredFor,
     updatedAt: Math.max(before.updatedAt, since.updatedAt),
   };
 }

@@ -202,8 +202,85 @@ describe('buildIcs', () => {
     expect(buildIcs(itinerary)).toContain('DTSTART:20260329T020000');
   });
 
+  it('covers a change between the start and the end of a very long stop', () => {
+    expect(single({ durationMinutes: 20 * 1440 }, { timeZone: 'Europe/Rome' }, '2026-03-12')).toContain(
+      'DTSTART:20260329T020000',
+    );
+  });
+
   it('writes a half-hour offset', () => {
     expect(single({}, { timeZone: 'Asia/Kolkata' })).toContain('TZOFFSETTO:+0530');
+  });
+
+  describe('a trip that goes from one time zone into another', () => {
+    const LONDON = { lat: 51.5007, lng: -0.1246 };
+    const PARIS = { lat: 48.8566, lng: 2.3522 };
+    /** Everything east of 1.5 degrees is on French time. */
+    const zoneAt = ({ lng }: { lng: number }) => (lng > 1.5 ? 'Europe/Paris' : 'Europe/London');
+    const starts = (itinerary: Itinerary, opts = { zoneAt } as Parameters<typeof buildIcs>[1]) =>
+      lines(buildIcs(itinerary, opts))
+        .filter((l) => /^DTSTART(;TZID=[^:]+)?:2026/.test(l))
+        .map((l) => l.slice('DTSTART'.length));
+    const both = (extra: Partial<Itinerary> = {}) =>
+      trip(
+        [
+          [act('tower', '10:00', { coordinates: LONDON })],
+          [
+            act('packing', '08:00', { coordinates: undefined }),
+            act('louvre', '15:00', { coordinates: PARIS }),
+            act('dinner', '19:30', { coordinates: undefined }),
+          ],
+        ],
+        {
+          timeZone: 'Europe/London',
+          logistics: logistics({ time: '08:00' }, { time: '22:00' }),
+          ...extra,
+        },
+      );
+
+    it('gives each stop the clock of where it is', () => {
+      const ics = buildIcs(both(), { zoneAt });
+      expect(starts(both())).toEqual([
+        ';TZID=Europe/London:20260504T080000',
+        ';TZID=Europe/London:20260504T100000',
+        ';TZID=Europe/London:20260505T080000',
+        ';TZID=Europe/Paris:20260505T150000',
+        ';TZID=Europe/Paris:20260505T193000',
+        ';TZID=Europe/Paris:20260505T220000',
+      ]);
+      expect(values(ics, 'TZID')).toEqual(['Europe/London', 'Europe/Paris']);
+      expect(values(ics, 'X-WR-TIMEZONE')).toEqual(['Europe/London']);
+      expect(ics).toMatch(/DTEND;TZID=Europe\/Paris:20260505T16/);
+    });
+
+    it('knows the zones even when the trip does not, and does without when nobody does', () => {
+      expect(starts(both({ timeZone: undefined }))[3]).toBe(';TZID=Europe/Paris:20260505T150000');
+      expect(starts(both({ timeZone: undefined }), {})[3]).toBe(':20260505T150000');
+      expect(starts(both(), { zoneAt: () => null })[3]).toBe(';TZID=Europe/London:20260505T150000');
+      expect(starts(both(), { zoneAt: () => 'Etc/GMT-1' })[3]).toBe(';TZID=Europe/London:20260505T150000');
+      expect(starts(both(), { zoneAt: () => 'Not/AZone' })[3]).toBe(';TZID=Europe/London:20260505T150000');
+    });
+
+    it('keeps the zone of the trip close to a border, and where the clocks agree', () => {
+      const border = act('a', '09:00', { coordinates: { lat: 50.9, lng: 1.55 } });
+      expect(starts(trip([[border]], { timeZone: 'Europe/London' }))).toEqual([
+        ';TZID=Europe/London:20260504T090000',
+      ]);
+      const rome = act('a', '09:00', { coordinates: PARIS });
+      expect(starts(trip([[rome]], { timeZone: 'Europe/Rome' }))).toEqual([
+        ';TZID=Europe/Rome:20260504T090000',
+      ]);
+    });
+
+    it('copes with the edges of the map', () => {
+      const seen: number[] = [];
+      const edge = act('a', '09:00', { coordinates: { lat: 89.99, lng: 180 } });
+      buildIcs(trip([[edge]], { timeZone: 'Europe/Rome' }), {
+        zoneAt: ({ lat, lng }) => (seen.push(lat, lng), 'Pacific/Auckland'),
+      });
+      expect(seen.length).toBe(10);
+      for (const value of seen) expect(Math.abs(value)).toBeLessThanOrEqual(180);
+    });
   });
 
   it('keeps UIDs stable when stops are retimed, reordered or moved', () => {

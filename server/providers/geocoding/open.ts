@@ -1,6 +1,6 @@
 /**
- * Geocoding on open data: Open-Meteo (GeoNames) for cities, Photon and then Nominatim for
- * everything else. Time zones come from an offline table.
+ * Geocoding on open data: Open-Meteo (GeoNames) for well-known cities, Nominatim for every other
+ * area, Photon and then Nominatim for sights and addresses. Time zones come from an offline table.
  */
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import type { LatLng } from '../../../shared/schemas.ts';
@@ -33,18 +33,63 @@ const COUNTRY_ALIASES: Record<string, string> = {
   holland: 'NL',
 };
 const NEARBY_METERS = 500_000;
-/** Below this a namesake village is likelier than the place meant. */
+/** Fewer people than this, and the name is likelier that of something else: "Bali" is an island. */
+const LARGE_POPULATION = 500_000;
+/** The same where the country is given, as in "Siena, Italy". */
 const SUBSTANTIAL_POPULATION = 50_000;
+/** A city this many times larger than its namesakes is the one that people mean. */
+const FAR_LARGER = 5;
+const SAME_SPOT_METERS = 100_000;
 const AREA_KINDS = new Set(['city', 'region', 'country']);
 
-function isProminent(city: City, near: LatLng | undefined): boolean {
-  const location = { lat: city.latitude, lng: city.longitude };
+const positionOf = (city: City): LatLng => ({ lat: city.latitude, lng: city.longitude });
+
+/** The largest first, as the table has them, but those around `near` before all others. */
+function townsCalled(wanted: string, found: City[], near: LatLng | undefined): City[] {
+  // the table also completes names: "Bathinda" is no answer to "Bath", but it is better than nothing
+  const called = found.filter((city) => {
+    const name = normalizeName(city.name);
+    return name === wanted || !name.startsWith(wanted);
+  });
+  const towns = called.length > 0 ? called : found;
+  return nearFirst(
+    towns.map((city) => ({ city, location: positionOf(city) })),
+    near,
+  ).map(({ city }) => city);
+}
+
+/**
+ * Whether the first of `towns` is beyond doubt what `wanted` means. The table tells neither by which
+ * of its names it found a city, nor that "Georgia, USA" is a state, nor whether "Valencia" is the one
+ * in Spain or the larger one in Venezuela.
+ */
+function isCertain(towns: City[], wanted: string, inCountry: boolean, near: LatLng | undefined): boolean {
+  const [best, ...others] = towns;
+  if (!best || normalizeName(best.name) !== wanted) return false;
+  const people = best.population ?? 0;
+  const code = best.feature_code ?? 'PPL';
+  const isNear = near !== undefined && haversineMeters(near, positionOf(best)) <= NEARBY_METERS;
+  const enough = inCountry ? SUBSTANTIAL_POPULATION : LARGE_POPULATION;
+  // islands and mountains are in the table too, but without their extent
+  if (!code.startsWith('PPL') || !(people >= enough || code === 'PPLC' || isNear)) return false;
   return (
-    (city.population ?? 0) >= SUBSTANTIAL_POPULATION ||
-    /^PPL[AC]$/.test(city.feature_code ?? '') ||
-    (near !== undefined && haversineMeters(near, location) <= NEARBY_METERS)
+    isNear ||
+    others.every(
+      (other) =>
+        people >= FAR_LARGER * (other.population ?? 0) ||
+        haversineMeters(positionOf(best), positionOf(other)) <= SAME_SPOT_METERS,
+    )
   );
 }
+
+/** Things that nobody means by the name of a destination, although they may carry it. */
+const BY_THE_WAY = new Set(
+  'shop office craft amenity highway building railway public_transport tourism=hotel tourism=hostel tourism=guest_house tourism=motel tourism=apartment tourism=chalet tourism=artwork tourism=information'.split(
+    ' ',
+  ),
+);
+const isDestination = ({ tagKey = '', tagValue = '' }: OsmFeature) =>
+  !BY_THE_WAY.has(tagKey) && !BY_THE_WAY.has(`${tagKey}=${tagValue}`);
 
 let countryNames: Set<string> | undefined;
 
@@ -101,13 +146,17 @@ function cityResult(city: City): GeocodeResult {
     displayName: [city.name, region, country].filter(Boolean).join(', '),
     location: { lat: city.latitude, lng: city.longitude },
     countryCode: city.country_code?.toUpperCase(),
-    kind: code.startsWith('PCL') ? 'country' : code.startsWith('ADM') ? 'region' : 'city',
+    kind: code.startsWith('PCL') ? 'country' : /^(ADM|ISL)/.test(code) ? 'region' : 'city',
     placeRef: { provider: 'osm', id: `osm:geonames/${city.id}` },
   };
 }
 
-const SETTLEMENTS = new Set(['city', 'town', 'village', 'hamlet', 'municipality', 'suburb', 'borough']);
-const REGIONS = new Set(['state', 'region', 'province', 'county', 'island', 'archipelago']);
+const SETTLEMENTS = new Set(
+  'city town village hamlet municipality suburb borough city_district quarter neighbourhood'.split(' '),
+);
+const REGIONS = new Set(
+  'continent state region province state_district county island archipelago'.split(' '),
+);
 
 function kindOf(f: OsmFeature): string {
   // Photon says what level a result is; Nominatim says so in `addresstype`
@@ -155,7 +204,8 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
 
     let answered = false;
     let failure: unknown;
-    const attempt = async <T>(search: () => Promise<T[]>): Promise<T[]> => {
+    /** `undefined` when nobody answered, which is not the same as nothing found. */
+    const attempt = async <T>(search: () => Promise<T[]>): Promise<T[] | undefined> => {
       try {
         const found = await search();
         answered = true;
@@ -163,39 +213,29 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
       } catch (err) {
         if (isAbortError(err) || q.signal?.aborted) throw err;
         failure = err;
-        return [];
+        return undefined;
       }
     };
 
-    // a village from the city table, kept in case the map knows nothing bigger of that name
-    let minor: GeocodeResult[] = [];
+    const wanted = normalizeName(name);
+    const isArea = isCityLike(name, query);
     // the city table would answer "Japan" with a village of that name
-    if (isCityLike(name, query) && !(context.length === 0 && isCountry(name))) {
-      const params = new URLSearchParams({
-        name,
-        count: String(context.length > 0 ? 20 : Math.max(limit, 5)),
-        language,
-        format: 'json',
-      });
-      const cities = (await attempt(() => data.cities(params, q.signal))).filter((city) =>
+    const country = context.length === 0 && isCountry(name);
+    let towns: City[] = [];
+    if (isArea && !country) {
+      const params = new URLSearchParams({ name, count: '20', language, format: 'json' });
+      const found = (await attempt(() => data.cities(params, q.signal))) ?? [];
+      const fitting = found.filter((city) =>
         inContext(context, city.country_code?.toUpperCase(), [city.country, city.admin1, city.admin2]),
       );
-      const exact = cities.filter((city) => normalizeName(city.name) === normalizeName(name));
-      const ordered = nearFirst(
-        (exact.length > 0 ? exact : cities).map((city) => ({
-          city,
-          location: { lat: city.latitude, lng: city.longitude },
-        })),
-        q.near,
-      );
-      const [best] = ordered;
-      if (best) {
-        const found = ordered.slice(0, limit).map(({ city }) => cityResult(city));
-        if (context.length > 0 || isProminent(best.city, q.near)) return found;
-        minor = found;
-      }
+      towns = townsCalled(wanted, fitting, q.near);
     }
 
+    /** The best `limit` of them, a country before a state of the same name when it could be one. */
+    const answer = (results: GeocodeResult[]) => {
+      const countries = country ? results.filter((r) => r.kind === 'country') : [];
+      return nearFirst([...new Set([...countries, ...results])], q.near).slice(0, limit);
+    };
     const matches = (f: OsmFeature) =>
       inContext(context, f.address.countryCode, [
         f.address.district,
@@ -204,6 +244,31 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
         f.address.state,
         f.address.country,
       ]);
+    // Nominatim reads the ", Region" part as a constraint, whatever language it is written in
+    const nominatim = async () => {
+      const params = { q: query, limit: String(Math.max(limit, 5)) };
+      const found = await attempt(() => data.nominatimSearch(params, language, q.signal));
+      return found && [...found.filter(matches), ...found.filter((f) => !matches(f))];
+    };
+
+    if (isCertain(towns, wanted, context.length > 0, q.near)) return answer(towns.map(cityResult));
+
+    let onMap: OsmFeature[] | undefined;
+    if (isArea) {
+      // it knows every name of a place, and puts what is best known first: for "Lake Como" the lake,
+      // not the town in New Jersey
+      onMap = await nominatim();
+      const [town] = towns;
+      const bearsIt = (f: OsmFeature) => f.names.some((n) => ` ${normalizeName(n)} `.includes(` ${wanted} `));
+      // "Saigon" is no name on the map, but it leads both of them to the same city
+      const agree = (f: OsmFeature | undefined) =>
+        f && town && haversineMeters(f.location, positionOf(town)) <= SAME_SPOT_METERS;
+      const results = (onMap ?? [])
+        .filter((f, i) => isDestination(f) && (bearsIt(f) || (i === 0 && agree(f))))
+        .flatMap(osmResult);
+      if (results.length > 0) return answer(results);
+      if (onMap && towns.length > 0) return answer(towns.map(cityResult));
+    }
 
     const photonParams = new URLSearchParams({ q: query, limit: String(limit + 3) });
     if (PHOTON_LANGUAGES.has(language)) photonParams.set('lang', language);
@@ -211,32 +276,17 @@ export function createOpenGeocoding(ctx: ProviderContext): GeocodingProvider {
       photonParams.set('lat', String(q.near.lat));
       photonParams.set('lon', String(q.near.lng));
     }
-    const photon = (await attempt(() => data.photonSearch(photonParams, q.signal))).filter(matches);
-    let results = photon.flatMap(osmResult);
-
-    if (results.length === 0 && (minor.length === 0 || context.length > 0)) {
-      // Nominatim reads the ", Region" part as a constraint, whatever language it is written in
-      const params = new URLSearchParams({
-        q: query,
-        format: 'jsonv2',
-        limit: String(limit),
-        addressdetails: '1',
-        namedetails: '1',
-        'accept-language': language,
-      });
-      const found = await attempt(() => data.nominatimSearch(params, language, q.signal));
-      results = [...found.filter(matches), ...found.filter((f) => !matches(f))].flatMap(osmResult);
-    }
-
-    if (minor.length > 0) {
-      // an island or region of that name ("Bali") beats a village; a shop of that name does not
-      const areas = results.filter(
-        (r) => AREA_KINDS.has(r.kind ?? '') && normalizeName(r.name) === normalizeName(name),
-      );
-      results = areas.length > 0 ? areas : minor;
+    const photon = (await attempt(() => data.photonSearch(photonParams, q.signal))) ?? [];
+    let results = photon.filter(matches).flatMap(osmResult);
+    if (towns.length > 0) {
+      // an island or region of that name beats a village; a shop of that name does not
+      const areas = results.filter((r) => AREA_KINDS.has(r.kind ?? '') && normalizeName(r.name) === wanted);
+      results = areas.length > 0 ? areas : towns.map(cityResult);
+    } else if (results.length === 0) {
+      results = ((isArea ? onMap : await nominatim()) ?? []).flatMap(osmResult);
     }
     if (!answered && failure) throw toAppError(failure);
-    return nearFirst(results, q.near).slice(0, limit);
+    return answer(results);
   }
 
   return {

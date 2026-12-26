@@ -3,6 +3,7 @@ import type { PlanStreamEvent } from '../../../shared/api.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
 import { createMockLlm } from '../../providers/llm/mock.ts';
 import { LlmError, type LlmProvider } from '../../types.ts';
+import { readRequest } from './context.ts';
 import { generateTrip } from './generate.ts';
 import { LIMITS } from './limits.ts';
 import { mockHandlers } from './mock.ts';
@@ -73,6 +74,48 @@ describe('generateTrip: what the model proposes is checked', () => {
     ]);
     const { itinerary } = await plan({ durationDays: 2 }, { deps });
     expect(titlesOf(itinerary).flat().sort()).toEqual(['Colosseum', 'Pantheon', 'Piazza Navona']);
+  });
+
+  it('calls a stop free only when that is what the estimate says', async () => {
+    const deps = testDeps({
+      llm: scriptedModel(
+        drafts([
+          [
+            stop('Trevi Fountain', { estimatedCost: 0 }),
+            stop('Pantheon', { estimatedCost: 10 }),
+            stop('Piazza Navona', { estimatedCost: -1 }),
+          ],
+        ]),
+      ),
+      places: fakePlaces(romePlaces()),
+    });
+    // the gallery is added by code, which knows nothing about its price
+    const { itinerary } = await plan({ durationDays: 1, mustVisit: 'Capitoline Museums' }, { deps });
+    const price = (title: string) => stopNamed(itinerary, title).priceDetail?.category;
+    expect(price('Trevi Fountain')).toBe('free');
+    expect(price('Pantheon')).toBe('paid');
+    expect(price('Piazza Navona')).toBeUndefined();
+    expect(price('Capitoline Museums')).toBeUndefined();
+    expect(stopNamed(itinerary, 'Capitoline Museums').estimatedCost).toBe(0);
+  });
+
+  it('takes a must-see for what it is: a bath is no bar, and a market no lunch', async () => {
+    const places = [
+      { name: 'Terme di Roma', location: near(0.003), types: ['public_bath', 'amenity=public_bath'] },
+      { name: 'Campo Mercato', location: near(0.004), types: ['market', 'food', 'amenity=marketplace'] },
+      { name: 'Gran Museo', location: near(0.005), types: ['tourist_attraction', 'cafe', 'museum'] },
+    ];
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Pantheon')]])),
+      places: fakePlaces([...romePlaces(), ...places]),
+    });
+    const mustVisit = 'Terme di Roma, Campo Mercato, Gran Museo';
+    const { itinerary } = await plan({ durationDays: 1, mustVisit }, { deps });
+    expect(stopNamed(itinerary, 'Terme di Roma').type).toBe('leisure');
+    expect(stopNamed(itinerary, 'Campo Mercato').type).toBe('shopping');
+    expect(stopNamed(itinerary, 'Gran Museo').type).toBe('culture');
+    // nothing of it is an evening out
+    expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
   });
 
   it('cuts an overloaded day to something that fits, keeping the must-see', async () => {
@@ -225,6 +268,56 @@ describe('generateTrip: scheduling', () => {
     expect(spy.prompts.at(-1)).toContain('is closed all day on Monday');
   });
 
+  const edit = (action: string, extra: Record<string, unknown>) => ({
+    action,
+    activityId: null,
+    dayNumber: null,
+    startTime: null,
+    durationMinutes: null,
+    stop: null,
+    ...extra,
+  });
+  const repairedWith = (stops: Parameters<typeof drafts>[0], edits: unknown[]) =>
+    testDeps({
+      llm: scriptedModel({ ...drafts(stops), 'planner.repair': () => ({ edits, summary: 'Better.' }) }),
+      places: fakePlaces(romePlaces()),
+    });
+
+  it('does not give up stops that work to be rid of one that does not', async () => {
+    const good = ['Pantheon', 'Piazza Navona', 'Trevi Fountain'].map((name) => stop(name));
+    const deps = repairedWith(
+      [[...good, stop('Borghese Gallery')]],
+      ['act-2', 'act-3', 'act-4'].map((activityId) => edit('remove', { activityId })),
+    );
+    const { itinerary } = await plan({}, { deps });
+    expect(titlesOf(itinerary)[0]).toEqual(
+      expect.arrayContaining(['Pantheon', 'Piazza Navona', 'Trevi Fountain']),
+    );
+  });
+
+  it('keeps a dinner that a repair brings in for the evening', async () => {
+    const dinner = stop('Osteria Corvo', { type: 'food', startTime: '19:30', durationMinutes: 75 });
+    const deps = repairedWith(
+      [[stop('Pantheon'), stop('Borghese Gallery')]],
+      [edit('replace', { activityId: 'act-2', stop: dinner })],
+    );
+    const { itinerary } = await plan({}, { deps });
+    expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('19:30');
+  });
+
+  it('says nothing about a repair that was not kept', async () => {
+    const long = { durationMinutes: 300 };
+    const deps = repairedWith(
+      [[stop('Pantheon', long), stop('Borghese Gallery', long)]],
+      ['Colosseum', 'Roman Forum'].map((name) =>
+        edit('add', { dayNumber: 1, startTime: '10:00', stop: stop(name, long) }),
+      ),
+    );
+    const { itinerary, changeSummary } = await plan({ mustVisit: 'Borghese Gallery' }, { deps });
+    expect(titlesOf(itinerary)[0]).toEqual(expect.arrayContaining(['Pantheon', 'Borghese Gallery']));
+    expect(changeSummary).not.toContain('Left out');
+  });
+
   it('keeps a closed stop visible with its warning when the repair does not help', async () => {
     const deps = rome([[stop('Pantheon'), stop('Borghese Gallery')]]);
     const { itinerary } = await plan({}, { deps });
@@ -264,6 +357,103 @@ describe('generateTrip: scheduling', () => {
     for (const a of itinerary.days[1]?.activities ?? []) {
       expect(a.time < '14:00' || (a.warnings ?? []).some((w) => w.severity !== 'info')).toBe(true);
     }
+  });
+});
+
+describe('generateTrip: what the plan says about itself', () => {
+  it('names no stop that was left out or moved since the words were written', async () => {
+    const days = [[stop('Pantheon'), stop('Louvre'), stop('Borghese Gallery')], [stop('Trevi Fountain')]];
+    const base = drafts(days);
+    const deps = testDeps({
+      llm: scriptedModel({
+        ...base,
+        'planner.outline': (ctx) => ({
+          ...(base['planner.outline']?.(ctx) as object),
+          title: 'From the Louvre to the Trevi Fountain',
+          summary: 'Two slow days. The Louvre comes first.',
+        }),
+        'planner.day': (ctx) => ({
+          ...(base['planner.day']?.(ctx) as object),
+          title: 'Pantheon and Borghese Gallery',
+          summary: 'Mornings at the Pantheon. The Borghese Gallery closes the day.',
+        }),
+      }),
+      places: fakePlaces([...romePlaces(), { name: 'Louvre', location: { lat: 48.86, lng: 2.34 } }]),
+    });
+    const { itinerary } = await plan({ durationDays: 2 }, { deps });
+    // the gallery is shut on the first day, a Monday
+    expect(titlesOf(itinerary)[0]).toEqual(['Pantheon']);
+    expect(titlesOf(itinerary)[1]).toEqual(expect.arrayContaining(['Trevi Fountain', 'Borghese Gallery']));
+    expect(itinerary.days[0]).toMatchObject({
+      title: 'Day 1 in Rome',
+      summary: 'Mornings at the Pantheon.',
+    });
+    expect(itinerary.title).toBe('2 days in Rome');
+    expect(itinerary.summary).toBe('Two slow days.');
+  });
+});
+
+describe('generateTrip: more wishes than a trip can hold', () => {
+  const parts = [
+    ['Bar', 'Cor', 'Del', 'Fan', 'Gir', 'Mol', 'Pas', 'Ruc', 'Sal', 'Tev', 'Vit'],
+    ['ban', 'ces', 'dit', 'fro', 'gul'],
+    ['a', 'etti', 'ona', 'ucci', 'ino', 'ale', 'oro'],
+  ];
+  /** Names of nothing real, no two alike. */
+  const names = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => parts.map((p) => p[(from + i) % p.length]).join(''));
+  const places = (list: string[]) =>
+    list.map((name, i) => ({ name, location: near(i / 5000), types: ['museum'] }));
+
+  it('says which must-sees and imports it did not plan', async () => {
+    const mustSee = names(18);
+    const saved = names(30, 18);
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Pantheon'), stop(saved[24] ?? '')]])),
+      places: fakePlaces([...romePlaces(), ...places([...mustSee, ...saved])]),
+    });
+    const wishlist = [
+      { id: 'w', type: 'text' as const, content: '', places: saved.map((name) => ({ name })) },
+    ];
+    const { changeSummary } = await plan(
+      { durationDays: 1, mustVisit: mustSee.join('\n'), wishlist },
+      { deps },
+    );
+    expect(changeSummary).toContain(`Not planned: ${mustSee.slice(15).join(', ')}.`);
+    expect(changeSummary).toContain(`not in this plan: ${saved.slice(0, 8).join(', ')} and 21 more.`);
+  });
+
+  it('plans with as many as a long trip has room for', () => {
+    const { input } = planRequest({
+      durationDays: 14,
+      mustVisit: names(40).join('\n'),
+      preferences: { pace: 'relaxed' },
+    });
+    const request = readRequest(input, undefined);
+    expect(request.mustVisit.length).toBeGreaterThan(30);
+    expect(request.overlooked.mustVisit.length + request.mustVisit.length).toBe(40);
+  });
+});
+
+describe('generateTrip: days without time', () => {
+  const lateLanding = {
+    arrival: { type: 'flight' as const, location: 'FCO', time: '21:30' },
+    departure: { type: 'train' as const, location: 'Termini', time: '' },
+    accommodation: { name: '', address: '' },
+  };
+
+  it('asks and says nothing about them, and moves a must-see to another day', async () => {
+    const { llm, calls } = spyModel(
+      scriptedModel(drafts([[stop('Colosseum'), stop('Trevi Fountain')], [stop('Pantheon')]])),
+    );
+    const { itinerary, changeSummary } = await plan(
+      { durationDays: 2, logistics: lateLanding, mustVisit: 'Colosseum' },
+      { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) },
+    );
+    expect(titlesOf(itinerary)[0]).toEqual([]);
+    expect(titlesOf(itinerary)[1]).toEqual(expect.arrayContaining(['Pantheon', 'Colosseum']));
+    expect(calls.filter((purpose) => purpose === 'planner.day')).toHaveLength(1);
+    expect(changeSummary).not.toContain('Left out');
   });
 });
 

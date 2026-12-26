@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { addDays } from '../../../shared/engine/time.ts';
 import { hang, json, testContext, type Call, type Reply } from '../knowledge/testContext.ts';
 import data from './countries.json' with { type: 'json' };
 import otherNames from './countryNames.json' with { type: 'json' };
@@ -55,9 +56,10 @@ const Country = z.strictObject({
     .string()
     .regex(/^\d{2,3}(\/\d{2,3})? V$/)
     .optional(),
+  // "112", "17 (police), 15 (ambulance)" or "911 or 101 (police), 100 (fire)"
   emergencyNumber: z
     .string()
-    .regex(/^[\d +-]{2,14}( \([a-z ,]+\))?(, [\d +-]{2,14} \([a-z ,]+\))*$/)
+    .regex(/^\d[\d-]+( or \d+)?( \([a-z ,]+\))?(, \d[\d-]+( or \d+)? \([a-z ,]+\))*$/)
     .optional(),
   callingCode: z
     .string()
@@ -126,9 +128,115 @@ describe('bundled country data', () => {
     ['US', { currencyCode: 'USD', drivingSide: 'right', emergencyNumber: '911', callingCode: '+1' }],
     ['CH', { currencyCode: 'CHF', plugTypes: ['C', 'J'], emergencyNumber: '112' }],
     ['TH', { currencyCode: 'THB', drivingSide: 'left', timeZones: ['Asia/Bangkok'] }],
+    ['PA', { currencyCode: 'USD', drivingSide: 'right' }],
   ])('has the right facts for %s', (code, expected) => {
     expect(data.countries.find((c) => c.code === code)).toMatchObject(expected);
   });
+});
+
+/**
+ * What a traveler dials, from the travel advice of governments and the two lists phones themselves use
+ * (Android's emergency numbers and libphonenumber). A refresh of the country data must not change one
+ * of these without somebody looking it up again.
+ */
+const EMERGENCY_NUMBERS: Record<string, string> = {
+  AE: '999 (police), 998 (ambulance), 997 (fire)',
+  AR: '911 or 101 (police), 107 (ambulance), 100 (fire)',
+  AT: '112',
+  AU: '000',
+  AW: '911',
+  BE: '112',
+  BR: '190 (police), 192 (ambulance), 193 (fire)',
+  CA: '911',
+  CH: '112',
+  CI: '111 or 170 (police), 185 (ambulance), 180 (fire)',
+  CL: '133 (police), 131 (ambulance), 132 (fire)',
+  CN: '110 (police), 120 (ambulance), 119 (fire)',
+  CO: '123',
+  CR: '911',
+  CU: '106 (police), 104 (ambulance), 105 (fire)',
+  CW: '911 (police, fire), 912 (ambulance)',
+  CY: '112',
+  DE: '112',
+  DO: '911',
+  EC: '911',
+  EG: '122 (police), 123 (ambulance), 180 (fire)',
+  EH: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  ES: '112',
+  ET: '991 or 911 (police), 907 (ambulance), 939 (fire)',
+  FJ: '917 (police), 911 (fire, ambulance)',
+  FO: '112',
+  FR: '112',
+  GB: '999',
+  GE: '112',
+  GL: '112',
+  GP: '112',
+  GR: '112',
+  GT: '110 (police), 122 or 123 (fire, ambulance)',
+  HK: '999',
+  ID: '110 (police), 118 or 119 (ambulance), 113 (fire)',
+  IE: '112',
+  IL: '100 (police), 101 (ambulance), 102 (fire)',
+  IN: '112',
+  IS: '112',
+  IT: '112',
+  JM: '119 (police), 110 (fire, ambulance)',
+  JO: '911',
+  JP: '110 (police), 119 (fire, ambulance)',
+  KE: '999',
+  KH: '117 (police), 119 (ambulance), 118 (fire)',
+  KR: '112 (police), 119 (fire, ambulance)',
+  LA: '1191 (police), 1195 (ambulance), 1190 (fire)',
+  LK: '119 (police), 1990 (ambulance), 110 (fire)',
+  MA: '190 (police), 150 (fire, ambulance), 177 (police outside cities)',
+  MN: '102 (police), 103 (ambulance), 101 (fire)',
+  MO: '999',
+  MU: '999 (police), 114 (ambulance), 115 (fire)',
+  MV: '119 (police), 102 (ambulance), 118 (fire)',
+  MX: '911',
+  MY: '999',
+  NA: '10111 (police), 112 (from mobiles)',
+  NC: '17 (police), 15 (ambulance), 18 (fire)',
+  NO: '112 (police), 113 (ambulance), 110 (fire)',
+  NP: '100 (police), 102 (ambulance), 101 (fire)',
+  NZ: '111',
+  OM: '9999',
+  PA: '911',
+  PE: '105 (police), 106 (ambulance), 116 (fire)',
+  PF: '17 (police), 15 (ambulance), 18 (fire)',
+  PH: '911',
+  PR: '911',
+  PT: '112',
+  QA: '999',
+  RW: '112 (police), 912 (ambulance)',
+  SA: '911',
+  SG: '999 (police), 995 (fire, ambulance)',
+  SJ: '112 (police), 113 (ambulance), 110 (fire)',
+  SN: '17 (police), 1515 (ambulance), 18 (fire)',
+  TH: '191 (police), 1669 (ambulance), 199 (fire)',
+  TN: '197 (police), 190 (ambulance), 198 (fire)',
+  TR: '112',
+  TW: '110 (police), 119 (fire, ambulance)',
+  TZ: '112',
+  US: '911',
+  UZ: '102 (police), 103 (ambulance), 101 (fire)',
+  VA: '112',
+  VI: '911',
+  VN: '113 (police), 115 (ambulance), 114 (fire)',
+  VU: '111 (police), 112 (ambulance), 113 (fire)',
+  XK: '112',
+  ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
+  ZW: '999, 112 (from mobiles)',
+};
+
+it('gives the emergency numbers that work in the country', () => {
+  const given = Object.fromEntries(
+    Object.keys(EMERGENCY_NUMBERS).map((code) => [
+      code,
+      data.countries.find((c) => c.code === code)?.emergencyNumber,
+    ]),
+  );
+  expect(given).toEqual(EMERGENCY_NUMBERS);
 });
 
 describe('country', () => {
@@ -314,13 +422,14 @@ describe('holidays', () => {
   const nager = (call: Call) => byYear[call.url.pathname.split('/').at(-1) ?? ''] ?? [];
   const range = { countryCode: 'it', start: '2026-12-20', end: '2027-01-05' };
 
-  it('fetches every year the range touches and keeps national public holidays in it', async () => {
+  it('fetches every year the range touches and keeps the public holidays in it', async () => {
     const { facts, calls } = provider(nager);
 
     await expect(facts.holidays(range)).resolves.toEqual([
       { date: '2026-12-25', name: 'Christmas Day' },
       { date: '2026-12-26', name: 'St. Stephen’s Day' },
       { date: '2027-01-01', name: 'New Year’s Day' },
+      { date: '2027-01-02', name: 'Regional only (not in every region)' },
       { date: '2027-01-05', name: 'Last day of the trip' },
     ]);
     expect(calls.map((c) => c.url.href)).toEqual([
@@ -330,12 +439,44 @@ describe('holidays', () => {
     expect(calls[0]?.headers.get('user-agent')).toContain('Cicerone/');
   });
 
+  it('says in which nations of the United Kingdom a holiday is one', async () => {
+    const nations = (codes: string[]) => ({
+      nationalHoliday: false,
+      subdivisionCodes: codes.map((code) => `GB-${code}`),
+    });
+    const { facts } = provider(() => [
+      holiday('2026-01-01', 'New Year’s Day', nations(['ENG', 'NIR', 'SCT', 'WLS'])),
+      holiday('2026-01-02', '2 January', nations(['SCT'])),
+      holiday('2026-04-06', 'Easter Monday', nations(['ENG', 'WLS', 'NIR'])),
+      holiday('2026-08-03', 'Summer Bank Holiday', nations(['SCT'])),
+      holiday('2026-08-31', 'Summer Bank Holiday', nations(['ENG', 'WLS', 'NIR'])),
+    ]);
+
+    const found = await facts.holidays({ countryCode: 'GB', start: '2026-01-01', end: '2026-12-31' });
+
+    expect(found?.map((h) => h.name)).toEqual([
+      'New Year’s Day',
+      '2 January (Scotland)',
+      'Easter Monday (England, Wales, and Northern Ireland)',
+      'Summer Bank Holiday (Scotland)',
+      'Summer Bank Holiday (England, Wales, and Northern Ireland)',
+    ]);
+  });
+
   it('includes both ends of the range', async () => {
     const { facts } = provider(nager);
 
     const found = await facts.holidays({ countryCode: 'IT', start: '2026-12-25', end: '2026-12-25' });
 
-    expect(found.map((h) => h.date)).toEqual(['2026-12-25']);
+    expect(found?.map((h) => h.date)).toEqual(['2026-12-25']);
+  });
+
+  it('says that there are none only when it knows', async () => {
+    const { facts } = provider(nager);
+
+    await expect(
+      facts.holidays({ countryCode: 'IT', start: '2026-12-20', end: '2026-12-24' }),
+    ).resolves.toEqual([]);
   });
 
   it('keeps each year for 30 days', async () => {
@@ -350,17 +491,17 @@ describe('holidays', () => {
     expect(calls).toHaveLength(3);
   });
 
-  it('returns nothing, not half a list, when one of the years fails, and retries later', async () => {
+  it('does not pass off half a list as all when one of the years fails, and retries later', async () => {
     let down = true;
     const { facts, calls, advance } = provider((call) =>
       down && call.url.pathname.endsWith('/2027') ? json({}, 500) : nager(call),
     );
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     down = false;
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     advance(601);
-    await expect(facts.holidays(range)).resolves.toHaveLength(4);
+    await expect(facts.holidays(range)).resolves.toHaveLength(5);
     // the year that worked was not fetched again
     expect(calls.filter((c) => c.url.pathname.endsWith('/2026'))).toHaveLength(1);
   });
@@ -369,10 +510,13 @@ describe('holidays', () => {
     ['404', () => json({ title: 'Not Found' }, 404)],
     ['an empty body', () => new Response('')],
     ['204', () => new Response(null, { status: 204 })],
-  ])('treats %s as a country without data', async (_, reply) => {
-    const { facts, warnings } = provider(reply);
+  ])('knows nothing of a country that is answered with %s', async (_, reply) => {
+    const { facts, calls, warnings } = provider(reply);
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
+    // that is an answer, and kept like one
+    await expect(facts.holidays(range)).resolves.toBeNull();
+    expect(calls).toHaveLength(2);
     expect(warnings).toEqual([]);
   });
 
@@ -380,10 +524,10 @@ describe('holidays', () => {
     ['a network error', () => new TypeError('fetch failed')],
     ['HTML', () => new Response('<html></html>')],
     ['an unexpected shape', () => ({ holidays: [] })],
-  ])('returns nothing and says so in the log on %s', async (_, reply) => {
+  ])('knows nothing and says so in the log on %s', async (_, reply) => {
     const { facts, warnings } = provider(reply);
 
-    await expect(facts.holidays(range)).resolves.toEqual([]);
+    await expect(facts.holidays(range)).resolves.toBeNull();
     expect(warnings).toContain('lookup failed');
   });
 
@@ -396,7 +540,7 @@ describe('holidays', () => {
   ])('does not ask for %j', async (q) => {
     const { facts, calls } = provider(nager);
 
-    await expect(facts.holidays(q)).resolves.toEqual([]);
+    await expect(facts.holidays(q)).resolves.toBeNull();
     expect(calls).toHaveLength(0);
   });
 
@@ -417,6 +561,60 @@ describe('holidays', () => {
     controller.abort();
 
     await expect(pending).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('Eid', () => {
+  const nothing = () => json({ title: 'Not Found' }, 404);
+
+  // the dates the calendar of Saudi Arabia gave, or gives, for the first day
+  it.each([
+    ['2024-04-10', 'Eid al-Fitr'],
+    ['2024-06-16', 'Eid al-Adha'],
+    ['2025-03-30', 'Eid al-Fitr'],
+    ['2025-06-06', 'Eid al-Adha'],
+    ['2026-03-20', 'Eid al-Fitr'],
+    ['2026-05-27', 'Eid al-Adha'],
+    ['2027-05-16', 'Eid al-Adha'],
+  ])('expects %s to be the first day of %s', async (date, name) => {
+    const { facts } = provider(nothing);
+    const start = addDays(date, -3);
+
+    const turkey = await facts.holidays({ countryCode: 'TR', start, end: addDays(date, 8) });
+    expect(turkey).toEqual(
+      [0, 1, 2].map((n) => ({ date: addDays(date, n), name: `${name} (expected date)` })),
+    );
+    // one public holiday where Muslims are a minority
+    const singapore = await facts.holidays({ countryCode: 'SG', start, end: addDays(date, 8) });
+    expect(singapore).toEqual([{ date, name: `${name} (expected date)` }]);
+    await expect(facts.holidays({ countryCode: 'JP', start, end: addDays(date, 8) })).resolves.toBeNull();
+  });
+
+  it('shows the days that are left of it to a trip that starts in the middle', async () => {
+    const found = await provider(nothing).facts.holidays({
+      countryCode: 'AE',
+      start: '2026-03-21',
+      end: '2026-03-28',
+    });
+
+    expect(found?.map((h) => h.date)).toEqual(['2026-03-21', '2026-03-22']);
+  });
+
+  it('adds it to the holidays of a country the service covers, unless it is among them', async () => {
+    const listed = (names: [string, string][]) => () =>
+      names.map(([date, name]) => ({
+        date,
+        name,
+        nationalHoliday: true,
+        subdivisionCodes: null,
+        holidayTypes: ['Public'],
+      }));
+    const range = { countryCode: 'EG', start: '2026-05-01', end: '2026-06-10' };
+
+    const without = await provider(listed([['2026-05-07', 'Labour Day']])).facts.holidays(range);
+    expect(without?.map((h) => h.date)).toEqual(['2026-05-07', '2026-05-27', '2026-05-28', '2026-05-29']);
+    const withIt = await provider(listed([['2026-05-28', 'Eid Al-Adha']])).facts.holidays(range);
+    expect(withIt).toEqual([{ date: '2026-05-28', name: 'Eid Al-Adha' }]);
   });
 });
 

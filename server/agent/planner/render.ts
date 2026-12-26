@@ -15,6 +15,7 @@ export function renderTrip(
     days: itinerary.days.map((day) => ({
       dayNumber: day.dayNumber,
       date: day.date,
+      city: day.city && clip(day.city, 80),
       stops: day.activities.map((a) => ({
         id: a.id,
         time: a.time,

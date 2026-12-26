@@ -145,7 +145,6 @@ export const PublicConfigSchema = z.object({
   supabase: z.object({ url: z.string(), anonKey: z.string() }).optional(),
   /** Raster tile template + attribution for the OpenStreetMap fallback map. */
   tiles: z.object({ url: z.string(), attribution: z.string() }).optional(),
-  models: z.object({ smart: z.string().optional(), fast: z.string().optional() }).optional(),
   providers: z
     .object({
       places: PlaceProviderIdSchema,
