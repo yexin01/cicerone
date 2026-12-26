@@ -36,6 +36,37 @@ describe('reviewRows', () => {
   });
 });
 
+describe('places of another journey', () => {
+  const at = (lat: number, lng: number) => ({ lat, lng });
+  const favorites: WishlistItem = {
+    id: 'imp-2',
+    content: 'x',
+    type: 'text',
+    places: [
+      { name: 'Ramen counter', location: at(35.68, 139.76) },
+      { name: 'Siena cathedral', location: at(43.3177, 11.3289) },
+      { name: 'Bar in Kyoto', around: at(35.01, 135.77) },
+      { name: 'Somewhere' },
+      { name: 'Prado', place: { provider: 'osm', id: 'p', name: 'Prado', location: at(40.41, -3.69) } },
+    ],
+  };
+  const far = (rows: ReturnType<typeof reviewRows>) => rows.map((row) => row.far);
+
+  it('start unticked in a trip that goes nowhere near them', () => {
+    const rows = reviewRows(favorites, noEdits, trip);
+    expect(far(rows)).toEqual([true, false, true, false, true]);
+    expect(rows.map((row) => row.chosen)).toEqual([false, true, false, true, false]);
+    // and can still be ticked
+    expect(reviewRows(favorites, { choices: { 0: true }, fixed: {} }, trip)[0]?.chosen).toBe(true);
+  });
+
+  it('are not judged without a trip, or against one that has no spot on the map', () => {
+    expect(far(reviewRows(favorites, noEdits))).not.toContain(true);
+    const blank = sampleItinerary({ days: trip.days.map((day) => ({ ...day, activities: [] })) });
+    expect(far(reviewRows(favorites, noEdits, blank))).not.toContain(true);
+  });
+});
+
 describe('matching by hand', () => {
   it('keeps the source’s name for a Google place', () => {
     const matched = withMatch(

@@ -11,7 +11,10 @@ import { mapsPage, parseMapsUrl, shortLink } from '../../providers/web/mapsUrl.t
 import { plain, squash } from './checks.ts';
 import type { Seed } from './match.ts';
 
-export const MAX_ENTRIES = 50;
+/** Entries read from one file: more than a request can carry of real ones. */
+export const MAX_ENTRIES = 2000;
+/** Maps links read from running text. */
+const MAX_LINKS = 200;
 
 /** A maps link and what stands beside it. */
 export interface MapsLink {
@@ -364,7 +367,7 @@ function geoJson(text: string): ParsedFile | null {
   const features = root.data.type === 'Feature' ? [json] : (root.data.features ?? []);
   let takeout = false;
 
-  const entries = features.slice(0, 500).map((raw): Entry | null => {
+  const entries = features.map((raw): Entry | null => {
     const feature = FeatureSchema.safeParse(raw);
     if (!feature.success) return null;
     const { geometry, properties } = feature.data;
@@ -472,7 +475,7 @@ function columnsOf(row: readonly string[]): Columns | undefined {
 
 function csv(text: string): ParsedFile | null {
   for (const delimiter of [',', ';', '\t']) {
-    const rows = csvRows(text, delimiter, HEADER_WITHIN + 500);
+    const rows = csvRows(text, delimiter, HEADER_WITHIN + MAX_ENTRIES + 1);
     const at = rows.slice(0, HEADER_WITHIN).findIndex((row) => columnsOf(row) !== undefined);
     const columns = columnsOf(rows[at] ?? []);
     if (!columns) continue;
@@ -533,7 +536,7 @@ const isProse = (text: string) => text.length > 80 || text.split(/\s+/).length >
 
 /** The maps links of a line with the words that belong to each. */
 function linksOn(line: string): { links: MapsLink[]; prose: boolean } {
-  const found = [...line.matchAll(LINK)].slice(0, MAX_ENTRIES + 1).flatMap((match) => {
+  const found = [...line.matchAll(LINK)].flatMap((match) => {
     const text = trimLink(match[0]);
     if (parseMapsUrl(text).kind === 'unknown') return [];
     return [{ url: shortLink(text) ?? text, from: match.index, to: match.index + text.length }];
@@ -584,7 +587,7 @@ export function mapsLinksIn(text: string): MapsLink[] {
   const found = new Map<string, MapsLink>();
   for (const line of text.split('\n')) {
     for (const link of linksOn(line).links) {
-      if (found.size >= MAX_ENTRIES) return [...found.values()];
+      if (found.size >= MAX_LINKS) return [...found.values()];
       if (!found.has(link.url)) found.set(link.url, link);
     }
   }
@@ -627,7 +630,6 @@ const PLACE_KINDS: readonly [type: RegExp, category: ActivityType | undefined][]
 export function seedsFromStructured(nodes: readonly Record<string, unknown>[]): Seed[] {
   const seeds: Seed[] = [];
   for (const node of nodes) {
-    if (seeds.length >= MAX_ENTRIES) break;
     const types = [node['@type']].flat().map((t) => String(t).replace(/^.*[/:]/, ''));
     const kind = PLACE_KINDS.find(([pattern]) => types.some((type) => pattern.test(type)));
     const name = plain(textOf(node.name), 120);

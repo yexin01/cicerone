@@ -9,6 +9,9 @@ import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
 import { useInboxStore } from './inbox.ts';
 import { planStops } from './places.ts';
 
+/** Places of one save that say something about the traveler's taste. */
+const LEARNED_FROM = 20;
+
 export interface Undoable {
   /** Runs after Undo has taken the change back. */
   onUndo?: () => void;
@@ -44,7 +47,8 @@ export function saveToTrip(tripId: string, item: WishlistItem, options: Undoable
     });
     return false;
   }
-  for (const place of item.places ?? []) recordWishlistSave(place, trip.destination);
+  // one save is one act: a whole list must not push out everything else they showed us
+  for (const place of (item.places ?? []).slice(0, LEARNED_FROM)) recordWishlistSave(place, trip.destination);
   toast.success(`Saved ${what(item)} to ${tripName(trip)}`, {
     action: { label: 'Undo', onClick: undoLast(tripId, options) },
   });

@@ -43,7 +43,12 @@ export interface MatchResult {
   matched: number;
   /** A lookup failed or ran out of time: some places may be missing a match for that reason. */
   incomplete: boolean;
+  /** Places nobody looked for, because the list is longer than `MAX_LOOKUPS`. */
+  untried: number;
 }
+
+/** One import looks up this many places: map services are shared, and some are paid for by the search. */
+export const MAX_LOOKUPS = 25;
 
 const NEARBY = 30_000;
 const DAY_TRIP = 100_000;
@@ -141,6 +146,23 @@ async function tripAreas(
   if (towns.length < 2) return planned;
   const found = (await Promise.all(towns.map(find))).filter((area) => area !== undefined);
   return found.some(agrees) ? found : planned;
+}
+
+/** At most `max` of them, in their own order: those closest to the trip, or the first without one. */
+export function closest(seeds: readonly Seed[], near: LatLng | undefined, max: number): readonly Seed[] {
+  if (seeds.length <= max || !near) return seeds.slice(0, max);
+  // a place that does not say where it is may well be on the way
+  const ranked = seeds.map((seed) => ({
+    seed,
+    away: seed.location ? haversineMeters(near, seed.location) : DAY_TRIP,
+  }));
+  const kept = new Set(
+    ranked
+      .sort((a, b) => a.away - b.away)
+      .slice(0, max)
+      .map(({ seed }) => seed),
+  );
+  return seeds.filter((seed) => kept.has(seed));
 }
 
 /* Is it the place ------------------------------------------------------------------------------- */
@@ -243,7 +265,7 @@ async function findPlace(
 /** A pin from a file or link stays with the place even when nothing matched. */
 function unmatched(seed: Seed): ExtractedPlace {
   const { name, city, category, note, location, precision } = seed;
-  return { name, city, category, note, ...(location && precision === 'pin' ? { location } : {}) };
+  return { name, city, category, note, ...(precision === 'pin' ? { location } : { around: location }) };
 }
 
 /** "Colosseum" and "Colosseo" found at the same place are one entry. */
@@ -264,10 +286,9 @@ export async function matchSeeds(
   run: Run,
   seeds: readonly Seed[],
   context: MatchContext,
-  maxLookups = 25,
 ): Promise<MatchResult> {
   let incomplete = false;
-  if (seeds.length === 0) return { places: [], matched: 0, incomplete };
+  if (seeds.length === 0) return { places: [], matched: 0, incomplete, untried: 0 };
   // running out of time here keeps the list unmatched rather than losing it
   throwIfAborted(run.caller);
   const signal = AbortSignal.any([run.signal, AbortSignal.timeout(run.limits.matchingMs)]);
@@ -321,22 +342,26 @@ export async function matchSeeds(
     return language === 'zh' && japanese ? 'ja' : language;
   }
 
+  // a Google id from a link is the place itself, for Google
+  const idOf = (seed: Seed) => (run.deps.places.id === 'google' ? seed.placeId : undefined);
+
   async function locate(seed: Seed): Promise<PlaceSummary | undefined> {
-    const { places } = run.deps;
-    // a Google id from a link is the place itself, for Google
-    if (seed.placeId && places.id === 'google') {
-      const details = await places.getDetails(seed.placeId, { level: 'basic', nameHint: seed.name, signal });
+    const id = idOf(seed);
+    if (id) {
+      const details = await run.deps.places.getDetails(id, { level: 'basic', nameHint: seed.name, signal });
       if (details) return PlaceSummarySchema.parse(details);
     }
     if (seed.unnamed) return undefined;
     return findPlace(run, seed, await whereIs(seed), languageOf(seed.name), signal);
   }
 
+  const searchable = seeds.filter((seed) => !seed.unnamed || idOf(seed));
+  const wanted = new Set(closest(searchable, context.near, MAX_LOOKUPS));
   const looked = await mapLimit(
     seeds,
     3,
-    async (seed, index): Promise<ExtractedPlace> => {
-      const place = index < maxLookups ? await attempt(() => locate(seed)) : undefined;
+    async (seed): Promise<ExtractedPlace> => {
+      const place = wanted.has(seed) ? await attempt(() => locate(seed)) : undefined;
       if (!place) return unmatched(seed);
       const { name, city, category, note } = seed;
       return { name, city, category, note, place };
@@ -344,7 +369,8 @@ export async function matchSeeds(
     run.caller,
   );
   const places = withoutTwins(looked);
-  return { places, matched: places.filter(({ place }) => place).length, incomplete };
+  const matched = places.filter(({ place }) => place).length;
+  return { places, matched, incomplete, untried: searchable.length - wanted.size };
 }
 
 /* Where a stay is ------------------------------------------------------------------------------- */

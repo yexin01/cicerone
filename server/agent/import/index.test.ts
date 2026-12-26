@@ -170,8 +170,9 @@ describe('quarantined extraction', () => {
     const { llm } = stubLlm(() => extraction(list.map((name) => ({ name, note: 'n'.repeat(5000) }))));
     const { deps } = setup({ llm });
     const result = await importFromText(deps, { text: list.join(', ').slice(0, 19_000) }, signal);
-    expect(result.item.places).toHaveLength(20);
+    expect(result.item.places).toHaveLength(40);
     expect(result.item.places?.[0]?.note?.length).toBeLessThanOrEqual(300);
+    expect(result.notices).toContain('This names many places: only the first 40 were taken.');
   });
 
   it('matches names written in scripts without spaces', async () => {

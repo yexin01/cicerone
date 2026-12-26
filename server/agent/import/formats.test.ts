@@ -306,7 +306,7 @@ describe('parseStructured', () => {
   });
 
   it('limits how many entries it reads', () => {
-    const many = `name,url\n${Array.from({ length: 400 }, (_, i) => `Place ${i},`).join('\n')}`;
+    const many = `name,url\n${Array.from({ length: MAX_ENTRIES + 5 }, (_, i) => `Place ${i},`).join('\n')}`;
     expect(parseStructured(many)).toMatchObject({ truncated: true });
     expect(parseStructured(many)?.seeds).toHaveLength(MAX_ENTRIES);
   });
@@ -495,6 +495,49 @@ describe('importing files', () => {
     expect(pantheon).toMatchObject({ name: 'Pantheon' });
     expect(pantheon).not.toHaveProperty('location');
     expect(result.item.content).toBe('KML file: Rome favourites');
+  });
+
+  describe('a file with more places than one trip can use', () => {
+    const rome = { lat: 41.9, lng: 12.48 };
+    /** Every tenth place is in Rome, the others are in Tokyo. */
+    const point = (i: number) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: i % 10 === 9 ? [12.48, 41.9 + i / 1e5] : [139.7, 35.6 + i / 1e5],
+      },
+      properties: { name: `Place ${i}` },
+    });
+    const saved = (length: number) =>
+      JSON.stringify({ type: 'FeatureCollection', features: Array.from({ length }, (_, i) => point(i)) });
+    const places = stubPlaces(() => []);
+    const deps = createTestDeps({ llm: null, places: places.places });
+
+    it('looks up and lists those closest to the trip, in the order of the file', async () => {
+      places.queries.length = 0;
+      const { item, notices } = await importFromText(deps, { text: saved(320), near: rome }, signal);
+      const names = item.places?.map((p) => p.name) ?? [];
+      expect(names).toHaveLength(300);
+      // all 32 of Rome are there, although the last stands at the end of the file
+      expect(names.filter((name) => name.endsWith('9'))).toHaveLength(32);
+      expect(names.map((name) => Number(name.slice(6)))).toEqual(
+        names.map((name) => Number(name.slice(6))).sort((a, b) => a - b),
+      );
+      expect(places.queries).toHaveLength(25);
+      expect(places.queries.every((query) => query.endsWith('9'))).toBe(true);
+      expect(notices).toEqual([
+        'Only the 300 of 320 places closest to your trip are listed.',
+        'All 300 places are on the map, pinned where your source puts them.',
+        'This list is long, so only 25 of its places were looked up on the map.',
+      ]);
+    });
+
+    it('starts from the top without a trip', async () => {
+      const { item, notices } = await importFromText(deps, { text: saved(320) }, signal);
+      expect(item.places?.[0]?.name).toBe('Place 0');
+      expect(item.places?.at(-1)?.name).toBe('Place 299');
+      expect(notices[0]).toBe('Only the first 300 of 320 places are listed.');
+    });
   });
 
   it('cuts long pasted text in what it stores, but reads lists of links in full', async () => {

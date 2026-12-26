@@ -22,7 +22,13 @@ import { publicHttpUrl } from '../../providers/web/urlGuard.ts';
 import { LlmError, WebFetchError, type AppDeps, type LlmProvider, type ScrapedPage } from '../../types.ts';
 import { readAttachment } from './attachment.ts';
 import { haystack, namedIn } from './checks.ts';
-import { askForPlaces, type CheckedExtraction, checkExtraction, MAX_SOURCE_CHARS } from './extraction.ts';
+import {
+  askForPlaces,
+  type CheckedExtraction,
+  checkExtraction,
+  MAX_PLACES,
+  MAX_SOURCE_CHARS,
+} from './extraction.ts';
 import {
   distinct,
   MAX_ENTRIES,
@@ -35,20 +41,22 @@ import {
   type ParsedFile,
 } from './formats.ts';
 import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
-import { matchSeeds, type MatchContext, type Seed } from './match.ts';
+import { closest, matchSeeds, MAX_LOOKUPS, type MatchContext, type MatchResult, type Seed } from './match.ts';
 import { checkRun, requireModel, withRun, type ImportLimits, type Run } from './run.ts';
 
 export { importBooking } from './booking.ts';
 
 /** Each one is a request to Google. */
 const MAX_SHORT_LINKS = 25;
+/** Places kept from one file. More than anyone can go through in a review. */
+const MAX_LISTED = 300;
 /** A page with less text than this was probably not readable by us. */
 const THIN_PAGE = 200;
 
 interface Draft {
   type: WishlistItem['type'];
   content: string;
-  seeds: Seed[];
+  seeds: readonly Seed[];
   possibleName: string;
   summary?: string;
   tags?: string[];
@@ -58,18 +66,29 @@ interface Draft {
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** How many of the places have a spot on the map, and whose word that is. */
+function tally({ places, matched }: MatchResult): string {
+  const total = places.length;
+  const pinned = places.filter(({ place, location }) => !place && location).length;
+  const rest = matched + pinned < total ? ' The rest are kept in your list by name.' : '';
+  if (total === 0) return 'No places were found in this.';
+  if (pinned === 0 && rest) return `Found ${matched} of ${count(total, 'place')} on the map.${rest}`;
+  if (pinned === 0)
+    return total === 1 ? 'Found the place on the map.' : `Found all ${total} places on the map.`;
+  if (total === 1) return 'This place is pinned where your source puts it.';
+  const on = rest ? `${matched + pinned} of ${total} places are` : `All ${total} places are`;
+  const by = matched === 0 ? '' : `${pinned} of them `;
+  return `${on} on the map, ${by}pinned where your source puts ${pinned === 1 ? 'it' : 'them'}.${rest}`;
+}
+
 /** Looks the places up and assembles the wishlist item. */
 async function finish(run: Run, context: MatchContext, draft: Draft): Promise<ImportResponse> {
-  const { places, matched, incomplete } = await matchSeeds(run, draft.seeds, context);
-  const notices = [...(draft.notices ?? [])];
+  const result = await matchSeeds(run, draft.seeds, context);
+  const { places, matched, incomplete, untried } = result;
   const total = places.length;
-  if (total === 0) notices.push('No places were found in this.');
-  else if (matched === total) {
-    notices.push(total === 1 ? 'Found the place on the map.' : `Found all ${total} places on the map.`);
-  } else {
-    notices.push(
-      `Found ${matched} of ${count(total, 'place')} on the map. The rest are kept in your list by name.`,
-    );
+  const notices = [...(draft.notices ?? []), tally(result)];
+  if (untried > 0) {
+    notices.push(`This list is long, so only ${MAX_LOOKUPS} of its places were looked up on the map.`);
   }
   if (incomplete && matched < total) notices.push('Some places could not be looked up just now.');
 
@@ -80,7 +99,7 @@ async function finish(run: Run, context: MatchContext, draft: Draft): Promise<Im
       content: draft.content,
       analysis: {
         possibleName: draft.possibleName,
-        summary: draft.summary ?? `${count(total, 'place')} saved.`,
+        summary: draft.summary ?? (total > 0 ? `${count(total, 'place')} found.` : ''),
         tags: draft.tags ?? [],
       },
       places,
@@ -165,6 +184,10 @@ const canDoWithout = (err: unknown) =>
     'grounding_unavailable',
   ].includes(err.code);
 
+/** Said when the material names more places than are taken from it. */
+const cut = (found: CheckedExtraction) =>
+  found.full ? [`This names many places: only the first ${MAX_PLACES} were taken.`] : [];
+
 /** Lets the model open a public page this server could not read. `undefined` if it could not either. */
 async function readByModel(
   run: Run,
@@ -201,7 +224,10 @@ async function readByModel(
     summary: found.summary,
     tags: found.tags,
     source: page ? sourceOf(page) : { url },
-    notices: ['The AI opened this page itself, so the names could not be checked here. Please verify them.'],
+    notices: [
+      'The AI opened this page itself, so the names could not be checked here. Please verify them.',
+      ...cut(found),
+    ],
   });
 }
 
@@ -210,7 +236,7 @@ interface Reading {
   notices: string[];
 }
 
-const nothing: CheckedExtraction = { tags: [], seeds: [], unsupported: 0 };
+const nothing: CheckedExtraction = { tags: [], seeds: [], full: false };
 
 /** Watches a video, within its own time budget. `undefined` falls back to the title and description. */
 async function watch(run: Run, llm: LlmProvider, page: ScrapedPage): Promise<Reading | undefined> {
@@ -302,7 +328,7 @@ async function fromPage(run: Run, req: ImportUrlRequest, page: ScrapedPage): Pro
     possibleName: found.possibleName ?? draft.possibleName,
     summary: found.summary,
     tags: found.tags,
-    notices: [...notices, ...reading.notices],
+    notices: [...notices, ...reading.notices, ...cut(found)],
   });
 }
 
@@ -435,7 +461,7 @@ function storedText(text: string, file?: ParsedFile): string {
 async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Promise<ImportResponse> {
   const followed = await followLinks(run, file.shortLinks);
   const all = [...file.seeds, ...followed.seeds.flat()];
-  const seeds = all.slice(0, MAX_ENTRIES);
+  const seeds = closest(all, req.near, MAX_LISTED);
 
   const notices = [...followed.notices];
   const lost = file.skipped + followed.lost;
@@ -444,8 +470,13 @@ async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Pro
       `${count(lost, 'entry', 'entries')} had no name or spot that could be read and ${lost === 1 ? 'was' : 'were'} left out.`,
     );
   }
-  if (file.truncated || all.length > MAX_ENTRIES) {
-    notices.push(`Only the first ${MAX_ENTRIES} entries were read.`);
+  if (file.truncated) notices.push(`Only the first ${MAX_ENTRIES} entries were read.`);
+  if (seeds.length < all.length) {
+    notices.push(
+      req.near
+        ? `Only the ${MAX_LISTED} of ${all.length} places closest to your trip are listed.`
+        : `Only the first ${MAX_LISTED} of ${all.length} places are listed.`,
+    );
   }
 
   return finish(run, req, {
@@ -453,7 +484,7 @@ async function fromFile(run: Run, req: ImportTextRequest, file: ParsedFile): Pro
     content: storedText(req.text, file),
     seeds,
     possibleName: file.title ?? `Places from your ${file.format}`,
-    summary: `${count(seeds.length, 'place')} from your ${file.format}.`,
+    summary: seeds.length > 0 ? `${count(seeds.length, 'place')} from your ${file.format}.` : undefined,
     notices,
   });
 }
@@ -499,7 +530,7 @@ async function fromText(run: Run, req: ImportTextRequest): Promise<ImportRespons
   if (followed.lost > 0) notices.push(`${count(followed.lost, 'map link')} could not be read.`);
   if (text.length > MAX_SOURCE_CHARS) {
     notices.push('This text is long, so only its first part was read. Paste the rest separately.');
-  }
+  } else notices.push(...cut(found));
   return finish(run, req, {
     ...draft,
     seeds: withLinks(found.seeds, links, followed.seeds),
@@ -556,7 +587,10 @@ export function importFromImage(
       possibleName: found.possibleName ?? 'Saved screenshot',
       summary: found.summary,
       tags: found.tags,
-      notices: found.seeds.length > 0 ? ['Read from your picture: check that the names are right.'] : [],
+      notices:
+        found.seeds.length > 0
+          ? ['Read from your picture: check that the names are right.', ...cut(found)]
+          : [],
     });
   });
 }

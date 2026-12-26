@@ -306,6 +306,29 @@ describe('names', () => {
     expect((await match(seeds, { near: ROME }, peter, { id: 'google' })).found).toEqual([undefined]);
   });
 
+  it('spends no search on a spot without a name, and says how many places nobody looked for', async () => {
+    const pin = (i: number): Seed => ({
+      name: 'Pinned spot',
+      unnamed: true,
+      location: at(41.9 + i / 1000, 12.5),
+      precision: 'pin',
+    });
+    const seeds = [
+      ...Array.from({ length: 10 }, (_, i) => pin(i)),
+      ...Array.from({ length: 30 }, (_, i) => ({ name: `Bar ${i}` })),
+    ];
+    const { searches, untried, places } = await match(seeds, { near: ROME }, () => []);
+    expect(searches.map(({ query }) => query)).toEqual(Array.from({ length: 25 }, (_, i) => `Bar ${i}`));
+    expect(untried).toBe(5);
+    expect(places).toHaveLength(40);
+  });
+
+  it('passes on roughly where an unmatched place is, but not as its spot', async () => {
+    const seed: Seed = { name: 'Bar Luce', location: at(45.44, 9.2), precision: 'area' };
+    const { places } = await match([seed], { near: ROME }, () => []);
+    expect(places).toEqual([{ name: 'Bar Luce', around: at(45.44, 9.2) }]);
+  });
+
   it('lists a place once that goes by two names, and two that share a match twice', async () => {
     const same = () => only('Colosseum', at(41.8902, 12.4922), { types: ['attraction'] });
     const twins = await match(
