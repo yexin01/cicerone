@@ -16,6 +16,8 @@ import type { DayStop } from './dayModel.ts';
 
 /** Closer than this, the traveler has arrived. */
 const HERE_METERS = 80;
+/** From further away one does not set off for a stop: the traveler is still at home, or passing time. */
+const FAR_METERS = 100_000;
 const ROUTED: ReadonlySet<TransportOption['source']> = new Set(['google', 'osrm', 'valhalla']);
 
 export interface Travel {
@@ -56,10 +58,11 @@ export function estimate(from: LatLng, to: LatLng, preferences: TravelPreference
 
 export function travelTo({ stops, next, itinerary, here, preferences }: TravelRequest): Travel | null {
   const to = next.activity.coordinates;
-  if (here && to) {
-    if (haversineMeters(here, to) <= HERE_METERS) {
-      return { from: 'here', mode: 'walk', minutes: 0, distanceMeters: 0, estimated: true };
-    }
+  const away = here && to ? haversineMeters(here, to) : Infinity;
+  if (away <= HERE_METERS) {
+    return { from: 'here', mode: 'walk', minutes: 0, distanceMeters: 0, estimated: true };
+  }
+  if (here && to && away <= FAR_METERS) {
     const found = estimate(here, to, preferences);
     if (found) return { from: 'here', ...found };
   }

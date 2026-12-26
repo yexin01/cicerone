@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -324,6 +324,41 @@ describe('during the trip', () => {
     server.events.removeAllListeners();
   });
 
+  it('offers to load the weather again when it did not come', async () => {
+    const user = userEvent.setup();
+    let working = false;
+    server.use(
+      http.get(url(API_PATHS.weather), () =>
+        working
+          ? HttpResponse.json({
+              provider: 'test',
+              days: [
+                {
+                  date: '2026-05-04',
+                  condition: 'snow',
+                  tempMaxC: 1,
+                  tempMinC: -4,
+                  kind: 'forecast',
+                  hourly: [
+                    { time: '09:00', condition: 'cloudy', tempC: 0, precipProbability: 10 },
+                    { time: '11:00', condition: 'snow', tempC: -1, precipProbability: 80 },
+                  ],
+                },
+              ],
+            })
+          : HttpResponse.json({ error: 'upstream' }, { status: 400 }),
+      ),
+    );
+    create();
+    open('2026-05-04T07:30:00Z');
+    const weather = within(screen.getByRole('region', { name: 'Weather' }));
+    expect(await weather.findByText('The forecast could not be loaded.')).toBeVisible();
+    working = true;
+    await user.click(weather.getByRole('button', { name: 'Try again' }));
+    expect(await weather.findByText('Snow likely from 11:00: dress warmly.')).toBeVisible();
+    expect(weather.queryByText(/umbrella/)).not.toBeInTheDocument();
+  });
+
   it('gives no hour by hour from what is merely usual for the date', async () => {
     server.use(
       http.get(url(API_PATHS.weather), () =>
@@ -361,20 +396,26 @@ describe('during the trip', () => {
 });
 
 describe('near me', () => {
-  const watch = () => {
+  /** The first position comes at once, unless there is none; `moveTo` brings the next ones. */
+  const watch = (first: { lat: number; accuracy?: number } | null = { lat: 43.77 }) => {
     const clearWatch = vi.fn();
-    const watchPosition = vi.fn((found: PositionCallback) => {
-      found({
-        coords: { latitude: 43.77, longitude: 11.25, accuracy: 10 },
+    let report: PositionCallback = () => undefined;
+    const moveTo = ({ lat, accuracy = 10 }: { lat: number; accuracy?: number }) =>
+      report({
+        coords: { latitude: lat, longitude: 11.25, accuracy },
         timestamp: Date.parse('2026-05-04T07:30:00Z'),
       } as GeolocationPosition);
+    const watchPosition = vi.fn((found: PositionCallback, failed: PositionErrorCallback) => {
+      report = found;
+      if (first) moveTo(first);
+      else failed({ code: 3, PERMISSION_DENIED: 1 } as GeolocationPositionError);
       return 1;
     });
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,
       value: { watchPosition, clearWatch, getCurrentPosition: vi.fn() },
     });
-    return { watchPosition, clearWatch };
+    return { watchPosition, clearWatch, moveTo };
   };
 
   const searches: URL[] = [];
@@ -436,19 +477,62 @@ describe('near me', () => {
     expect(useUiStore.getState().userLocation).toBeNull();
   });
 
-  it('does not use a position shared elsewhere until asked here', () => {
+  it('does not use a position shared elsewhere, before or after being asked for one here', async () => {
+    const user = userEvent.setup();
+    watch(null);
     useUiStore.getState().setUserLocation({
-      location: { lat: 1, lng: 2 },
+      location: { lat: 43.8, lng: 11.2 },
       at: '2026-05-04T07:00:00Z',
     });
     create();
     open('2026-05-04T07:30:00Z');
-    expect(screen.getByRole('button', { name: 'Use my location' })).toBeVisible();
     expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    expect(screen.getByText('Your location could not be determined. Please try again.')).toBeVisible();
+    expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+  });
+
+  it('searches again once the traveler has moved on, not with every position', async () => {
+    const user = userEvent.setup();
+    const { moveTo } = watch();
+    create();
+    open('2026-05-04T07:30:00Z');
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    await user.click(screen.getByRole('button', { name: 'Coffee' }));
+    await waitFor(() => expect(searches).toHaveLength(1));
+    for (const lat of [43.7702, 43.7698, 43.7701]) act(() => moveTo({ lat }));
+    await screen.findByRole('article', { name: 'Caffè Gilli' });
+    expect(searches).toHaveLength(1);
+    act(() => moveTo({ lat: 43.774 }));
+    await waitFor(() => expect(searches).toHaveLength(2));
+    expect(searches[1]!.searchParams.get('lat')).toBe('43.774');
+  });
+
+  it('says when the position is too rough to be of use, and takes a better one', async () => {
+    const user = userEvent.setup();
+    const { moveTo } = watch({ lat: 43.77, accuracy: 5200 });
+    create();
+    open('2026-05-04T07:30:00Z');
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    expect(screen.getByText(/only known to within 5\.2 km/)).toBeVisible();
+    expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+    act(() => moveTo({ lat: 43.77, accuracy: 15 }));
+    expect(next().getByText(/from where you are/)).toBeVisible();
   });
 });
 
 describe('travel and stay', () => {
+  it('looks for a stay known only by name in the city of the trip', () => {
+    const base = sampleItinerary();
+    create({
+      ...base,
+      logistics: { ...base.logistics, accommodation: { name: 'Hotel Roma', address: '' } },
+    });
+    open('2026-05-04T07:30:00Z');
+    const link = screen.getByRole('link', { name: /Directions back to your stay/ });
+    expect(new URL(link.getAttribute('href')!).searchParams.get('destination')).toBe('Hotel Roma, Florence');
+  });
+
   it('shows nothing when the trip says neither where one stays nor how one arrives', () => {
     const base = sampleItinerary();
     create({

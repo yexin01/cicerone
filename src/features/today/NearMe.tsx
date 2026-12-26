@@ -59,6 +59,8 @@ const CATEGORIES: readonly Category[] = [
 
 /** Distances within one step count as equal, so that the traveler's taste can decide. */
 const STEP_METERS = 200;
+/** A position changes by a few meters all the time: only from this far on is it another place to search. */
+const MOVED_METERS = 150;
 const SHOWN = 5;
 
 export interface Anchor {
@@ -99,13 +101,15 @@ export function NearMe({
   /** Asked for when nothing is open: the closed places are worth knowing too. */
   const [closedToo, setClosedToo] = useState(false);
   const around: Anchor | undefined = location.here ? { name: 'you', at: location.here } : anchor;
+  const [origin, setOrigin] = useState(around?.at);
+  if (around && (!origin || haversineMeters(origin, around.at) > MOVED_METERS)) setOrigin(around.at);
 
   const query = usePlaceSearch(
-    online && category && around
+    online && category && around && origin
       ? {
           type: category.type,
-          lat: around.at.lat,
-          lng: around.at.lng,
+          lat: origin.lat,
+          lng: origin.lng,
           radius: 1500,
           openNow: !closedToo,
           limit: 12,
