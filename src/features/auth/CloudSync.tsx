@@ -17,6 +17,7 @@ import {
   accessToken,
   dismissReturnError,
   setSignInPrompt,
+  signInNeeded,
   startAuth,
   useAuthStore,
 } from './authStore.ts';
@@ -60,9 +61,11 @@ export function CloudSync() {
   useEffect(() => {
     if (!config) return undefined;
     setUnauthorizedListener((path) => {
-      if (useAuthStore.getState().status === 'signed-out' && ASKED_FOR.has(path)) {
-        setSignInPrompt(true);
-      }
+      if (!ASKED_FOR.has(path)) return;
+      signInNeeded().then(
+        (needed) => needed && setSignInPrompt(true),
+        () => {},
+      );
     });
     // Offline when the page loaded: try again once there is a connection.
     const retry = () => {

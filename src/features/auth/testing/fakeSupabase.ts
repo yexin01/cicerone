@@ -39,6 +39,7 @@ export function createFakeSupabase() {
     }),
     initialize: vi.fn((): Promise<{ error: unknown }> => Promise.resolve({ error: null })),
     getSession: vi.fn(() => Promise.resolve({ data: { session: current }, error: null })),
+    refreshSession: vi.fn((): Promise<{ error: unknown }> => ok()),
     signInWithOtp: vi.fn((_options: unknown): Promise<{ error: unknown }> => ok()),
     verifyOtp: vi.fn(({ token }: { token: string }): Promise<{ error: unknown }> => {
       if (token !== EMAIL_CODE) return Promise.resolve({ error: { code: 'otp_expired', status: 403 } });
