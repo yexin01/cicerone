@@ -28,7 +28,15 @@ import { clip } from '../../lib/prompt.ts';
 import type { AppDeps } from '../../types.ts';
 import { createAreaFinder, storedAreas } from './areas.ts';
 import { runClock, tolerate } from './async.ts';
-import { createLegBook, issuesOf, repairDays, settle, type LegBook, type Rules } from './board.ts';
+import {
+  createLegBook,
+  issuesOf,
+  repairDays,
+  repairNotes,
+  settle,
+  type LegBook,
+  type Rules,
+} from './board.ts';
 import {
   dayWindow,
   freeTimeIn,
@@ -378,11 +386,11 @@ export async function refineTrip(
       if (day.dayNumber === today?.dayNumber) {
         const short = shorten(settle(day, rules, legs), rules, legs);
         const fitted = repairDays([short.day], rules, legs);
-        const kept = new Set(fitted.days[0]?.activities.map((a) => a.title));
+        const kept = new Set(fitted[0]?.activities.map((a) => a.title));
         const still = short.shortened.filter((title) => kept.has(title));
         if (still.length > 0) notes.push(`Shortened ${still.join(', ')} to fit the time left.`);
-        notes.push(...fitted.notes.values());
-        return fitted.days[0] ?? day;
+        notes.push(...repairNotes([short.day], fitted, rules).values());
+        return fitted[0] ?? day;
       }
       return seatNewStops(day, applied.added, rules, legs);
     }),
@@ -412,7 +420,6 @@ export async function refineTrip(
       {
         hours: checked.hours,
         preferences,
-        window: dayWindow(preferences),
         unconfirmed,
         weather: await tolerate(
           (s) => forecast(deps, { days: routed, center: original.center }, limits.researchMs, s, changed),
@@ -430,7 +437,7 @@ export async function refineTrip(
     };
   });
 
-  const summary = [...applied.notes, ...notes, ...applied.rejected];
+  const summary = [...applied.notes.values(), ...notes, ...applied.rejected];
   await emit({
     type: 'result',
     itinerary: finished.itinerary,
@@ -480,6 +487,7 @@ function refineRules(
     hours: (activity) => (activity.place ? checked.hours[activity.place.id] : undefined),
     slots,
     holds,
+    strict: !replan,
     buffer: replan ? 0 : pace.bufferMinutes,
     maxStops: Number.MAX_SAFE_INTEGER,
     frozen: new Set(frozen),

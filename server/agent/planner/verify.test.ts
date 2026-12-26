@@ -83,6 +83,14 @@ describe('verifyTrip', () => {
     expect(colosseum?.warnings.map((w) => w.code)).toContain('closed');
   });
 
+  it('holds the hours of a day against a plan only where the traveler gave them', async () => {
+    const early = changed((a) => (a.title === 'Pantheon' ? { ...a, time: '07:00' } : a));
+    const codes = async (itinerary: Itinerary) =>
+      (await verify(itinerary)).checks.flatMap((c) => c.warnings.map((w) => w.code));
+    expect(await codes(early)).not.toContain('outside_day_window');
+    expect(await codes({ ...early, preferences: { dayStart: '09:00' } })).toContain('outside_day_window');
+  });
+
   it('says when a place has closed for good', async () => {
     const list = romePlaces().map((p) => (p.name === 'Colosseum' ? { ...p, closedForGood: true } : p));
     const [, colosseum] = (await verify(expired, fakePlaces(list, { provider: 'google' }))).checks;

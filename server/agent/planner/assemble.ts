@@ -28,7 +28,7 @@ import type { Unconfirmed } from './judge.ts';
 import { CAPS } from './limits.ts';
 import type { StopType } from './llmSchemas.ts';
 import { kindWords, tripStopFinder, type FindStop, type Resolution, type Resolver } from './resolve.ts';
-import { byDay, holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import { byDay, holdFor, latestEnd, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
 import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
 
@@ -232,9 +232,10 @@ export async function assembleDays(
   /** Whether it is open by then, and over before the day is. */
   const worksInTheEvening = (stop: Activity, { date, dayNumber }: DraftDay, hours?: OpeningHours) => {
     const start = parseTime(stop.time);
-    const { end } = travelDayWindow(request.window, request.input.logistics, dayNumber, numbers);
+    const window = travelDayWindow(request.window, request.input.logistics, dayNumber, numbers);
     const { status } = checkOpen(hours, date, start, stop.durationMinutes);
-    return start + stop.durationMinutes <= end && status !== 'closed' && status !== 'partial';
+    const inTime = start + stop.durationMinutes <= latestEnd(stop, window);
+    return inTime && status !== 'closed' && status !== 'partial';
   };
   let counter = 0;
   const seenPlaces = new Set<string>();
