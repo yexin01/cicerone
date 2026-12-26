@@ -113,7 +113,7 @@ describe('on the wire', () => {
       tier: 'fast',
       prompt: 'What is this?',
       images: [{ mimeType: 'image/png', dataBase64: 'aGVsbG8=' }],
-      media: [{ fileUri: 'https://www.youtube.com/watch?v=abc' }],
+      media: [{ fileUri: 'https://www.youtube.com/watch?v=abc', seconds: 1800 }],
       grounding: { googleSearch: true, urlContext: true, languageCode: 'en' },
       maxOutputTokens: 900,
     });
@@ -125,7 +125,10 @@ describe('on the wire', () => {
           role: 'user',
           parts: [
             { inlineData: { mimeType: 'image/png', data: 'aGVsbG8=' } },
-            { fileData: { fileUri: 'https://www.youtube.com/watch?v=abc' } },
+            {
+              fileData: { fileUri: 'https://www.youtube.com/watch?v=abc' },
+              videoMetadata: { endOffset: '1800s' },
+            },
             { text: 'What is this?' },
           ],
         },

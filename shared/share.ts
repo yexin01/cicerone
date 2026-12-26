@@ -38,7 +38,7 @@ const STAY_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
 const STAY_RADIUS_METERS = 150;
 /** This close it is the hotel's own breakfast room, whatever the stop is called. */
 const SAME_BUILDING_METERS = 30;
-const STAY_WORDS = /\b(check[\s-]?(in|out)|hotel|hostel|apartment|accommodation|luggage)\b/i;
+const STAY_WORDS = /\b(check[\s-]?(in|out)|hotel|hostel|apartment|airbnb|accommodation|luggage)\b/i;
 /** A "check-in" that is about the journey, not the stay. */
 const JOURNEY_WORDS = /\b(flight|airport|train|ferry|bus)\b/i;
 /** Accommodation "names" too common to search for. */
@@ -48,6 +48,11 @@ export const GENERIC_STAY =
 const KIND_OF_STAY = String.raw`h[oô]tel|hostel|inn|suites|apartments?|residence|guest ?house|pensi[oó]n|resort|lodge|villa|albergo|ryokan|riad`;
 const STREET_WORDS =
   /\b(via|viale|corso|vicolo|piazza|street|road|avenue|lane|rue|quai|boulevard|calle|avenida|carrer|rua|platz|ulica|utca|sokak|caddesi)\b|(stra(ß|ss)e|gasse|straat|gracht|gatan|gade|vej)\b|улица|проспект|οδός|شارع|ถนน|ซอย|丁目|番地|[路街巷通]|대로/i;
+/** Says "street" only beside a number: "123 Main St", but not "St Pancras". */
+const STREET_SHORT =
+  /\b(st|ave?|blvd|rd|dr|drive|ln|pkwy|hwy|way|court|square|rambla|paseo|passeig|plaza|pla[cç]a|pra[cç]a|largo)\b|\bc\/|(str|platz|weg|allee|laan|plein)\b/i;
+/** A house number between two commas. */
+const HOUSE_NUMBER = /^\d{1,4}\s?\p{L}?(?:\s?[-–/]\s?\d{1,4}\s?\p{L}?)?$/u;
 
 /**
  * Letters and digits, six digits, or three or more hyphenated groups (not an ISO date). Anything
@@ -122,7 +127,7 @@ function nameNeedle(name: string): RegExp {
     .replace(/\s*(['’‘ʼ´`])\s*/g, '$1')
     .replace(/ss|ß|[\s\p{Pd}]+|./giu, (part) => {
       if (/^(ss|ß)$/i.test(part)) return '(?:ss|ß)';
-      if (/^[\s\p{Pd}]/u.test(part)) return String.raw`[\s\p{Pd}]+`;
+      if (/^[\s\p{Pd}]/u.test(part)) return String.raw`[\s,\p{Pd}]+`;
       if (/['’‘ʼ´`]/.test(part)) return String.raw`[\s'’‘ʼ´` + '`]{0,3}';
       if (/[.,]/.test(part)) return '[.,]?';
       if (part === '&') return '(?:&|and)';
@@ -140,6 +145,27 @@ function waysToSay(value: string): string[] {
   const [, first, rest] = new RegExp(`^(${movable})\\s+(.+)$`, 'iu').exec(plain) ?? [];
   const [, start, last] = new RegExp(`^(.+)\\s+(${movable})$`, 'iu').exec(plain) ?? [];
   return [value, plain, first ? `${rest} ${first}` : '', last ? `${last} ${start}` : ''].filter(Boolean);
+}
+
+/** The streets in what was typed for the stay: with their number, which says where it is, and without. */
+function streetsIn(typed: string): { exact: string[]; names: string[] } {
+  const parts = typed.split(/[,;\n]/).map((part) => part.trim());
+  const exact = parts.flatMap((part, i) => {
+    if (!/\d/.test(part)) return [];
+    if (!HOUSE_NUMBER.test(part)) {
+      return i === 0 || STREET_WORDS.test(part) || STREET_SHORT.test(part) ? [part] : [];
+    }
+    // "Via Nazionale, 22, 00184 Roma", or the other way round as maps list it: "22, Rue du Four".
+    const [before = '', after = ''] = [parts[i - 1], parts[i + 1]];
+    const street = !before || (STREET_WORDS.test(after) && !STREET_WORDS.test(before)) ? after : before;
+    return /\d/.test(street) ? [] : [`${street} ${part}`];
+  });
+  const names = parts
+    .filter((part) => STREET_WORDS.test(part))
+    .map((part) => part.replace(/\S*\d\S*/g, '').trim())
+    // "Street 22" has no name
+    .filter((name) => name.replace(STREET_WORDS, '').trim().length > 2);
+  return { exact: exact.slice(0, 3), names: names.slice(0, 3) };
 }
 
 /** Booking references and flight numbers, also as they tend to be re-typed ("AZ 610"). */
@@ -183,7 +209,8 @@ function tidy(text: string): string {
 interface Redactor {
   /** The city-level description that stands in for the exact address. */
   area: string;
-  text(value: string, travel?: boolean): string;
+  /** `atStay`: what the text belongs to is at the stay. */
+  text(value: string, about?: { travel?: boolean; atStay?: boolean }): string;
   exposes(url: string): boolean;
   atStay(activity: Activity): boolean;
 }
@@ -192,7 +219,11 @@ function createRedactor(itinerary: Itinerary): Redactor {
   const { arrival, departure, accommodation } = itinerary.logistics;
   const area = itinerary.days[0]?.city?.trim() || itinerary.destination.trim();
   const cities = new Set(
-    [itinerary.destination, ...itinerary.days.map((d) => d.city ?? '')].map((c) => c.trim().toLowerCase()),
+    [
+      itinerary.destination,
+      itinerary.destination.split(',')[0]!,
+      ...itinerary.days.map((d) => d.city ?? ''),
+    ].map((c) => c.trim().toLowerCase()),
   );
 
   const distinctive = (value: string) =>
@@ -201,44 +232,44 @@ function createRedactor(itinerary: Itinerary): Redactor {
     !GENERIC_STAY.test(value) &&
     !cities.has(value.toLowerCase());
   const { place } = accommodation;
-  const names = [accommodation.name, place?.name ?? ''].map((name) => name.trim());
-  const addresses = [accommodation.address, place?.address ?? '']
-    .map((address) => address.trim())
-    // An address that is only a neighborhood is not searched for: it would blank the whole plan.
-    .filter((address) => /\d/.test(address) || STREET_WORDS.test(address));
-  // The first part if it names a street or a number, and any later part that does both ("Hotel X,
-  // Via Roma 1").
-  const streets = addresses.flatMap((address) =>
-    address
-      .split(/[,;\n]/)
-      .map((part) => part.trim())
-      .filter((part, i) =>
-        i === 0 ? /\d/.test(part) || STREET_WORDS.test(part) : /\d/.test(part) && STREET_WORDS.test(part),
-      )
-      .slice(0, 3),
-  );
+  const typed = [accommodation.name, place?.name ?? ''].map((name) => name.trim());
+  // "Hotel Artemide, Rome" is called "Hotel Artemide" everywhere else
+  const names = typed.flatMap((name) => [name, name.split(/[,;\n(|]|\s[-–—]\s/)[0]?.trim() ?? '']);
+  const addresses = [accommodation.address, place?.address ?? ''].map((address) => address.trim());
+  const found = [...addresses, ...typed].map(streetsIn);
+  // An address without a number is only a neighborhood or a street. Searching for one would blank
+  // whatever else is there, so a street is hidden only where the text is about the stay.
+  const exact = [...addresses.filter((a) => /\d/.test(a)), ...found.flatMap((f) => f.exact), ...names];
   // the longest first, so that no part of an address is left over
-  const stay = [...new Set([...addresses, ...[...streets, ...names].filter(distinctive).flatMap(waysToSay)])]
-    .filter(distinctive)
-    .sort((a, b) => b.length - a.length)
-    .map(nameNeedle);
+  const needles = (values: string[]) =>
+    [...new Set(values)]
+      .filter(distinctive)
+      .sort((a, b) => b.length - a.length)
+      .map(nameNeedle);
+  const stay = needles(exact.filter(distinctive).flatMap(waysToSay));
+  const streets = needles(found.flatMap((f) => f.names));
   const references = [arrival.reference, departure.reference].flatMap((r) =>
     r?.trim() ? referenceNeedles(r.trim()) : [],
   );
   const mentions = (value: string, patterns: RegExp[]) =>
     patterns.some((p) => value.normalize('NFC').search(p) !== -1);
 
-  const text = (value: string, travel = false): string => {
+  const text: Redactor['text'] = (value, { travel = false, atStay = false } = {}) => {
     const composed = value.normalize('NFC');
     let result = composed;
-    for (const pattern of stay) {
-      result = result.replace(pattern, (_match, offset: number, whole: string) => {
-        // Only the few characters before matter; scanning the whole prefix each time is quadratic.
-        const before = whole.slice(Math.max(0, offset - 32), offset);
-        if (/\bthe\s+$/i.test(before)) return 'accommodation';
-        return /(^|[.!?]\s+)$/.test(before) ? 'The accommodation' : 'the accommodation';
-      });
-    }
+    const hide = (patterns: RegExp[], article: string, noun: string) => {
+      for (const pattern of patterns) {
+        result = result.replace(pattern, (_match, offset: number, whole: string) => {
+          // Only the few characters before matter; scanning the whole prefix each time is quadratic.
+          const before = whole.slice(Math.max(0, offset - 32), offset);
+          if (/\bthe\s+$/i.test(before)) return noun;
+          const starts = /(^|[.!?]\s+)$/.test(before);
+          return `${starts ? article.charAt(0).toUpperCase() + article.slice(1) : article} ${noun}`;
+        });
+      }
+    };
+    hide(stay, 'the', 'accommodation');
+    if (atStay || result !== composed || STAY_WORDS.test(composed)) hide(streets, 'a', 'nearby street');
     // its name and its address, one after the other
     result = result.replace(/\b(the accommodation)(?:,? the accommodation\b)+/gi, '$1');
     for (const pattern of [...references, LABELLED_CODE, PNR]) result = result.replace(pattern, '');
@@ -265,6 +296,7 @@ function createRedactor(itinerary: Itinerary): Redactor {
     if (place && activity.place?.id === place.id) return true;
     if (mentions(title, stay) || mentions(location, stay)) return true;
     if (type === 'logistics' && STAY_WORDS.test(title) && !JOURNEY_WORDS.test(title)) return true;
+    if (STAY_WORDS.test(title) && mentions(location, streets)) return true;
     if (!coordinates || !accommodation.coordinates) return false;
     const away = haversineMeters(coordinates, accommodation.coordinates);
     if (away <= SAME_BUILDING_METERS) return true;
@@ -290,8 +322,9 @@ function defined<T extends object>(value: T): T {
 export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itinerary {
   const { includeLogistics = false, includeNotes = false, includeCosts = false } = opts;
   const redactor = includeLogistics ? null : createRedactor(itinerary);
-  const text = (value: string, travel?: boolean) => (redactor ? redactor.text(value, travel) : value);
-  const optional = (value: string | undefined) => (value === undefined ? undefined : text(value));
+  const text: Redactor['text'] = (value, about) => (redactor ? redactor.text(value, about) : value);
+  const optional = (value: string | undefined, atStay = false) =>
+    value === undefined ? undefined : text(value, { atStay });
   const link = (url: string | undefined) =>
     url !== undefined && isSafeHttpUrl(url) && !redactor?.exposes(url) ? url : undefined;
   const sources = (list: Itinerary['sources']) =>
@@ -316,14 +349,15 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
     const travel = a.type === 'transport' || a.type === 'logistics';
     const price = a.priceDetail;
     // Tags can say what the traveler needs ("vegan", "step-free") and are shown nowhere. The weather
-    // check reads these two.
-    const setting = (a.tags ?? []).filter((tag) => /^(in|out)door$/i.test(tag.trim()));
+    // check and the schedule read these three.
+    const setting = (a.tags ?? []).filter((tag) => /^(indoor|outdoor|evening)$/i.test(tag.trim()));
     return defined({
       id: a.id,
       time: a.time,
+      timeChosen: a.timeChosen,
       // A title that was nothing but a flight number still needs a name.
-      title: text(a.title, travel) || (a.title && 'Travel'),
-      description: text(a.description),
+      title: text(a.title, { travel, atStay: stay }) || (a.title && 'Travel'),
+      description: text(a.description, { atStay: stay }),
       location: stay && redactor ? redactor.area : text(a.location),
       type: a.type,
       durationMinutes: a.durationMinutes,
@@ -332,7 +366,7 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
         price &&
         defined({
           ...price,
-          description: optional(price.description),
+          description: optional(price.description, stay),
           bookingLink: stay ? undefined : link(price.bookingLink),
         }),
       actualCost: includeCosts ? a.actualCost : undefined,
@@ -343,11 +377,11 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
       place: stay ? undefined : a.place,
       verification: stay ? undefined : a.verification,
       leg,
-      userNotes: includeNotes ? optional(a.userNotes) : undefined,
+      userNotes: includeNotes ? optional(a.userNotes, stay) : undefined,
       imageUrl: stay ? undefined : link(a.imageUrl),
       tags: setting.length > 0 ? setting : undefined,
-      why: includeNotes ? optional(a.why) : undefined,
-      tips: a.tips?.map((tip) => text(tip)).filter(Boolean),
+      why: includeNotes ? optional(a.why, stay) : undefined,
+      tips: a.tips?.map((tip) => text(tip, { atStay: stay })).filter(Boolean),
       bookingRequired: a.bookingRequired,
       // Map and direction links are rebuilt by whoever opens the copy.
       links: stay
@@ -361,11 +395,12 @@ export function toShareable(itinerary: Itinerary, opts: ShareOptions = {}): Itin
 
   const transfer = (t: TripLogistics['arrival']): TripLogistics['arrival'] => {
     if (!redactor) return t;
-    // Someone driving may have typed their own street address.
-    const home = /\d/.test(t.location) && STREET_WORDS.test(t.location);
+    // Someone driving may have typed their own street address, which has a number in any language.
+    const [numbered, street] = [/\d/.test(t.location), STREET_WORDS.test(t.location)];
+    const home = t.type === 'car' ? numbered || street : numbered && street;
     return {
       type: t.type,
-      location: home ? '' : redactor.text(t.location, t.type !== 'car'),
+      location: home ? '' : redactor.text(t.location, { travel: true }),
       time: redactor.text(t.time),
     };
   };

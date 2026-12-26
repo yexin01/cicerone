@@ -190,11 +190,14 @@ export const dayOf = (trip: Itinerary, role: Role): string | undefined =>
  */
 export type Fit = 'same' | 'close' | 'apart';
 
-/** The day it lands, or at least the first one it can: it may be earlier in the day than the start. */
+/**
+ * The day it lands, or the first one it can. Many a ticket or boarding pass prints only when it leaves,
+ * and one that lands earlier in the day than it left does so on another day.
+ */
 function landingDay({ date, item }: LegForm): string {
   const { departDate, departTime, arriveTime } = item ?? {};
-  if (date || !departDate || !departTime || !arriveTime || arriveTime >= departTime) return date;
-  return addDays(departDate, 1);
+  if (date || !departDate) return date;
+  return departTime && arriveTime && arriveTime < departTime ? addDays(departDate, 1) : departDate;
 }
 
 export function fitOf(trip: Itinerary, role: Role, leg: LegForm): Fit {
@@ -214,7 +217,9 @@ export function fitOf(trip: Itinerary, role: Role, leg: LegForm): Fit {
 export function isAnotherStay(trip: Itinerary, { checkIn, checkOut }: StayForm): boolean {
   const [first, last] = [dayOf(trip, 'arrival'), dayOf(trip, 'departure')];
   if (!first || !last) return false;
-  return (checkOut !== '' && checkOut <= first) || checkIn > last;
+  // without its end, it can be the trip's from the evening before on
+  const over = checkOut ? checkOut <= first : checkIn !== '' && checkIn < addDays(first, -1);
+  return over || checkIn > last;
 }
 
 /** A single ticket is read as the way there. Dated the end of the trip, it is the way home. */

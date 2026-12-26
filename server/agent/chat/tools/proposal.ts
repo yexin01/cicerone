@@ -61,6 +61,11 @@ const Tips = z.array(z.string().max(300)).max(5);
 const Tags = z.array(z.string().max(40)).max(8);
 const DayNumber = z.number().int().min(1);
 const ActivityId = z.string().min(1).max(200);
+const TimeChosen = z
+  .boolean()
+  .describe(
+    'True when the traveler named this hour, or a show or tour begins then: it is kept in later edits',
+  );
 
 const ModelActivity = z.object({
   title: Title.describe('The name of the place itself when the stop is one, so that it can be found'),
@@ -71,6 +76,7 @@ const ModelActivity = z.object({
   time: TimeSchema.optional().describe(
     'HH:MM. Always give one for a meal or an evening out; without one a stop starts right after the one before',
   ),
+  timeChosen: TimeChosen.optional(),
   estimatedCost: Cost.optional().describe('For the whole party, trip currency'),
   tips: Tips.optional(),
   why: z.string().max(400).optional().describe('Why it suits this traveler'),
@@ -86,6 +92,7 @@ const ModelPatch = z.object({
   location: z.string().max(300).optional(),
   durationMinutes: Duration.optional(),
   time: TimeSchema.optional(),
+  timeChosen: TimeChosen.optional(),
   estimatedCost: Cost.optional(),
   tips: Tips.optional(),
   why: z.string().max(400).optional(),
@@ -570,7 +577,8 @@ async function attachPlaces(
     const city = day?.city ?? itinerary.destination;
     if (NOT_A_VENUE.has(type) || !isVenue(name, city) || searches >= MAX_SEARCHES) return undefined;
     searches += 1;
-    return search({ name, type, date: day?.date }, location || city, await placeOfDay(turn, day, signal));
+    const around = await placeOfDay(turn, day, signal);
+    return search({ name, type, date: day?.date }, location || city, around?.location);
   };
 
   const attachStay = async (stay: TripLogistics['accommodation']) => {

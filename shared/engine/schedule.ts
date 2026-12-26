@@ -10,11 +10,15 @@ import type { Activity, ActivityWarning, DayPlan, LatLng } from '../schemas.ts';
 import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
 import {
+  EARLIEST_EVENING,
   EVENING,
+  EVENING_TAG,
   SMALL_HOURS_END,
   clearStaleLegs,
   indexByTime,
+  isForTheEvening,
   isNightOwl,
+  isTimeBound,
   nextActivityIds,
   quoted,
   stripLeg,
@@ -31,6 +35,8 @@ export const DEFAULT_DAY_END = '22:00';
  * day's timeline (a 00:30 bar after dinner is 24:30), which is what "earlier" and "later" mean here.
  */
 export { SMALL_HOURS_END, timelineStarts };
+/** What closing gaps and saving steps leave at its time of day. */
+export { EARLIEST_EVENING, EVENING_TAG, isForTheEvening, isTimeBound };
 
 export interface RetimeOptions {
   /** Start of the first activity. Default: the earliest time already on the day, else 09:00. */
@@ -311,10 +317,19 @@ export function insertActivityAtBestSlot(
     return { ...result, index };
   };
 
-  if (wanted !== null) return insertAt(indexByTime(day.activities, item.time, item.type));
+  const starts = timelineStarts(day.activities);
+  if (wanted !== null) {
+    let index = indexByTime(day.activities, item.time, item.type);
+    // Of two things at the same minute, the one that cannot move goes first and the other waits.
+    while (isFixedActivity(item) && index > 0) {
+      const before = day.activities[index - 1]!;
+      if (isFixedActivity(before) || (starts[index - 1] ?? 0) % MINUTES_PER_DAY !== wanted) break;
+      index--;
+    }
+    return insertAt(index);
+  }
 
   // Never after a past-midnight stop: that would turn it into an early-morning one and move it.
-  const starts = timelineStarts(day.activities);
   const late = starts.findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   const lastIndex = late === -1 ? day.activities.length : late;
   // By the time dinner is over, a museum is closed and a park is dark.

@@ -396,6 +396,14 @@ describe('start from now', () => {
     ]);
   });
 
+  it('leaves a view at sunset where it is', () => {
+    const itinerary = patched(1, 'uffizi', { time: '18:45', type: 'nature', tags: ['outdoor', 'evening'] });
+    const plan = planReplan(
+      request({ itinerary, startId: 'lunch', nowMin: at(11, 0), mode: { kind: 'now' } }),
+    )!;
+    expect(timesOf(plan.itinerary).at(-1)).toBe('uffizi 18:45');
+  });
+
   it('cuts short the stop under way and allows for the walk to the next', () => {
     const plan = planReplan(request({ startId: 'uffizi', nowMin: at(13, 2), mode: { kind: 'now' } }))!;
     // Leaving lunch at 13:05, plus 15 minutes' travel.

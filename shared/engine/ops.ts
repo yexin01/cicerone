@@ -3,9 +3,9 @@
  *
  * How edited days are rescheduled (when `retime` is on): an edit never moves anything that comes
  * before it; a time the operation asked for is honoured as the earliest start; meals, nights out,
- * transfers and logistics are never pulled earlier than they were; everything else after the edit
- * starts as early as `retimeDay` allows. A day that begins in the small hours keeps its gaps, so
- * that the daytime is not pulled into the night.
+ * what is meant for the evening, what the traveler gave a time, transfers and logistics are never
+ * pulled earlier than they were; everything else after the edit starts as early as `retimeDay` allows.
+ * A day that begins in the small hours keeps its gaps, so that the daytime is not pulled into the night.
  */
 
 import { ItineraryOpSchema } from '../ops.ts';
@@ -19,6 +19,7 @@ import {
   SMALL_HOURS_END,
   clearStaleLegs,
   indexByTime,
+  isTimeBound,
   nextActivityIds,
   quoted,
   timelineStarts,
@@ -65,14 +66,6 @@ const HARMLESS_ON_LOCKED: ReadonlySet<string> = new Set([
   'why',
   'links',
   'tags',
-]);
-
-/** Types whose time of day is part of what they are. */
-export const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
 ]);
 
 /** Coordinates further apart than this are a different place. */
@@ -167,7 +160,7 @@ const preferredDayStart = (state: State) =>
 
 /**
  * Feasibility warnings describe one slot at one place; once either changes they are stale. What is
- * said about the weather holds for all of a day at that place.
+ * said about the weather holds for all of a day at that place, and a doubt about the place whenever.
  */
 function dropStaleWarnings(
   activity: Activity,
@@ -176,13 +169,15 @@ function dropStaleWarnings(
 ): Activity {
   if (!before || !activity.warnings) return activity;
   const old = before.activity;
-  const sameDay = date === before.date && activity.place?.id === old.place?.id;
+  const samePlace = activity.place?.id === old.place?.id;
+  const sameDay = samePlace && date === before.date;
   if (sameDay && activity.time === old.time && activity.durationMinutes === old.durationMinutes) {
     return activity;
   }
-  const kept = activity.warnings.filter(
-    (w) => !ENGINE_WARNING_CODES.has(w.code) && (sameDay || w.code !== 'weather'),
-  );
+  const kept = activity.warnings.filter(({ code }) => {
+    if (code === 'unverified_place') return samePlace;
+    return !ENGINE_WARNING_CODES.has(code) && (sameDay || code !== 'weather');
+  });
   if (kept.length === activity.warnings.length) return activity;
   const next = { ...activity };
   if (kept.length > 0) next.warnings = kept;
@@ -351,6 +346,12 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   // how sure a place is comes with the place, never on its own
   const { selectedTransportOptionId, time, actualCost, verification, ...fields } = changes;
   const updated: Activity = { ...activity, ...fields };
+  if (changes.estimatedCost !== undefined && changes.priceDetail === undefined && updated.priceDetail) {
+    // "Free" or "12 each" was said about the old price.
+    const { bookingLink } = updated.priceDetail;
+    if (bookingLink) updated.priceDetail = { category: 'paid', bookingLink };
+    else delete updated.priceDetail;
+  }
   if (actualCost === null) delete updated.actualCost;
   else if (actualCost !== undefined) updated.actualCost = actualCost;
   if (selectedTransportOptionId !== undefined) {
@@ -415,6 +416,7 @@ function replaceActivity(state: State, op: Extract<ItineraryOp, { op: 'replace_a
   requireOptional(state, activity, 'replaced');
   const replacement = buildActivity(op.activity, activity.id, op.activity.time ?? activity.time);
   replacement.isLocked = op.activity.isLocked ?? activity.isLocked;
+  if (activity.timeChosen && replacement.time === activity.time) replacement.timeChosen = true;
   day.activities = day.activities.map((a) => (a === activity ? replacement : a));
   state.relocated.add(activity.id);
   day.altered.add(activity.id);
@@ -453,7 +455,7 @@ function moveActivity(state: State, op: Extract<ItineraryOp, { op: 'move_activit
  * new order, preferring on ties to keep time-bound activities.
  */
 function unmovedIds(before: Activity[], after: string[]): Set<string> {
-  const weight = new Map(before.map((a) => [a.id, TIME_BOUND.has(a.type) ? 1.001 : 1]));
+  const weight = new Map(before.map((a) => [a.id, isTimeBound(a) ? 1.001 : 1]));
   const position = new Map(before.map((a, i) => [a.id, i]));
   const best = after.map((id) => ({ total: weight.get(id) ?? 1, from: -1 }));
   let end = -1;
@@ -605,6 +607,8 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
 
   const notBefore: Record<string, string> = {};
   const fixedIds: string[] = [];
+  /** Stops whose own hour gave way to a new order. */
+  const givenUp = new Set<string>();
   /** Timeline positions from which the day's start is taken. */
   const starts: number[] = [];
   const originalOf = (id: string) => (state.added.has(id) ? undefined : originals.get(id));
@@ -621,12 +625,12 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
     if (requested === undefined) {
       if (wasHere.has(activity.id)) starts.push(original.start);
       if (i < untouched) notBefore[activity.id] = original.activity.time;
-      else if (TIME_BOUND.has(activity.type)) {
+      else if (isTimeBound(activity)) {
         // A stop placed ahead of something that used to be earlier is meant to happen earlier too.
         const next = timeline[i + 1];
         if (stayed || next === undefined || (next ?? 0) >= original.start) {
           notBefore[activity.id] = original.activity.time;
-        }
+        } else if (activity.timeChosen) givenUp.add(activity.id);
       }
     } else if (requested !== original.activity.time) return;
     // What comes before the edit stays exactly where it was, tight connections and all.
@@ -649,7 +653,15 @@ function reschedule(state: State, day: DayState, originals: Map<string, Original
       if (original) notBefore[activity.id] ??= original.activity.time;
     }
   }
-  return retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  const next = retimeDay(plan, { dayStart, notBefore, fixedIds }).day;
+  if (givenUp.size === 0) return next;
+  return { ...next, activities: next.activities.map((a) => (givenUp.has(a.id) ? withoutChosenTime(a) : a)) };
+}
+
+function withoutChosenTime(activity: Activity): Activity {
+  const next = { ...activity };
+  delete next.timeChosen;
+  return next;
 }
 
 export function applyOps(

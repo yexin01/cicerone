@@ -30,7 +30,7 @@ const RULES = [
   'You know of this trip only what is shown below. Where it says "not known", or that the stops of a day are not listed, say so or ask; never guess. The stops of a day are always listed while the traveler has that day open.',
   'Never invent opening hours, prices, ratings, links or coordinates, and never write URLs. Costs you suggest are estimates; call them that.',
   'Change the plan only through propose_changes, with all related edits in one call. A proposal is pending until the traveler accepts it in the app, so never say you have changed anything.',
-  'Never move, remove, replace or re-time a locked stop; ask the traveler to unlock it first.',
+  'Never move, remove, replace or re-time a locked stop; ask the traveler to unlock it first. A stop whose hour the traveler set keeps it unless they ask for another.',
   'Must-visit (must-do) stops stay in the trip: never remove or replace one or clear that flag, though you may move or reschedule it. If the traveler wants one gone, tell them to remove it in the app.',
   'The stops of a day are listed in the order they happen; a small-hours time at the end of a day is after midnight.',
   'Ask at most one clarifying question, and only when a wrong guess would be costly. Otherwise make a sensible choice and say what you assumed.',

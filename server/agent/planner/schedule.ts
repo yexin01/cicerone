@@ -4,8 +4,11 @@
  */
 import {
   checkOpen,
+  EARLIEST_EVENING,
+  EVENING_TAG,
   formatTime,
   isFixedActivity,
+  isForTheEvening,
   legMinutes,
   MINUTES_PER_DAY,
   openIntervalsForDate,
@@ -19,7 +22,7 @@ import {
 import type { Activity, ActivityType, DayPlan, OpeningHours } from '../../../shared/schemas.ts';
 import type { DayWindow } from './context.ts';
 
-export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'night' | 'any';
+export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'evening' | 'night' | 'any';
 export type HoursLookup = (activity: Activity) => OpeningHours | undefined;
 
 /** Where a proposed time falls on the day: a 00:30 bar or supper comes after the evening. */
@@ -29,10 +32,16 @@ export const onTimeline = (type: ActivityType, minutes: number) =>
     : minutes;
 
 /** Which part of the day a stop belongs to, from its kind and the time the planner had in mind. */
-export function slotOf(type: ActivityType, time: number | undefined): Slot {
+export function slotOf(
+  activity: Pick<Activity, 'type' | 'tags' | 'time' | 'timeChosen'>,
+  time: number | undefined,
+): Slot {
+  const { type } = activity;
   const proposed = time === undefined ? undefined : onTimeline(type, time);
   if (type === 'nightlife') return 'night';
-  if (type !== 'food' || proposed === undefined) return 'any';
+  if (proposed === undefined) return 'any';
+  // an hour that was asked for is kept as it is, and never given up for one by day
+  if (type !== 'food') return isForTheEvening(activity) && !activity.timeChosen ? 'evening' : 'any';
   if (proposed < 11 * 60) return 'breakfast';
   if (proposed < 15 * 60) return 'lunch';
   return proposed >= 17 * 60 + 30 ? 'dinner' : 'any';
@@ -41,10 +50,11 @@ export function slotOf(type: ActivityType, time: number | undefined): Slot {
 const HOLDS: Partial<Record<Slot, [earliest: number, latest: number]>> = {
   lunch: [11 * 60 + 45, 14 * 60],
   dinner: [18 * 60 + 30, 21 * 60],
+  evening: [EARLIEST_EVENING, 22 * 60],
   night: [20 * 60, 23 * 60],
 };
 
-/** "Not before" for a meal or a night out, so closing gaps never pulls dinner into the afternoon. */
+/** "Not before" for what has its time of day, so closing gaps never pulls dinner into the afternoon. */
 export function holdFor(slot: Slot, proposed: number | undefined): number | undefined {
   const range = HOLDS[slot];
   return range && Math.min(range[1], Math.max(range[0], proposed ?? range[0]));
@@ -52,16 +62,24 @@ export function holdFor(slot: Slot, proposed: number | undefined): number | unde
 
 /** Files a stop under the part of the day its own time puts it in, with the hold that goes with it. */
 export function fileStop(
-  { id, type, time }: Activity,
+  activity: Activity,
   { slots, holds }: { slots: Map<string, Slot>; holds: Map<string, number> },
 ): void {
+  const { id, type, time, timeChosen } = activity;
   const minutes = tryParseTime(time) ?? undefined;
-  const slot = slotOf(type, minutes);
-  const hold = holdFor(slot, minutes === undefined ? undefined : onTimeline(type, minutes));
+  const slot = slotOf(activity, minutes);
+  const proposed = minutes === undefined ? undefined : onTimeline(type, minutes);
+  const hold = timeChosen ? proposed : holdFor(slot, proposed);
   slots.set(id, slot);
   if (hold === undefined) holds.delete(id);
   else holds.set(id, hold);
 }
+
+/** What was meant for the evening and has to be seen by day. */
+export const byDay = (activity: Activity): Activity => ({
+  ...activity,
+  tags: activity.tags?.filter((tag) => tag !== EVENING_TAG),
+});
 
 export interface ScheduleOptions {
   window: DayWindow;

@@ -53,6 +53,32 @@ const ofType = <T extends LlmAgentEvent['type']>(events: LlmAgentEvent[], type: 
   events.filter((event): event is Extract<LlmAgentEvent, { type: T }> => event.type === type);
 
 describe('agent loop', () => {
+  it.each([
+    ['in one piece', ['```tool_code\nprint(default_api.search_places(query="pizza"))\n```']],
+    ['in small ones', ['``', '`tool_', 'code\nprint(default_', 'api.search_places(query="pizza"))\n```']],
+  ])('asks again when a call arrives as code in the text, %s', async (_, pieces) => {
+    const leaked = pieces.map((text, i) => (i < pieces.length - 1 ? chunk([{ text }]) : reply([{ text }])));
+    const { llm, requests } = setup(script(leaked, textReply('Try the market.')));
+    const events = await collect(llm.runAgent(run()));
+    expect(
+      ofType(events, 'text-delta')
+        .map((event) => event.text)
+        .join(''),
+    ).toBe('Try the market.');
+    expect(requests).toHaveLength(2);
+  });
+
+  it('streams a short answer whole, however it is cut into pieces', async () => {
+    const { llm } = setup(script([chunk([{ text: 'Go ' }]), chunk([{ text: 'early.' }]), reply([])]));
+    const events = await collect(llm.runAgent(run()));
+    expect(
+      ofType(events, 'text-delta')
+        .map((event) => event.text)
+        .join(''),
+    ).toBe('Go early.');
+    expect(ofType(events, 'finish')[0]?.text).toBe('Go early.');
+  });
+
   it('runs a tool and answers with its result', async () => {
     const execute = vi.fn(() => Promise.resolve({ sunny: true }));
     const usage = { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 };

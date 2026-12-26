@@ -124,6 +124,19 @@ describe('after a change', () => {
     await wait(TIMING.undoWindow);
     expect(cloud.live('user-a')).toHaveLength(0);
   });
+
+  it('sends a deletion made while the clock was months ahead, once it is right again', async () => {
+    added();
+    await start();
+    const now = Date.now();
+    vi.setSystemTime(now + 90 * 86_400_000);
+    device.trips.getState().deleteTrip(TRIP);
+    vi.setSystemTime(now);
+    const before = count('listTrips');
+    await wait(60_000);
+    expect(cloud.live('user-a')).toHaveLength(0);
+    expect(count('listTrips') - before).toBeLessThan(5);
+  });
 });
 
 describe('trouble', () => {
@@ -294,6 +307,14 @@ describe('deleting the cloud data', () => {
     await wait(1);
     await expect(again).resolves.toBe(true);
     expect(titleInCloud()).toBe('Still mine');
+  });
+
+  it('does not say it is done when another tab has signed in to another account', async () => {
+    added();
+    // The server deletes what the account signed in now has there: none of this.
+    const running = await start({ ...cloud.forUser('user-a'), purge: () => Promise.resolve() });
+    device.state.setActive('user-b');
+    await expect(running.deleteCloudData()).rejects.toThrow('another tab');
   });
 
   it('changes nothing here when the cloud could not be cleared', async () => {

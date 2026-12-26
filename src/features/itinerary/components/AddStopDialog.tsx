@@ -85,7 +85,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
       title,
       type: shownType,
       durationMinutes: Number(duration),
-      ...(time ? { time } : {}),
+      ...(time ? { time, timeChosen: true } : {}),
       ...(picked ? { place: picked.ref } : {}),
       ...(picked && coordinates ? { coordinates } : {}),
       ...(address ? { location: address.slice(0, 300) } : {}),

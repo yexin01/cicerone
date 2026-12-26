@@ -194,6 +194,26 @@ describe('a booking and the days of the trip', () => {
     expect(arrival.time).toBe('07:00');
   });
 
+  it('goes by the day it leaves where a ticket says nothing of the landing', () => {
+    const pass = (departDate: string) =>
+      apply([leg({ role: 'arrival', departDate, departTime: '09:05' })]).after;
+    expect(pass('2026-06-20')).toEqual(week.logistics);
+    expect(pass('2025-05-04')).toEqual(week.logistics);
+    expect(pass('2026-05-04').arrival).toMatchObject({ location: 'Siena', reference: 'RV 1' });
+    expect(pass('2026-05-03').arrival).toMatchObject({ location: 'Siena', reference: 'RV 1' });
+  });
+
+  it('leaves out a stay of another time that states only its first night', () => {
+    const from = (checkIn: string) =>
+      apply([{ kind: 'stay', name: 'Hotel Nuovo', checkIn }], { accommodation: { name: 'Hotel Nuovo' } })
+        .after;
+    expect(from('2026-03-01')).toEqual(week.logistics);
+    expect(from('2026-06-01')).toEqual(week.logistics);
+    for (const day of ['2026-05-03', '2026-05-04', '2026-05-06']) {
+      expect(from(day).accommodation.name).toBe('Hotel Nuovo');
+    }
+  });
+
   it('shows the dates of the stay it fills in, and leaves out one of another time', () => {
     const airport = {
       kind: 'stay',

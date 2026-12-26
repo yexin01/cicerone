@@ -164,6 +164,76 @@ describe('remove_activity', () => {
   });
 });
 
+describe('a stop that is meant for the evening', () => {
+  /** When the terrace is visited once the museum before it has gone. */
+  const withoutMuseum = (time: string, tags: string[]) => {
+    const museum = act('museum', '14:30', { durationMinutes: 90 });
+    const source = trip([[act('duomo', '13:00'), museum, act('terrace', time, { type: 'nature', tags })]]);
+    const { itinerary } = apply([{ op: 'remove_activity', activityId: 'museum' }], {}, source);
+    return find(itinerary, 'terrace')?.time;
+  };
+
+  it('stays there when what came before it is gone, as dinner does', () => {
+    expect(withoutMuseum('18:45', ['outdoor', 'evening'])).toBe('18:45');
+    expect(withoutMuseum('18:45', ['outdoor'])).toBe('14:15');
+  });
+
+  it('is like any other once the traveler has moved it to the afternoon', () => {
+    expect(withoutMuseum('16:15', ['outdoor', 'evening'])).toBe('14:15');
+  });
+});
+
+describe('an hour the traveler asked for', () => {
+  /** A guided tour at half past three, after a morning with room to spare. */
+  const planned = (time = '15:30') =>
+    trip([
+      [
+        act('museum', '09:30'),
+        act('lunch', '13:00', { type: 'food' }),
+        act('tour', time, { timeChosen: true }),
+      ],
+    ]);
+  const tour = (itinerary: Itinerary) => find(itinerary, 'tour');
+
+  it('is kept when what came before it is gone, at any time of day', () => {
+    for (const time of ['15:30', '20:00']) {
+      const { itinerary } = apply([{ op: 'remove_activity', activityId: 'lunch' }], {}, planned(time));
+      expect(tour(itinerary)).toMatchObject({ time, timeChosen: true });
+    }
+  });
+
+  it('comes with a stop that is added or edited by hand, and with one that takes its place', () => {
+    const added = apply(
+      [
+        {
+          op: 'add_activity',
+          dayNumber: 2,
+          activityId: 'show',
+          activity: { title: 'Show', type: 'culture', durationMinutes: 60, time: '16:00', timeChosen: true },
+        },
+        { op: 'update_activity', activityId: 'boboli', patch: { time: '11:00', timeChosen: true } },
+      ],
+      {},
+    ).itinerary;
+    const alone = apply([{ op: 'remove_activity', activityId: 'boboli' }], {}, added).itinerary;
+    expect(find(added, 'boboli')).toMatchObject({ time: '11:00', timeChosen: true });
+    expect(find(alone, 'show')?.time).toBe('16:00');
+
+    const other = { title: 'Another tour', type: 'culture' as const, durationMinutes: 60 };
+    const swapped = (activity: typeof other & { time?: string }) =>
+      tour(apply([{ op: 'replace_activity', activityId: 'tour', activity }], {}, planned()).itinerary);
+    expect(swapped(other)?.timeChosen).toBe(true);
+    expect(swapped({ ...other, time: '17:00' })?.timeChosen).toBeUndefined();
+  });
+
+  it('gives way when the stop is put ahead of something earlier', () => {
+    const ahead: ItineraryOp = { op: 'move_activity', activityId: 'tour', toDayNumber: 1, toIndex: 1 };
+    const { itinerary } = apply([ahead], {}, planned());
+    expect(stops(itinerary, 0)).toEqual(['museum@09:30', 'tour@10:45', 'lunch@13:00']);
+    expect(tour(itinerary)).not.toHaveProperty('timeChosen');
+  });
+});
+
 describe('update_activity', () => {
   const update = (
     activityId: string,
@@ -337,6 +407,34 @@ describe('replace_activity', () => {
     const op: ItineraryOp = { op: 'replace_activity', activityId: 'busy', activity: replacement };
     expect(apply([op], { respectLocks: true }, source).errors).toHaveLength(1);
     expect(apply([op], {}, source).errors).toHaveLength(0);
+  });
+});
+
+describe('a new price', () => {
+  const priced = () =>
+    trip([[act('a', '09:00', { estimatedCost: 0, priceDetail: { category: 'free', amount: 0 } })]]);
+  const cost = (estimatedCost: number, source = priced()) =>
+    find(
+      applyOps(source, [{ op: 'update_activity', activityId: 'a', patch: { estimatedCost } }]).itinerary,
+      'a',
+    );
+
+  it('ends what was said about the old one', () => {
+    expect(cost(12)).toMatchObject({ estimatedCost: 12 });
+    expect(cost(12)).not.toHaveProperty('priceDetail');
+  });
+
+  it('keeps the page to book on', () => {
+    const source = priced();
+    source.days[0]!.activities[0]!.priceDetail = {
+      category: 'free',
+      description: 'Free on Sundays',
+      bookingLink: 'https://museum.example/tickets',
+    };
+    expect(cost(12, source)?.priceDetail).toEqual({
+      category: 'paid',
+      bookingLink: 'https://museum.example/tickets',
+    });
   });
 });
 
@@ -719,6 +817,19 @@ describe('warnings and edits', () => {
     ]);
     const [a] = itinerary.days[0]!.activities;
     expect(a?.warnings).toEqual([rain]);
+  });
+
+  it('keeps the doubt about a place at another hour, and drops it with the place', () => {
+    const doubt = { code: 'unverified_place' as const, severity: 'warn' as const, message: 'not found' };
+    const source = trip([[act('a', '09:00', { warnings: [stale, doubt] })]]);
+    const warningsAfter = (op: ItineraryOp) => find(applyOps(source, [op]).itinerary, 'a')?.warnings;
+    expect(warningsAfter({ op: 'update_activity', activityId: 'a', patch: { time: '10:00' } })).toEqual([
+      doubt,
+    ]);
+    const place = { provider: 'osm' as const, id: 'node/1' };
+    expect(
+      warningsAfter({ op: 'update_activity', activityId: 'a', patch: { place, time: '10:00' } }),
+    ).toBeUndefined();
   });
 
   it('keeps them where nothing about the slot changed', () => {

@@ -4,7 +4,7 @@
  * English best; other languages are covered for emergency numbers, symbols and links.
  */
 import type { DestinationBrief } from '../../../shared/schemas.ts';
-import { clip } from '../../lib/prompt.ts';
+import { BARE_SITE, clip } from '../../lib/prompt.ts';
 
 /** Provider-owned facts that model text must not contradict. */
 export type KnownFacts = Pick<DestinationBrief, 'plugTypes' | 'drivingSide' | 'emergencyNumber'>;
@@ -131,8 +131,14 @@ const isEntryClaim = (sentence: string) =>
 
 // The model has no business giving out contacts (the app shows the emergency number from its own
 // data), and an address or number planted in a web page must not end up in a stored trip.
-const CONTACT =
-  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}{2,}|\+\d[\d\s().-]{6,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b|\b0\d{1,3}[\s.-]\d{3,}|\b[a-z0-9-]+\.(?:com|net|org|info|biz|xyz|io|co|ru|cn|top|shop|site|online|app)\b/iu;
+const CONTACT = new RegExp(
+  [
+    String.raw`[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}{2,}`,
+    String.raw`\+\d[\d\s().-]{6,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b|\b0\d{1,3}[\s.-]\d{3,}`,
+    BARE_SITE,
+  ].join('|'),
+  'iu',
+);
 
 const AMOUNT =
   /[€$£¥₹฿]\s?\d|\d[\d.,]*\s?(?:€|£|¥|\$|(?:EUR|USD|GBP|JPY|CHF|CAD|AUD|euros?|dollars?|pounds?|yen)\b)|\b(?:EUR|USD|GBP|JPY|CHF|CAD|AUD)\s?\d/i;

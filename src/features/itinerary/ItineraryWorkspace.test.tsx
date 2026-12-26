@@ -276,11 +276,35 @@ describe('editing', () => {
     expect(activity('gelato').time).toBe('20:00');
   });
 
+  it('says what was paid for a stop that is removed', async () => {
+    const { user } = await open(variant({ uffizi: { actualCost: 50, isMandatory: true } }));
+    await user.click(screen.getByRole('button', { name: 'Remove Uffizi' }));
+    expect(
+      await screen.findByText('It was a must-do. €50 you recorded as paid is no longer counted.'),
+    ).toBeVisible();
+  });
+
+  it('closes a dialog about a stop that is gone, for good', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Uffizi', /^Move to/);
+    expect(await screen.findByRole('dialog', { name: 'Move Uffizi' })).toBeVisible();
+    // Say, in another tab.
+    const { applyOps, undo } = useTripsStore.getState();
+    act(() => void applyOps(ID, [{ op: 'remove_activity', activityId: 'uffizi' }], { source: 'user' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => void undo(ID));
+    expect(titles()).toContain('Uffizi');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('moves blocked time to another day at its own hour', async () => {
-    const { user } = await open(
-      variant({ uffizi: { type: 'blocked', title: 'Work call', time: '12:00', durationMinutes: 45 } }),
-    );
-    await fromMenu(user, 'Work call', /^Move to/);
+    const call = { type: 'blocked' as const, title: 'Work call', time: '12:00', durationMinutes: 45 };
+    const { user } = await open(variant({ uffizi: { ...call, coordinates: undefined } }));
+    await user.click(screen.getByRole('button', { name: 'More actions for Work call' }));
+    const move = await screen.findByRole('menuitem', { name: /^Move to/ });
+    // It is nowhere on the map.
+    expect(screen.queryByRole('menuitem', { name: 'Show on map' })).not.toBeInTheDocument();
+    await user.click(move);
     const dialog = await screen.findByRole('dialog', { name: 'Move Work call' });
     // Its time says where it goes.
     expect(within(dialog).queryByLabelText('Position')).not.toBeInTheDocument();
@@ -341,6 +365,28 @@ describe('editing', () => {
     expect(activity('duomo')).not.toHaveProperty('actualCost');
   });
 
+  it('takes a 0 for free and an empty field for "no idea"', async () => {
+    const { user } = await open(variant({ duomo: { estimatedCost: 0 } }));
+    const costOf = async (title: string, typed: string) => {
+      await user.click(inStop(title).getByRole('button', { name: `Edit ${title}` }));
+      const form = within(screen.getByRole('form', { name: `Edit ${title}` }));
+      const field = form.getByLabelText('Estimate (EUR)');
+      const shown = (field as HTMLInputElement).value;
+      await user.clear(field);
+      if (typed) await user.type(field, typed);
+      await user.click(form.getByRole('button', { name: 'Save' }));
+      return shown;
+    };
+    expect(await costOf('Duomo', '0')).toBe('');
+    expect(inStop('Duomo').getByRole('button', { name: /^Change cost/ })).toHaveTextContent('Free');
+    // A new price ends what was said about the old one.
+    expect(await costOf('Duomo', '12')).toBe('0');
+    expect(activity('duomo')).toMatchObject({ estimatedCost: 12 });
+    expect(activity('duomo')).not.toHaveProperty('priceDetail');
+    expect(await costOf('Duomo', '')).toBe('12');
+    expect(inStop('Duomo').queryByRole('button', { name: /^Change cost/ })).not.toBeInTheDocument();
+  });
+
   it('says so when a stop cannot start at the time asked for', async () => {
     const { user } = await open();
     await user.click(inStop('Trattoria Mario').getByRole('button', { name: /^Change time/ }));
@@ -354,6 +400,20 @@ describe('editing', () => {
     expect(ids()).toEqual(['duomo', 'lunch', 'uffizi']);
     expect(actual).not.toBe('09:30');
     expect(await screen.findByText(`Trattoria Mario starts at ${actual}, not 09:30`)).toBeVisible();
+  });
+
+  it('keeps a time that was typed when another stop goes', async () => {
+    const { user } = await open();
+    await user.click(inStop('Uffizi').getByRole('button', { name: /^Change time/ }));
+    const starts = screen.getByLabelText('Starts');
+    await user.clear(starts);
+    await user.type(starts, '17:15');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(activity('uffizi')).toMatchObject({ time: '17:15', timeChosen: true });
+
+    await user.click(screen.getByRole('button', { name: 'Remove Trattoria Mario' }));
+    expect(ids()).toEqual(['duomo', 'uffizi']);
+    expect(activity('uffizi').time).toBe('17:15');
   });
 
   it('records locks, must-dos and reactions, and learns from the reaction', async () => {
@@ -668,6 +728,19 @@ describe('adding a stop', () => {
     expect(added).toMatchObject({ type: 'blocked', durationMinutes: 60 });
     expect(added.verification).not.toBe('verified');
     expect(screen.getByRole('button', { name: 'Call home' })).toHaveFocus();
+  });
+
+  it('takes a start time that is typed for the wish it is', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a stop to day 1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a stop' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Place or activity' }), 'Concert');
+    await screen.findByRole('option', { name: /^Use “Concert” as typed/ });
+    await user.keyboard('{Escape}');
+    await user.type(dialog.getByLabelText(/^Starts/), '20:00');
+    await user.click(dialog.getByRole('button', { name: 'Add stop' }));
+    const concert = trip().days[0]!.activities.at(-1)!;
+    expect(concert).toMatchObject({ title: 'Concert', time: '20:00', timeChosen: true });
   });
 
   it('adds a place picked from the search, checked and located', async () => {

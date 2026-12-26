@@ -91,6 +91,23 @@ describe('propose_changes', () => {
     }
   });
 
+  it('keeps to an hour the traveler named', async () => {
+    const h = setup();
+    const stopAt = (title: string, time: string, extra = {}) => {
+      const { op, dayNumber, activity } = add(title);
+      return { op, dayNumber, activity: { ...activity, time, ...extra } };
+    };
+    await h.call('propose_changes', {
+      summary: 'A tour at three',
+      ops: [stopAt('Tour', '15:00', { timeChosen: true }), stopAt('Arch', '17:30')],
+    });
+    const [proposed] = h.of('proposal');
+    expect(proposed?.change.ops.map((op) => op.op === 'add_activity' && op.activity.timeChosen)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+
   it('makes the trip longer and fills the new day in one proposal', async () => {
     const h = setup();
     const result = await h.call('propose_changes', {

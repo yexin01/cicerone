@@ -1,6 +1,6 @@
 /**
- * Helpers shared by the engine modules. Only `timelineStarts` and `SMALL_HOURS_END` are public (they are
- * re-exported by `schedule.ts`); everything else is private to the engine.
+ * Helpers shared by the engine modules. Only what `schedule.ts` re-exports is public; everything else is
+ * private to the engine.
  */
 
 import type { Activity, ActivityType } from '../schemas.ts';
@@ -9,6 +9,26 @@ import { MINUTES_PER_DAY, tryParseTime } from './time.ts';
 /** Starts before this may be the tail of the previous evening rather than the morning. */
 export const SMALL_HOURS_END = 5 * 60;
 export const EVENING = 18 * 60;
+
+/** Types whose time of day is part of what they are. */
+const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
+  'food',
+  'nightlife',
+  'transport',
+  'logistics',
+]);
+
+/** The planner's mark on what it means for the evening: a view at sunset, a walk by night, a concert. */
+export const EVENING_TAG = 'evening';
+export const EARLIEST_EVENING = 17 * 60;
+
+/** A marked stop that has been moved to an earlier part of the day is one like any other. */
+export const isForTheEvening = ({ tags, time }: Pick<Activity, 'tags' | 'time'>): boolean =>
+  (tags?.includes(EVENING_TAG) ?? false) && (tryParseTime(time) ?? 0) >= EARLIEST_EVENING;
+
+/** Whether a stop is never pulled earlier to close a gap: its hour is the point of it, or was asked for. */
+export const isTimeBound = (activity: Pick<Activity, 'type' | 'tags' | 'time' | 'timeChosen'>): boolean =>
+  TIME_BOUND.has(activity.type) || activity.timeChosen === true || isForTheEvening(activity);
 
 /** Whether a stop of this type in the small hours is a late one, not an early one. */
 export const isNightOwl = (type: ActivityType) => type === 'nightlife' || type === 'food';

@@ -26,6 +26,8 @@ describe('the place of a stop that comes from another day', () => {
     expect(slotOnDay(full, stop('lunch2', '13:00', { type: 'food' }))).toBe(2);
     expect(slotOnDay(full, stop('bar', '22:30', { type: 'nightlife' }))).toBe(4);
     expect(slotOnDay(full, stop('call', '15:45', { type: 'blocked' }))).toBe(3);
+    expect(slotOnDay(full, stop('sunset', '18:30', { type: 'nature', tags: ['evening'] }))).toBe(3);
+    expect(slotOnDay(full, stop('concert', '21:45', { tags: ['evening'] }))).toBe(4);
     expect(slotOnDay(full, stop('tour', '09:00', { isLocked: true }))).toBe(0);
   });
 

@@ -13,6 +13,7 @@ import type { AppDeps } from '../../types.ts';
 import { busyClock, type LookupOptions } from './async.ts';
 import type { DayWindow } from './context.ts';
 import {
+  byDay,
   closedAllDay,
   dayIssues,
   ISSUE_WEIGHTS,
@@ -202,7 +203,9 @@ function createTrials(rules: Rules, legs: LegBook): Trials {
   const known = new Map<string, number>();
   let timed = 0;
   const costOf = (day: DayPlan): number => {
-    const stops = day.activities.map((a) => `${a.id}@${a.time}+${a.durationMinutes}`);
+    const stops = day.activities.map(
+      (a) => `${a.id}@${a.time}+${a.durationMinutes}~${rules.holds.get(a.id) ?? ''}`,
+    );
     const key = `${day.dayNumber}|${stops.join('|')}`;
     let cost = known.get(key);
     if (cost === undefined) {
@@ -424,10 +427,37 @@ export function repairDays(
     issuesOf(day, rules).reduce((sum, i) => sum + (isLate(i) ? i.minutes : 0), 0);
 
   /**
+   * What was meant for the evening may come earlier when the evening has no room for it, or for the
+   * dinner after it: a view by day is better than none.
+   */
+  const easeEvening = (day: DayPlan): DayPlan => {
+    const held = new Map(
+      day.activities.flatMap(({ id }) => {
+        const hold = rules.slots.get(id) === 'evening' ? rules.holds.get(id) : undefined;
+        return hold === undefined ? [] : [[id, hold] as const];
+      }),
+    );
+    if (held.size === 0 || dayCost(day, rules) === 0) return day;
+    for (const id of held.keys()) {
+      rules.slots.set(id, 'any');
+      rules.holds.delete(id);
+    }
+    const activities = day.activities.map((a) => (held.has(a.id) ? byDay(a) : a));
+    const [freed] = rearrange([settle({ ...day, activities }, rules, legs)], () => true, new Map());
+    if (freed && dayCost(freed, rules) < dayCost(day, rules)) return freed;
+    for (const [id, hold] of held) {
+      rules.slots.set(id, 'evening');
+      rules.holds.set(id, hold);
+    }
+    return day;
+  };
+
+  /**
    * An overfull day loses stops, and if what is left may not be dropped, visits get shorter. Only as
    * far as it helps: a day that is as late without a stop as with it keeps the stop.
    */
-  const fit = (day: DayPlan): DayPlan => {
+  const fit = (full: DayPlan): DayPlan => {
+    const day = easeEvening(full);
     let kept = day;
     const attempt = (next: DayPlan, said: RepairResult['notes']) => {
       const gain = dayCost(kept, rules) - dayCost(next, rules) || lateBy(kept) - lateBy(next);

@@ -31,6 +31,11 @@ const CONTENT = new Set(['places', 'proposal', 'grounded', 'grounding', 'memory'
 const AFTERTHOUGHTS = new Set(['suggest_followups', 'remember']);
 const FALLBACK_LABEL = 'Working on it';
 const FAILED = 'That did not work.';
+/** "I've added the Colosseum to day 2.": changes are only ever drafted, for the traveler to apply. */
+const CLAIMS_CHANGE =
+  /\bI(?:['’]ve| have)(?: (?:just|now|also|already))? (?:added|moved|removed|replaced|swapped|deleted|rescheduled|shifted|updated|changed|extended|shortened|cancell?ed)\b/i;
+const NOT_CHANGED =
+  'Nothing in your plan has changed with this answer. If you want the change, ask me to draft it for you to review.';
 
 const isResult = (value: unknown): value is ToolResult => typeof value === 'object' && value !== null;
 
@@ -210,6 +215,9 @@ export async function runChat(
   const unanswered = !state.shown.trim() || (ending !== 'complete' && state.afterTool && !answered());
   let closing = unanswered ? closingLine(turn, ending, produced) : '';
   if (outOfTime && !turn.flags.proposed) closing = 'I ran out of time before finishing this answer.';
+  if (!closing && req.itinerary && !turn.flags.proposed && CLAIMS_CHANGE.test(state.shown)) {
+    closing = NOT_CHANGED;
+  }
   if (closing) {
     // on a line of its own after whatever was said before
     state.afterTool = true;

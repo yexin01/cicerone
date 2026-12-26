@@ -105,6 +105,7 @@ function stopLine(activity: Activity, currency: string, detailed: boolean, openD
   const flags = [
     activity.isLocked ? 'locked' : '',
     activity.isMandatory ? 'must-visit' : '',
+    activity.timeChosen ? 'hour set by the traveler' : '',
     activity.verification === 'verified' ? '' : 'unverified',
     activity.feedback === 'neutral' ? '' : `${activity.feedback}d`,
     detailed && activity.bookingRequired ? 'booking required' : '',

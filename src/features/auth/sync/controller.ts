@@ -10,6 +10,7 @@ import {
   localOnlyTrips,
   pendingChanges,
   profileStaysLocal,
+  someoneElse,
   syncOnce,
 } from './engine.ts';
 import type { SyncDeps, SyncReport } from './engine.ts';
@@ -264,6 +265,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
       await running;
       await withLock(lifetime.signal, async () => {
         await remote.purge();
+        if (someoneElse(deps)) throw new Error('Another account is signed in, in another tab.');
         detachAll(deps);
       });
       onStatus({ lastSyncedAt: null, unreadable: 0, rejected: 0, ...counts() });
