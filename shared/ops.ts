@@ -72,7 +72,10 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('add_activity'),
     dayNumber: z.number().int().min(1),
-    /** Insert after this activity; omit both to append (or let `time` decide the slot). */
+    /**
+     * Insert after this activity. Without this and `index` it goes where its `time` puts it, and without a
+     * time to the end of the day, but ahead of dinner and of what happens after midnight.
+     */
     afterActivityId: z.string().optional(),
     /** Zero-based position in the day. Ignored when `afterActivityId` is set. */
     index: z.number().int().min(0).optional(),
@@ -98,7 +101,7 @@ export const ItineraryOpSchema = z.discriminatedUnion('op', [
     op: z.literal('move_activity'),
     activityId: z.string(),
     toDayNumber: z.number().int().min(1),
-    /** Zero-based position in the target day; omit to append. */
+    /** Zero-based position in the target day. Omit it to move the stop to where it fits another day best. */
     toIndex: z.number().int().min(0).optional(),
   }),
   z.object({
