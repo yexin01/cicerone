@@ -15,7 +15,6 @@ import type {
   LatLng,
   TransportOption,
 } from './schemas.ts';
-import { isValidDate } from './engine/time.ts';
 import { getSelectedOption } from './engine/transport.ts';
 
 /* ------------------------------------------------------------------ */
@@ -359,46 +358,10 @@ export function googleMapsDayRouteUrl(
 }
 
 /* ------------------------------------------------------------------ */
-/* Other maps                                                          */
-/* ------------------------------------------------------------------ */
-
-export function appleMapsUrl(point: MapPoint): string {
-  const coords = pair(point.coordinates);
-  const query = label(point.name) || coords;
-  if (!query) return 'https://maps.apple.com/';
-  const params = new URLSearchParams(coords ? { ll: coords, q: query } : { q: query });
-  return `https://maps.apple.com/?${params.toString()}`;
-}
-
-export function openStreetMapUrl(point: MapPoint): string {
-  const element = /^osm:(node|way|relation)\/(\d+)$/.exec(point.placeId ?? '');
-  if (element) return `https://www.openstreetmap.org/${element[1]}/${element[2]}`;
-  if (isValidCoordinates(point.coordinates)) {
-    const lat = degrees(point.coordinates.lat);
-    const lng = degrees(point.coordinates.lng);
-    return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
-  }
-  const query = label(point.name);
-  if (!query) return 'https://www.openstreetmap.org/';
-  return `https://www.openstreetmap.org/search?${new URLSearchParams({ query }).toString()}`;
-}
-
-/** RFC 5870 `geo:` URI; a name is added in the labelled form Android maps apps read. */
-export function geoUri(point: MapPoint): string | null {
-  const coords = pair(point.coordinates);
-  if (!coords) return null;
-  const name = label(point.name?.replace(/[()]/g, ' '));
-  if (!name) return `geo:${coords}`;
-  // Form encoding writes spaces as "+", which `geo:` readers would show literally.
-  const encoded = new URLSearchParams({ n: name }).toString().slice(2).replace(/\+/g, '%20');
-  return `geo:${coords}?q=${coords}(${encoded})`;
-}
-
-/* ------------------------------------------------------------------ */
 /* Booking searches                                                    */
 /* ------------------------------------------------------------------ */
 
-export type SearchProvider = 'google_flights' | 'booking' | 'getyourguide' | 'google_search';
+export type SearchProvider = 'getyourguide' | 'google_search';
 
 export interface SearchLink {
   label: string;
@@ -412,58 +375,6 @@ function url(base: string, params: Record<string, string>): string {
 
 export function webSearchUrl(query: string): string {
   return url('https://www.google.com/search', { q: label(query) });
-}
-
-const count = (value: number | undefined, fallback: number) =>
-  value !== undefined && Number.isFinite(value) ? Math.min(30, Math.max(1, Math.round(value))) : fallback;
-
-const validDate = (date: string | undefined) => (date && isValidDate(date) ? date : undefined);
-
-export function flightSearchUrl(query: {
-  from?: string;
-  to: string;
-  departDate: string;
-  returnDate?: string;
-  adults: number;
-}): SearchLink {
-  const from = label(query.from, 60);
-  const to = label(query.to, 60);
-  const depart = validDate(query.departDate);
-  const back = validDate(query.returnDate);
-  const adults = count(query.adults, 1);
-  let q = `Flights to ${to}`;
-  if (from) q += ` from ${from}`;
-  if (depart) q += ` on ${depart}`;
-  if (depart && back && back >= depart) q += ` through ${back}`;
-  if (adults > 1) q += ` for ${adults} adults`;
-  return {
-    label: `Search flights to ${to}`,
-    url: url('https://www.google.com/travel/flights', { q }),
-    provider: 'google_flights',
-  };
-}
-
-export function staySearchUrl(query: {
-  destination: string;
-  checkIn: string;
-  checkOut: string;
-  adults: number;
-  rooms?: number;
-}): SearchLink {
-  const destination = label(query.destination);
-  const checkin = validDate(query.checkIn);
-  const checkout = validDate(query.checkOut);
-  return {
-    label: `Search stays in ${destination}`,
-    url: url('https://www.booking.com/searchresults.html', {
-      ss: destination,
-      ...(checkin && checkout && checkout > checkin ? { checkin, checkout } : {}),
-      group_adults: String(count(query.adults, 2)),
-      group_children: '0',
-      no_rooms: String(count(query.rooms, 1)),
-    }),
-    provider: 'booking',
-  };
 }
 
 /** `"Colosseum"` in `"Rome"` -> `"Colosseum Rome"`, without repeating a city already named. */
@@ -495,18 +406,6 @@ export function restaurantSearchUrl(query: { name?: string; destination: string 
         ? `${withPlace(name, query.destination)} reservation`
         : `restaurant reservations ${query.destination}`,
     ),
-    provider: 'google_search',
-  };
-}
-
-/** A web search: rail sites' result links need station ids we do not have. */
-export function trainSearchUrl(query: { from: string; to: string; date?: string }): SearchLink {
-  const from = label(query.from, 60);
-  const to = label(query.to, 60);
-  const date = validDate(query.date);
-  return {
-    label: `Search trains from ${from} to ${to}`,
-    url: webSearchUrl(`trains from ${from} to ${to}${date ? ` on ${date}` : ''}`),
     provider: 'google_search',
   };
 }
