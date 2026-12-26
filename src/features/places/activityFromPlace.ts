@@ -1,13 +1,6 @@
+import { guessStopType } from '../../lib/trip/stopType.ts';
 import type { NewActivity } from '../../../shared/ops.ts';
 import type { ActivityType, PlaceSummary } from '../../../shared/schemas.ts';
-
-const TYPE_HINTS: Array<[RegExp, ActivityType]> = [
-  [/restaurant|cafe|coffee|bakery|bar\b|food|gelat|trattoria|lunch|dinner/i, 'food'],
-  [/museum|gallery|church|cathedral|monument|castle|historic|temple/i, 'culture'],
-  [/park|garden|viewpoint|beach|nature|hill/i, 'nature'],
-  [/shop|market|store/i, 'shopping'],
-  [/night|club|pub/i, 'nightlife'],
-];
 
 /** What to call a stop when neither its name nor any words of the traveler may be kept. */
 const UNNAMED: Partial<Record<ActivityType, string>> = {
@@ -25,8 +18,8 @@ const UNNAMED: Partial<Record<ActivityType, string>> = {
  */
 export function activityFromPlace(place: PlaceSummary, searched: string): NewActivity {
   const google = place.provider === 'google';
-  const described = [place.primaryTypeLabel, place.primaryType, ...(place.types ?? []), searched].join(' ');
-  const type = TYPE_HINTS.find(([pattern]) => pattern.test(described))?.[1] ?? 'custom';
+  const type =
+    guessStopType(place.primaryTypeLabel, place.primaryType, ...(place.types ?? []), searched) ?? 'custom';
   const own = searched.trim() || (UNNAMED[type] ?? 'Saved place');
   return {
     title: google ? own.charAt(0).toUpperCase() + own.slice(1) : place.name,

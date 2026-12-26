@@ -52,20 +52,3 @@ export function placeMapsUrl(place: { name: string; at?: LatLng | undefined; ref
     ...(place.at ? { coordinates: place.at } : {}),
   });
 }
-
-/** The kind of stop an added place becomes, from what a provider or the language model calls it. */
-const TYPE_HINTS: ReadonlyArray<readonly [RegExp, ActivityType]> = [
-  [/restaurant|cafe|café|bakery|food|\bbar\b|pub\b|coffee|gelat|pizz|trattoria|market/i, 'food'],
-  [
-    /museum|gallery|church|cathedral|basilica|temple|monument|historic|landmark|attraction|castle/i,
-    'culture',
-  ],
-  [/park|garden|beach|viewpoint|trail|nature|lake|mountain/i, 'nature'],
-  [/shop|store|mall|boutique/i, 'shopping'],
-  [/night|club|cocktail/i, 'nightlife'],
-];
-
-export function guessType(words: ReadonlyArray<string | undefined>): ActivityType {
-  const text = words.filter(Boolean).join(' ');
-  return TYPE_HINTS.find(([pattern]) => pattern.test(text))?.[1] ?? 'custom';
-}

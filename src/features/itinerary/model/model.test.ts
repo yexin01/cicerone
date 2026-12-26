@@ -9,7 +9,6 @@ import { describeTarget, stopDrop } from './drag.ts';
 import { addStopOp, clearDay, copyOf, moveStep } from './edits.ts';
 import { fixFor, rankWarnings } from './fixes.ts';
 import { durationChoices, parseAmount } from './input.ts';
-import { guessType } from './newStop.ts';
 import { previewMarks, previewedDays } from './preview.ts';
 import { relativeTime } from './relativeTime.ts';
 import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
@@ -400,11 +399,4 @@ describe('suggested changes', () => {
     expect(ghosts[2]?.map((ghost) => ghost.activity.id)).toEqual(before.days[1]!.activities.map((a) => a.id));
     expect(changedDays).toEqual([2]);
   });
-});
-
-it('guesses the kind of a typed stop only when the words say so', () => {
-  expect(guessType('Dinner with Anna')).toBe('food');
-  expect(guessType('museum')).toBe('culture');
-  expect(guessType('Work call')).toBe('blocked');
-  expect(guessType('Something')).toBeNull();
 });

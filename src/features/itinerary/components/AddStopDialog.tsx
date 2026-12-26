@@ -5,6 +5,8 @@ import { Button, Callout, Dialog, Field, Input, Select, Spinner } from '../../..
 import { usePlaceDetails } from '../../../lib/api/queries.ts';
 import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
+import { searchCentre } from '../../../lib/trip/selectors.ts';
+import { guessStopType } from '../../../lib/trip/stopType.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { NewActivity } from '../../../../shared/ops.ts';
@@ -17,7 +19,6 @@ import {
 import { PlaceAutocomplete, type PlaceSelection } from '../../places/index.ts';
 import type { Placement } from '../model/edits.ts';
 import { durationChoices } from '../model/input.ts';
-import { guessType, searchCentre } from '../model/newStop.ts';
 import { typeOptions } from './typeInfo.ts';
 
 export interface AddStopDialogProps {
@@ -56,7 +57,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
   const after = day === dayNumber ? plan?.activities.find((a) => a.id === afterId) : undefined;
   const found = picked ? details.data : undefined;
   const guessed =
-    guessType(...(found?.types ?? []), found?.primaryType, found?.primaryTypeLabel, name) ??
+    guessStopType(...(found?.types ?? []), found?.primaryType, found?.primaryTypeLabel, name) ??
     (picked ? 'culture' : 'custom');
   const shownType = type ?? guessed;
 
@@ -92,7 +93,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
     if (onAdd(draft, { dayNumber: day, ...(after ? { afterId: after.id } : {}) })) onClose();
   };
 
-  const near = searchCentre(trip, plan);
+  const near = searchCentre(trip, plan?.dayNumber);
   return (
     <Dialog
       open

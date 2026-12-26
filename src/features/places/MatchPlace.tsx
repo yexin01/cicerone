@@ -3,12 +3,10 @@
 import { useState } from 'react';
 import { Button, Callout } from '../../components/ui/index.ts';
 import { hydrateTrip } from '../../lib/trip/hydrate.ts';
-import { locatedStops } from '../../lib/trip/selectors.ts';
-import type { Stop } from '../../lib/trip/selectors.ts';
-import { centroid } from '../../../shared/engine/geo.ts';
+import { searchCentre, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { PlaceAutocomplete, type PlaceSelection } from './PlaceAutocomplete.tsx';
-import { editWithUndo } from './planActions.ts';
+import { matchStop } from './planActions.ts';
 
 export function MatchPlace({
   tripId,
@@ -25,37 +23,13 @@ export function MatchPlace({
 }) {
   const [searching, setSearching] = useState(false);
   const [text, setText] = useState(stop.activity.title);
-  const near =
-    stop.activity.coordinates ??
-    centroid(locatedStops(trip, stop.dayNumber).flatMap((s) => s.activity.coordinates ?? [])) ??
-    trip.center;
+  const near = stop.activity.coordinates ?? searchCentre(trip, stop.dayNumber);
 
   const choose = (selection: PlaceSelection) => {
     setText(selection.name);
-    const { ref, location, resolving } = selection;
-    if (!ref || resolving) return;
-    const applied = editWithUndo(
-      tripId,
-      [
-        {
-          op: 'update_activity',
-          activityId: stop.activity.id,
-          patch: {
-            // A Google name is not stored: the id is enough to read it again.
-            place: {
-              provider: ref.provider,
-              id: ref.id,
-              ...(ref.provider === 'google' ? {} : { name: selection.name }),
-            },
-            ...(location ? { coordinates: location } : {}),
-          },
-        },
-      ],
-      { label: `Match ${stop.activity.title} to a place`, done: 'Place matched' },
-    );
-    if (!applied) return;
+    if (selection.resolving || !matchStop(tripId, stop.activity, selection)) return;
     // Without a position, checking the trip again will find one.
-    if (!location) void hydrateTrip(tripId);
+    if (!selection.location) void hydrateTrip(tripId);
     onMatched();
   };
 
