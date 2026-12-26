@@ -49,6 +49,9 @@ const isFactClaim = (sentence: string) =>
 /** `search` ignores the global flag's position, unlike `test`. */
 const hasLink = (sentence: string) => sentence.search(URL_LIKE) >= 0 || sentence.search(DOMAIN_LIKE) >= 0;
 
+/** Chinese and Japanese put no space after a sentence. */
+const SENTENCE_END = /(?<=[.!?])\s+|(?<=[。！？])\s*|\n+/;
+
 /*
  * Some of what is cleaned comes straight from a request (imported names and notes, the picked
  * destination), and several patterns above take quadratic time on a long run: 200,000 characters held
@@ -62,7 +65,7 @@ const readable = (text: string, max: number) => text.slice(0, max * 4 + 400);
  */
 export function cleanProse(text: string | null | undefined, max: number): string {
   if (!text) return '';
-  const sentences = scrub(readable(text, max)).split(/(?<=[.!?。！？])\s+|\n+/);
+  const sentences = scrub(readable(text, max)).split(SENTENCE_END);
   const kept = sentences.filter((s) => !hasLink(s) && !isFactClaim(s));
   return clip(collapse(kept.join(' ')), max);
 }
@@ -251,24 +254,34 @@ const KEEPING =
  * Tells whether the traveler's request names a stop as something to change. "Keep the Colosseum"
  * names it too, but not for changing. The request is read once, however many stops there are.
  */
-export function namedForChangeIn(instruction: string): (title: string) => boolean {
-  const sentences = instruction
-    .split(/[.!?;\n]+|,?\s+but\s+/i)
-    .filter((sentence) => !KEEPING.test(sentence))
-    .map((sentence) => ({ said: new Set(words(sentence)), key: nameKey(sentence) }));
+export const namedForChangeIn = (instruction: string): ((title: string) => boolean) =>
+  naming(instruction.split(/[.!?;\n]+|,?\s+but\s+/i).filter((sentence) => !KEEPING.test(sentence)));
+
+/** Tells whether one of the sentences names a stop: by its distinctive words, or else word for word. */
+function naming(sentences: readonly string[]): (title: string) => boolean {
+  const read = sentences.map((sentence) => ({ said: new Set(words(sentence)), key: nameKey(sentence) }));
   return (title) => {
     const name = asName(title);
     const parts = [name, name.split(/\s(?:and|&|-|–)\s|[(:,]/i)[0] ?? name].map((part) => {
       const wanted = identity(part, new Set());
       return { wanted, distinctive: wanted.some((w) => !GENERIC.has(w)), key: nameKey(part) };
     });
-    return sentences.some(({ said, key }) =>
+    return read.some(({ said, key }) =>
       parts.some((part) =>
         part.distinctive ? part.wanted.every((w) => said.has(w)) : key.includes(part.key),
       ),
     );
   };
 }
+
+/** A text without the sentences that name one of these stops. */
+export const withoutStops = (text: string, stops: readonly string[]): string =>
+  collapse(
+    text
+      .split(SENTENCE_END)
+      .filter((sentence) => !stops.some(naming([sentence])))
+      .join(' '),
+  );
 
 export const namedForChange = (instruction: string, title: string): boolean =>
   namedForChangeIn(instruction)(title);

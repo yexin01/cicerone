@@ -38,7 +38,14 @@ import {
   travelModes,
 } from './context.ts';
 import { applyEdits, type AppliedEdits, type VerifyStop } from './edits.ts';
-import { forecast, namesUnconfirmed, providerWarnings, sealItinerary } from './finish.ts';
+import {
+  dayTitle,
+  forecast,
+  namesUnconfirmed,
+  providerWarnings,
+  sealItinerary,
+  withTrueWords,
+} from './finish.ts';
 import { judge, type Unconfirmed } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { EditsSchema, type Edit } from './llmSchemas.ts';
@@ -390,10 +397,18 @@ export async function refineTrip(
     ),
   );
 
+  const told = routed.map((day, i) =>
+    withTrueWords(day, {
+      then: original.days[i]?.activities.map((a) => a.title) ?? [],
+      now: [day],
+      title: dayTitle(day.dayNumber, day.city ?? original.destination),
+    }),
+  );
+
   const finished = await stage('finalize', 'Saving the changes', async () => {
     const unconfirmed: ReadonlyMap<string, Unconfirmed> = applied.unconfirmed;
     const judged = judge(
-      { ...applied.itinerary, logistics: checked.logistics, days: routed, updatedAt: nowIso },
+      { ...applied.itinerary, logistics: checked.logistics, days: told, updatedAt: nowIso },
       {
         hours: checked.hours,
         preferences,

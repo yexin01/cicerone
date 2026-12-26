@@ -305,6 +305,7 @@ export function parsePrompt(args: { text: string; today: string; profile?: Trave
     contract: [
       'Fill in only what the text says or clearly implies; use null or an empty list otherwise.',
       'Never invent dates. Resolve relative dates ("next Friday", "in May") against today, always in the future.',
+      'budgetAmount is for everyone together and the whole trip: multiply an amount per person or per day.',
       `interests must be chosen from: ${interests}.`,
     ].join(' '),
     task: 'Extract the trip details.',

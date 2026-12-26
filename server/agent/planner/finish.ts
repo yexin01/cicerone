@@ -16,6 +16,7 @@ import type { AppDeps, WikiSummary } from '../../types.ts';
 import { DAY_TRIP_METERS, middleOf, townLocator, type Destination, type FindArea } from './areas.ts';
 import { tolerate } from './async.ts';
 import { CAPS } from './limits.ts';
+import { nameKey, withoutStops } from './text.ts';
 
 /** Whether places were matched by a provider that gives no names (Google strict mode). */
 export const namesUnconfirmed = (content: 'full' | 'reference', itinerary: Itinerary): boolean =>
@@ -188,6 +189,28 @@ export async function whereabouts(
     center: location,
     timeZone: knownTimeZone(zone ?? undefined) ?? timeZone,
     countryCode: place?.countryCode ?? countryCode,
+  };
+}
+
+export const tripTitle = (days: number, destination: string) =>
+  `${days} ${days === 1 ? 'day' : 'days'} in ${destination}`;
+export const dayTitle = (dayNumber: number, city: string) => `Day ${dayNumber} in ${city}`;
+
+/**
+ * A plan's own words were written for the stops it had then. A title or a sentence that names one
+ * which has been moved away or left out since is no longer true, so it goes.
+ */
+export function withTrueWords<T extends { title?: string; summary?: string }>(
+  written: T,
+  { then, now, title }: { then: readonly string[]; now: readonly DayPlan[]; title: string },
+): T {
+  const stops = new Set(now.flatMap((day) => day.activities.map((a) => nameKey(a.title))));
+  const gone = then.filter((name) => !stops.has(nameKey(name)));
+  if (gone.length === 0) return written;
+  return {
+    ...written,
+    ...(written.title && !withoutStops(written.title, gone) ? { title } : {}),
+    ...(written.summary ? { summary: withoutStops(written.summary, gone) } : {}),
   };
 }
 

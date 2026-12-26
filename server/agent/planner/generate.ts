@@ -32,17 +32,27 @@ import {
   travelModes,
   type TripRequest,
 } from './context.ts';
-import { draftDays, draftOutline, hasFreeTime, type DraftContext, type TripOutline } from './draft.ts';
+import {
+  draftDays,
+  draftOutline,
+  hasFreeTime,
+  type DraftContext,
+  type DraftDay,
+  type TripOutline,
+} from './draft.ts';
 import type { VerifyStop } from './edits.ts';
 import {
   chooseBudget,
   coverImage,
+  dayTitle,
   forecast,
   namesUnconfirmed,
   plannedCost,
   providerWarnings,
   sealItinerary,
+  tripTitle,
   whereabouts,
+  withTrueWords,
 } from './finish.ts';
 import { judge } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
@@ -344,6 +354,7 @@ export async function generateTrip(
       request,
       research,
       plan,
+      drafted: draft.days,
       proposedBudget: draft.proposedBudget,
       weather: weather ?? research.weather,
       coverImageUrl,
@@ -401,6 +412,8 @@ interface Finalize {
   request: TripRequest;
   research: Research;
   plan: Assembled;
+  /** The days as the model wrote them. */
+  drafted: DraftDay[];
   proposedBudget: number | undefined;
   weather: Map<string, DailyWeather>;
   /** The model that wrote the plan, when the provider can say. */
@@ -427,15 +440,26 @@ function finalize(deps: AppDeps, f: Finalize): { itinerary: Itinerary; warnings:
     ...f.itinerary,
     totalBudget: chooseBudget(request.budget, f.proposedBudget, plannedCost(f.itinerary)),
   };
-  const empty = budgeted.days.map((day) =>
-    day.activities.length === 0 && !day.summary ? { ...day, summary: 'Left free.' } : day,
-  );
+  const namesOf = (days: readonly DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
+  const days = budgeted.days.map((day) => {
+    const told = withTrueWords(day, {
+      then: namesOf(f.drafted.filter((d) => d.dayNumber === day.dayNumber)),
+      now: [day],
+      title: dayTitle(day.dayNumber, day.city ?? request.destination),
+    });
+    return day.activities.length === 0 && !told.summary ? { ...told, summary: 'Left free.' } : told;
+  });
+  const { title, summary } = withTrueWords(budgeted, {
+    then: namesOf(f.drafted),
+    now: days,
+    title: tripTitle(days.length, request.destination),
+  });
   const sources = researchSources(research);
   // the app checks a trip without this date again: what there was no time for is looked up then
   const stops = allStops(budgeted.days);
   const checked = stops.some((a) => a.place) && !stops.some((a) => plan.unconfirmed.get(a.id) === 'failed');
   const judged = judge(
-    { ...budgeted, days: empty, wishlist: wishlistWithAdded(budgeted) },
+    { ...budgeted, title, summary, days, wishlist: wishlistWithAdded(budgeted) },
     {
       hours: plan.hours,
       preferences: request.preferences,

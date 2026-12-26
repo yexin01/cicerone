@@ -28,6 +28,12 @@ describe('cleaning model text', () => {
     expect(cleanProse(prose, 500)).toBe('A calm courtyard with old olive trees. Bring a hat.');
   });
 
+  it('drops one sentence, not the whole text, where no space follows a full stop', () => {
+    expect(cleanProse('静かな庭です。入場料は$15です。帽子を持ってきてください。', 500)).toBe(
+      '静かな庭です。 帽子を持ってきてください。',
+    );
+  });
+
   it('removes links, markup and hidden characters from names', () => {
     expect(cleanName('Pantheon​ <img src=x onerror=alert(1)> www.evil.example')).toBe('Pantheon');
     expect(cleanName('[Trevi Fountain](javascript:alert(1))')).toBe('Trevi Fountain');
