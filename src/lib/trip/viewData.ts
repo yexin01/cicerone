@@ -7,12 +7,12 @@
 
 import type { VerifyResponse } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
+import { TIME_BOUND } from '../../../shared/engine/ops.ts';
 import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
-  ActivityType,
   DayPlan,
   Itinerary,
   LatLng,
@@ -28,13 +28,6 @@ type Stay = TripLogistics['accommodation'];
 
 /** Coordinates further apart than this are a different place (the reducer's rule). */
 const SAME_PLACE_METERS = 200;
-/** Types whose time of day is part of what they are (the reducer's rule). */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
-]);
 
 export const choiceKey = (fromId: string, toId: string) => `${fromId}>${toId}`;
 

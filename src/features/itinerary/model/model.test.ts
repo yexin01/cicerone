@@ -123,6 +123,22 @@ describe('edits', () => {
     expect(addStopOp(day, { ...draft, time: '11:00' })).toMatchObject({ index: 1 });
   });
 
+  it('puts a stop with a time where that time belongs, whichever "+" was pressed', () => {
+    const t = trip();
+    const concert = { title: 'Concert', type: 'nightlife' as const, durationMinutes: 90 };
+    const add = (time: string, afterId: string) =>
+      applyOps(t, [addStopOp(day1(t), { ...concert, time }, { afterId })], {
+        newId: () => 'concert',
+      }).itinerary.days[0]!.activities.map((a) => `${a.id}@${a.time}`);
+    // Duomo 09:00, lunch 12:30, Uffizi 14:30: an evening stop must not push lunch into the night.
+    expect(add('19:00', 'duomo')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@19:00']);
+    expect(add('00:30', 'uffizi')).toEqual(['duomo@09:00', 'lunch@12:30', 'uffizi@14:30', 'concert@00:30']);
+    // In the gap it was meant for, the gap decides.
+    expect(addStopOp(day1(t), { ...concert, time: '11:00' }, { afterId: 'duomo' })).toMatchObject({
+      afterActivityId: 'duomo',
+    });
+  });
+
   it('clears a day except what was pinned down', () => {
     const day = day1();
     day.activities[0]!.isLocked = true;

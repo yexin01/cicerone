@@ -2,7 +2,10 @@
 
 import { useState, type FormEvent } from 'react';
 import { Button, Dialog, Field, Select } from '../../../components/ui/index.ts';
+import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
+import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
+import { slotOnDay } from '../../../lib/trip/placing.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { locate } from '../model/drag.ts';
 
@@ -18,14 +21,18 @@ export default function MoveStopDialog({ tripId, activityId, onMove, onClose }: 
   const found = trip ? locate(trip, activityId) : null;
   const [day, setDay] = useState(found?.day.dayNumber ?? 1);
   const [position, setPosition] = useState<string | null>(null);
+  const profile = useProfileStore((s) => s.profile.preferences);
   if (!trip || !found) return null;
 
   const target = trip.days.find((d) => d.dayNumber === day);
   const others = target?.activities.filter((a) => a.id !== activityId) ?? [];
   const sameDay = day === found.day.dayNumber;
-  // Positions count the other stops; by default the stop stays where it is, or goes to the end.
-  const index = Math.min(Number(position ?? (sameDay ? found.index : others.length)), others.length);
+  // Positions count the other stops; by default the stop stays where it is, or goes where it fits best.
+  const suggested =
+    sameDay || !target ? found.index : slotOnDay(target, found.activity, effectivePreferences(trip, profile));
+  const index = Math.min(Number(position ?? suggested), others.length);
   const unchanged = sameDay && index === found.index;
+  const blocked = found.activity.type === 'blocked';
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -40,7 +47,9 @@ export default function MoveStopDialog({ tripId, activityId, onMove, onClose }: 
         if (!open) onClose();
       }}
       title={`Move ${found.activity.title}`}
-      description="Times after it are worked out again."
+      description={
+        blocked ? 'It keeps its time. Change that with Edit.' : 'Times after it are worked out again.'
+      }
       size="sm"
       footer={
         <>
@@ -68,16 +77,18 @@ export default function MoveStopDialog({ tripId, activityId, onMove, onClose }: 
             }))}
           />
         </Field>
-        <Field label="Position">
-          <Select
-            value={String(index)}
-            onValueChange={setPosition}
-            options={[
-              { value: '0', label: 'First' },
-              ...others.map((a, i) => ({ value: String(i + 1), label: `After ${a.title}` })),
-            ]}
-          />
-        </Field>
+        {blocked ? null : (
+          <Field label="Position">
+            <Select
+              value={String(index)}
+              onValueChange={setPosition}
+              options={[
+                { value: '0', label: 'First' },
+                ...others.map((a, i) => ({ value: String(i + 1), label: `After ${a.title}` })),
+              ]}
+            />
+          </Field>
+        )}
       </form>
     </Dialog>
   );
