@@ -1,8 +1,8 @@
 /** Plain-language labels for a trip, shared by the app shell and the features that list trips. */
 
 import { formatDate } from '../../../shared/engine/time.ts';
-import { countLabel } from '../../../shared/format.ts';
-import type { ActivityWarning, Itinerary } from '../../../shared/schemas.ts';
+import { countLabel, formatMoney } from '../../../shared/format.ts';
+import type { Activity, ActivityWarning, Itinerary } from '../../../shared/schemas.ts';
 import type { TripWarnings } from '../stores/trips.ts';
 import { tripDateRange } from './selectors.ts';
 
@@ -21,6 +21,12 @@ export function formatTripDates(trip: Itinerary, locale?: string): string | null
   if (start === end) return formatDate(start, locale, full);
   const sameYear = start.slice(0, 4) === end.slice(0, 4);
   return `${formatDate(start, locale, sameYear ? short : full)} – ${formatDate(end, locale, full)}`;
+}
+
+/** What was recorded as paid for these stops, to be told when they go; `null` when nothing was. */
+export function paidFor(stops: readonly Activity[], currency: string): string | null {
+  const paid = stops.reduce((sum, stop) => sum + (stop.actualCost ?? 0), 0);
+  return paid > 0 ? `${formatMoney(paid, currency)} you recorded as paid` : null;
 }
 
 /** A clash with a locked stop is reported on it twice in the same words; it is one finding. */

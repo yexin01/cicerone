@@ -276,6 +276,27 @@ describe('editing', () => {
     expect(activity('gelato').time).toBe('20:00');
   });
 
+  it('says what was paid for a stop that is removed', async () => {
+    const { user } = await open(variant({ uffizi: { actualCost: 50, isMandatory: true } }));
+    await user.click(screen.getByRole('button', { name: 'Remove Uffizi' }));
+    expect(
+      await screen.findByText('It was a must-do. €50 you recorded as paid is no longer counted.'),
+    ).toBeVisible();
+  });
+
+  it('closes a dialog about a stop that is gone, for good', async () => {
+    const { user } = await open();
+    await fromMenu(user, 'Uffizi', /^Move to/);
+    expect(await screen.findByRole('dialog', { name: 'Move Uffizi' })).toBeVisible();
+    // Say, in another tab.
+    const { applyOps, undo } = useTripsStore.getState();
+    act(() => void applyOps(ID, [{ op: 'remove_activity', activityId: 'uffizi' }], { source: 'user' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => void undo(ID));
+    expect(titles()).toContain('Uffizi');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('moves blocked time to another day at its own hour', async () => {
     const { user } = await open(
       variant({ uffizi: { type: 'blocked', title: 'Work call', time: '12:00', durationMinutes: 45 } }),
@@ -339,6 +360,28 @@ describe('editing', () => {
     await user.clear(form.getByLabelText('Paid (EUR)'));
     await user.click(form.getByRole('button', { name: 'Save' }));
     expect(activity('duomo')).not.toHaveProperty('actualCost');
+  });
+
+  it('takes a 0 for free and an empty field for "no idea"', async () => {
+    const { user } = await open(variant({ duomo: { estimatedCost: 0 } }));
+    const costOf = async (title: string, typed: string) => {
+      await user.click(inStop(title).getByRole('button', { name: `Edit ${title}` }));
+      const form = within(screen.getByRole('form', { name: `Edit ${title}` }));
+      const field = form.getByLabelText('Estimate (EUR)');
+      const shown = (field as HTMLInputElement).value;
+      await user.clear(field);
+      if (typed) await user.type(field, typed);
+      await user.click(form.getByRole('button', { name: 'Save' }));
+      return shown;
+    };
+    expect(await costOf('Duomo', '0')).toBe('');
+    expect(inStop('Duomo').getByRole('button', { name: /^Change cost/ })).toHaveTextContent('Free');
+    // A new price ends what was said about the old one.
+    expect(await costOf('Duomo', '12')).toBe('0');
+    expect(activity('duomo')).toMatchObject({ estimatedCost: 12 });
+    expect(activity('duomo')).not.toHaveProperty('priceDetail');
+    expect(await costOf('Duomo', '')).toBe('12');
+    expect(inStop('Duomo').queryByRole('button', { name: /^Change cost/ })).not.toBeInTheDocument();
   });
 
   it('says so when a stop cannot start at the time asked for', async () => {

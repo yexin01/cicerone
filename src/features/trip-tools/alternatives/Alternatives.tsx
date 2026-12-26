@@ -26,7 +26,8 @@ import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
 import { useUiStore } from '../../../lib/stores/ui.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
-import { findStop, type Stop } from '../../../lib/trip/selectors.ts';
+import { paidFor } from '../../../lib/trip/labels.ts';
+import { findStop, isPriceKnown, type Stop } from '../../../lib/trip/selectors.ts';
 import { haversineMeters } from '../../../../shared/engine/geo.ts';
 import { checkOpen, describeHoursForDate } from '../../../../shared/engine/hours.ts';
 import { timelineStarts } from '../../../../shared/engine/schedule.ts';
@@ -106,10 +107,9 @@ function OpenAtTime({ activity, stop, start }: { activity: NewActivity; stop: St
 }
 
 function Price({ activity, stop, currency }: { activity: NewActivity; stop: Stop; currency: string }) {
-  const price = activity.estimatedCost;
-  if (price === undefined) return <span>No price estimate</span>;
-  const before = stop.activity.estimatedCost;
-  const difference = before === undefined ? 0 : price - before;
+  if (!isPriceKnown(activity)) return <span>No price estimate</span>;
+  const price = activity.estimatedCost ?? 0;
+  const difference = isPriceKnown(stop.activity) ? price - stop.activity.estimatedCost : 0;
   return (
     <span className="tabular">
       {price === 0 ? 'Free' : `About ${formatMoney(price, currency)}`}
@@ -249,10 +249,17 @@ export default function Alternatives({
 
   const swap = ({ change, activity }: Option) => {
     const preferences = effectivePreferences(trip, useProfileStore.getState().profile.preferences);
+    const paid = paidFor([stop.activity], trip.currency);
     const applied = editWithUndo(tripId, keepTimes(trip, change.ops, preferences), {
       label: change.summary,
       title: `Swapped in ${activity.title}`,
-      description: stop.activity.isLocked ? 'The stop stays locked.' : undefined,
+      description:
+        [
+          stop.activity.isLocked ? 'The stop stays locked.' : '',
+          paid ? `${paid} for ${stop.activity.title} is no longer counted.` : '',
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined,
     });
     if (applied) onDone();
   };
