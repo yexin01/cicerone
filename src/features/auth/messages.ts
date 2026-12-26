@@ -17,6 +17,9 @@ const BY_CODE: Record<string, string> = {
   provider_disabled: 'That sign-in option is turned off on this server.',
   oauth_provider_not_supported: 'That sign-in option is turned off on this server.',
   user_banned: 'This account has been blocked.',
+  invalid_credentials:
+    'That email and password do not match. If you never set a password, use the email link instead.',
+  email_not_confirmed: 'This email address was never confirmed. Use the email link instead.',
   flow_state_not_found: STALE_LINK,
   flow_state_expired: STALE_LINK,
   bad_code_verifier: STALE_LINK,

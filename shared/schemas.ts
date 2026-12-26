@@ -20,6 +20,10 @@
 
 import { z } from 'zod';
 
+/**
+ * Raise it when trips hold something that must not get lost: tabs and devices still running an older
+ * build then leave such trips alone, whereas a new optional field is dropped when they edit the trip.
+ */
 export const SCHEMA_VERSION = 2 as const;
 
 /* ------------------------------------------------------------------ */

@@ -122,6 +122,8 @@ export interface TripsState {
   editedDays: Record<string, number[]>;
   /** Internal: where ephemeral trips came from. */
   ephemeralSources: Record<string, { source: Itinerary; adoptedAs?: string }>;
+  /** Internal: the saved trips last changed to match storage (another tab), not by a call in this one. */
+  fromStorage: boolean;
 
   createTrip: (itinerary: Itinerary, options?: { origin?: TripOrigin }) => string;
   replaceTrip: (id: string, itinerary: Itinerary, options?: { history?: boolean; label?: string }) => boolean;
@@ -295,7 +297,11 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
   /** Unreadable stored data without a backup yet: do not overwrite it until there is one. */
   let unsaved: string | null = null;
   const persisted = new Map<string, string>();
-  const serialized = new Map<string, { inputs: unknown[]; json: string }>();
+  /** The stored form of each trip, for as long as nothing it was made from changes. */
+  const serialized = new Map<
+    string,
+    { itinerary: Itinerary; meta: TripMeta; version: TripVersion; day: string; json: string }
+  >();
 
   const nowIso = () => clock().toISOString();
   const nextRev = (previous = 0) => Math.max(previous + 1, clock().getTime());
@@ -324,21 +330,30 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       const meta = own(s.meta, id);
       const version = own(s.versions, id);
       if (!itinerary || !meta || !version) return null;
-      // The day is an input because expiry of provider coordinates depends on the date.
-      const inputs = [itinerary, meta, version, now.slice(0, 10)];
-      const hit = serialized.get(id);
-      if (hit && hit.inputs.every((input, i) => input === inputs[i])) return hit.json;
+      const day = now.slice(0, 10);
+      const known = serialized.get(id);
+      const hit =
+        known?.itinerary === itinerary && known.meta === meta && known.version === version
+          ? known
+          : undefined;
+      if (hit?.day === day) return hit.json;
       try {
+        // On another day provider coordinates may have expired. If nothing has to go, the entry stays
+        // as it is, with whatever a newer build of the app keeps in it that this one does not know.
+        const clean = sanitizeForStorage(itinerary, { now });
         const storedMeta = { ...meta };
         delete storedMeta.ephemeral;
-        const json = JSON.stringify({
-          itinerary: sanitizeForStorage(itinerary, { now }),
-          meta: storedMeta,
-          rev: version.rev,
-          metaRev: version.metaRev,
-          hints: version.hints,
-        });
-        serialized.set(id, { inputs, json });
+        const json =
+          hit && isEqual(clean, itinerary)
+            ? hit.json
+            : JSON.stringify({
+                itinerary: clean,
+                meta: storedMeta,
+                rev: version.rev,
+                metaRev: version.metaRev,
+                hints: version.hints,
+              });
+        serialized.set(id, { itinerary, meta, version, day, json });
         return json;
       } catch {
         return null;
@@ -414,10 +429,18 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         const current = own(trips, id);
         const currentMeta = own(meta, id);
         const { itinerary, meta: storedMeta, rev, metaRev, hints } = record;
+        /** Until this tab changes the trip, the entry is written back as it was read. */
+        const keepEntry = () => {
+          if (record.intact && isEqual(meta[id], storedMeta)) {
+            const inputs = { itinerary: trips[id]!, meta: meta[id]!, version: versions[id]! };
+            serialized.set(id, { ...inputs, day: '', json });
+          }
+        };
         if (!mine || !current || !currentMeta) {
           trips[id] = itinerary;
           meta[id] = storedMeta;
           versions[id] = { rev, metaRev, hints };
+          keepEntry();
           continue;
         }
         const lastOpenedAt = latest(currentMeta.lastOpenedAt, storedMeta.lastOpenedAt);
@@ -446,6 +469,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         }
         meta[id] = lastOpenedAt ? { ...nextMeta, lastOpenedAt } : nextMeta;
         versions[id] = nextVersion;
+        if (rev >= mine.rev && metaRev >= mine.metaRev) keepEntry();
       }
       unreadable = failed;
 
@@ -477,6 +501,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
         serverWarnings,
         order: [...kept, ...stored, ...extra],
         skippedEntries: s.skippedEntries + skipped,
+        fromStorage: true,
       };
     };
 
@@ -509,7 +534,12 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       let expired = false;
       for (const [id, trip] of Object.entries(trips)) {
         const allowed = sanitizeForStorage(trip, { now });
-        if (isEqual(allowed, trip)) continue;
+        if (isEqual(allowed, trip)) {
+          // Checked for today: the first change after loading need not do it again for every trip.
+          const known = serialized.get(id);
+          if (known?.itinerary === trip) known.day = now.slice(0, 10);
+          continue;
+        }
         trips[id] = allowed;
         expired = true;
       }
@@ -523,7 +553,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       syncFromStorage();
       const patch = change(get(), nowIso());
       if (!patch) return false;
-      set(patch);
+      set({ ...patch, fromStorage: false });
       write();
       return true;
     };
@@ -724,6 +754,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
       hydrated: false,
       persistError: null,
       skippedEntries: 0,
+      fromStorage: true,
 
       createTrip: (itinerary, { origin = 'local' } = {}) => {
         let id = '';
@@ -829,8 +860,16 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
             const saved = removed;
             removed = null;
             if (!saved) return;
-            commit((s) => {
-              if (Object.hasOwn(s.trips, id)) return null;
+            commit((s, now) => {
+              const back = own(s.trips, id);
+              if (back) {
+                // It came back by itself, changed on another device: neither version is dropped.
+                const { itinerary, meta } = saved.record;
+                if (sameContent(back, itinerary)) return null;
+                const copy = freeId(newId('trip'));
+                const title = `${itinerary.title || itinerary.destination} (copy)`;
+                return insert(s, copy, freshRecord({ ...itinerary, id: copy, title }, meta.origin, now));
+              }
               const rev = nextRev(Math.max(saved.record.rev, own(tombstones, id) ?? 0));
               delete tombstones[id];
               const ephemeral = saved.record.meta.ephemeral;
@@ -1133,6 +1172,7 @@ export function createTripsStore(deps: TripsStoreDeps = {}) {
           ...memoryOnly(),
           persistError: available ? null : persistError('unavailable'),
           skippedEntries: 0,
+          fromStorage: true,
         });
         syncFromStorage();
         importLegacy();
