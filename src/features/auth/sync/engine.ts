@@ -227,6 +227,15 @@ export function detachAll(deps: Pick<SyncDeps, 'trips' | 'profile' | 'state' | '
   for (const id of ids) deps.trips.getState().setTripMeta(id, { cloud: undefined });
 }
 
+/**
+ * Whether another account has signed in, in another tab, before this one heard of it. Requests are
+ * signed for that one now, to whom this account's rows do not exist.
+ */
+export function someoneElse({ state, userId }: Pick<SyncDeps, 'state' | 'userId'>): boolean {
+  const { active } = state.read();
+  return active !== null && active !== userId;
+}
+
 export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   const { userId, remote, trips, state, signal } = deps;
   const clock = deps.now ?? (() => new Date());
@@ -247,7 +256,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncReport> {
   };
 
   const checkStopped = () => {
-    if (signal?.aborted) throw new DOMException('Sync was stopped.', 'AbortError');
+    if (signal?.aborted || someoneElse(deps)) throw new DOMException('Sync was stopped.', 'AbortError');
   };
   const refresh = () => {
     trips.getState().syncFromStorage();
