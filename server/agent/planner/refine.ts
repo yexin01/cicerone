@@ -190,20 +190,57 @@ export function stampVerification(
   return result;
 }
 
-/** Tries each place in the day for a newly added stop that is closed where it landed. */
-function seatNewStops(day: DayPlan, added: ReadonlySet<string>, rules: Rules, legs: LegBook): DayPlan {
+/**
+ * Tries the other places in the day, the nearest first, for a new stop that is closed where it landed,
+ * and for a meal that the changes pushed out of its hours: it goes ahead of what they did not name.
+ */
+function seatStops(day: DayPlan, { added, notes }: AppliedEdits, rules: Rules, legs: LegBook): DayPlan {
   const weight = (d: DayPlan) => issuesOf(d, rules).reduce((sum, i) => sum + i.weight, 0);
   let best = settle(day, rules, legs);
-  for (const stop of day.activities.filter((a) => added.has(a.id))) {
-    if (!issuesOf(best, rules).some((i) => i.id === stop.id)) continue;
+  for (const stop of day.activities) {
+    const issues = issuesOf(best, rules).filter((i) => i.id === stop.id);
+    const isNew = added.has(stop.id);
+    if (!issues.some((i) => isNew || i.kind === 'mealtime')) continue;
+    const at = best.activities.findIndex((a) => a.id === stop.id);
     const rest = best.activities.filter((a) => a.id !== stop.id);
-    for (let at = 0; at <= rest.length; at++) {
-      const activities = [...rest.slice(0, at), stop, ...rest.slice(at)];
+    const first = isNew ? 0 : rest.slice(0, at).findLastIndex((a) => notes.has(a.id)) + 1;
+    const places = Array.from({ length: rest.length + 1 }, (_, i) => i)
+      .filter((i) => i >= first && i !== at)
+      .sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+    for (const place of places) {
+      const activities = [...rest.slice(0, place), stop, ...rest.slice(place)];
       const candidate = settle({ ...best, activities }, rules, legs);
       if (weight(candidate) < weight(best)) best = candidate;
     }
   }
   return best;
+}
+
+/**
+ * The stored day that this one goes by: itself, or the one it was swapped with, when most of that day's
+ * stops are here now and make up most of this one.
+ */
+function writtenDay(day: DayPlan, stored: readonly DayPlan[]): DayPlan {
+  const here = new Set(day.activities.map((a) => a.id));
+  const isIt = ({ activities }: DayPlan) =>
+    2 * activities.filter((a) => here.has(a.id)).length > Math.max(here.size, activities.length);
+  return stored.find(isIt) ?? stored.find((d) => d.dayNumber === day.dayNumber) ?? day;
+}
+
+/** The changed trip under headings that are still true. */
+function withItsWords(changed: Itinerary, stored: readonly DayPlan[]): Itinerary {
+  const days = changed.days.map((day) => {
+    const { title, summary, city, activities } = writtenDay(day, stored);
+    return withTrueWords(
+      { ...day, title, summary, city },
+      {
+        then: activities.map((a) => a.title),
+        now: [day],
+        title: dayTitle(day.dayNumber, city ?? changed.destination),
+      },
+    );
+  });
+  return { ...changed, days };
 }
 
 export async function refineTrip(
@@ -338,15 +375,14 @@ export async function refineTrip(
     { limits, signal, left: () => within(Infinity, limits.finishMs) },
   );
 
+  const edited = withItsWords(applied.itinerary, original.days);
   const checked = await stage('research', 'Checking opening hours for the changed days', () =>
-    refreshPlaces(deps, resolver, applied.itinerary, changed),
+    refreshPlaces(deps, resolver, edited, changed),
   );
   const rules = refineRules(original, checked, applied, preferences, { frozen, now });
 
   const days = await stage('schedule', 'Re-timing the changed days', () =>
-    checked.days.map((day) =>
-      changed.has(day.dayNumber) ? seatNewStops(day, applied.added, rules, legs) : day,
-    ),
+    checked.days.map((day) => (changed.has(day.dayNumber) ? seatStops(day, applied, rules, legs) : day)),
   );
 
   const routed = await stage('routes', 'Updating travel times', () =>
@@ -358,18 +394,10 @@ export async function refineTrip(
     ),
   );
 
-  const told = routed.map((day, i) =>
-    withTrueWords(day, {
-      then: original.days[i]?.activities.map((a) => a.title) ?? [],
-      now: [day],
-      title: dayTitle(day.dayNumber, day.city ?? original.destination),
-    }),
-  );
-
   const finished = await stage('finalize', 'Saving the changes', async () => {
     const unconfirmed: ReadonlyMap<string, Unconfirmed> = applied.unconfirmed;
     const judged = judge(
-      { ...applied.itinerary, logistics: checked.logistics, days: told, updatedAt: nowIso },
+      { ...edited, logistics: checked.logistics, days: routed, updatedAt: nowIso },
       {
         hours: checked.hours,
         preferences,

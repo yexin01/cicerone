@@ -149,7 +149,8 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
           ? Math.max(start, o.window.start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
           : start;
         const hours = o.hours(activity);
-        if (hours) {
+        // an hour the traveler chose is theirs, open or not
+        if (hours && !activity.timeChosen) {
           const end = latestEnd(activity, o.window);
           wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, end);
         }
