@@ -16,18 +16,27 @@ const STAGES: Array<[PlanStage, string]> = [
   ['finalize', 'Saving the changes'],
 ];
 
-export function Running({ run, onCancel }: { run: PlanRun<RefineInput>; onCancel: () => void }) {
+export function Running({
+  run,
+  unplanned,
+  onCancel,
+}: {
+  run: PlanRun<RefineInput>;
+  unplanned: boolean;
+  onCancel: () => void;
+}) {
+  const label = unplanned ? 'Planning' : 'Re-planning';
   const current = STAGES.find(([id]) => id === run.stage);
   const cancel = useRef<HTMLButtonElement>(null);
   useClaimFocus(cancel);
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="rounded-lg bg-muted p-3 break-words">“{run.request.instruction}”</p>
-      <Progress label="Re-planning" value={Math.round(run.progress * 100)} showValue />
+      <Progress label={label} value={Math.round(run.progress * 100)} showValue />
       <p role="status" className="sr-only">
         {current ? current[1] : 'Starting'}
       </p>
-      <ol aria-label="Re-planning steps" className="flex flex-col gap-2">
+      <ol aria-label={`${label} steps`} className="flex flex-col gap-2">
         {STAGES.map(([id, title]) => {
           const state = run.stages[id];
           const active = state === 'start';

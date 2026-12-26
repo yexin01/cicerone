@@ -2,10 +2,11 @@ import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from '../../components/ui/index.ts';
-import { API_PATHS } from '../../../shared/api.ts';
+import { API_PATHS, RefineRequestSchema } from '../../../shared/api.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { getConfigSnapshot } from '../../lib/config.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -13,10 +14,13 @@ import { syncLegs } from '../../lib/trip/legSync.ts';
 import {
   createQueryWrapper,
   placeSummary,
+  planStream,
   publicConfig,
   resetDataLayer,
+  sampleActivity,
   sampleItinerary,
   setupMswServer,
+  sseResponse,
   transportOptions,
   url,
 } from '../../test/msw/server.ts';
@@ -69,6 +73,14 @@ async function open(itinerary: Itinerary = sampleItinerary(), props: { readOnly?
   await waitFor(() => expect(view.container.querySelector('[inert]')).toBeNull());
   return { ...view, user: userEvent.setup() };
 }
+
+/** The journeys of the sample trip, with a flight home at this time. */
+const leavingAt = (time: string): Itinerary['logistics'] => ({
+  ...sampleItinerary().logistics,
+  departure: { type: 'flight', location: 'FLR', time },
+});
+/** The days of a trip, a month before. */
+const earlier = ({ days }: Itinerary) => days.map((d) => ({ ...d, date: d.date.replace('-05-', '-04-') }));
 
 async function fromMenu(user: ReturnType<typeof userEvent.setup>, title: string, item: string | RegExp) {
   await user.click(screen.getByRole('button', { name: `More actions for ${title}` }));
@@ -803,13 +815,105 @@ describe('days', () => {
     const empty = sampleItinerary();
     empty.days[1]!.activities = [];
     await open(empty);
-    expect(screen.getByText(/Nothing planned yet/)).toBeVisible();
+    expect(screen.getByText('Nothing was planned for this day.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Add a stop to day 2' })).toBeVisible();
 
     act(() => {
       useTripsStore.getState().replaceTrip(ID, { ...trip(), days: [] });
     });
     expect(screen.getByText('No days in this trip yet')).toBeVisible();
+  });
+
+  describe('with nothing on them', () => {
+    beforeEach(() => void vi.setSystemTime(new Date('2026-05-01T12:00:00Z')));
+    afterEach(() => void vi.useRealTimers());
+
+    const withDay2Empty = (): Itinerary => {
+      const itinerary = sampleItinerary();
+      itinerary.days[1]!.activities = [];
+      return itinerary;
+    };
+    const planButton = () => screen.findByRole('button', { name: 'Plan day 2' });
+    /** Waits for the server's configuration, so that a missing button means something. */
+    const settled = () => waitFor(() => expect(getConfigSnapshot()).toBeDefined());
+
+    it('offer to be planned, and take the focus once they are', async () => {
+      server.use(
+        http.post(url(API_PATHS.tripsRefine), async ({ request }) => {
+          const { itinerary } = RefineRequestSchema.parse(await request.json());
+          const bargello = sampleActivity({
+            id: 'bargello',
+            time: '10:00',
+            title: 'Bargello',
+            type: 'culture',
+          });
+          const days = itinerary.days.map((d) => (d.dayNumber === 2 ? { ...d, activities: [bargello] } : d));
+          return sseResponse(planStream({ ...itinerary, days }));
+        }),
+      );
+      const { user } = await open(withDay2Empty());
+      // There is nothing to plan again or to put in order.
+      expect(screen.queryByRole('button', { name: 'Re-plan day 2' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Re-plan day 1' })).toBeVisible();
+
+      await user.click(await planButton());
+      await user.click(await screen.findByRole('button', { name: 'Plan the day' }));
+      await user.click(await screen.findByRole('button', { name: 'Done' }));
+      expect(ids(2)).toEqual(['bargello']);
+      expect(screen.getByRole('heading', { name: /^Day 2,/ })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'Re-plan day 2' })).toBeVisible();
+
+      await user.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(ids(2)).toEqual([]);
+      expect(await planButton()).toBeVisible();
+    });
+
+    it('hand the focus back when nothing came of it', async () => {
+      const { user } = await open(withDay2Empty());
+      await user.click(await planButton());
+      await user.click(await screen.findByRole('button', { name: 'Close' }));
+      expect(await planButton()).toHaveFocus();
+    });
+
+    it.each<[string, () => Itinerary, { readOnly?: boolean }]>([
+      ['is only being looked at', withDay2Empty, { readOnly: true }],
+      ['ends too early for it', () => ({ ...withDay2Empty(), logistics: leavingAt('08:00') }), {}],
+      ['is over', () => ({ ...withDay2Empty(), days: earlier(withDay2Empty()) }), {}],
+    ])('are not offered to be planned in a trip that %s', async (_, itinerary, props) => {
+      await open(itinerary(), props);
+      await settled();
+      expect(screen.getByText(/^Nothing (?:was )?planned/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Plan day 2' })).not.toBeInTheDocument();
+    });
+
+    it('do not promise what a server without a model cannot do', async () => {
+      server.use(
+        http.get(url(API_PATHS.config), () =>
+          HttpResponse.json(
+            publicConfig('openData', { features: { ...publicConfig().features, llm: false } }),
+          ),
+        ),
+      );
+      await open(withDay2Empty());
+      await settled();
+      expect(screen.getByText('Nothing planned yet. Add a stop or drag one here.')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Plan day 2' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('do not offer to plan or to reorder what is over', async () => {
+    vi.setSystemTime(new Date('2026-05-05T06:00:00Z'));
+    try {
+      const { user } = await open();
+      expect(screen.getByRole('button', { name: 'Re-plan day 2' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Re-plan day 1' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Optimize day 1' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Day 1 actions' }));
+      expect(await screen.findByRole('menuitem', { name: 'Add a stop' })).toBeVisible();
+      expect(screen.queryByRole('menuitem', { name: 'Re-plan this day' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('copes with a long trip and a crowded day', async () => {
