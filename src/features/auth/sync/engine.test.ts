@@ -444,7 +444,10 @@ describe('edits', () => {
 
 describe('a write whose answer never came', () => {
   /** The server does the work, the browser does not hear of it, and the traveler goes on. */
-  const unanswered = async (device: Device, method: 'insertTrip' | 'updateTrip' | 'deleteTrip') => {
+  const unanswered = async (
+    device: Device,
+    method: 'insertTrip' | 'updateTrip' | 'deleteTrip' | 'insertProfile' | 'updateProfile',
+  ) => {
     cloud.answersLost.add(method);
     await expect(device.sync()).rejects.toMatchObject({ kind: 'offline' });
     cloud.answersLost.clear();
@@ -489,6 +492,57 @@ describe('a write whose answer never came', () => {
     expect(laptop.saved()).toEqual([]);
     expect(phone.saved()).toEqual([]);
     expect(rowsOf()).toEqual([]);
+  });
+
+  it('does not bring back a memory deleted right after it', async () => {
+    const laptop = createDevice(cloud, clock);
+    const { addMemory, removeMemory } = laptop.profile.getState();
+    for (const method of ['insertProfile', 'updateProfile'] as const) {
+      const memory = addMemory({ text: `Sent by ${method}`, kind: 'like' })!;
+      await unanswered(laptop, method);
+      removeMemory(memory.id);
+      await laptop.sync();
+      expect(laptop.profile.getState().profile.memories).toEqual([]);
+      expect(cloud.profiles.get('user-a')?.data).toMatchObject({ memories: [] });
+      expect(laptop.pending()).toBe(0);
+    }
+  });
+
+  it('does not take back what is deleted once another device has gone on from it', async () => {
+    for (const everything of [false, true]) {
+      cloud = new FakeCloud();
+      const laptop = createDevice(cloud, clock);
+      const phone = createDevice(cloud, clock);
+      const { addMemory, removeMemory, resetProfile } = laptop.profile.getState();
+      const memory = addMemory({ text: 'Sent without an answer', kind: 'like' })!;
+      await unanswered(laptop, 'insertProfile');
+      await phone.sync();
+      phone.profile.getState().addMemory({ text: 'From the phone', kind: 'like' });
+      await phone.sync();
+      if (everything) resetProfile();
+      else removeMemory(memory.id);
+      for (const device of [laptop, phone]) await device.sync();
+      for (const device of [laptop, phone]) {
+        const texts = device.profile.getState().profile.memories.map((m) => m.text);
+        expect(texts).toEqual(everything ? [] : ['From the phone']);
+      }
+    }
+  });
+
+  it('of the profile is settled later when another account uses the browser meanwhile', async () => {
+    const laptop = createDevice(cloud, clock);
+    const { addMemory, removeMemory } = laptop.profile.getState();
+    addMemory({ text: 'Loves markets', kind: 'like' });
+    await laptop.sync();
+    const memory = addMemory({ text: 'Said by mistake', kind: 'like' })!;
+    await unanswered(laptop, 'updateProfile');
+    removeMemory(memory.id);
+    for (const user of ['user-b', 'user-a']) {
+      laptop.signIn(user);
+      await laptop.sync();
+    }
+    expect(laptop.profile.getState().profile.memories.map((m) => m.text)).toEqual(['Loves markets']);
+    expect(cloud.profiles.get('user-a')?.data).toMatchObject({ memories: [{ text: 'Loves markets' }] });
   });
 
   it('counts as sent when another device deleted the trip meanwhile', async () => {
