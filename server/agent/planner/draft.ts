@@ -157,13 +157,17 @@ export async function draftDays(
   const clock = stageClock(within(limits.draftStageMs, limits.afterDraftMs));
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
   let unavailable = false;
+  // nothing fits on a day without time: a must-see the outline put there goes to another day
+  const isFree = (day: DraftDay) => dayFacts(ctx, day.dayNumber).freeTime !== NO_FREE_TIME;
+  const outlined = outline.days.map((day) => (isFree(day) ? day : { ...day, stops: [] }));
 
   return mapLimit(
-    outline.days,
+    outlined,
     CAPS.draftConcurrency,
     async (day) => {
+      if (!isFree(day)) return day;
       const facts = dayFacts(ctx, day.dayNumber);
-      const elsewhere = listed(outline.days.filter((d) => d !== day));
+      const elsewhere = listed(outlined.filter((d) => d !== day));
       const { system, prompt } = dayPrompt({
         request,
         currency,

@@ -349,6 +349,28 @@ describe('generateTrip: scheduling', () => {
   });
 });
 
+describe('generateTrip: days without time', () => {
+  const lateLanding = {
+    arrival: { type: 'flight' as const, location: 'FCO', time: '21:30' },
+    departure: { type: 'train' as const, location: 'Termini', time: '' },
+    accommodation: { name: '', address: '' },
+  };
+
+  it('asks and says nothing about them, and moves a must-see to another day', async () => {
+    const { llm, calls } = spyModel(
+      scriptedModel(drafts([[stop('Colosseum'), stop('Trevi Fountain')], [stop('Pantheon')]])),
+    );
+    const { itinerary, changeSummary } = await plan(
+      { durationDays: 2, logistics: lateLanding, mustVisit: 'Colosseum' },
+      { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) },
+    );
+    expect(titlesOf(itinerary)[0]).toEqual([]);
+    expect(titlesOf(itinerary)[1]).toEqual(expect.arrayContaining(['Pantheon', 'Colosseum']));
+    expect(calls.filter((purpose) => purpose === 'planner.day')).toHaveLength(1);
+    expect(changeSummary).not.toContain('Left out');
+  });
+});
+
 describe('generateTrip: what may be stored', () => {
   const google = () =>
     fakePlaces(
