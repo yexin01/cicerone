@@ -532,16 +532,9 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
     const span = times.get(activity.id)!;
     const name = quoted(stop.activity.title);
 
-    if (span.end > MINUTES_PER_DAY && stop.end <= MINUTES_PER_DAY) {
-      const nightOwl = activity.type === 'nightlife';
-      report(stop, {
-        kind: 'past-midnight',
-        message: `${name} would run past midnight.`,
-        options: choicesFor('keep', later && 'tomorrow', 'skip'),
-        fallback: nightOwl ? 'keep' : later ? 'tomorrow' : null,
-      });
-      continue;
-    }
+    const intoNight = span.end > MINUTES_PER_DAY && stop.end <= MINUTES_PER_DAY;
+    const outOfDay = intoNight && activity.type !== 'nightlife';
+    const fallback: Choice | null = !outOfDay ? 'keep' : later ? 'tomorrow' : null;
 
     const opening = hours[activity.id];
     const shifted = span.start !== stop.start;
@@ -554,7 +547,7 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
             ? `${name} is closed at ${clock(span.start)}.`
             : `${name} is closed at ${clock(span.start)}; it opens at ${clock(check.opensAtMin)}.`,
         options: choicesFor('keep', later && 'tomorrow', 'skip'),
-        fallback: 'keep',
+        fallback,
       });
       continue;
     }
@@ -564,8 +557,18 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
         kind: 'closes-early',
         message: `${name} closes at ${clock(check.closesAtMin)}, before your visit would end at ${clock(span.end)}.`,
         options: choicesFor('keep', shortenTo !== undefined && 'shorten', later && 'tomorrow', 'skip'),
-        fallback: 'keep',
+        fallback,
         ...(shortenTo === undefined ? {} : { shortenTo }),
+      });
+      continue;
+    }
+
+    if (intoNight) {
+      report(stop, {
+        kind: 'past-midnight',
+        message: `${name} would run past midnight.`,
+        options: choicesFor('keep', later && 'tomorrow', 'skip'),
+        fallback,
       });
       continue;
     }
@@ -594,8 +597,8 @@ function detect(context: Context, planned: DayPlan, result: Itinerary, moved: Da
       report(stop, {
         kind: 'closed',
         message: `${quoted(stop.activity.title)} is closed the next day at ${clock(span.start)}.`,
-        options: ['tomorrow', 'skip', 'keep'],
-        fallback: 'tomorrow',
+        options: [],
+        fallback: null,
       });
     }
   }
@@ -677,53 +680,72 @@ export function planReplan(request: ReplanRequest): Replan | null {
   const lengths = new Map<string, number>();
   /** Stops waiting for a decision. They are left out of the preview, so that they push nothing. */
   const waiting = new Set<string>();
+  /** What is wrong with a way out in its turn, by stop and choice. */
+  const notes = new Map<string, string>();
+  /** Ways out that turned out to be none, being closed or past midnight: only taken when asked for. */
+  const failed = new Set<string>();
+  const fallbackFor = ({ activityId, fallback, options }: Found): Choice | null => {
+    if (fallback === null || !failed.has(`${activityId} ${fallback}`)) return fallback;
+    return options.includes('tomorrow') && !failed.has(`${activityId} tomorrow`) ? 'tomorrow' : null;
+  };
 
   // First as the new times would have it with nothing decided, so that every issue stays on the
   // list even once a choice has taken its stop out of the day.
   let simulation = simulate(context, choices, anchors, lengths);
   for (let round = 0; round < 4 * candidates.length + 4; round++) {
     let changed = false;
-    // One stop at a time makes way for each booking: that may be enough for those behind it.
+    // One stop at a time makes way for each booking, and for midnight: that may be enough for those
+    // behind it.
     const cleared = new Set<string>();
     for (const issue of simulation.found) {
       const id = issue.activityId;
       const anchor = issue.kind === 'collision' ? issue.anchorId : undefined;
-      if (anchor !== undefined && cleared.has(anchor)) continue;
+      const queue = anchor ?? (issue.fallback === 'keep' ? undefined : 'midnight');
+      if (queue !== undefined && cleared.has(queue)) continue;
       const before = `${choices.get(id)} ${anchors.get(id)}`;
-      const known = issues.get(id);
-      if (!known || issue.kind === 'collision') {
-        issues.set(id, { ...known, ...issue });
-      }
+      const made = choices.get(id);
       // Once a stop in between has made way, the way to the booking counts too: cut further then.
       if (issue.shortenTo !== undefined && issue.shortenTo < (lengths.get(id) ?? Infinity)) {
         lengths.set(id, issue.shortenTo);
-        if (choices.get(id) === 'shorten') changed = true;
+        if (made === 'shorten') changed = true;
       }
-      const wanted = Object.hasOwn(user, id) && issue.options.includes(user[id]!) ? user[id]! : null;
-      const choice = wanted ?? issue.fallback;
+      if (made !== undefined && made !== 'keep' && issue.kind !== 'collision') {
+        notes.set(`${id} ${made}`, issue.message);
+        const none = issue.kind === 'closed' || issue.fallback !== 'keep';
+        if (!none || user[id] === made) continue;
+        failed.add(`${id} ${made}`);
+      } else {
+        issues.set(id, { ...issues.get(id), ...issue });
+      }
+      const about = issues.get(id)!;
+      const wanted = Object.hasOwn(user, id) && about.options.includes(user[id]!) ? user[id]! : null;
+      const choice = wanted ?? fallbackFor(about);
       if (choice === null) {
         if (!waiting.has(id)) {
           waiting.add(id);
           choices.set(id, 'skip');
           anchors.delete(id);
           changed = true;
-          if (anchor !== undefined) cleared.add(anchor);
+          if (queue !== undefined) cleared.add(queue);
         }
         continue;
       }
       if (waiting.has(id)) continue;
-      if (choices.get(id) !== choice) {
-        // A settled decision is only replaced by the traveler's, never by another fallback.
-        if (choices.has(id) && wanted === null && issue.kind !== 'collision') continue;
+      if (made !== choice) {
+        // A settled way out is only replaced by the traveler's, or when it turns out to be none.
+        const settled = made !== undefined && made !== 'keep' && !failed.has(`${id} ${made}`);
+        if (settled && wanted === null && issue.kind !== 'collision') continue;
         choices.set(id, choice);
         changed = true;
       }
-      if (choice === 'after' && issue.anchorId && anchors.get(id) !== issue.anchorId) {
-        anchors.set(id, issue.anchorId);
+      if (choice === 'after' && about.anchorId && anchors.get(id) !== about.anchorId) {
+        anchors.set(id, about.anchorId);
         changed = true;
       }
       if (choice !== 'after' && anchors.delete(id)) changed = true;
-      if (anchor !== undefined && before !== `${choices.get(id)} ${anchors.get(id)}`) cleared.add(anchor);
+      if (queue !== undefined && choice !== 'keep' && before !== `${choices.get(id)} ${anchors.get(id)}`) {
+        cleared.add(queue);
+      }
     }
     if (!changed) break;
     simulation = simulate(context, choices, anchors, lengths);
@@ -771,15 +793,23 @@ export function planReplan(request: ReplanRequest): Replan | null {
     };
   });
 
-  const list: ReplanIssue[] = [...issues.values()].map((issue) => ({
-    activityId: issue.activityId,
-    title: issue.title,
-    kind: issue.kind,
-    message: issue.message,
-    options: issue.options,
-    choice: waiting.has(issue.activityId) ? null : (choices.get(issue.activityId) ?? null),
-    ...(issue.shortenTo === undefined ? {} : { shortenTo: issue.shortenTo }),
-  }));
+  // A stop kept where the new times have it is only worth a word while something is wrong there.
+  const standing = new Set(simulation.found.map((issue) => issue.activityId));
+  const list: ReplanIssue[] = [...issues.values()].flatMap((issue) => {
+    const id = issue.activityId;
+    const choice = waiting.has(id) ? null : (choices.get(id) ?? null);
+    if (choice === 'keep' && !standing.has(id)) return [];
+    const note = choice === null ? undefined : notes.get(`${id} ${choice}`);
+    return {
+      activityId: id,
+      title: issue.title,
+      kind: issue.kind,
+      message: note === undefined ? issue.message : `${issue.message} ${note}`,
+      options: issue.options,
+      choice,
+      ...(issue.shortenTo === undefined ? {} : { shortenTo: issue.shortenTo }),
+    };
+  });
 
   const undecided = list.find((issue) => issue.choice === null);
   const removed = new Set(rows.filter((r) => r.fate === 'skipped').map((r) => r.activityId));
