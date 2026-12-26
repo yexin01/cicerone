@@ -191,6 +191,11 @@ export interface LlmToolDef<A = unknown> {
   /** A `z.object(...)` describing the arguments. */
   parameters: z.ZodType<A>;
   execute: (args: A, ctx: { signal?: AbortSignal }) => Promise<unknown>;
+  /**
+   * Belongs after a finished answer, and its result tells the model nothing. A turn that says
+   * something and calls only such tools ends the loop, which saves a request that brings silence.
+   */
+  closing?: boolean;
 }
 
 export type LlmStreamEvent = { type: 'text-delta'; text: string } | { type: 'finish'; result: LlmTextResult };
