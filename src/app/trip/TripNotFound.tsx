@@ -57,11 +57,9 @@ export function TripNotFound() {
           icon={<MapPinOff />}
           title={signedIn ? 'It is not in your account either' : 'It is not saved in this browser'}
           description={
-            signedIn
-              ? 'It may have been deleted. For a trip of someone else, ask them for a share link.'
-              : cloud
-                ? 'It may have been deleted. If you planned it signed in, sign in to open it here.'
-                : 'It may have been deleted, or it was planned on another device. A share link opens it here.'
+            cloud
+              ? `${signedIn ? 'It may have been deleted.' : 'If it is your trip, sign in to open it.'} If someone sent you this address, ask them for a share link.`
+              : 'It may have been deleted, or it was planned on another device. A share link opens it here.'
           }
           action={
             <>
