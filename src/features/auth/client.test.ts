@@ -52,11 +52,13 @@ describe('requests to Supabase', () => {
 
   it('never ask the tables as a stranger, to whom they look empty', async () => {
     const send = vi.fn<typeof fetch>(() => Promise.resolve(new Response('[]')));
-    const ask = (path: string, bearer: string) =>
+    const ask = (path: string, bearer?: string) =>
       signedFetch('public-key', send)(`https://project.example${path}`, {
-        headers: new Headers({ Authorization: `Bearer ${bearer}` }),
+        headers: new Headers(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       });
     await expect(ask('/rest/v1/travels?select=id', 'public-key')).rejects.toThrow();
+    // The library may leave the header out for the newer kind of key.
+    await expect(ask('/rest/v1/travels?select=id')).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
 
     await ask('/rest/v1/travels?select=id', 'a-session');

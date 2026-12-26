@@ -42,8 +42,9 @@ export const signedFetch =
   (input, init) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input);
     const table = pathname.includes('/rest/v1/') && !pathname.includes('/rest/v1/rpc/');
-    const bearer = new Headers(init?.headers).get('Authorization');
-    if (table && bearer === `Bearer ${publicKey}`) return Promise.reject(new TypeError('No session.'));
+    const stranger = `Bearer ${publicKey}`;
+    const bearer = new Headers(init?.headers).get('Authorization') ?? stranger;
+    if (table && bearer === stranger) return Promise.reject(new TypeError('No session.'));
     return send(input, init);
   };
 
