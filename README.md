@@ -138,9 +138,10 @@ The rate limiter believes the `x-real-ip` header, which the included server and 
 themselves. Do not serve the API from anything that passes a client's own header through.
 
 **Whoever can open the site spends your Gemini key.** By default one visitor can send 30 AI requests a
-minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages and 30 imports in ten minutes,
-and every server instance counts for itself. A plan of a week is about 8 model calls, one of a month
-about 31 and a chat message up to 10, so a visitor who tries can cause some 9,000 model calls an hour.
+minute (`RATE_LIMIT_PER_MINUTE`), among them 15 plans, 60 chat messages, 30 imports and 30 briefings in
+ten minutes, and every server instance counts for itself. A plan of a week is about 8 model calls, one of
+a month about 31 and a chat message up to 10, so a visitor who tries can cause some 8,000 model calls an
+hour.
 Before you share the address widely, set `AUTH_REQUIRED=1`, add a rate limiting rule for `/api/` in the
 Vercel Firewall or your proxy, and give the key a budget alert and a quota in Google Cloud.
 
