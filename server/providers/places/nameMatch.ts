@@ -239,6 +239,12 @@ interface Known {
 
 const kindsIn = (list: readonly string[]) => new Set(list.flatMap((word) => KIND_OF.get(word) ?? []));
 
+/** What a name says it stands on or in, after what tells it apart: "San Miniato al Monte" is no hill. */
+function kindsAround(words: readonly string[]): Set<Kind> {
+  const telling = words.findIndex((word) => !FILLERS.has(word) && !KIND_OF.has(word));
+  return kindsIn(words.filter((_, i) => telling >= 0 && i > telling && FILLERS.has(words[i - 1] ?? '')));
+}
+
 /**
  * The words of a name that a map in another language has as well: "Pitti" of "Pitti Palace". Nothing
  * when all of them are, or none.
@@ -299,7 +305,10 @@ export function nameSimilarity(wanted: string, found: string, known: Known = {})
     compareWords(distinctive(mine), distinctive(theirs), areas),
   );
 
-  let score = Math.min(0.95, Math.max(...names)) * compareKinds(kindsIn(a), kindsIn(b), tagged);
+  const around = [a, b].map(kindsAround);
+  const kindsOf = (words: string[]) =>
+    new Set([...kindsIn(words)].filter((kind) => !around.every((kinds) => kinds.has(kind))));
+  let score = Math.min(0.95, Math.max(...names)) * compareKinds(kindsOf(a), kindsOf(b), tagged);
   const extra = (from: string[], other: string[]) =>
     from.some((word) => ANCILLARY.has(word) && !other.includes(word));
   if (extra(a, b) || extra(b, a)) score *= 0.6;

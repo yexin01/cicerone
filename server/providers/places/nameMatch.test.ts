@@ -47,6 +47,9 @@ describe('nameSimilarity', () => {
     ['Pitti Palace', 'Palazzo Pitti'],
     ['Vatican Museums', 'Musei Vaticani'],
     ['Charles Bridge', 'Charles Bridge'],
+    // where a church stands is not what it is
+    ['San Miniato al Monte', 'Basilica di San Miniato al Monte'],
+    ['Santa Maria in Via', 'Chiesa di Santa Maria in Via'],
   ])('accepts %s ~ %s', (a, b) => {
     expect(nameSimilarity(a, b)).toBeGreaterThanOrEqual(SAME_PLACE);
     expect(nameSimilarity(b, a)).toBeGreaterThanOrEqual(SAME_PLACE);
@@ -70,6 +73,7 @@ describe('nameSimilarity', () => {
     ['Colosseum', 'Hotel Colosseum'],
     ['Old Town Hall', 'New Town Hall'],
     ['Central Park', 'Central Park Zoo'],
+    ["Castel Sant'Angelo", "Ponte di Castel Sant'Angelo"],
     ['Lunet I', 'Lunet IV'],
     ['Pier 39', 'Pier 7'],
     ['창덕궁', '창경궁'],
