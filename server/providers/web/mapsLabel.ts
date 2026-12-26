@@ -75,7 +75,11 @@ export function townIn(address: string | undefined): string | undefined {
       .trim();
   // in the first part it is as likely the number of a house
   const at = parts.findLastIndex((part, i) => i > 0 && POSTCODE.test(part));
-  if (at === -1) return parts.slice(-2).map(words).filter(Boolean).join(', ') || undefined;
+  if (at === -1) {
+    // "Via Roma 5, Trastevere": a number that is no postcode belongs to a street
+    const named = parts.slice(-2).filter((part) => !/\d/.test(part) || POSTCODE.test(part));
+    return named.map(words).filter(Boolean).join(', ') || undefined;
+  }
   const country = at < parts.length - 1 ? words(parts.at(-1)) : '';
   return [town(parts[at]) || town(parts[at - 1]), country].filter(Boolean).join(', ') || undefined;
 }

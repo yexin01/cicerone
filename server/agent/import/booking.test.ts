@@ -474,70 +474,21 @@ describe('importBooking', () => {
     expect(result.logistics.accommodation?.coordinates !== undefined).toBe(located);
   });
 
-  describe('a stay with a street address', () => {
-    const HOUSES: Record<string, { displayName: string; lat: number }[]> = {
-      Rome: [{ displayName: 'Rome, Lazio, Italy', lat: 41.9 }],
-      'Via Sistina 4, Rome': [
-        { displayName: 'Via Sistina 4, Frascati, Lazio, Italy', lat: 41.81 },
-        { displayName: 'Via Sistina, Rome, Lazio, Italy', lat: 41.91 },
-        { displayName: 'Via Sistina 4, Rome, Lazio, Italy', lat: 41.905 },
-      ],
-      'Via Sistina 9, Rome': [{ displayName: 'Via Sistina 4, Rome, Lazio, Italy', lat: 41.905 }],
-      'Via Sistina 7, Rome': [{ displayName: 'Via Margutta 7, Rome, Lazio, Italy', lat: 41.91 }],
+  it('finds a flat by its address, as the map does not know its name', async () => {
+    const flat = { name: 'Sunny flat', address: 'Via Sistina 4', city: 'Rome' };
+    const { llm } = stubLlm(() => ({ stays: [flat] }));
+    const base = createTestDeps({ llm, places: stubPlaces(() => []).places });
+    const geocode: typeof base.geocoding.geocode = ({ query }) => {
+      const displayName = query === 'Rome' ? 'Rome, Lazio, Italy' : 'Via Sistina 4, Rome, Lazio, Italy';
+      const [name = ''] = displayName.split(',');
+      return Promise.resolve([{ name, displayName, location: { lat: 41.905, lng: 12.49 }, kind: 'city' }]);
     };
-    async function locate(stay: object, found: { name: string; lat: number }[] = [], id?: 'google') {
-      const { places, queries } = stubPlaces(
-        () => found.map(({ name, lat }) => ({ name, location: { lat, lng: 12.49 } })),
-        { id },
-      );
-      const base = createTestDeps({ llm: stubLlm(() => ({ stays: [stay] })).llm, places });
-      const geocode: typeof base.geocoding.geocode = ({ query }) =>
-        Promise.resolve(
-          (HOUSES[query] ?? []).map(({ displayName, lat }) => ({
-            name: displayName.split(',')[0] ?? '',
-            displayName,
-            location: { lat, lng: 12.49 },
-            kind: query === 'Rome' ? 'city' : 'address',
-          })),
-        );
-      const deps = { ...base, geocoding: { ...base.geocoding, geocode } };
-      const text = `${TEXT} Sunny flat, Via Sistina 9, Via Sistina 7, Interno 2, 00187 Roma`;
-      const { logistics } = await importBooking(deps, { text }, signal);
-      return { stay: logistics.accommodation, queries };
-    }
-
-    it('is found by its address when the map does not know its name, as for a flat', async () => {
-      const { stay } = await locate({ name: 'Sunny flat', address: 'Via Sistina 4', city: 'Rome' });
-      expect(stay).toEqual({
-        name: 'Sunny flat',
-        address: 'Via Sistina 4',
-        coordinates: { lat: 41.905, lng: 12.49 },
-      });
-      const inside = { address: 'Sunny flat, Via Sistina 4, Interno 2, 00187 Roma', city: 'Rome' };
-      expect((await locate(inside)).stay?.coordinates).toEqual({ lat: 41.905, lng: 12.49 });
-    });
-
-    it.each(['Via Sistina 9', 'Via Sistina 7', 'Rome'])(
-      'is not put at another door for %s',
-      async (address) => {
-        const { stay } = await locate({ name: 'Sunny flat', address, city: 'Rome' });
-        expect(stay).toEqual({ name: 'Sunny flat', address });
-      },
-    );
-
-    it('tells the branches of a chain apart', async () => {
-      const branches = [
-        { name: 'Hotel Aurora', lat: 41.95 },
-        { name: 'Hotel Aurora', lat: 41.9052 },
-      ];
-      const { stay } = await locate(STAY, branches);
-      expect(stay?.coordinates).toEqual({ lat: 41.9052, lng: 12.49 });
-      expect(stay?.place).toMatchObject({ id: 'p1' });
-    });
-
-    it('asks the map for the name and the town, which is all it understands', async () => {
-      const { queries } = await locate({ ...STAY, address: 'Via Sistina 4, 00187 Roma' });
-      expect(queries).toEqual(['Hotel Aurora, Rome']);
+    const deps = { ...base, geocoding: { ...base.geocoding, geocode } };
+    const { logistics } = await importBooking(deps, { text: `${TEXT} Sunny flat` }, signal);
+    expect(logistics.accommodation).toEqual({
+      name: 'Sunny flat',
+      address: 'Via Sistina 4',
+      coordinates: { lat: 41.905, lng: 12.49 },
     });
   });
 

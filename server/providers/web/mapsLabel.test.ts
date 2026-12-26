@@ -78,6 +78,7 @@ describe('townIn', () => {
     ['Bennelong Point, Sydney NSW 2000, Australia', 'Sydney, Australia'],
     ['R. Gonçalves Dias, 32 - Centro, Rio de Janeiro - RJ, 20050-030, Brazil', 'Rio de Janeiro, Brazil'],
     ['4-chome-2-8 Shibakoen, Minato City, Tokyo 105-0011, Japan', 'Tokyo, Japan'],
+    ['Via Roma 5, Trastevere', 'Trastevere'],
   ])('%s is in %s', (address, town) => {
     expect(townIn(address)).toBe(town);
   });
@@ -85,5 +86,6 @@ describe('townIn', () => {
   it('has none for a missing address or one of digits', () => {
     expect(townIn(undefined)).toBeUndefined();
     expect(townIn('12345')).toBeUndefined();
+    expect(townIn('Via Roma 5')).toBeUndefined();
   });
 });
