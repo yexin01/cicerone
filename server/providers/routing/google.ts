@@ -310,7 +310,8 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
         body: JSON.stringify(body),
         signal,
         label: 'google.routes',
-        timeoutMs: 10_000,
+        // less than `chain.ts` waits, so that it learns of an outage
+        timeoutMs: 8_000,
         retries: 1,
         okStatuses: [400, 404],
       });
@@ -439,28 +440,22 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     let answered = false;
     let down = false;
     let failure: unknown;
-    await mapLimit(
-      candidates,
-      4,
-      async ({ i, origin, destination }) => {
-        // no point in trying the rest against a service that is not there
-        if (down) return;
-        const departure = transitDeparture(
-          q.departureTimes?.[i] ?? q.departureTime,
-          origin.location ?? destination.location,
-          ctx.now(),
-        );
-        try {
-          found[i] = await transitLeg([origin, destination], departure, q);
-          answered = true;
-        } catch (err) {
-          throwIfAborted(q.signal);
-          failure = err;
-          down ||= isOutage(err);
-        }
-      },
-      q.signal,
-    );
+    await mapLimit(candidates, 4, async ({ i, origin, destination }) => {
+      // no point in trying the rest against a service that is not there
+      if (down) return;
+      const departure = transitDeparture(
+        q.departureTimes?.[i] ?? q.departureTime,
+        origin.location ?? destination.location,
+        ctx.now(),
+      );
+      try {
+        found[i] = await transitLeg([origin, destination], departure, q);
+        answered = true;
+      } catch (err) {
+        failure = err;
+        down ||= isOutage(err) || q.signal?.aborted === true;
+      }
+    });
     return { found, failure: answered ? undefined : failure };
   }
 
@@ -473,9 +468,9 @@ export function createGoogleRouting(ctx: ProviderContext): ChainedProvider {
     await forEachMode(dayModes, async (mode) => {
       routed.set(mode, await routeDay(q.points, mode, q.signal));
     });
-    throwIfAborted(q.signal);
 
-    const transit = modes.includes('transit') ? await transitLegs(q, routed.get('walk')) : undefined;
+    const transit =
+      modes.includes('transit') && !q.signal?.aborted ? await transitLegs(q, routed.get('walk')) : undefined;
     if (transit?.failure !== undefined && dayModes.length === 0) throw transit.failure as Error;
 
     return Array.from({ length: Math.max(0, q.points.length - 1) }, (_, i) => ({

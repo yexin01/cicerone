@@ -1,7 +1,8 @@
 /**
  * Routing with fallbacks. Each travel mode of each leg comes from the first provider that can serve it;
  * what is still missing is asked from the next one. A provider that fails for a mode is left alone for
- * a minute, so a blocked host does not add its timeout to every request.
+ * a minute, so a blocked host does not add its timeout to every request. The last provider needs no
+ * network and answers at once.
  */
 import type { TransportOption, TravelMode } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
@@ -19,6 +20,11 @@ import { isOutage } from '../upstream.ts';
 import type { ChainedProvider, LegAnswer } from './common.ts';
 
 const COOL_DOWN_MS = 60_000;
+/**
+ * What the others may take together, waiting for their turn included. The planner gives up on a day
+ * after twelve seconds, and by then it has to be told what was found.
+ */
+const ROUTERS_MS = 10_000;
 
 const hasRoute = (matrix: MatrixResult) =>
   matrix.durationsMinutes.some((row, i) => row.some((value, j) => i !== j && value !== null));
@@ -56,6 +62,12 @@ async function ask(provider: ChainedProvider, q: ChainQuery): Promise<LegAnswer[
   return legs;
 }
 
+/** The time that the routers have, on top of the caller's own signal. */
+function routerTime(signal: AbortSignal | undefined) {
+  const limit = AbortSignal.timeout(ROUTERS_MS);
+  return { limit, signal: signal ? AbortSignal.any([signal, limit]) : limit };
+}
+
 export function createFallbackRouting(
   providers: ChainedProvider[],
   opts: { logger?: Logger } = {},
@@ -86,24 +98,31 @@ export function createFallbackRouting(
     const unreachable = legs.map(() => new Set<TravelMode>());
     let answered = false;
     let failure: unknown;
+    const { limit, signal } = routerTime(q.signal);
 
     for (const [index, provider] of providers.entries()) {
       throwIfAborted(q.signal);
+      const isLast = index === providers.length - 1;
+      if (limit.aborted && !isLast) continue;
+      // the routers read the same map: what one has looked for in vain the next will not find either
+      const isOpen = (mode: TravelMode, i: number) =>
+        !legs[i]?.has(mode) && (isLast || !unreachable[i]?.has(mode));
       const wanted = modes.filter(
-        (mode) => supports(provider, mode) && !resting(index, mode) && legs.some((leg) => !leg.has(mode)),
+        (mode) => supports(provider, mode) && !resting(index, mode) && legs.some((_, i) => isOpen(mode, i)),
       );
       if (wanted.length === 0) continue;
       const groups = provider.jointModes ? [wanted] : wanted.map((mode) => [mode]);
 
       await Promise.all(
         groups.map(async (group) => {
-          const missing = legs.flatMap((leg, i) => (group.some((mode) => !leg.has(mode)) ? [i] : []));
+          const missing = legs.flatMap((_, i) => (group.some((mode) => isOpen(mode, i)) ? [i] : []));
           // one batched request from the first gap to the last one
           const from = missing[0] ?? 0;
           const to = (missing.at(-1) ?? 0) + 1;
           try {
             const found = await ask(provider, {
               ...q,
+              signal: isLast ? q.signal : signal,
               modes: group,
               points: q.points.slice(from, to + 1),
               departureTime: q.departureTimes?.[from] ?? q.departureTime,
@@ -151,10 +170,13 @@ export function createFallbackRouting(
   async function computeMatrix(q: MatrixQuery): Promise<MatrixResult> {
     let failure: unknown;
     let empty: MatrixResult | undefined;
+    const { limit, signal } = routerTime(q.signal);
     for (const [index, provider] of providers.entries()) {
-      if (!supports(provider, q.mode) || resting(index, q.mode)) continue;
+      const isLast = index === providers.length - 1;
+      if (!supports(provider, q.mode) || resting(index, q.mode) || (limit.aborted && !isLast)) continue;
       try {
-        const matrix = { ...(await provider.computeMatrix(q)), provider: provider.id };
+        const found = await provider.computeMatrix({ ...q, signal: isLast ? q.signal : signal });
+        const matrix = { ...found, provider: provider.id };
         downUntil.delete(key(index, q.mode));
         if (hasRoute(matrix)) return matrix;
         empty = matrix;

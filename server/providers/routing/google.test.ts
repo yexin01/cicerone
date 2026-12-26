@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TransportOptionSchema } from '../../../shared/schemas.ts';
 import type { ChainQuery, RoutePoint } from '../../types.ts';
+import { fakeClock, never, settle } from '../places/testkit.ts';
 import { status, stubFetch, testContext, type Call } from './__fixtures__/context.ts';
 import dayFixture from './__fixtures__/google-day.json' with { type: 'json' };
 import matrixFixture from './__fixtures__/google-matrix.json' with { type: 'json' };
@@ -216,6 +217,11 @@ describe('a day of walking, cycling and driving', () => {
 });
 
 describe('public transport', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   const timed = { modes: ['walk' as const, 'transit' as const], departureTime: '2027-03-02T08:00:00.000Z' };
 
   it('asks only about long walks, without any step content in EEA mode', async () => {
@@ -299,6 +305,20 @@ describe('public transport', () => {
     const legs = await createGoogleRouting(testContext()).routeLegs?.(query(timed));
     expect(legs?.[0]?.options.map((o) => o.id)).toEqual(['walk']);
     expect(legs?.[0]?.unreachable).toEqual(['transit']);
+  });
+
+  it('still tells the walks when public transport takes too long', async () => {
+    fakeClock();
+    const calls = stubFetch((call) => (isTransit(call) ? never() : dayFixture));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 5_000);
+    const long = Array.from({ length: 3 }, (_, i) => ({ location: { lat: 41.8 + i / 10, lng: 12.4 } }));
+    const routing = createGoogleRouting(testContext());
+    const legs = await settle(routing.routeLegs!(query({ ...timed, points: long, signal: stop.signal })));
+    expect(calls.filter(isTransit).length).toBeGreaterThan(0);
+    expect(legs.map(({ options }) => options.map((o) => o.id))).toEqual([['walk'], ['walk']]);
+    // nobody has said that there is no connection
+    expect(legs.flatMap(({ unreachable }) => unreachable)).toEqual([]);
   });
 
   it('takes "no route" for a fact only where Google knows the streets', async () => {

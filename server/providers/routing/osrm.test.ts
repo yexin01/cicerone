@@ -5,6 +5,7 @@ import type { ChainQuery, RoutePoint } from '../../types.ts';
 import { status, stubFetch, testContext, type Call } from './__fixtures__/context.ts';
 import routeFixture from './__fixtures__/osrm-route.json' with { type: 'json' };
 import tableFixture from './__fixtures__/osrm-table.json' with { type: 'json' };
+import { fakeClock, never, settle } from '../places/testkit.ts';
 import { RouterBusyError } from './common.ts';
 import { createOsrmRouting } from './osrm.ts';
 
@@ -33,6 +34,7 @@ const spaced = (n: number): RoutePoint[] =>
 describe('OSRM', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('routes a whole day in one request per profile, at most one request a second', async () => {
@@ -142,6 +144,47 @@ describe('OSRM', () => {
     expect(calls).toHaveLength(sent);
   });
 
+  describe('a day that starts and ends in town, with two stops on an island', () => {
+    const town = (n: number) => ({ location: { lat: 40.63 + n / 1000, lng: 14.6 } });
+    const island = (n: number) => ({ location: { lat: 40.55 + n / 1000, lng: 14.24 } });
+    const day = [town(1), town(2), island(1), island(2), town(3), town(4)];
+    /** The car ferry does not run, so no road connects 14.6 with 14.24. */
+    const withoutFerry = (call: Call) =>
+      call.url.pathname.includes('14.6,') && call.url.pathname.includes('14.24,')
+        ? status(400, { code: 'NoRoute' })
+        : route(call);
+
+    it('is taken apart at the crossings', async () => {
+      fakeClock();
+      const calls = stubFetch(withoutFerry);
+      const routing = createOsrmRouting(testContext());
+      const legs = await settle(routing.routeLegs!({ points: day, modes: ['drive'] }));
+      expect(legs.map(({ options }) => options.length > 0)).toEqual([true, false, true, false, true]);
+      expect(legs.map(({ unreachable }) => unreachable)).toEqual([[], ['drive'], [], ['drive'], []]);
+      // the day, then the first crossing with what is before and after it, then the second one
+      expect(calls).toHaveLength(7);
+    });
+
+    it('keeps what is known when the time is up', async () => {
+      fakeClock();
+      // the town answers, and whatever has to do with the island takes forever
+      const calls = stubFetch((call) =>
+        calls.length > 1 && call.url.pathname.includes('14.24,') ? never() : withoutFerry(call),
+      );
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 4_000);
+      const legs = await settle(
+        createOsrmRouting(testContext()).routeLegs!({
+          points: day,
+          modes: ['drive'],
+          signal: stop.signal,
+        }),
+      );
+      expect(legs.map(({ options }) => options.length > 0)).toEqual([true, false, false, false, false]);
+      expect(legs.flatMap(({ unreachable }) => unreachable)).toEqual([]);
+    });
+  });
+
   describe('where cars do not get', () => {
     /** Two sights of Venice, both of which the car profile takes to the same car park. */
     const rialto = { lat: 45.438, lng: 12.3359 };
@@ -232,7 +275,7 @@ describe('OSRM', () => {
     const calls = stubFetch(route);
     const routing = createOsrmRouting(testContext());
     const controller = new AbortController();
-    const requests = Array.from({ length: 21 }, async (_, i) =>
+    const requests = Array.from({ length: 9 }, async (_, i) =>
       routing.computeChain?.(query({ points: spaced(i + 2).slice(i), signal: controller.signal })),
     );
     const results = Promise.allSettled(requests);

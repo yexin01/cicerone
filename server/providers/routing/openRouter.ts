@@ -50,8 +50,11 @@ export interface OpenBackend {
   table(points: LatLng[], mode: OpenMode, signal: AbortSignal | undefined): Promise<OpenTable | null>;
 }
 
-/** Beyond this backlog a caller would wait too long; it is better served by the next provider. */
-const POLITE = { concurrency: 1, minIntervalMs: 1_000, maxWaiting: 20 };
+/**
+ * The public servers allow one start a second, however long the answers take. Whoever comes after
+ * eight others would not get one within the time that `chain.ts` has, and the next router is free.
+ */
+const POLITE = { concurrency: 3, minIntervalMs: 1_000, maxWaiting: 8 };
 const CACHE_SECONDS = 86_400;
 
 /** How far from such a road a place may be. The rest is walked: from the car park, or into the park. */
@@ -176,7 +179,6 @@ export function createOpenRouter(ctx: ProviderContext, backend: OpenBackend): Ch
     await forEachMode(modes, async (mode) => {
       routed.set(mode, await legsFor(q.points, mode, q.signal));
     });
-    throwIfAborted(q.signal);
     return Array.from({ length: Math.max(0, q.points.length - 1) }, (_, i) => ({
       options: modes.flatMap((mode) => {
         const leg = routed.get(mode)?.[i];
