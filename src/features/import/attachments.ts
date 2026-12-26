@@ -10,8 +10,12 @@ import { MAX_TEXT } from './detect.ts';
 /** The server takes this much after base64 decoding. */
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 const MAX_BASE64 = 4_200_000;
-/** Longer side of a picture that is re-encoded. */
+/** Longer side of a picture that is re-encoded, unless it is a long screenshot. */
 export const MAX_EDGE = 2000;
+/** That one keeps this width instead: its text cannot be read otherwise. */
+const READABLE_WIDTH = 1080;
+/** Phones cannot draw a much longer picture. */
+const MAX_LENGTH = 8000;
 /** Nothing larger is even opened: decoding it could freeze the page. */
 export const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
 const MAX_PIXELS = 100_000_000;
@@ -286,8 +290,12 @@ async function base64Of(blob: Blob): Promise<string> {
   return url.slice(url.indexOf(',') + 1);
 }
 
+/** The longer side a picture of this shape may have. */
+const maxEdge = ({ width, height }: DecodedImage) =>
+  Math.min(MAX_LENGTH, Math.max(MAX_EDGE, Math.round((height / width) * READABLE_WIDTH)));
+
 async function reencode(image: DecodedImage): Promise<Blob | null> {
-  let edge = Math.min(MAX_EDGE, Math.max(image.width, image.height));
+  let edge = Math.min(maxEdge(image), Math.max(image.width, image.height));
   for (let attempt = 0; attempt < 6; attempt++) {
     const scale = edge / Math.max(image.width, image.height);
     const blob = await image.jpeg(
@@ -336,7 +344,7 @@ export async function prepareImage(file: File, codec: ImageCodec = browserCodec)
     );
   }
   try {
-    const small = Math.max(image.width, image.height) <= MAX_EDGE && file.size <= MAX_ATTACHMENT_BYTES;
+    const small = Math.max(image.width, image.height) <= maxEdge(image) && file.size <= MAX_ATTACHMENT_BYTES;
     if (small && sendable) return await finish(file, sendable);
     const blob = await reencode(image);
     if (blob) return await finish(blob, 'image/jpeg');

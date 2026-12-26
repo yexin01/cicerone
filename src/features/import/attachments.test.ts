@@ -53,6 +53,19 @@ describe('prepareImage', () => {
     expect(prepared.mimeType).toBe('image/jpeg');
   });
 
+  it('keeps the text of a long screenshot readable', async () => {
+    const long = codec(1080, 6400, () => 500_000);
+    expect(await prepareImage(png(1080, 6400), long)).toMatchObject({ mimeType: 'image/png' });
+    expect(long.jpeg).not.toHaveBeenCalled();
+    const wide = codec(1440, 9600, () => 500_000);
+    await prepareImage(png(1440, 9600), wide);
+    expect(wide.jpeg).toHaveBeenCalledWith(1080, 7200, 0.85);
+    // longer than a phone can draw
+    const endless = codec(1080, 27_000, () => 500_000);
+    await prepareImage(png(1080, 27_000), endless);
+    expect(endless.jpeg).toHaveBeenCalledWith(320, 8000, 0.85);
+  });
+
   it('keeps shrinking until it is under the limit', async () => {
     const fake = codec(3000, 3000, (w) => w * 2000);
     const prepared = await prepareImage(png(3000, 3000, 4_000_000), fake);

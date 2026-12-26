@@ -55,13 +55,14 @@ export function describeProblem(error: unknown, { kind, url, online = true }: Pr
         ...(kind === 'link' ? instead : (['paste'] as const)),
       );
     case 'rate_limited':
-      return make(
-        'Too many imports for the moment',
-        error.retryAfterSeconds === undefined
-          ? 'Wait a little, then try again.'
-          : `Try again in ${waitLabel(error.retryAfterSeconds)}.`,
-        'retry',
-      );
+      // our own limit comes with a time; the AI service's may be used up for the day, and its message says so
+      return error.retryAfterSeconds === undefined
+        ? make('The limit is reached for now', error.message, 'retry')
+        : make(
+            'Too many imports for the moment',
+            `Try again in ${waitLabel(error.retryAfterSeconds)}.`,
+            'retry',
+          );
     case 'llm_not_configured':
       return {
         title: 'Reading this needs the AI model',

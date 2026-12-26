@@ -158,7 +158,6 @@ describe('readable text', () => {
         <p hidden>HIDDEN-attribute</p>
         <span aria-hidden="true">HIDDEN-aria</span>
         <span style="font-size:0px">HIDDEN-font</span>
-        <span style="opacity: 0">HIDDEN-opacity</span>
         <span style="position:absolute; left:-9999px">HIDDEN-offscreen</span>
         <span style="height:0; overflow:hidden">HIDDEN-collapsed</span>
         <span class="sr-only">HIDDEN-class</span>
@@ -169,10 +168,10 @@ describe('readable text', () => {
         <script>var x = "HIDDEN-script </div>";</script>
         <style>.a::after { content: "HIDDEN-style" }</style>
         <!-- HIDDEN-comment -->
-        <span style="opacity:0.9">Visible enough.</span>
+        <section style="opacity:0;transform:translateY(24px)">Fades in on scroll.</section>
       </article><aside>ASIDEWORD</aside><footer>FOOTERWORD</footer>`);
     expect(text).toContain('Where to eat');
-    expect(text).toContain('Visible enough.');
+    expect(text).toContain('Fades in on scroll.');
     expect(text).not.toMatch(/HIDDEN|NAVWORD|ASIDEWORD|FOOTERWORD/);
   });
 

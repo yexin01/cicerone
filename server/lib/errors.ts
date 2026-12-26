@@ -100,6 +100,8 @@ function fromWebFetchError(err: WebFetchError): AppError {
   switch (err.code) {
     case 'blocked_url':
       return new AppError('blocked_url', 'That address cannot be opened.', { cause });
+    case 'not_found':
+      return new AppError('not_found', 'That page does not exist. Check the link.', { cause });
     case 'too_large':
       return new AppError('too_large', 'That page is too large to read.', { cause });
     case 'timeout':

@@ -425,7 +425,7 @@ describe('pages the server cannot read', () => {
     expect(model.calls[0]?.grounding).toEqual({ urlContext: true });
   });
 
-  it.each(['blocked_url', 'too_large', 'timeout'] as const)(
+  it.each(['blocked_url', 'not_found', 'too_large', 'timeout'] as const)(
     'never involves the model for %s',
     async (code) => {
       const { deps, model } = setup({}, { [URL_]: code });
