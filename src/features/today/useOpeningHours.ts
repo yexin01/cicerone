@@ -21,7 +21,7 @@ export function useOpeningHours(stops: readonly DayStop[], date: string): HoursL
   const places = stops.flatMap(({ activity, fixed }) =>
     activity.place && !fixed ? [{ activity, place: activity.place }] : [],
   );
-  const keys = places.map((p) => `${p.activity.id}\n${p.activity.title}`).join('\n\n');
+  const listed = JSON.stringify(places.map(({ activity }) => [activity.id, activity.title]));
 
   return useQueries({
     queries: places.map(({ activity, place }) => {
@@ -39,8 +39,7 @@ export function useOpeningHours(stops: readonly DayStop[], date: string): HoursL
     combine: useCallback(
       (results: Array<{ data?: { place: { openingHours?: OpeningHours } }; isFetching: boolean }>) => {
         const lookup: HoursLookup = { hours: {}, loading: false, unknown: [] };
-        const listed = keys === '' ? [] : keys.split('\n\n').map((entry) => entry.split('\n'));
-        listed.forEach(([id = '', title = ''], i) => {
+        (JSON.parse(listed) as Array<[id: string, title: string]>).forEach(([id, title], i) => {
           const result = results[i];
           const hours = result?.data?.place.openingHours;
           if (hours) lookup.hours[id] = hours;
@@ -49,7 +48,7 @@ export function useOpeningHours(stops: readonly DayStop[], date: string): HoursL
         });
         return lookup;
       },
-      [keys],
+      [listed],
     ),
   });
 }

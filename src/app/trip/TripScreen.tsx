@@ -10,6 +10,7 @@ import { MemorySuggestions } from '../../features/onboarding/index.ts';
 import { NearbySearchPanel, PlaceDetailsPanel } from '../../features/places/index.ts';
 import { PlanSummary } from '../../features/planner/index.ts';
 import { BudgetPanel, TripHealthPanel } from '../../features/trip-tools/index.ts';
+import { useGenerationStore } from '../../lib/stores/generation.ts';
 import {
   useProposals,
   useTrip,
@@ -59,7 +60,12 @@ function Workspace({ tripId }: { tripId: string }) {
   useLegSync(tripId);
   useTripHydration(tripId);
   useDocumentTitle(trip ? tripName(trip) : null);
-  useEffect(() => useTripsStore.getState().touchOpened(tripId), [tripId]);
+  useEffect(() => {
+    useTripsStore.getState().touchOpened(tripId);
+    // the plan that made this trip has been seen now, whichever way led here
+    const { generation, dismiss } = useGenerationStore.getState();
+    if (generation?.status === 'succeeded' && generation.tripId === tripId) dismiss();
+  }, [tripId]);
   // Remember which panel was last open. A layout effect, so it stops listening before the next
   // screen resets the view state.
   useLayoutEffect(

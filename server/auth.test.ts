@@ -1,14 +1,15 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
-import { createAuth, type AuthEnv } from './auth.ts';
+import { createAuth } from './auth.ts';
 import { testEnv } from './testing.ts';
+import type { AuthEnv } from './types.ts';
 
 const b64 = (v: object | ArrayBuffer) =>
   Buffer.from(v instanceof ArrayBuffer ? new Uint8Array(v) : JSON.stringify(v)).toString('base64url');
 
 const inAMinute = () => Math.floor(Date.now() / 1000) + 60;
 
-async function setup(configured = true) {
+async function setup(configured = true, project = 'demo') {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
     'sign',
     'verify',
@@ -25,7 +26,9 @@ async function setup(configured = true) {
   };
   const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ keys: [jwk] })));
   const env = testEnv(
-    configured ? { supabaseUrl: 'https://demo.supabase.co', supabaseAnonKey: 'sb_publishable_test' } : {},
+    configured
+      ? { supabaseUrl: `https://${project}.supabase.co`, supabaseAnonKey: 'sb_publishable_test' }
+      : {},
   );
   const auth = createAuth(env, { fetchImpl: fetchMock });
   const app = new Hono<AuthEnv>()
@@ -72,6 +75,22 @@ describe('createAuth', () => {
       expect(res.status).toBe(401);
       expect(await res.json()).toMatchObject({ error: { code: 'unauthorized' } });
     }
+  });
+
+  it.each([
+    ['cannot be reached', () => Promise.reject(new TypeError('fetch failed'))],
+    ['is failing', () => Promise.resolve(Response.json({ msg: 'down' }, { status: 503 }))],
+  ])('does not ask a signed-in traveler to sign in again when the auth server %s', async (why, answer) => {
+    // a project of its own: the library shares fetched signing keys between clients of one project
+    const { sign, call, fetchMock } = await setup(true, why.replaceAll(' ', '-'));
+    fetchMock.mockImplementation(answer);
+    const token = await sign({ sub: 'user-1', role: 'authenticated', exp: inAMinute() });
+    const res = await call('/closed', token);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: { code: 'provider_unavailable', retryable: true } });
+    expect((await call('/open', token)).status).toBe(200);
+    // and one that never answers is not waited for
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it('never fails a request where the user is optional', async () => {

@@ -123,7 +123,8 @@ export function createPageFetcher(ctx: ProviderContext, options: PageFetcherOpti
         stopAt: (next) => hops < MAX_HOPS && classify(next).kind !== 'page',
       });
     } catch (err) {
-      const hint = err instanceof WebFetchError && err.code === 'upstream' ? listingHint(url) : undefined;
+      const refused = err instanceof WebFetchError && (err.code === 'upstream' || err.code === 'not_found');
+      const hint = refused ? listingHint(url) : undefined;
       if (!hint) throw err;
       return { ttl: FAILURE_TTL, page: listingPage(url, hint) };
     }

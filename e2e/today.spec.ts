@@ -38,7 +38,9 @@ test('running late re-times the day, and can be undone', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Running late or changed plans' }).click();
   const sheet = page.getByRole('dialog', { name: 'Change of plans' });
-  await sheet.getByRole('button', { name: '45 min' }).click();
+  // Late enough that the gaps of no plan absorb it, whatever is open on the day the test runs.
+  await sheet.getByRole('spinbutton', { name: 'Minutes late' }).fill('240');
+  await page.keyboard.press('Enter');
   await expect(sheet.getByRole('heading', { name: 'New times' })).toBeVisible();
 
   // Whatever no longer fits has to be decided before anything changes.
@@ -74,6 +76,27 @@ test('what is ticked off is still ticked after a reload, and the day reads offli
   await expect(page.getByText(/^Offline: your plan/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Next' })).toBeVisible();
   await expect(todaysPlan(page).getByText(titles[1]!).first()).toBeVisible();
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('a message leaves the buttons of a sheet free', async ({ page }) => {
+    await tripStartingThisMorning(page);
+    await todaysPlan(page)
+      .getByRole('button', { name: /^Skip / })
+      .last()
+      .click();
+    await page.getByRole('button', { name: "I'm done for today" }).click();
+    const move = page.getByRole('dialog').getByRole('button', { name: /^Move/ });
+    const message = page.getByRole('listitem').filter({ hasText: 'Skipped' });
+    await expect
+      .poll(async () => {
+        const [box, button] = [await message.boundingBox(), await move.boundingBox()];
+        return box !== null && button !== null && box.y + box.height <= button.y;
+      })
+      .toBe(true);
+  });
 });
 
 test.describe('installed', () => {

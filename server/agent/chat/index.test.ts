@@ -176,6 +176,30 @@ describe('runChat', () => {
     expect(text(looped)).toMatch(/stopped after several lookups/);
   });
 
+  it('sets a claim straight that the plan was changed when nothing was drafted', async () => {
+    const itinerary = romeTrip();
+    const claim = "Done! I've just added the Colosseum to day 2.";
+    const plain = await run(chatRequest('add it', { itinerary }), { llm: replay([finish(claim)]) });
+    expect(text(plain)).toBe(
+      `${claim}\n\nNothing in your plan has changed with this answer. If you want the change, ask me to draft it for you to review.`,
+    );
+
+    const drafted = await run(chatRequest('drop the walk', { itinerary }), {
+      llm: scripted(async function* (_ctx, api) {
+        await api.call('propose_changes', {
+          summary: 'Without the walk',
+          ops: [{ op: 'remove_activity', activityId: 'walk' }],
+        });
+        yield "I've removed the walk.";
+      }),
+    });
+    expect(drafted.some((event) => event.type === 'proposal')).toBe(true);
+    expect(text(drafted)).toBe("I've removed the walk.");
+
+    const honest = 'I can add it to day 2 if you like. It opens at 09:00.';
+    expect(text(await run(chatRequest('x', { itinerary }), { llm: replay([finish(honest)]) }))).toBe(honest);
+  });
+
   it('offers no edit tool without a trip', async () => {
     const events = await run(chatRequest('delete day 1'), {
       llm: scripted(async function* (_ctx, api) {

@@ -110,10 +110,10 @@ export function Menu({
     else if (event.key === 'Tab')
       close(); // focus is back on the trigger, Tab moves on from there
     else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      if (event.key === ' ' && !typed.current.text) return; // Space activates the item
-      event.preventDefault();
       const now = Date.now();
       const previous = now - typed.current.at > 600 ? '' : typed.current.text;
+      if (event.key === ' ' && !previous) return; // Space activates the item
+      event.preventDefault();
       const text = previous + event.key.toLowerCase();
       typed.current = { text, at: now };
       // Repeating one letter cycles through the items that start with it.

@@ -1,6 +1,7 @@
 import { Compass, RotateCcw } from 'lucide-react';
-import { lazy, memo, Suspense } from 'react';
-import { Button, Callout, SandboxedHtml, Spinner } from '../../components/ui/index.ts';
+import { memo } from 'react';
+import { Button, Callout, MarkdownText, SandboxedHtml, Spinner } from '../../components/ui/index.ts';
+import { waitLabel } from '../../lib/trip/labels.ts';
 import { GroundedBlock } from './GroundedBlock.tsx';
 import { MemoryChips } from './MemoryChips.tsx';
 import { PlaceResults } from './PlaceResults.tsx';
@@ -9,10 +10,6 @@ import { ProposalCard } from './ProposalCard.tsx';
 import { SourceList } from './SourceList.tsx';
 import { hasAnswer, type DroppedKind, type ReplyEntry, type ReplyPart, type ToolPart } from './thread.ts';
 import { ToolActivity } from './ToolActivity.tsx';
-
-const Markdown = lazy(() =>
-  import('../../components/ui/Markdown.tsx').then((m) => ({ default: m.Markdown })),
-);
 
 type Segment =
   | { kind: 'steps'; key: string; steps: ToolPart[] }
@@ -76,7 +73,7 @@ function Retry({ onRetry, wait, label }: { onRetry: () => void; wait: number; la
   return (
     <Button size="sm" variant="outline" className="w-fit" disabled={wait > 0} onClick={onRetry}>
       <RotateCcw aria-hidden="true" />
-      {wait > 0 ? `${label} in ${wait} s` : label}
+      {wait > 0 ? `${label} in ${waitLabel(wait)}` : label}
     </Button>
   );
 }
@@ -92,6 +89,8 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
     streaming && last?.kind !== 'text' && !(last?.kind === 'tool' && last.status === 'running');
   const empty = status === 'done' && !hasAnswer(reply);
   const proposes = reply.parts.some((part) => part.kind === 'proposal' && part.proposalId);
+  // Asking again helps against a refusal too, once the traveler has signed in.
+  const askAgain = reply.error?.retryable !== false || reply.error.code === 'unauthorized';
 
   return (
     <li aria-label="Cicerone" className="flex min-w-0 flex-col gap-2.5">
@@ -112,14 +111,7 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
         const { part, key, searched } = segment;
         if (part.kind === 'text') {
           if (!part.text.trim()) return null;
-          const plain = (
-            <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{part.text}</p>
-          );
-          return (
-            <Suspense key={key} fallback={plain}>
-              <Markdown>{part.text}</Markdown>
-            </Suspense>
-          );
+          return <MarkdownText key={key}>{part.text}</MarkdownText>;
         }
         if (part.kind === 'places') {
           return (
@@ -167,11 +159,7 @@ export const ReplyView = memo(function ReplyView(props: ReplyViewProps) {
         <Callout
           tone="danger"
           title="No reply this time"
-          action={
-            onRetry && reply.error?.retryable !== false ? (
-              <Retry onRetry={onRetry} wait={wait} label="Try again" />
-            ) : undefined
-          }
+          action={onRetry && askAgain ? <Retry onRetry={onRetry} wait={wait} label="Try again" /> : undefined}
         >
           {reply.error?.message ?? 'The reply was cut short.'}
         </Callout>

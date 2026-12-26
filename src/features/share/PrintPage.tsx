@@ -11,7 +11,8 @@ import { tripName } from '../../lib/trip/labels.ts';
 import { toPrintModel, type PrintDay, type PrintModel, type PrintRow } from '../../../shared/exports.ts';
 import { isSafeHttpUrl } from '../../../shared/links.ts';
 import { sanitizeForSharing } from '../../../shared/storage.ts';
-import { cachedEmergencyNumber, printableUrl, unverifiedStops, usesOpenStreetMap } from './model/print.ts';
+import { useBriefEntry } from '../brief/store.ts';
+import { knownEmergencyNumber, printableUrl, unverifiedStops, usesOpenStreetMap } from './model/print.ts';
 import { printRequested, printStarted } from './model/printRequest.ts';
 import './print.css';
 
@@ -102,9 +103,11 @@ function Day({ day, unverified }: { day: PrintDay; unverified: ReadonlySet<strin
               <Stop key={row.id} row={row} unverified={unverified.has(row.id)} />
             ))}
           </ol>
-          <p className="border-t border-border pt-1.5 text-right text-[0.875em] font-semibold">
-            Day total: about {day.cost}
-          </p>
+          {day.cost ? (
+            <p className="border-t border-border pt-1.5 text-right text-[0.875em] font-semibold">
+              Day total: about {day.cost}
+            </p>
+          ) : null}
         </>
       ) : (
         <p className="py-3 text-muted-foreground">Nothing planned yet.</p>
@@ -115,24 +118,23 @@ function Day({ day, unverified }: { day: PrintDay; unverified: ReadonlySet<strin
 
 function Facts({ model, emergency }: { model: PrintModel; emergency: string | undefined }) {
   const { totals } = model;
-  const rows: Array<[string, string]> = [
-    ...model.logistics.map((line): [string, string] => [line.label, line.value]),
-    ...(emergency ? ([['Emergency number', emergency]] as Array<[string, string]>) : []),
-    [
-      'Estimated cost',
-      [
+  const cost = totals.cost
+    ? [
         totals.cost,
         totals.perPerson ? `${totals.perPerson} per person` : '',
         totals.budget ? `budget ${totals.budget}` : '',
         totals.overBudget ? 'over budget' : '',
       ]
-        .filter(Boolean)
-        .join(' · '),
-    ],
-  ];
+    : [totals.budget];
+  const rows = [
+    ...model.logistics,
+    { label: 'Emergency number', value: emergency },
+    { label: totals.cost ? 'Estimated cost' : 'Budget', value: cost.filter(Boolean).join(' · ') },
+  ].filter(({ value }) => value);
+  if (rows.length === 0) return null;
   return (
     <dl className="print-facts mt-4 grid gap-x-4 gap-y-1 border-y border-border-strong py-3 sm:grid-cols-[9rem_minmax(0,1fr)] print:grid-cols-[34mm_minmax(0,1fr)]">
-      {rows.map(([label, value]) => (
+      {rows.map(({ label, value }) => (
         <div key={label} className="contents">
           <dt className="font-semibold">{label}</dt>
           <dd className="break-words max-sm:mb-1.5 print:mb-0">{value}</dd>
@@ -147,6 +149,7 @@ export function PrintPage({ tripId }: { tripId: string }) {
   const shared = useTripMeta(tripId)?.ephemeral === true;
   const units = useDistanceUnits();
   const queryClient = useQueryClient();
+  const { saved } = useBriefEntry(tripId);
   // Only our own text and open data go on paper: it cannot expire.
   const printable = useMemo(() => (trip ? sanitizeForSharing(trip) : null), [trip]);
   const model = useMemo(() => (printable ? toPrintModel(printable, { units }) : null), [printable, units]);
@@ -164,7 +167,7 @@ export function PrintPage({ tripId }: { tripId: string }) {
     );
   }
   const unverified = unverifiedStops(printable);
-  const emergency = cachedEmergencyNumber(queryClient.getQueriesData({ queryKey: ['brief'] }), trip);
+  const emergency = knownEmergencyNumber(queryClient.getQueriesData({ queryKey: ['brief'] }), saved, trip);
   const stops = model.days.reduce((n, day) => n + day.rows.length, 0);
   const backIcon = <ArrowLeft aria-hidden="true" className="size-4" />;
 

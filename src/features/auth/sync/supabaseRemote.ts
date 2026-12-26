@@ -11,6 +11,9 @@ import type { RemoteStore, TripDoc, TripRow, TripUpload } from './remote.ts';
 const PAGE = 1000;
 const INDEX_COLUMNS = 'id, client_id, updated_at, deleted_at, archived, schema_version, share_token';
 const DOC_COLUMNS = `${INDEX_COLUMNS}, destination, trip_data, created_at`;
+/** What the table had before the migrations. The first version set `created_at` on every save. */
+const FIRST_INDEX_COLUMNS = 'id, created_at';
+const FIRST_DOC_COLUMNS = `${FIRST_INDEX_COLUMNS}, destination, trip_data`;
 
 const RowSchema = z.object({
   id: z.coerce.string(),
@@ -21,11 +24,16 @@ const RowSchema = z.object({
   schema_version: z.number().catch(1),
   share_token: z.string().nullable().catch(null),
 });
-const DocSchema = RowSchema.extend({
+const ContentSchema = z.object({
   destination: z.string().catch(''),
   trip_data: z.unknown(),
   created_at: z.string().nullable().catch(null),
 });
+const DocSchema = RowSchema.extend(ContentSchema.shape);
+/** A row of the first version, as the current one would list it. */
+const FirstRowSchema = z
+  .looseObject({ created_at: z.string().nullable().catch(null) })
+  .transform((row) => ({ ...row, updated_at: `first:${row.created_at ?? ''}` }));
 const VersionSchema = z.object({ updated_at: z.string() });
 
 const rowOf = (row: z.infer<typeof RowSchema>): TripRow => ({
@@ -45,8 +53,13 @@ interface Answer {
   count?: number | null;
 }
 
+const MISSING_COLUMN = '42703';
 /** Missing tables, columns, functions: the migrations have not been applied. */
-const SETUP_CODES = new Set(['42P01', '42703', 'PGRST202', 'PGRST204', 'PGRST205']);
+const SETUP_CODES = new Set(['42P01', MISSING_COLUMN, 'PGRST202', 'PGRST204', 'PGRST205']);
+/** The database takes no writes at the moment, as when a project has filled its disk. */
+const READ_ONLY = '25006';
+/** Raised by `supabase/migrations/..._limits.sql`. */
+const ACCOUNT_FULL = 'PT403';
 
 export function remoteError({ error, status }: Pick<Answer, 'error' | 'status'>): RemoteError {
   const code = error?.code ?? '';
@@ -58,7 +71,16 @@ export function remoteError({ error, status }: Pick<Answer, 'error' | 'status'>)
   if (SETUP_CODES.has(code) || (code === '42501' && /permission denied/i.test(error!.message))) {
     return new RemoteError('setup', 'Cloud storage is not set up on this server yet.');
   }
-  if (status === 408 || status === 429 || status >= 500) {
+  if (status === 413) {
+    return new RemoteError('rejected', 'This trip is too large to keep in your account.', 'size');
+  }
+  if (code === ACCOUNT_FULL) {
+    return new RemoteError('rejected', 'Your account is full. Delete trips you no longer need.', 'space');
+  }
+  // Only the database, whose refusals carry a code, says no for good. A page from anything else on
+  // the way is not about this trip.
+  const refused = status < 500 && code !== '' && code !== READ_ONLY;
+  if (!refused || status === 408 || status === 429) {
     return new RemoteError('server', 'The server is busy. Trying again shortly.');
   }
   return new RemoteError('rejected', 'The server did not accept this.');
@@ -93,19 +115,31 @@ export function createSupabaseRemote(
 ): RemoteStore {
   const stop = signal ?? new AbortController().signal;
   const travels = () => client.from('travels');
-  const profiles = () => client.from('profiles');
+  const profiles = () => client.from('traveler_profiles');
+  /** The migrations have not been run on this project yet. */
+  let first = false;
+  /** Rows of either table in the current form. */
+  const read = (data: unknown) => (first ? z.array(FirstRowSchema).parse(data) : data);
 
   return {
+    readOnly: () => first,
+
     async listTrips() {
       const rows: TripRow[] = [];
+      first = false;
       for (;;) {
         const answer = await travels()
-          .select(INDEX_COLUMNS, { count: 'exact' })
+          .select(first ? FIRST_INDEX_COLUMNS : INDEX_COLUMNS, { count: 'exact' })
           .eq('user_id', userId)
           .order('id')
           .range(rows.length, rows.length + PAGE - 1)
           .abortSignal(stop);
-        const page = z.array(RowSchema).parse(unwrap(answer));
+        // Trips saved with the first version stay within reach until the table is updated.
+        if (!first && answer.error?.code === MISSING_COLUMN) {
+          first = true;
+          continue;
+        }
+        const page = z.array(RowSchema).parse(read(unwrap(answer)));
         rows.push(...page.map(rowOf));
         // The server may return fewer rows than asked for, so the total decides.
         if (page.length === 0 || rows.length >= (answer.count ?? 0)) return rows;
@@ -114,13 +148,13 @@ export function createSupabaseRemote(
 
     async getTrips(rowIds) {
       const answer = await travels()
-        .select(DOC_COLUMNS)
+        .select(first ? FIRST_DOC_COLUMNS : DOC_COLUMNS)
         .eq('user_id', userId)
         .in('id', rowIds)
         .abortSignal(stop);
       return z
         .array(DocSchema)
-        .parse(unwrap(answer))
+        .parse(read(unwrap(answer)))
         .map((row): TripDoc => ({
           ...rowOf(row),
           destination: row.destination,
@@ -195,6 +229,13 @@ export function createSupabaseRemote(
 
     async purge() {
       unwrap(await travels().delete().eq('user_id', userId).abortSignal(stop));
+      // Without a policy that allows it, the database deletes nothing and does not say so.
+      const left = await travels()
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .abortSignal(stop);
+      unwrap(left);
+      if (left.count) throw new RemoteError('setup', 'This server does not allow deleting trips.');
       const answer = await profiles().delete().eq('user_id', userId).abortSignal(stop);
       // A project that never ran the profiles migration has nothing to delete there.
       if (answer.error && remoteError(answer).kind !== 'setup') throw remoteError(answer);

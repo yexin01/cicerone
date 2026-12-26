@@ -117,10 +117,15 @@ export interface ModelSelector {
    * `scope` names the extras of the request (grounding tools, media) that a model may refuse on their own.
    */
   candidates(tier: LlmTier, scope?: string): AsyncGenerator<string>;
-  /** The model answered: it goes first for this tier and scope from now on. */
+  /**
+   * The model answered: it goes first for this tier and scope from now on, unless it only stands in for a
+   * better one that rests.
+   */
   confirm(tier: LlmTier, model: string, scope?: string): void;
   /** Without a scope the model is skipped for every request. */
   markUnavailable(model: string, scope?: string): void;
+  /** Leaves a model that is overloaded or out of quota alone for a while. It keeps its place. */
+  rest(model: string, ms: number, scope?: string): void;
   /** Whether the model has answered before. */
   isKnownGood(model: string): boolean;
   /** The id in use for a tier, or the one that would be tried first. Never throws. */
@@ -138,7 +143,9 @@ export function createModelSelector(opts: {
   /** Keyed by tier and scope, so a model skipped for one kind of request still serves the others. */
   const confirmed = new Map<string, string>();
   const answered = new Set<string>();
+  /** Until when a model is not asked, by model or by model and scope: refused, or only busy. */
   const unavailable = new Map<string, number>();
+  const resting = new Map<string, number>();
   const warned = new Set<string>();
   let listing: Promise<string[]> | undefined;
 
@@ -151,10 +158,18 @@ export function createModelSelector(opts: {
     return [...new Set(pin ? [pin, ...MODEL_CHAINS[tier]] : MODEL_CHAINS[tier])];
   };
   const slot = (tier: LlmTier, scope = '') => `${tier} ${scope}`;
-  const isOut = (model: string, scope?: string) =>
-    [model, ...(scope ? [`${model} ${scope}`] : [])].some(
-      (key) => (unavailable.get(key) ?? 0) > now().getTime(),
-    );
+  const ranked = (tier: LlmTier, scope?: string): string[] => {
+    const known = confirmed.get(slot(tier, scope)) ?? confirmed.get(slot(tier));
+    return [...new Set(known ? [known, ...chain(tier)] : chain(tier))];
+  };
+
+  const entry = (model: string, scope?: string) => (scope ? `${model} ${scope}` : model);
+  const until = (map: Map<string, number>, model: string, scope?: string) =>
+    Math.max(map.get(model) ?? 0, map.get(entry(model, scope)) ?? 0);
+  const backAt = (model: string, scope?: string) =>
+    Math.max(until(unavailable, model, scope), until(resting, model, scope));
+  const isResting = (model: string, scope?: string) => until(resting, model, scope) > now().getTime();
+  const isOut = (model: string, scope?: string) => backAt(model, scope) > now().getTime();
 
   const fetchList = async (): Promise<string[]> => {
     const controller = new AbortController();
@@ -191,26 +206,37 @@ export function createModelSelector(opts: {
 
   return {
     async *candidates(tier, scope) {
-      const known = confirmed.get(slot(tier, scope)) ?? confirmed.get(slot(tier));
-      const all = [...new Set(known ? [known, ...chain(tier)] : chain(tier))];
-      const usable = all.filter((model) => !isOut(model, scope));
-      // if everything was refused recently, ask again rather than give up without a request
-      const first = usable.length > 0 ? usable : all;
-      yield* first;
+      const all = ranked(tier, scope);
+      let offered = 0;
+      for (const model of all) {
+        if (isOut(model, scope)) continue;
+        offered++;
+        yield model;
+      }
 
       let extras = 0;
       for (const model of rankModels(await listed(), tier)) {
-        if (extras >= MAX_LISTED_FALLBACKS) return;
+        if (extras >= MAX_LISTED_FALLBACKS) break;
         if (all.includes(model) || isOut(model, scope)) continue;
         extras++;
         yield model;
       }
+      if (offered + extras > 0) return;
+
+      // everything was refused recently: ask again rather than give up without a request
+      yield* all.sort((a, b) => backAt(a, scope) - backAt(b, scope));
     },
 
     confirm(tier, model, scope) {
-      confirmed.set(slot(tier, scope), model);
       answered.add(model);
-      unavailable.delete(model);
+      for (const key of [model, entry(model, scope)]) {
+        unavailable.delete(key);
+        resting.delete(key);
+      }
+      const all = ranked(tier, scope);
+      const ahead = all.includes(model) ? all.slice(0, all.indexOf(model)) : all;
+      if (!ahead.some((other) => isResting(other, scope))) confirmed.set(slot(tier, scope), model);
+
       const preferred = chain(tier)[0];
       if (model !== preferred && !warned.has(`${tier}:${model}`)) {
         warned.add(`${tier}:${model}`);
@@ -219,18 +245,21 @@ export function createModelSelector(opts: {
     },
 
     markUnavailable(model, scope) {
-      unavailable.set(scope ? `${model} ${scope}` : model, now().getTime() + UNAVAILABLE_MS);
+      unavailable.set(entry(model, scope), now().getTime() + UNAVAILABLE_MS);
       if (scope) return;
       answered.delete(model);
       for (const [key, value] of confirmed) if (value === model) confirmed.delete(key);
     },
 
+    rest(model, ms, scope) {
+      resting.set(entry(model, scope), now().getTime() + ms);
+    },
+
     isKnownGood: (model) => answered.has(model),
 
     async resolve(tier) {
-      const pin = pinned[tier];
       // what has answered, or what the owner asked for, needs no lookup
-      const settled = confirmed.get(slot(tier)) ?? (pin && !isOut(pin) ? pin : undefined);
+      const settled = [confirmed.get(slot(tier)), pinned[tier]].find((model) => model && !isOut(model));
       if (settled) return settled;
       const available = await listed().catch((): string[] => []);
       const wanted = chain(tier).filter((model) => !isOut(model));

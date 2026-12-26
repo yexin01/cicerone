@@ -2,6 +2,7 @@
  * Answers of the open-data services, shaped like their documented responses. The values are
  * illustrative, not copies of real records.
  */
+import { haversineMeters } from '../../../../shared/engine/geo.ts';
 
 interface PhotonProps {
   osm_type: 'N' | 'W' | 'R';
@@ -136,6 +137,21 @@ export const nominatimTrattoria = {
   namedetails: { name: 'Da Enzo al 29' },
 };
 
+/** A region: large, and its middle is nowhere in particular. */
+export const nominatimTuscany = {
+  osm_type: 'relation',
+  osm_id: 41977,
+  lat: '43.4586',
+  lon: '11.1389',
+  category: 'boundary',
+  type: 'administrative',
+  addresstype: 'state',
+  name: 'Tuscany',
+  address: { state: 'Tuscany', country: 'Italy', country_code: 'it' },
+  namedetails: { name: 'Toscana', 'name:en': 'Tuscany' },
+  boundingbox: ['42.2376', '44.4726', '9.6867', '12.3714'],
+};
+
 export const overpassElements = (...elements: unknown[]) => ({
   version: 0.6,
   generator: 'Overpass API',
@@ -149,6 +165,33 @@ export const overpassNode = (id: number, lat: number, lon: number, tags: Record<
   lon,
   tags,
 });
+
+/**
+ * Answers a query over `nodes` as Overpass does: every list in the order of the ids, cut at its
+ * limit. Knows only what our queries are made of.
+ */
+export function runOverpass(body: string | undefined, nodes: ReturnType<typeof overpassNode>[]) {
+  const query = new URLSearchParams(body).get('data') ?? '';
+  const matches = (statement: string) => {
+    const [, radius, lat, lng] = /\(around:(\d+),([-\d.]+),([-\d.]+)\)/.exec(statement) ?? [];
+    const center = { lat: Number(lat), lng: Number(lng) };
+    const tags = [...statement.matchAll(/\["([^"]+)"(?:="([^"]+)")?\]/g)];
+    const moreThan = Number(/count_tags\(\)>(\d+)/.exec(statement)?.[1] ?? 0);
+    return nodes.filter(
+      (node) =>
+        haversineMeters(center, { lat: node.lat, lng: node.lon }) <= Number(radius) &&
+        Object.keys(node.tags).length > moreThan &&
+        tags.every(([, key = '', value]) => (value ? node.tags[key] === value : key in node.tags)),
+    );
+  };
+  const lists = [...query.matchAll(/\((node|way|relation)(.*?)\);out center tags (\d+);/g)];
+  return overpassElements(
+    ...lists.flatMap(([, type, statements = '', limit]) => {
+      const found = type === 'node' ? new Set(statements.split(';').filter(Boolean).flatMap(matches)) : [];
+      return [...found].sort((a, b) => a.id - b.id).slice(0, Number(limit));
+    }),
+  );
+}
 
 export const openMeteoRome = {
   results: [

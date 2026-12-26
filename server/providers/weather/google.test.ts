@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DailyWeatherSchema, type DailyWeather, type LatLng } from '../../../shared/schemas.ts';
+import { DailyWeatherSchema, type DailyWeather } from '../../../shared/schemas.ts';
 import { status, stubFetch, testContext, type Call } from '../routing/__fixtures__/context.ts';
 import daysFixture from './__fixtures__/google-days.json' with { type: 'json' };
 import hoursFixture from './__fixtures__/google-hours.json' with { type: 'json' };
@@ -20,7 +20,7 @@ const typical = (date: string): DailyWeather => ({
 });
 
 function setup() {
-  const climate = vi.fn((_location: LatLng, dates: readonly string[]) => Promise.resolve(dates.map(typical)));
+  const climate = vi.fn((_where: object, dates: readonly string[]) => Promise.resolve(dates.map(typical)));
   return { climate, weather: createGoogleWeather(testContext(), climate) };
 }
 
@@ -131,7 +131,11 @@ describe('Google Weather', () => {
     stubFetch(service);
     const { climate, weather } = setup();
     const days = await weather.getDaily(range('2027-03-01', '2027-03-13'));
-    expect(climate).toHaveBeenCalledWith(rome, ['2027-03-11', '2027-03-12', '2027-03-13'], undefined);
+    expect(climate).toHaveBeenCalledWith(
+      { location: rome },
+      ['2027-03-11', '2027-03-12', '2027-03-13'],
+      undefined,
+    );
     // the dates Google did not send stay open for the fallback
     expect(days.map((d) => d.date)).toEqual([
       '2027-03-01',

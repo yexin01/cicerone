@@ -1,4 +1,5 @@
 /** The tools of one chat turn. */
+import { canSearchWeb } from '../prompt.ts';
 import { suggestFollowupsTool } from './followups.ts';
 import { guideTool } from './guide.ts';
 import { rememberTool } from './memory.ts';
@@ -18,7 +19,8 @@ export function createChatTools(turn: Turn): ChatTool[] {
     travelTimeTool(turn),
     weatherTool(turn),
     guideTool(turn),
-    webResearchTool(turn),
+    // a search that can only fail would cost a request to the model each time
+    ...(canSearchWeb(turn.deps) ? [webResearchTool(turn)] : []),
     // editing needs a trip to edit
     ...(itinerary ? [proposeChangesTool(turn, itinerary)] : []),
     rememberTool(turn),

@@ -98,7 +98,7 @@ describe('POST /api/profile/learn', () => {
 
   it('rejects an empty or oversized batch', async () => {
     const app = createApp(createTestDeps());
-    const many = Array.from({ length: 101 }, () => ({ kind: 'chat', text: 'x', at: 'now' }));
+    const many = Array.from({ length: 101 }, () => ({ kind: 'like', at: 'now' }));
     for (const signals of [[], many]) {
       const res = await app.request('/api/profile/learn', postJson({ profile: {}, signals }));
       expect(res.status).toBe(400);

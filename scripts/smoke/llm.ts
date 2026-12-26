@@ -2,8 +2,6 @@
  * Live check of the Gemini provider with your own key. Costs a handful of small requests.
  *
  *   node --env-file-if-exists=.env scripts/smoke/llm.ts
- *
- * Set GEMINI_MAPS_GROUNDING=1 to check Maps grounding too.
  */
 import { z } from 'zod';
 import { loadEnv } from '../../server/env.ts';
@@ -241,23 +239,6 @@ await check(
   },
   ['grounding_unavailable'],
 );
-
-if (env.geminiMapsGrounding) {
-  await check(
-    'fast: Maps grounding',
-    async () => {
-      const result = await llm.generateText({
-        tier: 'fast',
-        prompt: 'Where can I get good gelato near the Pantheon?',
-        grounding: { googleMaps: { near: { lat: 41.8986, lng: 12.4769 } } },
-        signal: signal(),
-      });
-      expect(result.places.length > 0, 'no places came back');
-      return `model=${result.model} places=${result.places.length}`;
-    },
-    ['grounding_unavailable'],
-  );
-}
 
 say();
 say(failures === 0 ? 'All checks passed.' : `${failures} check(s) failed.`);

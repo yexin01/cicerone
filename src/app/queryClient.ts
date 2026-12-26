@@ -6,17 +6,26 @@ function field(error: unknown, key: string): unknown {
   return typeof error === 'object' && error !== null ? (error as Record<string, unknown>)[key] : undefined;
 }
 
-/** At most two retries, and none for errors that say retrying cannot help. */
-export function shouldRetry(failureCount: number, error: unknown): boolean {
-  if (field(error, 'retryable') === false) return false;
-  return failureCount < 2;
+const RETRIES = 2;
+const LONGEST_WAIT_MS = 30_000;
+
+/** The wait the server asks for, or 0. */
+function askedToWait(error: unknown): number {
+  const after = field(error, 'retryAfterSeconds');
+  return typeof after === 'number' ? after * 1000 : 0;
 }
 
-/** Honours a server's `retryAfterSeconds`, else backs off exponentially. */
+/** At most two retries, and none for errors that say retrying cannot help, or only much later. */
+export function shouldRetry(failureCount: number, error: unknown): boolean {
+  if (field(error, 'retryable') === false) return false;
+  if (askedToWait(error) > RETRIES * LONGEST_WAIT_MS) return false;
+  return failureCount < RETRIES;
+}
+
+/** Honours the wait the server asks for, else backs off exponentially. */
 export function retryDelay(attempt: number, error: unknown): number {
-  const after = field(error, 'retryAfterSeconds');
-  if (typeof after === 'number' && after > 0) return Math.min(after * 1000, 30_000);
-  return Math.min(1000 * 2 ** attempt, 8000);
+  const asked = askedToWait(error);
+  return asked > 0 ? Math.min(asked, LONGEST_WAIT_MS) : Math.min(1000 * 2 ** attempt, 8000);
 }
 
 /**

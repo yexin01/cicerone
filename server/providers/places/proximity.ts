@@ -9,7 +9,7 @@ import { normalizeName } from './nameMatch.ts';
 /** Farther than this from `near`, a result must be in an area the query names. */
 export const FAR_METERS = 150_000;
 /** Farther than this, a matching area name is a namesake ("Vienna, Virginia"), not a day trip. */
-const MAX_METERS = 2_000_000;
+export const MAX_METERS = 2_000_000;
 
 /** Area words too common to identify an area on their own. */
 const VAGUE = new Set(
@@ -25,7 +25,8 @@ export function splitQuery(query: string): { name: string; area?: string; region
   return { name, area: context[0], region: context.length > 1 ? context.at(-1) : undefined };
 }
 
-function areaMatches(area: string, areas: readonly (string | undefined)[]): boolean {
+/** Whether one of `areas` is the one asked for. */
+export function areaMatches(area: string, areas: readonly (string | undefined)[]): boolean {
   const haystack = new Set(areas.flatMap((a) => (a ? normalizeName(a).split(' ') : [])));
   const wanted = normalizeName(area).split(' ').filter(Boolean);
   const telling = wanted.filter((word) => word.length >= 3 && !VAGUE.has(word));

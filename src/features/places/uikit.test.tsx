@@ -9,6 +9,7 @@ import { API_PATHS } from '../../../shared/api.ts';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore, type DetailsTarget } from '../../lib/stores/ui.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import {
   createQueryWrapper,
   placeDetails,
@@ -171,7 +172,9 @@ describe('strict billing terms', () => {
   });
 
   it('adds a place to the plan under our own words only', async () => {
-    openPanel({ place: { provider: 'google', id: 'ChIJnew' }, name: 'Coffee, result 1' });
+    const place = { provider: 'google', id: 'ChIJnew' } as const;
+    const stop = stopFromPlace({ ...place, name: 'coffee' }, { searched: 'coffee' });
+    openPanel({ place, name: 'Coffee, result 1', stop });
     await appears();
     await userEvent.click(screen.getByRole('button', { name: 'Add to day' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /Day 2/ }));

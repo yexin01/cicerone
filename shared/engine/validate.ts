@@ -16,13 +16,14 @@ import type {
   OpeningHours,
   TransferType,
   TravelPreferences,
+  TripLogistics,
 } from '../schemas.ts';
 import { formatDistance, formatDuration, formatMoney } from '../format.ts';
 import { mergePreferences, paceSettings } from '../personalization.ts';
 import { computeBudget } from './budget.ts';
 import { estimateTravel, haversineMeters } from './geo.ts';
 import { checkOpen, openIntervalsForDate } from './hours.ts';
-import { quoted, timelineStarts } from './internal.ts';
+import { SMALL_HOURS_END, quoted, timelineStarts } from './internal.ts';
 import { DEFAULT_DAY_START, dayEndMinutes, findFreeSlots } from './schedule.ts';
 import {
   MINUTES_PER_DAY,
@@ -39,17 +40,30 @@ import { getSelectedOption, walkLimitMinutes } from './transport.ts';
 export interface ValidationContext {
   /**
    * Opening hours by `activity.place.id`. Where none are given, a `closed` warning already on the
-   * activity (verified earlier) is carried forward rather than lost.
+   * activity (verified earlier) is carried forward rather than lost, as is a doubt about its place.
    */
   hoursByPlaceId?: Record<string, OpeningHours | undefined>;
   /** Overrides `itinerary.preferences` field by field. */
   preferences?: TravelPreferences;
   /** Local date and time at the destination; days before `now.date` are not checked. */
   now?: { date: string; time: string };
+  /**
+   * What was found on each day, kept by whoever checks many versions of one plan: a day that is still
+   * the same object is not checked again. Only for versions that differ in nothing but their days, with
+   * the same context.
+   */
+  checked?: WeakMap<DayPlan, DayFindings>;
+}
+
+type WarningsByActivity = Record<string, ActivityWarning[]>;
+
+export interface DayFindings {
+  byActivity: WarningsByActivity;
+  advice: ActivityWarning[];
 }
 
 export interface ValidationResult {
-  byActivity: Record<string, ActivityWarning[]>;
+  byActivity: WarningsByActivity;
   trip: ActivityWarning[];
   /** 0..100, 100 = no problems found. */
   score: number;
@@ -82,6 +96,26 @@ export const DEPARTURE_BUFFER_MINUTES: Readonly<Record<TransferType, number>> = 
   bus: 30,
   car: 15,
 };
+
+/**
+ * When this day's last stop has to be over because of the journey home, and when that leaves, in
+ * minutes of the day. A departure in the small hours belongs to the evening before it.
+ */
+export function departureLimit(
+  { departure }: TripLogistics,
+  dayNumber: number,
+  dayNumbers: readonly number[],
+): { over: number; leaving: number } | null {
+  const time = tryParseTime(normalizeTime(departure.time));
+  if (time === null) return null;
+  const last = Math.max(...dayNumbers);
+  const before = Math.max(...dayNumbers.filter((n) => n < last));
+  const buffer = DEPARTURE_BUFFER_MINUTES[departure.type];
+  // with no evening before it in the trip, the night after the only day is meant
+  const evening = time < SMALL_HOURS_END && dayNumber === (Number.isFinite(before) ? before : last);
+  if (evening) return { over: time + MINUTES_PER_DAY - buffer, leaving: time + MINUTES_PER_DAY };
+  return dayNumber === last ? { over: time - buffer, leaving: time } : null;
+}
 
 /** Activities that are not the planner's choice of venue, so venue checks do not apply. */
 const STRUCTURAL_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
@@ -209,7 +243,7 @@ function checkTravelDays(itinerary: Itinerary, day: DayPlan, items: Timed[], war
   const numbers = itinerary.days.map((d) => d.dayNumber);
   const { arrival, departure } = itinerary.logistics;
   const arrivalAt = day.dayNumber === Math.min(...numbers) ? normalizeTime(arrival.time) : null;
-  const departureAt = day.dayNumber === Math.max(...numbers) ? normalizeTime(departure.time) : null;
+  const home = departureLimit(itinerary.logistics, day.dayNumber, numbers);
 
   for (const { activity, start, end } of items) {
     if (STRUCTURAL_TYPES.has(activity.type)) continue;
@@ -224,16 +258,12 @@ function checkTravelDays(itinerary: Itinerary, day: DayPlan, items: Timed[], war
         });
       }
     }
-    if (departureAt) {
-      const leaving = parseTime(departureAt);
-      const buffer = DEPARTURE_BUFFER_MINUTES[departure.type];
-      if (end > leaving - buffer) {
-        warn(activity.id, {
-          code: 'outside_day_window',
-          severity: end > leaving ? 'error' : 'warn',
-          message: `${quoted(activity.title)} ends at ${clock(end)}, too close to your ${departure.type} at ${departureAt}; allow about ${formatDuration(buffer)}.`,
-        });
-      }
+    if (home && end > home.over) {
+      warn(activity.id, {
+        code: 'outside_day_window',
+        severity: end > home.leaving ? 'error' : 'warn',
+        message: `${quoted(activity.title)} ends at ${clock(end)}, too close to your ${departure.type} at ${clock(home.leaving)}; allow about ${formatDuration(home.leaving - home.over)}.`,
+      });
     }
   }
 }
@@ -311,7 +341,15 @@ function checkHours(
 
 function checkVenues(activities: Activity[], warn: Warn): void {
   for (const activity of activities) {
-    if (!VENUE_TYPES.has(activity.type) || activity.place || activity.verification === 'verified') continue;
+    if (activity.verification === 'verified') continue;
+    // "looked for and not found" or "maybe another one" was said by a check; a note on a stop without
+    // a place is this one's own
+    const known = activity.warnings?.find((w) => w.code === 'unverified_place');
+    if (known && (activity.place || known.severity !== 'info')) {
+      warn(activity.id, known);
+      continue;
+    }
+    if (!VENUE_TYPES.has(activity.type) || activity.place) continue;
     warn(activity.id, {
       code: 'unverified_place',
       severity: 'info',
@@ -366,13 +404,10 @@ function healthScore(warnings: ActivityWarning[], days: number): number {
   return Math.max(0, Math.round(100 - penalty / Math.max(1, Math.sqrt(days / 3))));
 }
 
-export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext = {}): ValidationResult {
-  const prefs = mergePreferences(itinerary.preferences, ctx.preferences);
-  const byActivity: Record<string, ActivityWarning[]> = {};
-  const trip: ActivityWarning[] = [];
-
-  // One warning per code and activity: the most severe, first found on a tie.
-  const warn: Warn = (id, warning) => {
+/** One warning per code and activity: the most severe, first found on a tie. */
+const warnInto =
+  (byActivity: WarningsByActivity): Warn =>
+  (id, warning) => {
     const list = Object.hasOwn(byActivity, id) ? byActivity[id]! : (byActivity[id] = []);
     const existing = list.findIndex((w) => w.code === warning.code);
     if (existing === -1) list.push(warning);
@@ -380,17 +415,37 @@ export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext =
       list[existing] = warning;
   };
 
+function checkDay(
+  itinerary: Itinerary,
+  day: DayPlan,
+  prefs: TravelPreferences,
+  hoursByPlaceId: ValidationContext['hoursByPlaceId'],
+): DayFindings {
+  const byActivity: WarningsByActivity = {};
+  const warn = warnInto(byActivity);
+  const times = timedDay(day.activities);
+  const items = times.filter((t): t is Timed => t !== null);
+  checkOverlaps(items, warn);
+  checkConnections(day.activities, times, prefs, warn);
+  checkTravelDays(itinerary, day, items, warn);
+  checkDayWindow(items, prefs, warn);
+  checkHours(day.date, items, hoursByPlaceId, warn);
+  checkVenues(day.activities, warn);
+  return { byActivity, advice: dayAdvice(day, items, prefs) };
+}
+
+export function validateItinerary(itinerary: Itinerary, ctx: ValidationContext = {}): ValidationResult {
+  const prefs = mergePreferences(itinerary.preferences, ctx.preferences);
+  const byActivity: WarningsByActivity = {};
+  const warn = warnInto(byActivity);
+  const trip: ActivityWarning[] = [];
+
   for (const day of itinerary.days) {
     if (ctx.now && day.date < ctx.now.date) continue;
-    const times = timedDay(day.activities);
-    const items = times.filter((t): t is Timed => t !== null);
-    checkOverlaps(items, warn);
-    checkConnections(day.activities, times, prefs, warn);
-    checkTravelDays(itinerary, day, items, warn);
-    checkDayWindow(items, prefs, warn);
-    checkHours(day.date, items, ctx.hoursByPlaceId, warn);
-    checkVenues(day.activities, warn);
-    trip.push(...dayAdvice(day, items, prefs));
+    const found = ctx.checked?.get(day) ?? checkDay(itinerary, day, prefs, ctx.hoursByPlaceId);
+    ctx.checked?.set(day, found);
+    for (const [id, warnings] of Object.entries(found.byActivity)) for (const w of warnings) warn(id, w);
+    trip.push(...found.advice);
   }
 
   const budget = computeBudget(itinerary);

@@ -126,6 +126,7 @@ export async function* agentLoop(
   const contents: Content[] = toContents({ messages: req.messages, media: req.media });
   const stop = new AbortController();
   const execute = createExecutor(req, logger, stop.signal);
+  const closing = new Set(req.tools.filter((tool) => tool.closing).map((tool) => tool.name));
   let schemaAsText = false;
   let declarations = req.tools.map((tool) => declare(tool, schemaAsText));
   let model: string | undefined;
@@ -231,9 +232,10 @@ export async function* agentLoop(
       }
       contents.push({ role: 'user', parts: responses });
 
-      if (last) {
+      const answered = turn.text.trim() !== '' && calls.every(({ call }) => closing.has(call.name ?? ''));
+      if (last || answered) {
         if (req.signal?.aborted) throw new Failure('aborted');
-        yield finish(turn.text, 'max-steps');
+        yield finish(turn.text, answered ? 'complete' : 'max-steps');
         return;
       }
     }

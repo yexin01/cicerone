@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,6 +159,8 @@ describe('during the trip', () => {
     create();
     open('2026-05-04T07:30:00Z');
     await user.click(plan().getByRole('button', { name: 'Skip Trattoria Mario' }));
+    // The second half of a double click lands on the stop that has taken its place.
+    fireEvent.click(plan().getByRole('button', { name: 'Skip Uffizi' }), { detail: 2 });
     expect(day()).toEqual(['duomo 09:00', 'uffizi 14:30']);
     await user.click(screen.getByRole('button', { name: 'Undo change' }));
     expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
@@ -198,6 +200,28 @@ describe('during the trip', () => {
     expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
   });
 
+  it('calls nothing booked that the traveler still has to book', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T11:00:00Z'); // 13:00, Uffizi is next
+    const uffizi = within(plan().getByText('Uffizi').closest('li')!);
+    expect(uffizi.getByText('Booking needed')).toBeVisible();
+    expect(uffizi.queryByText('Booked')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Running late or changed plans' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
+    expect(sheet.getByText('Booking needed · stays')).toBeVisible();
+    await user.click(sheet.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(next().getByRole('checkbox', { name: 'I have booked it' }));
+    expect(uffizi.getByText('Booked')).toBeVisible();
+    // Once it is over there is nothing left to book.
+    await user.click(next().getByRole('checkbox', { name: 'I have booked it' }));
+    await user.click(uffizi.getByRole('button', { name: 'Done: Uffizi' }));
+    expect(uffizi.queryByText('Booking needed')).not.toBeInTheDocument();
+  });
+
   it('shows what no longer fits and keeps a booking in place', async () => {
     const user = userEvent.setup();
     create(
@@ -208,10 +232,60 @@ describe('during the trip', () => {
     const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
     await user.click(sheet.getByRole('button', { name: '60 min' }));
     expect(sheet.getByText(/would run into “Uffizi” at 14:30, which stays put/)).toBeVisible();
-    expect(sheet.getByRole('radio', { name: 'Do it after the booked stop' })).toBeChecked();
+    expect(sheet.getByRole('radio', { name: 'Do it afterwards' })).toBeChecked();
     await user.click(sheet.getByRole('radio', { name: 'Take it off the plan' }));
     await user.click(sheet.getByRole('button', { name: 'Apply new times' }));
     expect(day()).toEqual(['duomo 09:00', 'uffizi 14:30']);
+  });
+
+  it('re-times around two bookings that are already tight, and moves neither', async () => {
+    const user = userEvent.setup();
+    const leg = (minutes: number) => ({
+      options: [
+        {
+          id: 'walk',
+          mode: 'walk' as const,
+          label: 'Walk',
+          durationMinutes: minutes,
+          source: 'osrm' as const,
+        },
+      ],
+      selectedOptionId: 'walk',
+    });
+    create(
+      withFirstDay(([duomo, lunch, uffizi]) => [
+        { ...duomo!, leg: leg(5) },
+        { ...sampleActivity({ id: 'badia', time: '11:00', title: 'Badia', type: 'culture' }), leg: leg(10) },
+        { ...lunch!, bookingRequired: true, leg: leg(20) },
+        // Ten minutes less than the walk from lunch takes.
+        { ...uffizi!, time: '13:40', bookingRequired: true },
+      ]),
+    );
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: 'Running late or changed plans' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Change of plans' }));
+    await user.click(sheet.getByRole('button', { name: '15 min' }));
+    await user.click(sheet.getByRole('button', { name: 'Apply new times' }));
+    expect(day()).toEqual(['duomo 09:00', 'badia 11:15', 'lunch 12:30', 'uffizi 13:40']);
+  });
+
+  it('moves nothing when a journey turns out longer: it says when to leave', async () => {
+    server.use(
+      http.post(url(API_PATHS.routesLegs), async ({ request }) => {
+        const { legs } = (await request.json()) as { legs: Array<{ id: string }> };
+        const option = { id: 'walk', mode: 'walk', label: 'Walk', durationMinutes: 75, source: 'osrm' };
+        return HttpResponse.json({
+          legs: legs.map(({ id }) => ({ id, options: [option] })),
+          provider: 'osrm',
+        });
+      }),
+    );
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T11:00:00Z'); // 13:00, lunch until 13:30
+    expect(await next().findByText('Leave by 13:15', {}, { timeout: 5000 })).toBeVisible();
+    expect(day()).toEqual(['duomo 09:00', 'lunch 12:30', 'uffizi 14:30']);
   });
 
   it('carries the rest of the day over when the traveler is done', async () => {
@@ -225,6 +299,54 @@ describe('during the trip', () => {
     expect(day(2)).toHaveLength(4);
     await user.click(screen.getByRole('button', { name: 'Undo change' }));
     expect(day()).toHaveLength(3);
+    expect(day(2)).toHaveLength(2);
+  });
+
+  it('carries over a stop nobody has booked yet, if the traveler asks for it', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: "I'm done for today" }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Done for today?' }));
+    const uffizi = dialog.getByRole('checkbox', { name: '14:30 Uffizi' });
+    expect(uffizi).not.toBeChecked();
+    await user.click(uffizi);
+    await user.click(dialog.getByRole('button', { name: 'Move 2 stops to the next day' }));
+    expect(day()).toEqual(['duomo 09:00']);
+    expect(day(2)).toHaveLength(4);
+  });
+
+  it('has nothing to re-time or carry over once every stop is skipped', async () => {
+    const user = userEvent.setup();
+    create(withFirstDay((list) => list.slice(0, 1)));
+    open('2026-05-04T07:30:00Z');
+    await user.click(plan().getByRole('button', { name: 'Skip Duomo' }));
+    for (const name of ['Running late or changed plans', "I'm done for today"]) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+      await user.click(screen.getByRole('button', { name }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+  });
+
+  it('says which stops the next day has no room for, and leaves them', async () => {
+    const user = userEvent.setup();
+    const base = sampleItinerary();
+    const full = sampleActivity({
+      id: 'hike',
+      time: '09:00',
+      title: 'Hike',
+      type: 'nature',
+      durationMinutes: 700,
+    });
+    create({ ...base, days: [base.days[0]!, { ...base.days[1]!, activities: [full] }] });
+    open('2026-05-04T08:30:00Z'); // 10:30
+    await user.click(screen.getByRole('button', { name: "I'm done for today" }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Done for today?' }));
+    expect(dialog.getAllByText(/^No room on .*, so it stays on today's plan\.$/)).toHaveLength(1);
+    await user.click(dialog.getByRole('button', { name: 'Move 1 stop to the next day' }));
+    expect(day()).toEqual(['duomo 09:00', 'lunch 12:30']);
     expect(day(2)).toHaveLength(2);
   });
 
@@ -252,6 +374,41 @@ describe('during the trip', () => {
     expect(asked).not.toContain(API_PATHS.weather);
     expect(asked).not.toContain(API_PATHS.placesSearch);
     server.events.removeAllListeners();
+  });
+
+  it('offers to load the weather again when it did not come', async () => {
+    const user = userEvent.setup();
+    let working = false;
+    server.use(
+      http.get(url(API_PATHS.weather), () =>
+        working
+          ? HttpResponse.json({
+              provider: 'test',
+              days: [
+                {
+                  date: '2026-05-04',
+                  condition: 'snow',
+                  tempMaxC: 1,
+                  tempMinC: -4,
+                  kind: 'forecast',
+                  hourly: [
+                    { time: '09:00', condition: 'cloudy', tempC: 0, precipProbability: 10 },
+                    { time: '11:00', condition: 'snow', tempC: -1, precipProbability: 80 },
+                  ],
+                },
+              ],
+            })
+          : HttpResponse.json({ error: 'upstream' }, { status: 400 }),
+      ),
+    );
+    create();
+    open('2026-05-04T07:30:00Z');
+    const weather = within(screen.getByRole('region', { name: 'Weather' }));
+    expect(await weather.findByText('The forecast could not be loaded.')).toBeVisible();
+    working = true;
+    await user.click(weather.getByRole('button', { name: 'Try again' }));
+    expect(await weather.findByText('Snow likely from 11:00: dress warmly.')).toBeVisible();
+    expect(weather.queryByText(/umbrella/)).not.toBeInTheDocument();
   });
 
   it('gives no hour by hour from what is merely usual for the date', async () => {
@@ -291,20 +448,26 @@ describe('during the trip', () => {
 });
 
 describe('near me', () => {
-  const watch = () => {
+  /** The first position comes at once, unless there is none; `moveTo` brings the next ones. */
+  const watch = (first: { lat: number; accuracy?: number } | null = { lat: 43.77 }) => {
     const clearWatch = vi.fn();
-    const watchPosition = vi.fn((found: PositionCallback) => {
-      found({
-        coords: { latitude: 43.77, longitude: 11.25, accuracy: 10 },
+    let report: PositionCallback = () => undefined;
+    const moveTo = ({ lat, accuracy = 10 }: { lat: number; accuracy?: number }) =>
+      report({
+        coords: { latitude: lat, longitude: 11.25, accuracy },
         timestamp: Date.parse('2026-05-04T07:30:00Z'),
       } as GeolocationPosition);
+    const watchPosition = vi.fn((found: PositionCallback, failed: PositionErrorCallback) => {
+      report = found;
+      if (first) moveTo(first);
+      else failed({ code: 3, PERMISSION_DENIED: 1 } as GeolocationPositionError);
       return 1;
     });
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,
       value: { watchPosition, clearWatch, getCurrentPosition: vi.fn() },
     });
-    return { watchPosition, clearWatch };
+    return { watchPosition, clearWatch, moveTo };
   };
 
   const searches: URL[] = [];
@@ -341,12 +504,13 @@ describe('near me', () => {
     expect(searches[0]!.searchParams.get('openNow')).toBe('true');
     expect(watchPosition).not.toHaveBeenCalled();
 
-    await user.click(within(card).getByRole('button', { name: 'Add Caffè Gilli to today' }));
+    await user.dblClick(within(card).getByRole('button', { name: 'Add Caffè Gilli to today' }));
     await waitFor(() => expect(plan().getByText('Caffè Gilli')).toBeVisible());
-    const added = stored().days[0]!.activities.find((a) => a.title === 'Caffè Gilli')!;
+    const [added, ...again] = stored().days[0]!.activities.filter((a) => a.title === 'Caffè Gilli');
+    expect(again).toEqual([]);
     expect(added).toMatchObject({ type: 'food', place: { provider: 'osm', id: 'osm:node/7' } });
     // After the visit that is under way, and the walk there.
-    expect(added.time > '10:00' && added.time < '12:30').toBe(true);
+    expect(added!.time > '10:00' && added!.time < '12:30').toBe(true);
   });
 
   it('asks for the location only on request and forgets it on leaving', async () => {
@@ -366,19 +530,62 @@ describe('near me', () => {
     expect(useUiStore.getState().userLocation).toBeNull();
   });
 
-  it('does not use a position shared elsewhere until asked here', () => {
+  it('does not use a position shared elsewhere, before or after being asked for one here', async () => {
+    const user = userEvent.setup();
+    watch(null);
     useUiStore.getState().setUserLocation({
-      location: { lat: 1, lng: 2 },
+      location: { lat: 43.8, lng: 11.2 },
       at: '2026-05-04T07:00:00Z',
     });
     create();
     open('2026-05-04T07:30:00Z');
-    expect(screen.getByRole('button', { name: 'Use my location' })).toBeVisible();
     expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    expect(screen.getByText('Your location could not be determined. Please try again.')).toBeVisible();
+    expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+  });
+
+  it('searches again once the traveler has moved on, not with every position', async () => {
+    const user = userEvent.setup();
+    const { moveTo } = watch();
+    create();
+    open('2026-05-04T07:30:00Z');
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    await user.click(screen.getByRole('button', { name: 'Coffee' }));
+    await waitFor(() => expect(searches).toHaveLength(1));
+    for (const lat of [43.7702, 43.7698, 43.7701]) act(() => moveTo({ lat }));
+    await screen.findByRole('article', { name: 'Caffè Gilli' });
+    expect(searches).toHaveLength(1);
+    act(() => moveTo({ lat: 43.774 }));
+    await waitFor(() => expect(searches).toHaveLength(2));
+    expect(searches[1]!.searchParams.get('lat')).toBe('43.774');
+  });
+
+  it('says when the position is too rough to be of use, and takes a better one', async () => {
+    const user = userEvent.setup();
+    const { moveTo } = watch({ lat: 43.77, accuracy: 5200 });
+    create();
+    open('2026-05-04T07:30:00Z');
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    expect(screen.getByText(/only known to within 5\.2 km/)).toBeVisible();
+    expect(next().queryByText(/from where you are/)).not.toBeInTheDocument();
+    act(() => moveTo({ lat: 43.77, accuracy: 15 }));
+    expect(next().getByText(/from where you are/)).toBeVisible();
   });
 });
 
 describe('travel and stay', () => {
+  it('looks for a stay known only by name in the city of the trip', () => {
+    const base = sampleItinerary();
+    create({
+      ...base,
+      logistics: { ...base.logistics, accommodation: { name: 'Hotel Roma', address: '' } },
+    });
+    open('2026-05-04T07:30:00Z');
+    const link = screen.getByRole('link', { name: /Directions back to your stay/ });
+    expect(new URL(link.getAttribute('href')!).searchParams.get('destination')).toBe('Hotel Roma, Florence');
+  });
+
   it('shows nothing when the trip says neither where one stays nor how one arrives', () => {
     const base = sampleItinerary();
     create({
@@ -409,6 +616,44 @@ describe('before and after the trip', () => {
     await user.click(list.getByRole('checkbox', { name: 'Uffizi' }));
     expect(list.getByText('Bookings (1 of 1 made)')).toBeVisible();
     expect(list.getByRole('link', { name: 'Open the briefing' })).toHaveAttribute('href', `/trip/${TRIP}`);
+  });
+
+  it('leaves what is booked at its time when the plan changes', async () => {
+    const user = userEvent.setup();
+    create(
+      withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, bookingRequired: true } : a))),
+    );
+    open('2026-04-20T10:00:00Z');
+    const booked = screen.getByRole('checkbox', { name: /^Uffizi/ });
+    // In the plan, lunch takes two and a half hours longer.
+    const longerLunch = () => {
+      const patch = { durationMinutes: 210 };
+      act(() => {
+        useTripsStore
+          .getState()
+          .applyOps(TRIP, [{ op: 'update_activity', activityId: 'lunch', patch }], { source: 'user' });
+      });
+    };
+    await user.click(booked);
+    longerLunch();
+    expect(day()).toContain('uffizi 14:30');
+
+    act(() => void useTripsStore.getState().undo(TRIP));
+    await user.click(booked);
+    longerLunch();
+    expect(day()).not.toContain('uffizi 14:30');
+  });
+
+  it('leaves a lock that was there before the tick when the tick is taken back', async () => {
+    const user = userEvent.setup();
+    const ticket = { bookingRequired: true, isLocked: true };
+    create(withFirstDay((list) => list.map((a) => (a.id === 'uffizi' ? { ...a, ...ticket } : a))));
+    open('2026-04-20T10:00:00Z');
+    const booked = screen.getByRole('checkbox', { name: /^Uffizi/ });
+    await user.click(booked);
+    await user.click(booked);
+    expect(booked).not.toBeChecked();
+    expect(stored().days[0]!.activities.find((a) => a.id === 'uffizi')?.isLocked).toBe(true);
   });
 
   it('sums the trip up afterwards', () => {

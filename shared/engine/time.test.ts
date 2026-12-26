@@ -65,11 +65,12 @@ describe('normalizeTime', () => {
     ['21h', '21:00'],
     ['noon', '12:00'],
     [' Midnight ', '00:00'],
+    ['24:00', '00:00'],
   ])('reads %s as %s', (input, expected) => {
     expect(normalizeTime(input)).toBe(expected);
   });
 
-  it.each(['', '9', '25:00', '12:75', '13pm', '0am', 'soon', '9:00 - 11:00', '9999'])(
+  it.each(['', '9', '24:01', '25:00', '12:75', '13pm', '0am', 'soon', '9:00 - 11:00', '9999'])(
     'rejects %j',
     (input) => {
       expect(normalizeTime(input)).toBeNull();

@@ -38,11 +38,10 @@ async function drain<T>(turn: AsyncGenerator<unknown, T>): Promise<T> {
 }
 
 function textResult(turn: CompletedTurn, stats: CallStats): LlmTextResult {
-  const { text, sources, places, searchQueries, searchEntryPointHtml, model } = turn;
+  const { text, sources, searchQueries, searchEntryPointHtml, model } = turn;
   return {
     text,
     sources,
-    places,
     ...(searchQueries ? { searchQueries } : {}),
     ...(searchEntryPointHtml ? { searchEntryPointHtml } : {}),
     model,
@@ -135,9 +134,6 @@ export function createGeminiProvider(
     if (grounding?.googleSearch && !env.geminiSearchGrounding) {
       throw new LlmError('grounding_unavailable', 'Google Search grounding is switched off on this server.');
     }
-    if (grounding?.googleMaps && !env.geminiMapsGrounding) {
-      throw new LlmError('grounding_unavailable', 'Google Maps grounding is switched off on this server.');
-    }
   }
 
   function textSpec(req: LlmBaseRequest, stats: CallStats, streamed: boolean): TurnSpec {
@@ -169,9 +165,6 @@ export function createGeminiProvider(
   }
 
   async function object<T>(req: LlmObjectRequest<T>, stats: CallStats): Promise<LlmObjectResult<T>> {
-    if (req.grounding?.googleMaps) {
-      throw new LlmError('unsupported', 'Structured output cannot be combined with Google Maps grounding.');
-    }
     assertAllowed(req);
     const schema = toGeminiSchema(req.schema);
     const { tools, toolConfig } = groundingTools(req);

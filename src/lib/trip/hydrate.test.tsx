@@ -14,7 +14,13 @@ import {
   verifyResponse,
 } from '../../test/msw/server.ts';
 import { useTripsStore } from '../stores/trips.ts';
-import { hydrateTrip, useActivityCheck, useHydrationStore, useTripHydration } from './hydrate.ts';
+import {
+  EDIT_CHECK_DEBOUNCE_MS,
+  hydrateTrip,
+  useActivityCheck,
+  useHydrationStore,
+  useTripHydration,
+} from './hydrate.ts';
 import { syncLegs } from './legSync.ts';
 
 const server = setupMswServer();
@@ -312,12 +318,227 @@ describe('useTripHydration', () => {
     expect(trips().trips[id]?.verifiedAt).toBeUndefined();
   });
 
+  it('checks again on new dates, also when they are taken back', async () => {
+    const { seen } = watch();
+    const id = create();
+    const { result } = renderHook(() => useTripHydration(id), { wrapper: StrictMode });
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    const patch = { startDate: '2026-05-11' };
+    act(() => void trips().applyOps(id, [{ op: 'update_trip', patch }], { source: 'user', label: 'x' }));
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1]!.days.map((d) => d.date)).toEqual(['2026-05-11', '2026-05-12']);
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    act(() => void trips().undo(id));
+    await waitFor(() => expect(seen).toHaveLength(3));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    // days that are over have no opening hours worth asking for
+    const past = { startDate: '2026-04-01' };
+    act(
+      () => void trips().applyOps(id, [{ op: 'update_trip', patch: past }], { source: 'user', label: 'x' }),
+    );
+    await delay(50);
+    expect(seen).toHaveLength(3);
+  });
+
   it('starts when a trip appears', async () => {
     const { seen } = watch();
     const { result } = renderHook(() => useTripHydration('trip-florence'));
     expect(seen).toHaveLength(0);
     act(() => void create());
     await waitFor(() => expect(result.current.status).toBe('done'));
+  });
+});
+
+describe('a stop that an edit has changed', () => {
+  const soon = { timeout: EDIT_CHECK_DEBOUNCE_MS + 2000 };
+  const place = { provider: 'osm' as const, id: 'osm:way/1', name: 'Uffizi' };
+
+  /** The sample trip, checked a day ago, with a place for the museum, open on its page. */
+  function openTrip(changes: Partial<Itinerary> = {}) {
+    const itinerary = sampleItinerary({ verifiedAt: '2026-05-01T00:00:00Z', ...changes });
+    for (const stop of itinerary.days.flatMap((d) => d.activities)) {
+      if (stop.id === 'uffizi') Object.assign(stop, { place, verification: 'verified' });
+    }
+    const id = create(itinerary);
+    const view = renderHook(() => useTripHydration(id), { wrapper: StrictMode });
+    return { id, ...view };
+  }
+
+  /** The museum is closed on the second day of the trip. */
+  function closedOnDayTwo(fail: () => boolean = () => false) {
+    const asked: Array<string[] | undefined> = [];
+    server.use(
+      http.post(url(API_PATHS.tripsVerify), async ({ request }) => {
+        const { itinerary, activityIds } = VerifyRequestSchema.parse(await request.json());
+        asked.push(activityIds);
+        if (fail()) return new HttpResponse(null, { status: 502 });
+        const secondDay = itinerary.days[1]!.activities.some((a) => a.id === 'uffizi');
+        const answer = verifyResponse(itinerary, () =>
+          secondDay
+            ? { place, warnings: [warning], openAtScheduledTime: false, hoursForDay: 'Mon closed' }
+            : { place, openAtScheduledTime: true, hoursForDay: 'Sun 09:00-18:00' },
+        );
+        return HttpResponse.json({
+          ...answer,
+          checks: answer.checks.filter((c) => activityIds?.includes(c.activityId) ?? true),
+        });
+      }),
+    );
+    return asked;
+  }
+
+  const move = (id: string, toDayNumber: number) =>
+    act(
+      () =>
+        void trips().applyOps(id, [{ op: 'move_activity', activityId: 'uffizi', toDayNumber }], {
+          source: 'user',
+        }),
+    );
+
+  it('is asked about on its own, and called closed where it is now', async () => {
+    const asked = closedOnDayTwo();
+    const { id } = openTrip();
+    move(id, 2);
+    expect(stopOf(id, 'uffizi').warnings ?? []).not.toContainEqual(warning);
+    await waitFor(() => expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning), soon);
+    expect(asked).toEqual([['uffizi']]);
+    expect(renderHook(() => useActivityCheck(id, 'uffizi')).result.current?.openAtScheduledTime).toBe(false);
+    // the trip as a whole was not checked, and there is nothing more to undo than the move
+    expect(trips().trips[id]?.verifiedAt).toBe('2026-05-01T00:00:00Z');
+    expect(trips().history[id]?.past).toHaveLength(1);
+    act(() => void trips().undo(id));
+    expect(stopOf(id, 'uffizi').warnings ?? []).not.toContainEqual(warning);
+  });
+
+  it('is asked about again when it is moved back by hand', async () => {
+    const asked = closedOnDayTwo();
+    const { id } = openTrip();
+    move(id, 2);
+    await waitFor(() => expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning), soon);
+    move(id, 1);
+    move(id, 2);
+    expect(stopOf(id, 'uffizi').warnings ?? []).not.toContainEqual(warning);
+    await waitFor(() => expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning), soon);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('waits for the next edit after a failure, without a word', async () => {
+    let down = true;
+    const asked = closedOnDayTwo(() => down);
+    const { id } = openTrip();
+    move(id, 2);
+    await waitFor(() => expect(asked).toHaveLength(1), soon);
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toHaveLength(1);
+    expect(status(id)).toMatchObject({ status: 'idle', error: null });
+
+    down = false;
+    act(
+      () =>
+        void trips().applyOps(
+          id,
+          [{ op: 'update_activity', activityId: 'uffizi', patch: { durationMinutes: 90 } }],
+          { source: 'user' },
+        ),
+    );
+    await waitFor(() => expect(stopOf(id, 'uffizi').warnings).toContainEqual(warning), soon);
+    expect(asked).toEqual([['uffizi'], ['uffizi']]);
+  });
+
+  it('is left alone on a day that is over', async () => {
+    vi.setSystemTime(new Date('2026-05-20T12:00:00Z'));
+    const asked = closedOnDayTwo();
+    const { id } = openTrip({ verifiedAt: '2026-05-19T00:00:00Z' });
+    move(id, 2);
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe('a stay that was typed in', () => {
+  const soon = { timeout: EDIT_CHECK_DEBOUNCE_MS + 2000 };
+  const position = { lat: 43.7687, lng: 11.2531 };
+  const place = { provider: 'osm' as const, id: 'osm:node/7', name: 'Hotel Arno' };
+  const stayOf = (id: string) => trips().trips[id]!.logistics.accommodation;
+
+  function openTrip(name = '') {
+    const { logistics } = sampleItinerary();
+    const id = create(
+      sampleItinerary({
+        verifiedAt: '2026-05-01T00:00:00Z',
+        logistics: { ...logistics, accommodation: { name, address: '' } },
+      }),
+    );
+    return { id, ...renderHook(() => useTripHydration(id), { wrapper: StrictMode }) };
+  }
+
+  /** What was asked about, by the stay's name; only `Hotel Arno` is on the map. */
+  function onlyArno(wait: () => Promise<void> = () => Promise.resolve()) {
+    const asked: Array<[name: string, activityIds: string[] | undefined, stay: boolean | undefined]> = [];
+    server.use(
+      http.post(url(API_PATHS.tripsVerify), async ({ request }) => {
+        const { itinerary, activityIds, stay } = VerifyRequestSchema.parse(await request.json());
+        const { name } = itinerary.logistics.accommodation;
+        asked.push([name, activityIds, stay]);
+        await wait();
+        const found = name === place.name ? { stayCoordinates: position, stayPlace: place } : {};
+        return HttpResponse.json({
+          ...verifyResponse(itinerary),
+          checks: [],
+          verifiedAt: undefined,
+          ...found,
+        });
+      }),
+    );
+    return asked;
+  }
+
+  const stayAt = (id: string, name: string, address = '') =>
+    act(() => {
+      const logistics = { ...trips().trips[id]!.logistics, accommodation: { name, address } };
+      trips().applyOps(id, [{ op: 'update_trip', patch: { logistics } }], { source: 'user' });
+    });
+
+  it('is looked for once it is known, without a step to undo', async () => {
+    const asked = onlyArno();
+    const { id } = openTrip();
+    stayAt(id, 'Hotel Arno', 'Lungarno 1');
+    await waitFor(() => expect(stayOf(id).coordinates).toEqual(position), soon);
+    expect(stayOf(id)).toEqual({ name: 'Hotel Arno', address: 'Lungarno 1', coordinates: position, place });
+    expect(asked).toEqual([['Hotel Arno', [], true]]);
+    expect(trips().trips[id]?.verifiedAt).toBe('2026-05-01T00:00:00Z');
+    expect(trips().history[id]?.past).toHaveLength(1);
+    act(() => void trips().undo(id));
+    act(() => void trips().redo(id));
+    expect(stayOf(id).coordinates).toEqual(position);
+  });
+
+  it('is asked about once when nobody knows it, and not at all when the trip is just opened', async () => {
+    const asked = onlyArno();
+    const { id } = openTrip('Casa Nostra');
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toEqual([]);
+    stayAt(id, 'Casa Mia');
+    await waitFor(() => expect(asked).toEqual([['Casa Mia', [], true]]), soon);
+    await delay(EDIT_CHECK_DEBOUNCE_MS + 300);
+    expect(asked).toHaveLength(1);
+    expect(stayOf(id).coordinates).toBeUndefined();
+  });
+
+  it('gets no position that was found for another one', async () => {
+    const hold = gate();
+    const asked = onlyArno(() => hold.promise);
+    const { id } = openTrip();
+    stayAt(id, 'Hotel Arno');
+    await waitFor(() => expect(asked).toHaveLength(1), soon);
+    stayAt(id, 'Casa Mia');
+    hold.release();
+    await waitFor(() => expect(asked).toHaveLength(2), soon);
+    await delay(100);
+    expect(stayOf(id)).toEqual({ name: 'Casa Mia', address: '' });
   });
 });
 

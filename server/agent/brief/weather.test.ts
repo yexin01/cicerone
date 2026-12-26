@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '../../../shared/engine/time.ts';
 import type { DailyWeather } from '../../../shared/schemas.ts';
+import { stubFetch, testContext } from '../../providers/routing/__fixtures__/context.ts';
+import { archiveResponse } from '../../providers/weather/__fixtures__/archive.ts';
+import { createOpenMeteoWeather } from '../../providers/weather/openMeteo.ts';
 import { monthWeatherNote, packingWeather } from './weather.ts';
 
 function days(
@@ -58,6 +61,30 @@ describe('the weather line of an idea', () => {
       'metric',
     );
     expect(note).toBe('Typical for May: days around 21°C, nights around 11°C, mostly dry.');
+  });
+
+  it.each([
+    [3, 'mostly dry'],
+    [15, 'rain on a few days'],
+    [33, 'rain on several days'],
+    [70, 'rain on most days'],
+  ])('counts typical days with rain on %i%% of them as "%s"', (precipProbability, words) => {
+    expect(monthWeatherNote(days('climate', 30, { precipProbability }), 'metric')).toContain(`, ${words}.`);
+  });
+
+  it('calls a month dry that has one wet day every year', async () => {
+    stubFetch(({ url }) => {
+      const answer = archiveResponse(url);
+      const { daily, utc_offset_seconds: offset } = answer;
+      const dates = daily.time.map((t) => new Date((t + offset) * 1000).getUTCDate());
+      return { ...answer, daily: { ...daily, precipitation_sum: dates.map((d) => (d === 10 ? 12 : 0)) } };
+    });
+    const july = await createOpenMeteoWeather(testContext()).getDaily({
+      location: { lat: 41.9, lng: 12.5 },
+      start: '2027-07-01',
+      end: '2027-07-31',
+    });
+    expect(monthWeatherNote(july, 'metric')).toMatch(/^Typical for July: .*, mostly dry\.$/);
   });
 
   it('says forecast when that is what it has', () => {

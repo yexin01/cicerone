@@ -247,7 +247,6 @@ export function createMockLlm(handlers: MockHandlers, opts: { delayMs?: number }
     return {
       text: '',
       sources: [],
-      places: [],
       model: MODELS[req.tier],
       ...(req.grounding?.googleSearch ? DEMO_GROUNDING : {}),
       ...(typeof output === 'string' ? { text: output } : output),
@@ -278,7 +277,6 @@ export function createMockLlm(handlers: MockHandlers, opts: { delayMs?: number }
         object: parsed.data,
         rawText: JSON.stringify(value),
         sources: [],
-        places: [],
         model: MODELS[req.tier],
       };
     },

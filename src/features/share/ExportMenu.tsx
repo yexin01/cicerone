@@ -8,26 +8,33 @@ import {
   MapPinned,
   Printer,
 } from 'lucide-react';
-import { lazy, Suspense, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useLocation } from 'wouter';
-import { Button, Menu, MenuItem, MenuSeparator, toast } from '../../components/ui/index.ts';
-import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
+import {
+  Button,
+  DialogUnavailable,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  onDemand,
+  toast,
+} from '../../components/ui/index.ts';
+import { useTrip, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits } from '../../lib/stores/ui.ts';
 import { copyText } from './model/clipboard.ts';
 import { downloadFile, type FileContent } from './model/download.ts';
-import {
-  backupFile,
-  calendarFile,
-  geoAvailability,
-  markdownFile,
-  markdownText,
-} from './model/exportFiles.ts';
+import { backupFile, calendarFile, geoAvailability, markdownFile, planText } from './model/exportFiles.ts';
+import { privateInText } from './model/privacy.ts';
 import { requestPrint } from './model/printRequest.ts';
 
-const MapsDialog = lazy(() => import('./export/MapsDialog.tsx').then((m) => ({ default: m.MapsDialog })));
-const MapFilesDialog = lazy(() =>
-  import('./export/MapFilesDialog.tsx').then((m) => ({ default: m.MapFilesDialog })),
-);
+const MapsDialog = onDemand(() => import('./export/MapsDialog.tsx').then((m) => m.MapsDialog), {
+  Unavailable: DialogUnavailable,
+});
+const MapFilesDialog = onDemand(() => import('./export/MapFilesDialog.tsx').then((m) => m.MapFilesDialog), {
+  Unavailable: DialogUnavailable,
+});
+
+const listed = new Intl.ListFormat('en', { type: 'conjunction' });
 
 /** Text in a menu that is not an item; items it explains point at it. */
 function Note({ id, children }: { id: string; children: string }) {
@@ -46,6 +53,7 @@ function save(file: FileContent, hint?: string): void {
 export function ExportMenu({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
   const borrowed = useTripMeta(tripId)?.ephemeral === true;
+  const sentId = useTripsStore((s) => s.ephemeralSources[tripId]?.source.id);
   const units = useDistanceUnits();
   const [, navigate] = useLocation();
   const [dialog, setDialog] = useState<'maps' | 'files' | null>(null);
@@ -58,8 +66,14 @@ export function ExportMenu({ tripId }: { tripId: string }) {
   const noMapFiles = !empty && placed === 0;
 
   const copy = async () => {
-    if (await copyText(markdownText(trip, units))) {
-      toast.success('Plan copied', { description: 'Paste it into notes, mail or a chat.' });
+    const told = borrowed ? [] : privateInText(trip);
+    if (await copyText(planText(trip, units))) {
+      toast.success('Plan copied', {
+        description:
+          told.length > 0
+            ? `It includes ${listed.format(told)}. To send the plan without that, use Share.`
+            : 'Paste it into notes, mail or a chat.',
+      });
     } else {
       save(markdownFile(trip, units), 'This browser did not allow copying, so here is the file instead.');
     }
@@ -84,7 +98,11 @@ export function ExportMenu({ tripId }: { tripId: string }) {
           icon={<CalendarPlus aria-hidden="true" />}
           disabled={empty}
           aria-describedby={footId}
-          onSelect={() => save(calendarFile(trip), 'Open it to add the stops to your calendar.')}
+          onSelect={() =>
+            void calendarFile(trip, sentId).then((file) =>
+              save(file, 'Open it to add the stops to your calendar.'),
+            )
+          }
         >
           Calendar (.ics)
         </MenuItem>
@@ -108,7 +126,11 @@ export function ExportMenu({ tripId }: { tripId: string }) {
           </MenuItem>
         )}
         <MenuSeparator />
-        <MenuItem icon={<ClipboardCopy aria-hidden="true" />} onSelect={() => void copy()}>
+        <MenuItem
+          icon={<ClipboardCopy aria-hidden="true" />}
+          aria-describedby={footId}
+          onSelect={() => void copy()}
+        >
           Copy as text
         </MenuItem>
         <MenuItem
@@ -127,6 +149,7 @@ export function ExportMenu({ tripId }: { tripId: string }) {
         </MenuItem>
         <MenuItem
           icon={<Printer aria-hidden="true" />}
+          aria-describedby={footId}
           onSelect={() => {
             requestPrint(tripId);
             navigate(`/trip/${tripId}/print`);
@@ -140,13 +163,11 @@ export function ExportMenu({ tripId }: { tripId: string }) {
             ? 'Add a stop to make a calendar or map files.'
             : borrowed
               ? 'Files and printouts hold what the sender shared.'
-              : 'Files and printouts keep your notes and bookings. To send the plan without them, use Share.'}
+              : 'Text, files and printouts keep your notes and bookings. To send the plan without them, use Share.'}
         </Note>
       </Menu>
-      <Suspense fallback={null}>
-        {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-        {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
-      </Suspense>
+      {dialog === 'maps' ? <MapsDialog trip={trip} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'files' ? <MapFilesDialog trip={trip} onClose={() => setDialog(null)} /> : null}
     </>
   );
 }

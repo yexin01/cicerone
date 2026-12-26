@@ -3,6 +3,7 @@
  * `computeBudget`, run on the part in question, so the panel cannot disagree with the header.
  */
 
+import { claimsAPlace, isPriceKnown } from '../../../lib/trip/selectors.ts';
 import { computeBudget, type BudgetSummary } from '../../../../shared/engine/budget.ts';
 import type { ActivityType, DayPlan, Itinerary } from '../../../../shared/schemas.ts';
 
@@ -35,6 +36,8 @@ export interface Breakdown {
   types: TypeAmounts[];
   /** The budget spread evenly over the days; `null` without a budget. */
   dailyShare: number | null;
+  /** Places to visit whose price nobody knows: the totals leave them out. */
+  unpriced: number;
 }
 
 const withoutPaid = (days: DayPlan[]): DayPlan[] =>
@@ -78,5 +81,8 @@ export function breakdownOf(trip: Itinerary): Breakdown {
     .filter((t) => t.planned > 0 || t.expected > 0 || t.recorded > 0)
     .sort((a, b) => b.expected - a.expected || b.planned - a.planned);
 
-  return { summary, days, types, dailyShare };
+  const unpriced = stops.filter(
+    (a) => claimsAPlace(a.type) && a.actualCost === undefined && !isPriceKnown(a),
+  ).length;
+  return { summary, days, types, dailyShare, unpriced };
 }

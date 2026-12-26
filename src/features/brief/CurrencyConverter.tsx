@@ -21,6 +21,9 @@ interface Rate {
 
 const significant = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 });
 
+/** A round amount worth about ten units of the other money: 10 rupiah would convert to nothing. */
+const roundAmount = (perUnit: number) => 10 ** Math.max(1, Math.round(Math.log10(10 * perUnit)));
+
 export function CurrencyConverter({ currency, home }: { currency: Currency; home: string | undefined }) {
   const local = currency.code.toUpperCase();
   if (!home) {
@@ -42,7 +45,7 @@ export function CurrencyConverter({ currency, home }: { currency: Currency; home
 function Converter({ currency, local, home }: { currency: Currency; local: string; home: string }) {
   const query = useFx(home, local);
   const [fromHome, setFromHome] = useState(false);
-  const [text, setText] = useState('10');
+  const [typed, setTyped] = useState<string>();
 
   const saved: Rate | undefined =
     currency.rate !== undefined && currency.rateDate && currency.homeCurrency?.toUpperCase() === home
@@ -71,6 +74,7 @@ function Converter({ currency, local, home }: { currency: Currency; local: strin
   }
 
   const [from, to] = fromHome ? [home, local] : [local, home];
+  const text = typed ?? String(roundAmount(fromHome ? 1 / rate.rate : rate.rate));
   const amount = parseLocalizedNumber(text);
   const result = amount === null ? null : fromHome ? amount * rate.rate : amount / rate.rate;
 
@@ -78,7 +82,7 @@ function Converter({ currency, local, home }: { currency: Currency; local: strin
     <div role="group" aria-label="Currency converter" className="flex flex-col gap-1.5">
       <div className="flex items-end gap-2">
         <Field label={`Amount in ${from}`} className="w-32 shrink-0">
-          <Input inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
+          <Input inputMode="decimal" value={text} onChange={(e) => setTyped(e.target.value)} />
         </Field>
         <IconButton
           label={`Convert from ${to} instead`}

@@ -1,4 +1,4 @@
-import { Field, Input, Select } from '../../../components/ui/index.ts';
+import { Field, Select, TimeInput } from '../../../components/ui/index.ts';
 import { paceSettings } from '../../../../shared/personalization.ts';
 import { AVOID_OPTIONS, DIETARY_OPTIONS } from '../../../../shared/profile.ts';
 import type { Mobility, TravelMode } from '../../../../shared/schemas.ts';
@@ -20,13 +20,13 @@ export function DailyNeeds({ form }: { form: FormApi }) {
       <div className="flex flex-wrap gap-4">
         <div className="flex min-w-32 flex-1 flex-col gap-1.5">
           <Field label="Days start">
-            <Input type="time" value={value.dayStart} onChange={(e) => time('dayStart', e.target.value)} />
+            <TimeInput value={value.dayStart} onValueChange={(next) => time('dayStart', next)} />
           </Field>
           <ProfileMarker form={form} field="dayStart" name="day start" />
         </div>
         <div className="flex min-w-32 flex-1 flex-col gap-1.5">
           <Field label="Days end" error={errors.dayEnd}>
-            <Input type="time" value={value.dayEnd} onChange={(e) => time('dayEnd', e.target.value)} />
+            <TimeInput value={value.dayEnd} onValueChange={(next) => time('dayEnd', next)} />
           </Field>
           <ProfileMarker form={form} field="dayEnd" name="day end" />
         </div>

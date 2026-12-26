@@ -36,7 +36,8 @@ function toLeg(options: TransportOption[], ctx: TravelContext, computedAt?: stri
   return { options: usable, selectedOptionId: selected.id, ...(computedAt ? { computedAt } : {}) };
 }
 
-function estimate(
+/** From the distance on the map: what is known without asking the routing service. */
+export function estimatedLeg(
   from: Activity,
   to: Activity,
   ctx: TravelContext,
@@ -54,19 +55,12 @@ function estimate(
   );
 }
 
-function withLeg(activity: Activity, leg: TravelLeg | undefined): Activity {
+export function withLeg(activity: Activity, leg: TravelLeg | undefined): Activity {
+  if (activity.leg === leg) return activity;
   const next = { ...activity };
   if (leg) next.leg = leg;
   else delete next.leg;
   return next;
-}
-
-/** Map-distance legs: enough to compare candidate orders without asking the routing service. */
-export function withEstimatedLegs(activities: Activity[], ctx: TravelContext): Activity[] {
-  return activities.map((activity, i) => {
-    const next = activities[i + 1];
-    return withLeg(activity, next && estimate(activity, next, ctx));
-  });
 }
 
 /**
@@ -106,7 +100,8 @@ export async function withRoutedLegs(
   activities: Activity[],
   date: string,
   ctx: TravelContext,
-  ms: number,
+  /** What the next request may take; 0 when there is no time left for one. */
+  ms: () => number,
   signal: AbortSignal,
 ): Promise<{ activities: Activity[]; estimated: number }> {
   const computedAt = deps.now().toISOString();
@@ -114,6 +109,7 @@ export async function withRoutedLegs(
   const options = new Map<number, TransportOption[]>();
 
   for (const [start, end] of locatedRuns(activities)) {
+    if (ms() <= 0) break;
     const points = activities.slice(start, end).map((a) => ({
       location: a.coordinates,
       ...(a.place?.provider === 'google' ? { placeId: a.place.id } : {}),
@@ -131,7 +127,7 @@ export async function withRoutedLegs(
           signal: s,
         }),
       [] as TransportOption[][],
-      ms,
+      ms(),
       signal,
     );
     legs.forEach((leg, i) => options.set(start + i, leg));
@@ -141,7 +137,7 @@ export async function withRoutedLegs(
   const result = activities.map((activity, i) => {
     const next = activities[i + 1];
     if (!next) return withLeg(activity, undefined);
-    const leg = toLeg(options.get(i) ?? [], ctx, computedAt) ?? estimate(activity, next, ctx, computedAt);
+    const leg = toLeg(options.get(i) ?? [], ctx, computedAt) ?? estimatedLeg(activity, next, ctx, computedAt);
     // the routing service may itself have fallen back to an estimate
     if (leg?.options.find((o) => o.id === leg.selectedOptionId)?.source === 'estimate') estimated++;
     return withLeg(activity, leg);

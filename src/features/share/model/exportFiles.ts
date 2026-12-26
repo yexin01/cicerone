@@ -4,11 +4,11 @@
  * traveler's own copy to restore from, and follows the rules of what the browser keeps.
  */
 
-import { toGeoJson, toGpx, toKml, toMarkdown } from '../../../../shared/exports.ts';
+import { toGeoJson, toGpx, toKml, toMarkdown, toPlainText } from '../../../../shared/exports.ts';
 import type { GeoExport } from '../../../../shared/exports.ts';
 import { buildIcs } from '../../../../shared/ics.ts';
 import { isValidCoordinates } from '../../../../shared/links.ts';
-import type { Activity, Itinerary } from '../../../../shared/schemas.ts';
+import type { Activity, Itinerary, LatLng } from '../../../../shared/schemas.ts';
 import type { ShareOptions } from '../../../../shared/share.ts';
 import { isGooglePlace, sanitizeForSharing } from '../../../../shared/storage.ts';
 import { tripName } from '../../../lib/trip/labels.ts';
@@ -26,11 +26,25 @@ const GEO: Record<GeoFormat, { build: (trip: Itinerary) => GeoExport; type: stri
 
 const named = (trip: Itinerary, extension: string) => fileName(tripName(trip), extension);
 
-export function calendarFile(trip: Itinerary): FileContent {
+/** The zone at a point: a table of 30 kB, fetched when first needed. */
+const loadZones = () =>
+  import('@photostructure/tz-lookup').then(
+    ({ default: lookup }) =>
+      ({ lat, lng }: LatLng) =>
+        lookup(lat, lng),
+  );
+
+/**
+ * `id` is what the entries are known by. A shared trip gets a new one each time it is opened, so pass
+ * the one it was sent with, or a second import doubles every entry.
+ */
+export async function calendarFile(trip: Itinerary, id = trip.id): Promise<FileContent> {
+  // Without the table every stop has the zone of the trip, which is right for most trips.
+  const zoneAt = await loadZones().catch(() => undefined);
   return {
     name: named(trip, 'ics'),
     type: 'text/calendar;charset=utf-8',
-    content: buildIcs(sanitizeForSharing(trip)),
+    content: buildIcs({ ...sanitizeForSharing(trip), id }, zoneAt ? { zoneAt } : {}),
   };
 }
 
@@ -40,15 +54,16 @@ export function geoFile(trip: Itinerary, format: GeoFormat): FileContent & { ski
   return { name: named(trip, format), type, content, skipped };
 }
 
-export function markdownText(trip: Itinerary, units: 'metric' | 'imperial'): string {
-  return toMarkdown(sanitizeForSharing(trip), { units });
+/** The plan for the clipboard. */
+export function planText(trip: Itinerary, units: 'metric' | 'imperial'): string {
+  return toPlainText(sanitizeForSharing(trip), { units });
 }
 
 export function markdownFile(trip: Itinerary, units: 'metric' | 'imperial'): FileContent {
   return {
     name: named(trip, 'md'),
     type: 'text/markdown;charset=utf-8',
-    content: markdownText(trip, units),
+    content: toMarkdown(sanitizeForSharing(trip), { units }),
   };
 }
 

@@ -7,30 +7,12 @@ import { Button, Callout, Card, Field, Textarea } from '../../components/ui/inde
 import { useParseTrip } from '../../lib/api/queries.ts';
 import { getProfileForRequest } from '../../lib/stores/profile.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
-import { startFromDescription } from '../planner/index.ts';
+import { startFromDescription, TEXT_LIMITS, tooLong } from '../planner/index.ts';
+import { keepText, readText } from './describedText.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
-const KEY = 'cicerone.landing.v1';
-// as much as the planner's notes can hold, so nothing is cut off on the way there
-const MAX = 2000;
-
-/** What was typed stays through a reload or a detour until it has been turned into a form. */
-function readText(): string {
-  try {
-    return window.localStorage.getItem(KEY)?.slice(0, MAX) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function keepText(text: string): void {
-  try {
-    if (text) window.localStorage.setItem(KEY, text);
-    else window.localStorage.removeItem(KEY);
-  } catch {
-    // storage is blocked: the text lives as long as the page
-  }
-}
+// as much as the planner's notes can hold: that is where the words go when they cannot be read
+const MAX = TEXT_LIMITS.notes;
 
 export function DescribeCard() {
   const [, navigate] = useLocation();
@@ -39,6 +21,7 @@ export function DescribeCard() {
   const parse = useParseTrip({ handlesErrors: true });
   const problem = usePlanningProblem();
   const box = useRef<HTMLTextAreaElement>(null);
+  const excess = tooLong(text, MAX);
   const { cancel } = parse;
   useEffect(() => cancel, [cancel]);
 
@@ -55,9 +38,9 @@ export function DescribeCard() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const description = text.trim().slice(0, MAX);
-    if (!description) {
-      setEmpty(true);
+    const description = text.trim();
+    if (!description || excess) {
+      setEmpty(!description);
       box.current?.focus();
       return;
     }
@@ -66,7 +49,7 @@ export function DescribeCard() {
       { text: description, today: todayInTimeZone(), profile: getProfileForRequest() },
       {
         onSuccess: (response) => {
-          startFromDescription(response, description);
+          startFromDescription(response);
           toPlanner();
         },
       },
@@ -75,7 +58,7 @@ export function DescribeCard() {
 
   // The text is not lost when it cannot be read: it goes along as the notes of the form.
   const useForm = () => {
-    startFromDescription({ draft: { notes: text.trim() }, missing: [], questions: [] }, text);
+    startFromDescription({ draft: { notes: text.trim() }, missing: [], questions: [] });
     toPlanner();
   };
 
@@ -89,14 +72,15 @@ export function DescribeCard() {
         <Field
           label="In your own words"
           hint="Cicerone fills in the planner from this, for you to check."
-          error={empty ? 'Describe your trip in a sentence or two.' : undefined}
+          error={empty ? 'Describe your trip in a sentence or two.' : excess}
           className="flex-1"
         >
           <Textarea
             ref={box}
             rows={4}
-            maxLength={MAX}
-            className="flex-1"
+            // the planner opens with what was sent: words added by then would be lost
+            readOnly={parse.isPending}
+            className="flex-1 read-only:text-muted-foreground"
             placeholder="5 days in Lisbon in May with two kids, we love food and hate queues"
             value={text}
             onChange={(event) => write(event.target.value)}

@@ -10,9 +10,11 @@ const Parameters = z.object({
 export function suggestFollowupsTool(turn: Turn): ChatTool {
   return defineTool({
     name: 'suggest_followups',
-    description: 'Offer up to four short next messages, written as the traveler would type them.',
+    description:
+      'Offer up to four short next messages, written as the traveler would type them. Call it together with your final answer, after the text.',
     parameters: Parameters,
     maxCalls: 1,
+    closing: true,
     fallbackLabel: 'Suggesting what to ask next',
     run: async ({ prompts }, { emit }) => {
       // a suggestion is sent back as the traveler's own message, so it carries no link

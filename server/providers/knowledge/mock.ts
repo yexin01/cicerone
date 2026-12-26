@@ -9,8 +9,8 @@ const CITY_GUIDES: Record<string, { extract: string; sections: Record<string, st
   rome: {
     extract: 'Rome is the capital of Italy, with almost three thousand years of art and architecture.',
     sections: {
-      understand: 'Rome layers ancient, Renaissance and Baroque monuments within a walkable centre.',
-      get_around: 'Walk the historic centre; use metro lines A and B for longer hops.',
+      understand: 'Rome layers ancient, Renaissance and Baroque monuments within a walkable center.',
+      get_around: 'Walk the historic center; use metro lines A and B for longer hops.',
       stay_safe: 'Watch for pickpockets on crowded buses and around the main sights.',
       eat: 'Try carbonara, cacio e pepe, supplì and artisan gelato.',
       respect: 'Cover shoulders and knees in churches.',

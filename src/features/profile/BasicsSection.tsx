@@ -1,9 +1,9 @@
 import { useId, type FocusEvent } from 'react';
-import { Field, Input, SegmentedControl, Select } from '../../components/ui/index.ts';
+import { CurrencySelect, Field, Input, SegmentedControl, Select } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { PlaceAutocomplete, type PlaceSelection } from '../places/index.ts';
 import { saveProfile, useTextDraft } from './autosave.ts';
-import { currencyOptions, languageOptions } from './options.ts';
+import { languageOptions } from './options.ts';
 import { ProfileSection } from './ProfileSection.tsx';
 
 export function BasicsSection() {
@@ -18,7 +18,6 @@ export function BasicsSection() {
   const airport = useTextDraft(profile.homeAirport, (text) =>
     saveProfile({ homeAirport: text.trim().slice(0, 80) || undefined }),
   );
-  const currencies = currencyOptions(profile.homeCurrency);
   const { language } = profile.preferences;
 
   const pickCity = (selection: PlaceSelection) => {
@@ -60,26 +59,13 @@ export function BasicsSection() {
           />
         </Field>
         <Field label="Home currency" hint="Budgets and ideas use it">
-          <Select
+          <CurrencySelect
+            names
             value={profile.homeCurrency ?? ''}
             onValueChange={(homeCurrency) => saveProfile({ homeCurrency: homeCurrency || undefined })}
           >
             <option value="">Not set</option>
-            <optgroup label="Common">
-              {currencies.common.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="All currencies">
-              {currencies.rest.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </optgroup>
-          </Select>
+          </CurrencySelect>
         </Field>
         <Field label="Language" hint="Plans and answers are written in it">
           <Select
@@ -101,7 +87,7 @@ export function BasicsSection() {
           <SegmentedControl
             label="Distances"
             options={[
-              { value: 'metric', label: 'Kilometres' },
+              { value: 'metric', label: 'Kilometers' },
               { value: 'imperial', label: 'Miles' },
             ]}
             value={profile.units}

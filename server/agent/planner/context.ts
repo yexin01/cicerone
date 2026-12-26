@@ -1,35 +1,33 @@
 /** What a request means once preferences, pace, logistics and imports are read together. */
 import { parseLegacyBudget } from '../../../shared/currency.ts';
-import { ARRIVAL_BUFFER_MINUTES, DEPARTURE_BUFFER_MINUTES } from '../../../shared/engine/validate.ts';
 import {
-  dayEndMinutes,
+  dayWindow,
   formatTime,
+  hasFreeTime,
   isValidDate,
   MINUTES_PER_DAY,
-  normalizeTime,
+  nowTimeInTimeZone,
   parseTime,
-  tryParseTime,
+  roundUpMinutes,
+  todayInTimeZone,
+  travelDayWindow,
+  type DayWindow,
 } from '../../../shared/engine/index.ts';
 import { mergePreferences, paceSettings, type PaceSettings } from '../../../shared/personalization.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import type {
   ActivityType,
+  LatLng,
+  PlaceProviderId,
   TravelMode,
   TravelPreferences,
   TripInput,
-  TripLogistics,
 } from '../../../shared/schemas.ts';
 import { AppError } from '../../lib/errors.ts';
 import { CAPS } from './limits.ts';
 import { cleanName, cleanProse, nameKey } from './text.ts';
 
-/** Minutes of the day. `start >= end` means there is no time to do anything. */
-export interface DayWindow {
-  start: number;
-  end: number;
-  /** Nothing at all may run past this (a departure). A night out may otherwise outlast `end`. */
-  cutoff?: number;
-}
+export { dayWindow, travelDayWindow, type DayWindow } from '../../../shared/engine/index.ts';
 
 export interface WishedPlace {
   name: string;
@@ -38,36 +36,13 @@ export interface WishedPlace {
   category?: ActivityType;
 }
 
-/** A departure before this is a night flight: nothing fits on that date before it. */
-const NIGHT_DEPARTURE = 5 * 60;
+export const NO_FREE_TIME = 'no free time';
 
-export function dayWindow(preferences: TravelPreferences): DayWindow {
-  const pace = paceSettings(preferences.pace);
-  let start = tryParseTime(preferences.dayStart) ?? parseTime(pace.dayStart);
-  let end = dayEndMinutes(preferences.dayEnd ?? pace.dayEnd, start) ?? MINUTES_PER_DAY;
-  if (preferences.avoid?.includes('early_mornings')) start = Math.max(start, 10 * 60);
-  if (preferences.avoid?.includes('late_nights')) end = Math.min(end, 21 * 60 + 30);
-  return { start, end: Math.min(end, MINUTES_PER_DAY) };
-}
-
-/** The part of a day that is left once arrival and departure are taken out. */
-export function travelDayWindow(
-  base: DayWindow,
-  logistics: TripLogistics,
-  day: { isFirst: boolean; isLast: boolean },
-): DayWindow {
-  let { start, end } = base;
-  let cutoff = base.cutoff;
-  const arrival = day.isFirst ? normalizeTime(logistics.arrival.time) : null;
-  const departure = day.isLast ? normalizeTime(logistics.departure.time) : null;
-  if (arrival) start = Math.max(start, parseTime(arrival) + ARRIVAL_BUFFER_MINUTES[logistics.arrival.type]);
-  if (departure) {
-    const leaving = parseTime(departure);
-    cutoff = leaving < NIGHT_DEPARTURE ? 0 : leaving - DEPARTURE_BUFFER_MINUTES[logistics.departure.type];
-    end = Math.min(end, cutoff);
-  }
-  return cutoff === undefined ? { start, end } : { start, end, cutoff };
-}
+/** The window as a prompt says it: "09:00-22:00". */
+export const freeTimeIn = (window: DayWindow): string =>
+  hasFreeTime(window)
+    ? `${formatTime(window.start)}-${formatTime(window.end % MINUTES_PER_DAY)}`
+    : NO_FREE_TIME;
 
 /** The window as preferences, so the validator judges a day by the same hours the scheduler used. */
 export function windowPreferences(window: DayWindow): Pick<TravelPreferences, 'dayStart' | 'dayEnd'> {
@@ -83,15 +58,6 @@ export function travelModes(preferences: TravelPreferences): TravelMode[] {
   return reduced ? modes.filter((m) => m !== 'bicycle') : modes;
 }
 
-/**
- * What to offer first when a walk is too long. A traveler who named no modes has probably not got a
- * car, unless they arrive in one.
- */
-export function legPreferences(preferences: TravelPreferences, arrivalType?: string): TravelPreferences {
-  if (preferences.transportModes?.length) return preferences;
-  return { ...preferences, transportModes: [arrivalType === 'car' ? 'drive' : 'transit'] };
-}
-
 export function languageCode(preferences: TravelPreferences): string | undefined {
   const tag = preferences.language?.trim();
   return tag && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(tag) ? tag : undefined;
@@ -103,7 +69,7 @@ export function mustVisitNames(text: string | undefined): string[] {
     .split(/[\n;,•|]+/)
     .map((entry) => cleanName(entry.replace(/^\s*(?:\d{1,2}[.)]|[-*])\s+/, '')))
     .filter(Boolean);
-  return [...new Map(names.map((n) => [nameKey(n), n])).values()].slice(0, CAPS.mustVisit);
+  return [...new Map(names.map((n) => [nameKey(n), n])).values()];
 }
 
 /** Places found in the traveler's imports. All of it is untrusted text from outside. */
@@ -111,15 +77,42 @@ export function wishedPlaces(wishlist: TripInput['wishlist']): WishedPlace[] {
   const found = (wishlist ?? []).flatMap((item) =>
     item.places?.length ? item.places : item.analysis ? [{ name: item.analysis.possibleName }] : [],
   );
-  // a request may list any number of places; far more than are kept are still read, for the repeats
-  const places = found.slice(0, CAPS.wishlistPlaces * 10).map((place): WishedPlace => ({
+  // a request may list any number of places
+  const places = found.slice(0, CAPS.importsRead).map((place): WishedPlace => ({
     name: cleanName(place.name),
     note: cleanProse('note' in place ? place.note : undefined, 200) || undefined,
     city: cleanName('city' in place ? place.city : undefined, 60) || undefined,
     category: 'category' in place ? place.category : undefined,
   }));
   const named = places.filter((p) => p.name);
-  return [...new Map(named.map((p) => [nameKey(p.name), p])).values()].slice(0, CAPS.wishlistPlaces);
+  return [...new Map(named.map((p) => [nameKey(p.name), p])).values()];
+}
+
+/** An imported place that says which one it is. */
+export interface PinnedPlace {
+  /** What the provider in use knows it by. */
+  id?: string;
+  /** Where to look for it. */
+  near?: LatLng;
+  /** Where it is even if nothing is found there. A position from Google is not ours to keep. */
+  pin?: LatLng;
+}
+
+/** Imports that were matched to a place, by the traveler or for them to check, or came with a pin; by name. */
+export function pinnedPlaces(
+  wishlist: TripInput['wishlist'],
+  provider: PlaceProviderId,
+): ReadonlyMap<string, PinnedPlace[]> {
+  const pinned = new Map<string, PinnedPlace[]>();
+  const places = (wishlist ?? []).flatMap((item) => item.places ?? []).slice(0, CAPS.importsRead);
+  for (const { name, place, location } of places) {
+    const id = place?.provider === provider ? place.id : undefined;
+    const near = place?.location ?? location;
+    const pin = location ?? (place?.provider === 'google' ? undefined : near);
+    const key = nameKey(cleanName(name));
+    if (key && (id || near)) pinned.set(key, [...(pinned.get(key) ?? []), { id, near, pin }]);
+  }
+  return pinned;
 }
 
 /** The request schemas only check the shape of a date: "2027-02-30" gets this far. */
@@ -131,16 +124,54 @@ export function requireRealDates(dates: Iterable<string>): void {
   }
 }
 
+/** A date and time at the destination. */
+export interface Moment {
+  date: string;
+  time: string;
+}
+
+/** To read the plan and get to its first stop. */
+const HEAD_START_MINUTES = 30;
+
+/** For a trip that has begun: from when on there is something left to plan. */
+export function planningStart(
+  timeZone: string | undefined,
+  dates: readonly string[],
+  instant: Date,
+): Moment | undefined {
+  if (!timeZone || !dates.includes(todayInTimeZone(timeZone, instant))) return undefined;
+  const start = new Date(instant.getTime() + HEAD_START_MINUTES * 60_000);
+  return { date: todayInTimeZone(timeZone, start), time: nowTimeInTimeZone(timeZone, start) };
+}
+
+/** When there is something to plan on a day of the trip: not before arrival, after departure or in the past. */
+export function planningWindow(
+  { window, input, from }: Pick<TripRequest, 'window' | 'input' | 'from'>,
+  { dayNumber, date }: { dayNumber: number; date: string },
+  dayNumbers: readonly number[],
+): DayWindow {
+  const left = travelDayWindow(window, input.logistics, dayNumber, dayNumbers);
+  if (!from || date > from.date) return left;
+  const now = date < from.date ? left.end : roundUpMinutes(parseTime(from.time), 15);
+  return { ...left, start: Math.max(left.start, now) };
+}
+
 export interface TripRequest {
   input: TripInput;
   profile?: TravelerProfile;
   destination: string;
+  /** Of a destination picked on the map: tells it from its namesakes. */
+  country?: string;
   travelers: number;
   preferences: TravelPreferences;
   pace: PaceSettings;
   window: DayWindow;
+  /** Of a trip that has begun: nothing is planned before then. */
+  from?: Moment;
   mustVisit: string[];
   wishlist: WishedPlace[];
+  /** Names of both kinds that this trip has no room for, so that they are not passed over in silence. */
+  overlooked: { mustVisit: string[]; wishlist: string[] };
   /** The traveler's own budget for the whole party, when they gave one. */
   budget?: number;
   currency?: string;
@@ -151,20 +182,27 @@ const currencyCode = (value: string | undefined) => {
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
 };
 
+const splitAt = <T>(list: T[], most: number): [T[], T[]] => [list.slice(0, most), list.slice(most)];
+
 export function readRequest(input: TripInput, profile: TravelerProfile | undefined): TripRequest {
   const preferences = mergePreferences(profile?.preferences, input.preferences);
   const legacy = input.budgetAmount === undefined ? parseLegacyBudget(input.budget) : {};
   const budget = input.budgetAmount ?? legacy.amount;
+  const pace = paceSettings(preferences.pace);
+  const room = Math.min(CAPS.placesOfLongTrip, input.durationDays * pace.maxActivitiesPerDay);
+  const [mustVisit, moreToSee] = splitAt(mustVisitNames(input.mustVisit), Math.max(CAPS.mustVisit, room));
+  const [wishlist, moreWishes] = splitAt(wishedPlaces(input.wishlist), Math.max(CAPS.wishlistPlaces, room));
   return {
     input,
     profile,
     destination: cleanName(input.destination, 200) || 'your destination',
     travelers: input.travelers,
     preferences,
-    pace: paceSettings(preferences.pace),
+    pace,
     window: dayWindow(preferences),
-    mustVisit: mustVisitNames(input.mustVisit),
-    wishlist: wishedPlaces(input.wishlist),
+    mustVisit,
+    wishlist,
+    overlooked: { mustVisit: moreToSee, wishlist: moreWishes.map((place) => place.name) },
     budget: budget !== undefined && budget > 0 ? budget : undefined,
     currency:
       currencyCode(input.currency) ??

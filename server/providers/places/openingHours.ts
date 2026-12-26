@@ -24,8 +24,16 @@ const WEEK = 7 * DAY;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const WEEKDAY = '(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)\\b';
-/** A comma that starts an additional rule ("Mo 9-18, Sa 10-14") rather than continuing a list. */
-const ADDITIONAL_RULE = new RegExp(`(?<=[\\d+)\\uE000]|off|closed|open)\\s*,\\s*(?=${WEEKDAY})`, 'g');
+const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\b';
+const RULE_END = '[+)\\uE000]|off|closed|open';
+/**
+ * A comma that starts an additional rule ("Mo 9-18, Sa 10-14") rather than continuing a list, such
+ * as one of dates ("Jan 1-5, Mar 3-7").
+ */
+const ADDITIONAL_RULE = new RegExp(
+  `(?:(?<=\\d|${RULE_END})\\s*,\\s*(?=${WEEKDAY})|(?<=:\\d\\d|${RULE_END})\\s*,\\s*(?=${MONTH}))`,
+  'g',
+);
 const OFFSET = '(?:\\s*[+-]\\s*\\d+\\s*days?)?';
 const HOLIDAY_BEFORE_DAY = new RegExp(`\\b(?:PH|SH)${OFFSET}\\s*,\\s*(?=${WEEKDAY})`, 'g');
 const HOLIDAY_AFTER_DAY = new RegExp(
@@ -76,6 +84,28 @@ function sunLongitude(location: LatLng, timeZone: string, date: string): number 
   return ((shifted + 540) % 360) - 180;
 }
 
+type Sun = ConstructorParameters<typeof OpeningHoursParser>[1];
+
+/**
+ * The night across `midnight` that the rule in force at `moment` has when it stands alone. The
+ * library follows the letter, by which a rule for one day also ends the night before it at midnight,
+ * and leaves the small hours of a night that another rule has canceled. Nobody means that with
+ * "Mo-Th 18:00-01:00; Fr 18:00-03:00; Sa off": a night belongs to the day on which it began.
+ */
+function nightAcross(parser: OpeningHoursParser, midnight: Date, moment: Date, sun: Sun) {
+  const rule_index = parser.getMatchingRule(moment);
+  if (rule_index === undefined) return undefined;
+  const [before, after] = [new Date(midnight), new Date(midnight)];
+  before.setHours(-12);
+  after.setHours(12);
+  const alone = new OpeningHoursParser(parser.prettifyValue({ rule_index }), sun);
+  return alone
+    .getOpenIntervals(before, after)
+    .find(([start, end]) => start < midnight && end > midnight && end < after);
+}
+
+const isMidnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0;
+
 interface Span {
   start: number;
   end: number;
@@ -84,7 +114,7 @@ interface Span {
 }
 
 /** Open spans in minutes from `first` 00:00, or `undefined` when the value does not say. */
-function openSpans(parser: OpeningHoursParser, first: string): Span[] | undefined {
+function openSpans(parser: OpeningHoursParser, first: string, sun: Sun): Span[] | undefined {
   const minutes = (d: Date) => diffDays(first, isoDate(d)) * DAY + d.getHours() * 60 + d.getMinutes();
   const spans: Span[] = [];
   const from = wallClock(addDays(first, -1));
@@ -93,7 +123,12 @@ function openSpans(parser: OpeningHoursParser, first: string): Span[] | undefine
     const openEnd = unknown && /open end/i.test(comment ?? '');
     // "by appointment" and friends: we do not know, which is not the same as closed
     if (unknown && !openEnd) return undefined;
-    spans.push({ start: minutes(start), end: minutes(end), openEnd });
+    let [opens, closes] = [start, end];
+    if (isMidnight(end) && end < to) {
+      closes = nightAcross(parser, end, new Date(end.getTime() - 60_000), sun)?.[1] ?? end;
+    }
+    if (isMidnight(start) && start > from) opens = nightAcross(parser, start, start, sun)?.[1] ?? start;
+    if (opens < closes) spans.push({ start: minutes(opens), end: minutes(closes), openEnd });
   }
   spans.sort((a, b) => a.start - b.start);
   const merged: Span[] = [];
@@ -181,7 +216,14 @@ export function parseOsmOpeningHours(
       return undefined;
     }
     const first = addDays(date, -1);
-    const spans = openSpans(parser, first);
+    const week = Array.from({ length: 7 }, (_, i) => wallClock(addDays(first, i)));
+    // "Mo off" alone says nothing about the other days
+    const isNeverOpen = rules
+      .replace(/"[^"]*"/g, '')
+      .split(';')
+      .every((rule) => /\b(?:off|closed)\b/i.test(rule));
+    if (isNeverOpen && week.some((day) => parser.getMatchingRule(day) === undefined)) return undefined;
+    const spans = openSpans(parser, first, sun);
     return spans ? toOpeningHours(spans, first) : undefined;
   } catch {
     return undefined;

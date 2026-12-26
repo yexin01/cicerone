@@ -196,7 +196,10 @@ describe('other mock providers', () => {
     await expect(deps.facts.findCountry('Deutschland')).resolves.toMatchObject({ code: 'DE' });
     await expect(deps.facts.country('ZZ')).resolves.toBeNull();
     const holidays = await deps.facts.holidays({ countryCode: 'IT', start: '2027-12-24', end: '2028-01-02' });
-    expect(holidays.map((h) => h.date)).toEqual(['2027-12-25', '2027-12-26', '2028-01-01']);
+    expect(holidays?.map((h) => h.date)).toEqual(['2027-12-25', '2027-12-26', '2028-01-01']);
+    await expect(
+      deps.facts.holidays({ countryCode: 'ZZ', start: '2027-12-24', end: '2028-01-02' }),
+    ).resolves.toBeNull();
     await expect(deps.facts.fx({ base: 'EUR', quote: 'JPY' })).resolves.toMatchObject({ rate: 160 });
     await expect(deps.facts.fx({ base: 'EUR', quote: 'XXX' })).resolves.toBeNull();
   });

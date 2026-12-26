@@ -1,4 +1,4 @@
-import { Download, FolderOpen, MapPinned, Plus, Search, Upload } from 'lucide-react';
+import { Download, FolderOpen, Plus, Search, Upload } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Page, PageHeader } from '../../app/layout/Page.tsx';
 import {
@@ -18,7 +18,9 @@ import { useTripList, useTripsStore, type TripListEntry } from '../../lib/stores
 import { countLabel, tripName } from '../../lib/trip/labels.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
+import { useSession } from '../auth/index.ts';
 import { backupFileName, buildBackup, MAX_FILE_BYTES, planRestore, readBackup } from './backup.ts';
+import { NoTrips } from './NoTrips.tsx';
 import { PHASES, phaseOf, search, sortTrips, type Sort } from './organize.ts';
 import { RenameDialog } from './RenameDialog.tsx';
 import { TripCard } from './TripCard.tsx';
@@ -55,6 +57,7 @@ function downloadBackup(): void {
 export function TripsPage() {
   const trips = useTripList();
   const persistError = useTripsStore((s) => s.persistError);
+  const signedIn = useSession().status === 'signed-in';
   const now = useNow();
   const root = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -162,7 +165,11 @@ export function TripsPage() {
       <div ref={root} className="flex flex-col gap-8">
         <PageHeader
           title="My trips"
-          description="Saved in this browser. A backup file keeps a copy, or moves them to another device."
+          description={
+            signedIn
+              ? 'Saved in this browser and in your account. A backup file keeps a copy of your own.'
+              : 'Saved in this browser. A backup file keeps a copy, or moves them to another device.'
+          }
           actions={
             <>
               <LinkButton to="/plan" leadingIcon={<Plus aria-hidden="true" className="size-4" />}>
@@ -232,19 +239,7 @@ export function TripsPage() {
         ) : null}
 
         {trips.length === 0 ? (
-          <EmptyState
-            icon={<MapPinned />}
-            title="No trips yet"
-            description="Plan your first trip and it will be kept here. Coming from another device? Restore a backup."
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <LinkButton to="/plan">Plan a trip</LinkButton>
-                <Button variant="outline" onClick={openFile}>
-                  Restore a backup
-                </Button>
-              </div>
-            }
-          />
+          <NoTrips onRestore={openFile} />
         ) : (
           <>
             {trips.length > 1 ? (

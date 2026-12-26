@@ -40,6 +40,11 @@ export interface ProfileRow {
  */
 export interface RemoteStore {
   listTrips: () => Promise<TripRow[]>;
+  /**
+   * Whether `listTrips` found the table of the app's first version, which has no place for versions
+   * or deletions: its trips can be read, and nothing may be written until it is updated.
+   */
+  readOnly?: () => boolean;
   getTrips: (rowIds: string[]) => Promise<TripDoc[]>;
   insertTrip: (rowId: string, clientId: string, upload: TripUpload) => Promise<string | null>;
   updateTrip: (rowId: string, version: string, upload: TripUpload) => Promise<string | null>;
@@ -58,12 +63,17 @@ export interface RemoteStore {
  */
 export type RemoteErrorKind = 'offline' | 'auth' | 'setup' | 'rejected' | 'server';
 
+/** Why a write was refused, if it is something to act on: too large, or no room left in the account. */
+export type Refusal = 'size' | 'space';
+
 export class RemoteError extends Error {
   readonly kind: RemoteErrorKind;
+  readonly refusal: Refusal | undefined;
 
-  constructor(kind: RemoteErrorKind, message: string) {
+  constructor(kind: RemoteErrorKind, message: string, refusal?: Refusal) {
     super(message);
     this.name = 'RemoteError';
     this.kind = kind;
+    this.refusal = refusal;
   }
 }

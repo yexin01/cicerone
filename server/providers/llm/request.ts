@@ -18,8 +18,9 @@ export function toContents(req: Pick<LlmBaseRequest, 'prompt' | 'messages' | 'im
   const messages: LlmMessage[] = req.messages ?? [{ role: 'user', text: req.prompt ?? '' }];
   const attachments: Part[] = [
     ...(req.images ?? []).map(imagePart),
-    ...(req.media ?? []).map(({ fileUri, mimeType }) => ({
+    ...(req.media ?? []).map(({ fileUri, mimeType, seconds }) => ({
       fileData: mimeType ? { fileUri, mimeType } : { fileUri },
+      ...(seconds ? { videoMetadata: { endOffset: `${seconds}s` } } : {}),
     })),
   ];
   const lastUser = messages.findLastIndex((m) => m.role === 'user');
@@ -55,28 +56,27 @@ export function groundingTools(req: Pick<LlmBaseRequest, 'grounding'>): {
 } {
   const grounding = req.grounding;
   if (!grounding) return { tools: [] };
-  const near = typeof grounding.googleMaps === 'object' ? grounding.googleMaps.near : undefined;
   const tools: Tool[] = [];
   if (grounding.googleSearch) tools.push({ googleSearch: {} });
-  if (grounding.googleMaps) tools.push({ googleMaps: {} });
   if (grounding.urlContext) tools.push({ urlContext: {} });
 
-  const retrievalConfig = {
-    ...(near ? { latLng: { latitude: near.lat, longitude: near.lng } } : {}),
-    ...(grounding.languageCode ? { languageCode: grounding.languageCode } : {}),
-  };
-  const located = tools.length > 0 && Object.keys(retrievalConfig).length > 0;
-  return { tools, toolConfig: located ? { retrievalConfig } : undefined };
+  const { languageCode } = grounding;
+  return tools.length > 0 && languageCode
+    ? { tools, toolConfig: { retrievalConfig: { languageCode } } }
+    : { tools };
 }
 
 /** The settings every request shares; callers add tools, schema and the abort signal. */
 export function baseConfig(
-  req: Pick<LlmBaseRequest, 'system' | 'temperature' | 'maxOutputTokens' | 'thinking'> & { tier: LlmTier },
+  req: Pick<LlmBaseRequest, 'system' | 'temperature' | 'maxOutputTokens' | 'thinking' | 'media'> & {
+    tier: LlmTier;
+  },
   model: string,
   previewFeature = false,
 ): GenerateContentConfig {
   const level = thinkingLevelFor(model, req.tier, req.thinking);
-  const apiVersion = apiVersionFor(model, previewFeature);
+  // reading a video by its link is documented as a preview as well
+  const apiVersion = apiVersionFor(model, previewFeature || Boolean(req.media?.length));
   return {
     ...(req.system ? { systemInstruction: req.system } : {}),
     ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),

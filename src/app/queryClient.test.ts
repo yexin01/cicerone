@@ -21,6 +21,12 @@ describe('query defaults', () => {
     expect(retryDelay(0, { retryAfterSeconds: 900 })).toBe(30_000);
   });
 
+  it('says so at once when the wait is longer than the retries', () => {
+    expect(shouldRetry(0, { retryable: true, retryAfterSeconds: 480 })).toBe(false);
+    // the limit per minute: the second retry gets through
+    expect(shouldRetry(0, { retryable: true, retryAfterSeconds: 58 })).toBe(true);
+  });
+
   it('does not refetch on focus or retry mutations', () => {
     const defaults = createQueryClient().getDefaultOptions();
     expect(defaults.queries?.refetchOnWindowFocus).toBe(false);

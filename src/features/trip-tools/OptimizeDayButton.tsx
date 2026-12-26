@@ -1,23 +1,15 @@
 /** Offers a shorter order for one day, or says why there is none to offer. */
 
 import { Route } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
-import { Button, Dialog, Popover } from '../../components/ui/index.ts';
+import { useState } from 'react';
+import { Button, DialogUnavailable, onDemand, Popover } from '../../components/ui/index.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
-import { canReorder } from './optimize/evaluate.ts';
-import { Unavailable } from './shared/Unavailable.tsx';
+import { destinationNow } from '../../lib/trip/selectors.ts';
+import { canReorder, holdStarted } from './optimize/evaluate.ts';
 
-function NotLoaded({ onClose }: { onClose: () => void }) {
-  return (
-    <Dialog open onOpenChange={onClose} title="Optimize" size="sm">
-      <Unavailable />
-    </Dialog>
-  );
-}
-
-const OptimizeDialog = lazy(() =>
-  import('./optimize/OptimizeDialog.tsx').catch(() => ({ default: NotLoaded })),
-);
+const OptimizeDialog = onDemand(() => import('./optimize/OptimizeDialog.tsx').then((m) => m.default), {
+  Unavailable: DialogUnavailable,
+});
 
 const icon = <Route aria-hidden="true" className="size-4" />;
 
@@ -29,7 +21,7 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
   if (!trip || !day || readOnly) return null;
   const label = `Optimize day ${dayNumber}`;
 
-  if (!canReorder(day)) {
+  if (!canReorder(holdStarted(day, destinationNow(trip)))) {
     return (
       <Popover
         label={`Why day ${dayNumber} cannot be optimized`}
@@ -47,7 +39,8 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
         }
       >
         Nothing to reorder: it takes two stops next to each other that are free to move. Locked stops, meals,
-        bookings, travel and stops without a place keep their position.
+        bookings, travel, evening plans, stops you gave a time, stops without a place and what has already
+        begun keep their position.
       </Popover>
     );
   }
@@ -56,11 +49,7 @@ export function OptimizeDayButton({ tripId, dayNumber }: { tripId: string; dayNu
       <Button size="sm" variant="ghost" leadingIcon={icon} aria-label={label} onClick={() => setOpen(true)}>
         Optimize
       </Button>
-      {open ? (
-        <Suspense fallback={null}>
-          <OptimizeDialog tripId={tripId} trip={trip} day={day} onClose={() => setOpen(false)} />
-        </Suspense>
-      ) : null}
+      {open ? <OptimizeDialog tripId={tripId} trip={trip} day={day} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

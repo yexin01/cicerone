@@ -63,7 +63,7 @@ export function LiveUpdates({
 }: {
   id: string;
   answer: GroundedAnswer | undefined;
-  /** `checked`: the server has answered for this trip; `saved`: only the kept copy is on screen. */
+  /** `checked`: asked since the page was loaded; `saved`: only the kept copy is here. */
   state: 'checking' | 'checked' | 'saved';
   online: boolean;
   refreshing: boolean;
@@ -75,7 +75,7 @@ export function LiveUpdates({
   const searching = capabilities.status !== 'ready' || capabilities.webSearch;
   const demo = capabilities.mode === 'demo';
   const refresh =
-    state === 'checked' && searching ? (
+    state !== 'checking' && searching ? (
       <Button
         variant="ghost"
         size="sm"
@@ -87,23 +87,24 @@ export function LiveUpdates({
           if (online) onRefresh();
         }}
       >
-        Refresh
+        {state === 'checked' ? 'Refresh' : 'Check now'}
       </Button>
     ) : null;
 
   return (
     <Section id={id} title="Live updates" aside={refresh}>
       {state === 'checking' ? <Lines label={demo ? 'Preparing a demo answer' : 'Checking the web'} /> : null}
-      {state === 'saved' ? (
+      {state === 'saved' && searching ? (
         <p className="text-muted-foreground">
-          Live updates are not kept on this device. They show when the briefing can be fetched again.
+          Live updates are not kept on this device.{' '}
+          {online ? 'Check now for news about your dates.' : 'You can check again when you are online.'}
         </p>
       ) : null}
-      {state === 'checked' && !answer ? (
+      {state !== 'checking' && !answer && !(state === 'saved' && searching) ? (
         <p className="text-muted-foreground">
           {searching
             ? 'No live check could be made this time.'
-            : 'Live web checks are not available in this configuration.'}
+            : 'Web search is not set up on this server, so there are no live updates.'}
         </p>
       ) : null}
       {failed ? (

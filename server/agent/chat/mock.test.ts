@@ -59,9 +59,19 @@ describe('the demo agent', () => {
   });
 
   it('times a journey, looking the hotel up when its position is unknown', async () => {
-    const turn = await ask('How long from my hotel to the Colosseum?');
+    const { accommodation } = itinerary.logistics;
+    expect(accommodation.coordinates).toBeDefined();
+    const located = await ask('How long from my hotel to the Colosseum?');
+    expect(located.tools).toEqual(['lookup_places', 'travel_time']);
+    expect(located.said).toMatch(/\d+ min on foot/);
+
+    const stay = { name: accommodation.name, address: accommodation.address };
+    const logistics = { ...itinerary.logistics, accommodation: stay };
+    const turn = await ask('How long from my hotel to the Colosseum?', {
+      itinerary: { ...itinerary, logistics },
+    });
     expect(turn.tools).toEqual(['lookup_places', 'travel_time', 'lookup_places', 'travel_time']);
-    expect(turn.said).toMatch(/\d+ min by walk/);
+    expect(turn.said).toMatch(/\d+ min on foot/);
   });
 
   it('adds, moves and replaces stops through proposals', async () => {
@@ -70,6 +80,27 @@ describe('the demo agent', () => {
     expect((await ask(`Move ${first?.title} to day 3`)).ops).toEqual(['move_activity']);
     expect((await ask(`Replace ${first?.title} with a museum`)).ops).toEqual(['replace_activity']);
     expect((await ask(`Remove ${first?.title}`)).ops).toEqual(['remove_activity']);
+  });
+
+  it('takes an hour for an hour, not for another day', async () => {
+    const [first] = itinerary.days[0]?.activities ?? [];
+    const opsOf = async (text: string) =>
+      (await ask(text)).events.flatMap((e) => (e.type === 'proposal' ? e.change.ops : []));
+    const patch = { time: '16:00', timeChosen: true };
+    expect(await opsOf(`Move ${first?.title} to 4 pm`)).toEqual([
+      { op: 'update_activity', activityId: first?.id, patch },
+    ]);
+    expect(await opsOf(`Move ${first?.title} to day 2 at 16:00`)).toEqual([
+      expect.objectContaining({ op: 'move_activity', activityId: first?.id, toDayNumber: 2 }),
+      { op: 'update_activity', activityId: first?.id, patch },
+    ]);
+    expect(await opsOf('Add a museum at 16:00 to day 2')).toEqual([
+      expect.objectContaining({
+        op: 'add_activity',
+        dayNumber: 2,
+        activity: expect.objectContaining(patch) as unknown,
+      }),
+    ]);
   });
 
   it('counts to a stop: "the first stop on day 1"', async () => {

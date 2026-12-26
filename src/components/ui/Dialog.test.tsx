@@ -80,6 +80,23 @@ describe('Dialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('stays open when a file picker inside it is closed without choosing a file', async () => {
+    const onChange = vi.fn();
+    render(
+      <Harness onChange={onChange}>
+        <input type="file" aria-label="Booking" />
+      </Harness>,
+    );
+    await open();
+    // browsers send this event from the input, and it bubbles
+    fireEvent(screen.getByLabelText('Booking'), new Event('cancel', { bubbles: true }));
+    expect(onChange).not.toHaveBeenCalled();
+
+    // the dialog's own close request (Android's back gesture) still works
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it('cannot be dismissed when dismissable is false', async () => {
     const onChange = vi.fn();
     render(<Harness dismissable={false} onChange={onChange} />);

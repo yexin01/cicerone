@@ -1,7 +1,7 @@
 /** `GET /api/weather`. */
 import { Hono } from 'hono';
+import { diffDays, isValidDate } from '../../shared/engine/time.ts';
 import { WeatherQuerySchema, WeatherResponseSchema } from '../../shared/api.ts';
-import { daysBetween, isValidDate } from '../lib/dates.ts';
 import { jsonReply, queryParams } from '../lib/validate.ts';
 import type { AppDeps } from '../types.ts';
 
@@ -9,9 +9,10 @@ const MAX_DAYS = 31;
 
 const RangeSchema = WeatherQuerySchema.refine((q) => isValidDate(q.start) && isValidDate(q.end), {
   message: 'start and end must be real calendar dates.',
+  abort: true,
 }).refine(
   (q) => {
-    const span = daysBetween(q.start, q.end);
+    const span = diffDays(q.start, q.end);
     return span >= 0 && span < MAX_DAYS;
   },
   { message: `end must not be before start, and the range may cover at most ${MAX_DAYS} days.` },

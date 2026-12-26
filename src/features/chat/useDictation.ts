@@ -36,11 +36,18 @@ function recognitionClass(): RecognitionClass | undefined {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
+/**
+ * Chrome for Android marks every guess as final in continuous mode ("museums", "museums near", ...),
+ * which would all end up in the message. There, listening ends with the sentence instead.
+ */
+const canListenOn = () => !/android/i.test(navigator.userAgent);
+
 const PROBLEMS: Record<string, string> = {
   'not-allowed': 'The microphone is blocked. Allow it in your browser to dictate.',
   'service-not-allowed': 'This browser does not allow dictation here.',
   'audio-capture': 'No microphone was found.',
   network: 'Dictation needs a connection to the speech service.',
+  'language-not-supported': 'Dictation does not support your browser’s language.',
 };
 
 export interface Dictation {
@@ -82,7 +89,7 @@ export function useDictation(onText: (text: string) => void): Dictation {
     if (!Recognizer || current.current) return;
     const recognition = new Recognizer();
     recognition.lang = navigator.language;
-    recognition.continuous = true;
+    recognition.continuous = canListenOn();
     recognition.interimResults = true;
     // a session that was ended can still report: it no longer counts
     const live = () => current.current === recognition;

@@ -120,9 +120,9 @@ export function PinCard({
     note =
       pin.kind === 'saved'
         ? (pin.saved.note ?? null)
-        : pin.place.provider === 'google'
+        : pin.place?.provider === 'google'
           ? null
-          : (pin.place.address ?? null);
+          : (pin.place?.address ?? null);
     const reference: PlaceRef | undefined = place ? { provider: place.provider, id: place.id } : undefined;
     actions = (
       <>

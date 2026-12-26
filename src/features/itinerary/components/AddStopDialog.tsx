@@ -5,6 +5,8 @@ import { Button, Callout, Dialog, Field, Input, Select, Spinner } from '../../..
 import { usePlaceDetails } from '../../../lib/api/queries.ts';
 import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
 import { useTrip } from '../../../lib/stores/trips.ts';
+import { searchCentre } from '../../../lib/trip/selectors.ts';
+import { kindOfPlace, kindOfWords, visitOf } from '../../../../shared/engine/placeKind.ts';
 import { formatDate } from '../../../../shared/engine/time.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { NewActivity } from '../../../../shared/ops.ts';
@@ -17,7 +19,6 @@ import {
 import { PlaceAutocomplete, type PlaceSelection } from '../../places/index.ts';
 import type { Placement } from '../model/edits.ts';
 import { durationChoices } from '../model/input.ts';
-import { guessType, searchCentre } from '../model/newStop.ts';
 import { typeOptions } from './typeInfo.ts';
 
 export interface AddStopDialogProps {
@@ -43,7 +44,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<Picked | null>(null);
   const [type, setType] = useState<ActivityType | null>(null);
-  const [duration, setDuration] = useState('60');
+  const [duration, setDuration] = useState<number | null>(null);
   const [time, setTime] = useState('');
   const [day, setDay] = useState(dayNumber);
   const [submitted, setSubmitted] = useState(false);
@@ -55,10 +56,10 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
   const plan = trip.days.find((d) => d.dayNumber === day);
   const after = day === dayNumber ? plan?.activities.find((a) => a.id === afterId) : undefined;
   const found = picked ? details.data : undefined;
-  const guessed =
-    guessType(...(found?.types ?? []), found?.primaryType, found?.primaryTypeLabel, name) ??
-    (picked ? 'culture' : 'custom');
+  const guessed = (picked ? kindOfPlace(found ?? {}, name) : kindOfWords(name)) ?? 'custom';
   const shownType = type ?? guessed;
+  const usual = visitOf(shownType, found, name);
+  const length = duration ?? usual.durationMinutes;
 
   const choose = (selection: PlaceSelection) => {
     if (!selection.ref) {
@@ -83,8 +84,9 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
     const draft: NewActivity = {
       title,
       type: shownType,
-      durationMinutes: Number(duration),
-      ...(time ? { time } : {}),
+      durationMinutes: length,
+      // "dinner" says when, unless the "+" after another stop was pressed for it
+      ...(time ? { time, timeChosen: true } : usual.time && !after ? { time: usual.time } : {}),
       ...(picked ? { place: picked.ref } : {}),
       ...(picked && coordinates ? { coordinates } : {}),
       ...(address ? { location: address.slice(0, 300) } : {}),
@@ -92,7 +94,7 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
     if (onAdd(draft, { dayNumber: day, ...(after ? { afterId: after.id } : {}) })) onClose();
   };
 
-  const near = searchCentre(trip, plan);
+  const near = searchCentre(trip, plan?.dayNumber);
   return (
     <Dialog
       open
@@ -101,9 +103,9 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
       }}
       title="Add a stop"
       description={
-        after
+        after && !time
           ? `Right after ${after.title} on day ${day}.`
-          : `Day ${day}${plan ? `, ${formatDate(plan.date)}` : ''}. It goes where it fits best unless you set a time.`
+          : `Day ${day}${plan ? `, ${formatDate(plan.date)}` : ''}. ${time ? 'It goes where its time belongs.' : 'It goes where it fits best unless you set a time.'}`
       }
       footer={
         <>
@@ -157,9 +159,9 @@ export default function AddStopDialog({ tripId, dayNumber, afterId, onAdd, onClo
           </Field>
           <Field label="Length">
             <Select
-              value={duration}
-              onValueChange={setDuration}
-              options={durationChoices().map((minutes) => ({
+              value={String(length)}
+              onValueChange={(value) => setDuration(Number(value))}
+              options={durationChoices(length).map((minutes) => ({
                 value: String(minutes),
                 label: formatDuration(minutes),
               }))}

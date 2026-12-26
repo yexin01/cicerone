@@ -1,10 +1,8 @@
-/** A new deployment (or a lost connection) leaves old pages unable to load their code. */
+/** A new deployment (or a lost connection) leaves old pages unable to load their code or styles. */
 export function isChunkLoadError(error: unknown): boolean {
   return (
     error instanceof Error &&
-    /dynamically imported module|importing a module script failed|error loading dynamically/i.test(
-      error.message,
-    )
+    /dynamically imported module|importing a module script failed|unable to preload css/i.test(error.message)
   );
 }
 

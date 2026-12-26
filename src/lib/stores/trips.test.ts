@@ -119,6 +119,21 @@ describe('creating, listing and removing trips', () => {
     expect(open(storage).getState().trips[a]).toBeDefined();
   });
 
+  it('keeps both versions when a deleted trip has come back changed before Undo', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    const synced = tripIn(store, id);
+    editTitle(store, id, 'duomo', 'Cathedral');
+    const { restore } = store.getState().deleteTrip(id);
+    expect(store.getState().importTrips([synced]).imported).toEqual([id]);
+
+    restore();
+    expect(store.getState().order).toHaveLength(2);
+    const copy = store.getState().order.find((other) => other !== id)!;
+    expect(stopIn(store, copy, 'duomo').title).toBe('Cathedral');
+    expect(stopIn(store, id, 'duomo').title).not.toBe('Cathedral');
+  });
+
   it('duplicates a trip without its cloud link', () => {
     const store = open();
     const id = store.getState().createTrip(sampleItinerary());
@@ -236,10 +251,13 @@ describe('persistence', () => {
     expect(store.getState().order).toEqual([b, a]);
     expect(stopIn(store, a, 'duomo').title).toBe('Cathedral');
 
+    // Looking at the storage again is enough: no further edit is needed.
     full = false;
-    editTitle(store, a, 'duomo', 'Cathedral of Santa Maria');
+    store.getState().syncFromStorage();
     expect(store.getState().persistError).toBeNull();
-    expect(open(flaky).getState().order).toEqual([b, a]);
+    const reopened = open(flaky);
+    expect(reopened.getState().order).toEqual([b, a]);
+    expect(stopIn(reopened, a, 'duomo').title).toBe('Cathedral');
   });
 
   it('works without any storage and says so', () => {
@@ -301,6 +319,45 @@ describe('persistence', () => {
     expect(store.getState().persistError?.kind).toBe('newer_version');
     store.getState().createTrip(sampleItinerary({ id: 'other' }));
     expect(storage.getItem(TRIPS_STORAGE_KEY)).toBe(newer);
+  });
+
+  it('does not write over a trip a newer version converted, in a tab that was open before', () => {
+    const storage = createMemoryStorage();
+    const old = open(storage);
+    old.getState().createTrip(sampleItinerary());
+    old.getState().createTrip(sampleItinerary({ id: 'other' }));
+    // Another tab has the next version of the app, which keeps its trips in another form.
+    const envelope = stored(storage);
+    const trip = envelope.trips['trip-florence']!;
+    trip.itinerary = { ...trip.itinerary, schemaVersion: 3, stages: ['new'] } as unknown as Itinerary;
+    trip.rev += 60_000;
+    storage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(envelope));
+
+    old.getState().setTripMeta('other', { archived: true });
+    expect(storage.getItem(TRIPS_STORAGE_KEY)).toBe(JSON.stringify(envelope));
+    expect(old.getState().persistError?.kind).toBe('newer_version');
+  });
+
+  it('keeps what it does not know in trips it does not change, also on a later day', () => {
+    const storage = createMemoryStorage();
+    const old = open(storage);
+    old.getState().createTrip(sampleItinerary());
+    old.getState().createTrip(sampleItinerary({ id: 'other' }));
+    // Another tab runs a newer build, which has one more optional field.
+    const envelope = stored(storage);
+    const trip = envelope.trips['trip-florence']!;
+    trip.itinerary = { ...trip.itinerary, mood: 'calm' } as Itinerary;
+    trip.rev += 1;
+    storage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(envelope));
+
+    const reloaded = open(storage);
+    for (const store of [old, reloaded]) {
+      store.getState().setTripMeta('other', { archived: true });
+      expect(stored(storage).trips['trip-florence']!.itinerary).toHaveProperty('mood', 'calm');
+      clock += 36 * 60 * 60 * 1000;
+      store.getState().setTripMeta('other', { archived: false });
+      expect(stored(storage).trips['trip-florence']!.itinerary).toHaveProperty('mood', 'calm');
+    }
   });
 });
 
@@ -498,6 +555,23 @@ describe('applyOps', () => {
     expect(result.applied).toBe(1);
     expect(result.errors.map((e) => e.index)).toEqual([0]);
     expect(store.getState().lastUndoLabel(id)).toBe('Tidy up');
+  });
+
+  it('keeps every other time when the caller has worked out the day', () => {
+    const store = open();
+    const id = store.getState().createTrip(sampleItinerary());
+    const times = () => tripIn(store, id).days[0]!.activities.map((a) => a.time);
+    const before = times();
+    const ops = [{ op: 'update_activity' as const, activityId: 'duomo', patch: { durationMinutes: 240 } }];
+    store.getState().applyOps(id, ops, { source: 'user', retime: false });
+    expect(times()).toEqual(before);
+    // Travel times that arrive later re-time the days listed here.
+    expect(store.getState().editedDays[id] ?? []).toEqual([]);
+
+    store.getState().undo(id);
+    store.getState().applyOps(id, ops, { source: 'user' });
+    expect(times()).not.toEqual(before);
+    expect(store.getState().editedDays[id]).toEqual([1]);
   });
 
   it('makes the assistant respect locks', () => {
@@ -789,6 +863,31 @@ describe('budget and warnings', () => {
     expect(result.trip.filter((w) => w.code === 'weather')).toHaveLength(1);
     expect(result.score).toBeLessThan(100);
     expect(tripWarningsOf(undefined).count).toBe(0);
+  });
+
+  it('leaves out what was wrong with days that are over', () => {
+    const late = { code: 'closed' as const, message: 'Closed.', severity: 'error' as const };
+    const itinerary = sampleItinerary();
+    itinerary.days[0]!.activities[0]!.warnings = [late];
+    itinerary.days[1]!.activities[0]!.warnings = [late];
+    const stopsNamed = (date: string) =>
+      Object.keys(tripWarningsOf(itinerary, [], undefined, { date, time: '00:00' }).byActivity);
+    expect(stopsNamed('2026-05-04')).toEqual(['duomo', 'boboli']);
+    expect(stopsNamed('2026-05-05')).toEqual(['boboli']);
+    expect(stopsNamed('2026-05-06')).toEqual([]);
+  });
+
+  it('says once by how much a plan is over its budget, and only while it is', () => {
+    const stale = [
+      { code: 'over_budget' as const, message: 'About €70, €20 over.', severity: 'warn' as const },
+    ];
+    const over = (totalBudget: number) =>
+      tripWarningsOf({ ...sampleItinerary(), totalBudget }, stale).trip.filter(
+        (w) => w.code === 'over_budget',
+      );
+    expect(over(10)).toHaveLength(1);
+    expect(over(10)[0]?.message).toContain('over your €10 budget');
+    expect(over(1000)).toEqual([]);
   });
 });
 

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { Page, PageHeader } from '../../app/layout/Page.tsx';
 import { Button, Callout } from '../../components/ui/index.ts';
-import { useGeneration, useGenerationStore } from '../../lib/stores/generation.ts';
+import { useGeneration, useGenerationStore, useUnopenedTrip } from '../../lib/stores/generation.ts';
 import { loadDraft } from './draft.ts';
 import { GenerationView } from './GenerationView.tsx';
 import { PlannerForm } from './PlannerForm.tsx';
 
 export function PlannerPage() {
   const run = useGeneration();
+  const unopened = useUnopenedTrip();
   const [, navigate] = useLocation();
   // A plan that finished while the traveler was elsewhere waits to be opened; one that finishes
   // while they watch opens by itself.
@@ -53,24 +54,25 @@ export function PlannerPage() {
     top.current?.querySelector('h1')?.focus();
   };
 
-  const notice = finishedBefore ? (
-    <Callout
-      tone="success"
-      title="Your last plan is ready"
-      action={
-        <Button size="sm" onClick={open}>
-          Open trip
-        </Button>
-      }
-      onDismiss={dismiss}
-    >
-      You can also find it under My trips.
-    </Callout>
-  ) : run?.status === 'cancelled' ? (
-    <Callout tone="info" live onDismiss={dismiss}>
-      Planning cancelled. Nothing was saved, and your details are still here.
-    </Callout>
-  ) : undefined;
+  const notice =
+    finishedBefore && unopened ? (
+      <Callout
+        tone="success"
+        title="Your last plan is ready"
+        action={
+          <Button size="sm" onClick={open}>
+            Open trip
+          </Button>
+        }
+        onDismiss={dismiss}
+      >
+        You can also find it under My trips.
+      </Callout>
+    ) : run?.status === 'cancelled' ? (
+      <Callout tone="info" live onDismiss={dismiss}>
+        Planning cancelled. Nothing was saved, and your details are still here.
+      </Callout>
+    ) : undefined;
 
   return (
     <Page width="narrow">

@@ -35,8 +35,9 @@ export function TodayPage({ tripId }: { tripId: string }) {
 
 function Today({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const readOnly = useTripMeta(tripId)?.ephemeral === true;
-  // Travel times and opening hours for leave-by and re-timing, as in the planner.
-  useLegSync(tripId);
+  // Travel times and opening hours for leave-by and re-timing, as in the planner. A longer journey
+  // means leaving earlier: on the day itself no stop, let alone a booked one, moves by itself.
+  useLegSync(tripId, { keepTimes: true });
   useTripHydration(tripId);
   const now = useNow(TICK_MS);
   const online = useOnlineStatus();

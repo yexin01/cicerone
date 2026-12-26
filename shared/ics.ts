@@ -1,6 +1,6 @@
 /**
- * RFC 5545 calendar export. Times are the destination's wall clock: tagged with its zone when the
- * trip knows it, floating ("09:00 wherever you are") otherwise.
+ * RFC 5545 calendar export. Times are the wall clock of where the stop is: tagged with its zone when
+ * that is known, floating ("09:00 wherever you are") otherwise.
  */
 
 import type { Activity, Itinerary, LatLng, TripLogistics } from './schemas.ts';
@@ -22,6 +22,8 @@ export interface IcsOptions {
   /** When the file is made (`DTSTAMP`). Defaults to the trip's own last change. */
   now?: string | Date;
   calendarName?: string;
+  /** The time zone at a point, for trips that go from one into another. */
+  zoneAt?: (at: LatLng) => string | null;
 }
 
 interface CalendarEvent {
@@ -34,6 +36,7 @@ interface CalendarEvent {
   description?: string;
   coordinates?: LatLng;
   url?: string;
+  zone?: string;
 }
 
 /** Arrivals and departures are moments; this makes them visible in a calendar grid. */
@@ -162,6 +165,9 @@ function collectEvents(itinerary: Itinerary): CalendarEvent[] {
   });
 }
 
+const endMinute = ({ startMin, durationMinutes }: CalendarEvent) =>
+  startMin + Math.min(durationMinutes, MAX_EVENT_MINUTES);
+
 /** `YYYYMMDDTHHMM00` for `minutes` after midnight of `date`, rolling over to later days. */
 function localStamp(date: string, minutes: number): string {
   const day = addDays(date, Math.floor(minutes / MINUTES_PER_DAY));
@@ -195,9 +201,48 @@ function observance(kind: 'STANDARD' | 'DAYLIGHT', start: string, from: number, 
   ];
 }
 
+/** About 11 km. Closer to a border than that, the tables that know zones by position are unreliable. */
+const BORDER_DEGREES = 0.1;
+
+/**
+ * Gives every event the zone it happens in. A trip has one zone, but London and Paris do not. A stop
+ * near a border keeps the trip's zone, and one without a location is where the stop before it was.
+ */
+function withZones(events: CalendarEvent[], home: string | undefined, zoneAt: IcsOptions['zoneAt']) {
+  const onLand = (lat: number, lng: number) => {
+    const at = { lat: Math.max(-90, Math.min(90, lat)), lng: ((lng + 540) % 360) - 180 };
+    const zone = knownTimeZone(zoneAt?.(at) ?? undefined);
+    return zone?.startsWith('Etc/') ? undefined : zone;
+  };
+  const own = events.map(({ coordinates, date }) => {
+    if (!coordinates) return undefined;
+    const { lat, lng } = coordinates;
+    const zone = onLand(lat, lng);
+    if (!zone || !home) return zone ?? home;
+    const noon = Date.parse(`${date}T12:00:00Z`);
+    const wide = BORDER_DEGREES / Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+    const around = [
+      zone,
+      onLand(lat + BORDER_DEGREES, lng),
+      onLand(lat - BORDER_DEGREES, lng),
+      onLand(lat, lng + wide),
+      onLand(lat, lng - wide),
+    ];
+    return around.some((z) => z && offsetAt(noon, z) === offsetAt(noon, home)) ? home : zone;
+  });
+  let zone = own.find((z) => z !== undefined) ?? home;
+  return events.map((event, i) => {
+    zone = own[i] ?? zone;
+    return zone ? { ...event, zone } : event;
+  });
+}
+
 /** RFC 5545 requires a definition for every `TZID`; this one covers the dates the events use. */
 function timeZoneComponent(zone: string, events: CalendarEvent[]): string[] {
-  const dates = events.map((e) => Date.parse(`${e.date}T00:00:00Z`));
+  const dates = events.flatMap((e) => {
+    const day = Date.parse(`${e.date}T00:00:00Z`);
+    return [day, day + endMinute(e) * 60_000];
+  });
   const first = dates.reduce((a, b) => Math.min(a, b)) - 2 * MS_PER_DAY;
   // Bounded so that a trip with a stray date far away cannot make this scan centuries.
   const last = Math.min(dates.reduce((a, b) => Math.max(a, b)) + 3 * MS_PER_DAY, first + 15_000 * MS_PER_DAY);
@@ -239,8 +284,8 @@ function stamp(itinerary: Itinerary, now: string | Date | undefined): string {
   return '19700101T000000Z';
 }
 
-function eventLines(event: CalendarEvent, dtstamp: string, zone: string | undefined): string[] {
-  const tz = zone ? `;TZID=${zone}` : '';
+function eventLines(event: CalendarEvent, dtstamp: string): string[] {
+  const tz = event.zone ? `;TZID=${event.zone}` : '';
   const lines = [
     'BEGIN:VEVENT',
     `UID:${event.uid}`,
@@ -248,10 +293,7 @@ function eventLines(event: CalendarEvent, dtstamp: string, zone: string | undefi
     `DTSTART${tz}:${localStamp(event.date, event.startMin)}`,
   ];
   // An end equal to the start is not allowed; leaving it out means the same thing.
-  if (event.durationMinutes > 0) {
-    const endMin = event.startMin + Math.min(event.durationMinutes, MAX_EVENT_MINUTES);
-    lines.push(`DTEND${tz}:${localStamp(event.date, endMin)}`);
-  }
+  if (event.durationMinutes > 0) lines.push(`DTEND${tz}:${localStamp(event.date, endMinute(event))}`);
   lines.push(`SUMMARY:${escapeIcsText(event.summary)}`);
   if (event.location) lines.push(`LOCATION:${escapeIcsText(event.location)}`);
   if (event.description) lines.push(`DESCRIPTION:${escapeIcsText(event.description)}`);
@@ -268,8 +310,9 @@ function eventLines(event: CalendarEvent, dtstamp: string, zone: string | undefi
  * on the trip and activity ids, so importing again updates events instead of duplicating them.
  */
 export function buildIcs(itinerary: Itinerary, opts: IcsOptions = {}): string {
-  const events = collectEvents(itinerary);
-  const zone = events.length > 0 ? knownTimeZone(itinerary.timeZone) : undefined;
+  const home = knownTimeZone(itinerary.timeZone);
+  const events = withZones(collectEvents(itinerary), home, opts.zoneAt);
+  const zones = [...new Set(events.flatMap((event) => event.zone ?? []))];
   const name = escapeIcsText(
     opts.calendarName?.trim() || itinerary.title.trim() || itinerary.destination.trim() || 'Trip',
   );
@@ -282,8 +325,14 @@ export function buildIcs(itinerary: Itinerary, opts: IcsOptions = {}): string {
     'METHOD:PUBLISH',
     `NAME:${name}`,
     `X-WR-CALNAME:${name}`,
-    ...(zone ? [`X-WR-TIMEZONE:${zone}`, ...timeZoneComponent(zone, events)] : []),
-    ...events.flatMap((event) => eventLines(event, dtstamp, zone)),
+    ...(zones[0] ? [`X-WR-TIMEZONE:${home ?? zones[0]}`] : []),
+    ...zones.flatMap((zone) =>
+      timeZoneComponent(
+        zone,
+        events.filter((event) => event.zone === zone),
+      ),
+    ),
+    ...events.flatMap((event) => eventLines(event, dtstamp)),
     'END:VCALENDAR',
   ];
   return `${lines.map(foldIcsLine).join('\r\n')}\r\n`;

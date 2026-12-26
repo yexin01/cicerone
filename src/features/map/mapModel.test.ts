@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { encodePolyline } from '../../../shared/engine/geo.ts';
-import type { Activity, Itinerary, TransportOption } from '../../../shared/schemas.ts';
+import type { Activity, ExtractedPlace, Itinerary, TransportOption } from '../../../shared/schemas.ts';
 import { placeSummary, sampleItinerary } from '../../test/msw/fixtures.ts';
 import {
   buildMapModel,
@@ -297,6 +297,25 @@ describe('saved places and suggestions', () => {
       ['Search result: First', false],
       ['Search result: Second', true],
     ]);
+  });
+});
+
+describe('an imported place that nothing on the map was matched to', () => {
+  const terrace = { name: 'Boboli terrace', location: { lat: 43.7626, lng: 11.2486 } };
+  const pins = (unmatched: ExtractedPlace[]) =>
+    buildMapModel(
+      sampleItinerary(),
+      options({ withholdGoogle: true, preview: { source: 'import', places: [], unmatched } }),
+    ).pins.filter((pin) => pin.kind === 'preview');
+
+  it('is where its own file puts it, and says so', () => {
+    expect(pins([terrace, terrace])).toMatchObject([
+      { name: 'Imported place, not matched: Boboli terrace', title: 'Boboli terrace', at: terrace.location },
+    ]);
+  });
+
+  it('is left out without a position', () => {
+    expect(pins([{ name: 'Somewhere' }])).toEqual([]);
   });
 });
 

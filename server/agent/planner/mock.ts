@@ -256,6 +256,73 @@ const distance = (from: LatLng | undefined, spot: Spot) => {
   return spot.location ? haversineMeters(from, spot.location) / 1000 : 1000;
 };
 
+interface Search {
+  spots: Spot[];
+  date: string;
+  /** Names that are planned already; what is picked is added. */
+  used: Set<string>;
+}
+
+/** The best sights that are open that day, each close to the ones before it. */
+function pickSights({ spots, date, used }: Search, count: number, score: (spot: Spot) => number): Spot[] {
+  const picks: Spot[] = [];
+  while (picks.length < count) {
+    const from = middle(picks);
+    const value = (spot: Spot) => score(spot) - 2 * distance(from, spot);
+    const next = spots
+      .filter((s) => isSight(s) && !used.has(s.name) && openFor(s, date, 11 * 60, 30))
+      .sort((a, b) => value(b) - value(a))[0];
+    if (!next) break;
+    used.add(next.name);
+    picks.push(next);
+  }
+  return picks;
+}
+
+/** The sights in order, with lunch and dinner close to them where there is time to eat. */
+function withMeals(
+  { spots, date, used }: Search,
+  picks: Spot[],
+  { start, end }: { start: number; end: number },
+  morning: number,
+): Spot[] {
+  const meal = (near: Spot | undefined, at: number) => {
+    const found = spots
+      .filter((s) => isMeal(s) && !used.has(s.name) && openFor(s, date, at, 75))
+      .sort((a, b) => distance(near?.location, a) - distance(near?.location, b) || b.rating - a.rating)[0];
+    if (found) used.add(found.name);
+    return found;
+  };
+  const lunch = start <= 13 * 60 && end >= 14 * 60 ? meal(picks[0], LUNCH) : undefined;
+  const dinnerAt = Math.max(start, DINNER);
+  const dinner = dinnerAt <= 21 * 60 && end >= dinnerAt + 60 ? meal(picks.at(-1), dinnerAt) : undefined;
+  return [
+    ...picks.slice(0, morning),
+    ...(lunch ? [lunch] : []),
+    ...picks.slice(morning),
+    ...(dinner ? [dinner] : []),
+  ];
+}
+
+const LUNCH = 12 * 60 + 45;
+const DINNER = 19 * 60 + 30;
+
+/** When the stops of a day start, one after the other, with meals and nights out at their times. */
+function startTimes(stops: Pick<OutlineStop, 'type' | 'durationMinutes'>[], from: number): string[] {
+  let clock = Math.max(from, 9 * 60 + 30);
+  let meals = 0;
+  return stops.map(({ type, durationMinutes }) => {
+    if (type === 'food') {
+      clock = Math.max(clock, meals === 0 && from < 15 * 60 ? LUNCH : DINNER);
+      meals++;
+    }
+    if (type === 'nightlife') clock = Math.max(clock, 21 * 60 + 30);
+    const startTime = formatTime(clock);
+    clock += durationMinutes + 20;
+    return startTime;
+  });
+}
+
 function planDays(ctx: MockLlmContext): Outline {
   const facts = readPayload<TripFacts & { days: MockDay[] }>(ctx);
   const imported = fenced<{ imported: { name: string }[] }>(ctx).imported ?? [];
@@ -279,21 +346,11 @@ function planDays(ctx: MockLlmContext): Outline {
     const room = Math.max(0, end - start);
     // somebody who lands in the evening gets dinner, not sightseeing
     const count = start >= 18 * 60 ? 0 : Math.min(SIGHTS_PER_DAY[pace], Math.floor(room / 150));
-    const free = (spot: Spot) => !used.has(spot.name);
-    const picks: Spot[] = [];
-
-    while (picks.length < count) {
-      const from = middle(picks);
-      const next = spots
-        .filter((s) => isSight(s) && free(s) && openFor(s, day.date, 11 * 60, 30))
-        .sort((a, b) => score(b) - 2 * distance(from, b) - (score(a) - 2 * distance(from, a)))[0];
-      if (!next) break;
-      used.add(next.name);
-      picks.push(next);
-    }
+    const search = { spots, date: day.date, used };
+    const picks = pickSights(search, count, score);
     // the deliberate mistake: one stop on a weekday it does not open
     if (!plantedClosure && picks.length > 1) {
-      const shut = spots.find((s) => isSight(s) && free(s) && s.closedDays.includes(weekday));
+      const shut = spots.find((s) => isSight(s) && !used.has(s.name) && s.closedDays.includes(weekday));
       if (shut) {
         picks[picks.length - 1] = shut;
         used.add(shut.name);
@@ -301,23 +358,10 @@ function planDays(ctx: MockLlmContext): Outline {
       }
     }
 
-    const meal = (near: Spot | undefined, at: number) => {
-      const found = spots
-        .filter((s) => isMeal(s) && free(s) && openFor(s, day.date, at, 75))
-        .sort((a, b) => distance(near?.location, a) - distance(near?.location, b) || b.rating - a.rating)[0];
-      if (found) used.add(found.name);
-      return found;
-    };
-    const lunch = start <= 13 * 60 && end >= 14 * 60 ? meal(picks[0], 12 * 60 + 45) : undefined;
-    const dinnerAt = Math.max(start, 19 * 60 + 30);
-    const dinner = dinnerAt <= 21 * 60 && end >= dinnerAt + 60 ? meal(picks.at(-1), dinnerAt) : undefined;
-    const morning = pace === 'packed' ? 2 : 1;
-    const ordered = [
-      ...picks.slice(0, morning),
-      ...(lunch ? [lunch] : []),
-      ...picks.slice(morning),
-      ...(dinner ? [dinner] : []),
-    ].slice(0, day.maxStops);
+    const ordered = withMeals(search, picks, { start, end }, pace === 'packed' ? 2 : 1).slice(
+      0,
+      day.maxStops,
+    );
 
     return {
       dayNumber: day.dayNumber,
@@ -351,18 +395,10 @@ function detailDay(ctx: MockLlmContext) {
   const outline = fenced<{ outline: { theme: string; city: string; stops: OutlineStop[] } }>(ctx).outline;
   const { city, spots } = catalogue(facts.destination ?? outline?.city ?? '');
   const window = freeMinutes(facts.day?.freeTime ?? '09:00-22:00');
-  let clock = Math.max(window.start, 9 * 60 + 30);
-  let meals = 0;
+  const times = startTimes(outline?.stops ?? [], window.start);
 
-  const stops = (outline?.stops ?? []).map((stop): DraftStop => {
+  const stops = (outline?.stops ?? []).map((stop, i): DraftStop => {
     const spot = spots.find((s) => s.name === stop.name);
-    if (stop.type === 'food') {
-      clock = Math.max(clock, meals === 0 && window.start < 15 * 60 ? 12 * 60 + 45 : 19 * 60 + 30);
-      meals++;
-    }
-    if (stop.type === 'nightlife') clock = Math.max(clock, 21 * 60 + 30);
-    const startTime = formatTime(clock);
-    clock += stop.durationMinutes + 20;
     const base = spot
       ? toStop(
           spot,
@@ -376,7 +412,7 @@ function detailDay(ctx: MockLlmContext) {
       placeQuery: `${stop.name}, ${city}`,
       area: null,
       type: stop.type,
-      startTime,
+      startTime: times[i] ?? null,
       durationMinutes: stop.durationMinutes,
       indoor: stop.indoor,
       mustBook: stop.mustBook,
@@ -400,7 +436,7 @@ function detailDay(ctx: MockLlmContext) {
 
 type Stop = TripRendering['days'][number]['stops'][number];
 
-const NO_EDIT = { dayNumber: null, startTime: null, durationMinutes: null, stop: null };
+const NO_EDIT = { dayNumber: null, startTime: null, hourAsked: false, durationMinutes: null, stop: null };
 
 interface Picker {
   trip: TripRendering;
@@ -478,11 +514,43 @@ function repair(ctx: MockLlmContext): { edits: Edit[]; summary: string } {
 }
 
 const FOOD_WORDS = /food|eat|restaurant|dinner|lunch|meal|coffee/i;
+const CALMER = /relax|slower|less|fewer|tired/i;
+
+/** A whole day for a date that has nothing on it. */
+function fillDay(p: Picker, day: MockDay, calm: boolean): Edit[] {
+  const { start, end } = freeMinutes(day.freeTime);
+  const search = { spots: p.spots, date: day.date, used: p.taken };
+  const room = Math.floor(Math.max(0, end - start) / 150);
+  const count = start >= 18 * 60 ? 0 : Math.min(SIGHTS_PER_DAY[calm ? 'relaxed' : 'balanced'], room);
+  const picks = pickSights(search, count, (spot) => spot.rating * 2);
+  const stops = withMeals(search, picks, { start, end }, 1)
+    .slice(0, day.maxStops)
+    .map((spot) => asStop(p, spot, 'Something for a free day.'));
+  return startTimes(stops, start).map((startTime, i) => ({
+    ...NO_EDIT,
+    action: 'add',
+    activityId: null,
+    dayNumber: day.dayNumber,
+    startTime,
+    stop: stops[i] ?? null,
+  }));
+}
 
 function refine(ctx: MockLlmContext): { edits: Edit[]; summary: string } {
-  const { request = '', dayNumber } = readPayload<{ request: string; dayNumber: number | null }>(ctx);
+  const {
+    request = '',
+    dayNumber,
+    emptyDays = [],
+  } = readPayload<{ request: string; dayNumber: number | null; emptyDays: MockDay[] }>(ctx);
   const refused = fenced<{ refused: string[] }>(ctx).refused?.join(' ') ?? '';
   const p = picker(ctx);
+  const toFill = emptyDays.filter((day) => day.dayNumber === dayNumber || /\b(?:plan|fill)\b/i.test(request));
+  if (toFill.length > 0) {
+    return {
+      edits: toFill.flatMap((day) => fillDay(p, day, CALMER.test(request))),
+      summary: 'Planned what was still free.',
+    };
+  }
   const days = p.trip.days.filter((d) => !dayNumber || d.dayNumber === dayNumber);
   const open = days.flatMap((day) =>
     day.stops.filter((s) => !s.frozen && !refused.includes(s.title)).map((stop) => ({ day, stop })),
@@ -497,7 +565,7 @@ function refine(ctx: MockLlmContext): { edits: Edit[]; summary: string } {
       summary: 'Removed it.',
     };
   }
-  if (/relax|slower|less|fewer|tired/i.test(request)) {
+  if (CALMER.test(request)) {
     const target = last((s) => s.type !== 'food');
     return {
       edits: target ? [{ ...NO_EDIT, action: 'remove', activityId: target.stop.id }] : [],
@@ -588,20 +656,25 @@ const MONTHS = [
   'december',
 ];
 
-function startDate(text: string, today: string): string | null {
-  const iso = /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0];
-  if (iso) return iso;
-  if (/\btomorrow\b/i.test(text)) return addDays(today, 1);
+type When = Pick<Parsed, 'whenWords' | 'startDate' | 'monthOnly'>;
+
+function whenOf(text: string, today: string): When {
+  const day = /\b(?:\d{4}-\d{2}-\d{2}|tomorrow)\b/i.exec(text)?.[0];
+  if (day) {
+    const startDate = /\d/.test(day) ? day : addDays(today, 1);
+    return { whenWords: day, startDate, monthOnly: false };
+  }
   // "may" is only a month when it follows a preposition
-  const named = new RegExp(`\\b(?:in|during|next|early|late|mid)\\s+(${MONTHS.join('|')})\\b`, 'i').exec(
-    text,
-  );
-  if (!named?.[1]) return null;
-  const month = MONTHS.indexOf(named[1].toLowerCase()) + 1;
+  const named = new RegExp(`\\b(in|during|next|early|late|mid)\\s+(${MONTHS.join('|')})\\b`, 'i').exec(text);
+  if (!named?.[1] || !named[2]) return { whenWords: null, startDate: null, monthOnly: false };
+  const month = MONTHS.indexOf(named[2].toLowerCase()) + 1;
   const current = Number(today.slice(5, 7));
-  if (month === current) return addDays(today, 7);
   const year = Number(today.slice(0, 4)) + (month < current ? 1 : 0);
-  return `${year}-${String(month).padStart(2, '0')}-10`;
+  return {
+    whenWords: named[0],
+    startDate: month === current ? addDays(today, 7) : `${year}-${String(month).padStart(2, '0')}-10`,
+    monthOnly: !/early|late|mid/i.test(named[1]),
+  };
 }
 
 const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -643,7 +716,7 @@ function parse(ctx: MockLlmContext): Parsed {
 
   return {
     destination,
-    startDate: startDate(text, today),
+    ...whenOf(text, today),
     endDate: null,
     durationDays: daysOf(text),
     travelers: people ? Number(people) : (partyOf(text) ?? (couple ? 2 : solo ? 1 : null)),

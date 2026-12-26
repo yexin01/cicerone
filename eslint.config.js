@@ -34,7 +34,7 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    extends: [reactHooks.configs.flat.recommended, reactRefresh.configs.vite()],
+    extends: [reactHooks.configs.flat.recommended, reactRefresh.configs.vite({ extraHOCs: ['onDemand'] })],
     languageOptions: { globals: globals.browser },
   },
   {

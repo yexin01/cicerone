@@ -35,6 +35,10 @@ function afterMidnight(activities: Activity[], activity: Activity): boolean {
   return activities.slice(index).every(small) && activities.slice(0, index).some((a) => !small(a));
 }
 
+/** A stop matched by another map service has an id that the one in use does not know. */
+const placeIdOf = (turn: Turn, { place }: Activity) =>
+  place?.provider === turn.deps.places.id ? place.id : undefined;
+
 /** Only places the model was shown, or that the trip already holds, can be asked about. */
 function target(turn: Turn, { activityId, placeId }: Args) {
   const stop = activityId ? findStop(turn.req.itinerary, activityId) : undefined;
@@ -44,11 +48,11 @@ function target(turn: Turn, { activityId, placeId }: Args) {
     const known = turn.handles.get(placeId);
     if (known) return { stop, id: known.id, name: known.label };
     const held = turn.req.itinerary?.days.flatMap((d) => d.activities).find((a) => a.place?.id === placeId);
-    if (held) return { stop, id: placeId, name: held.title };
+    if (held) return { stop, id: placeIdOf(turn, held), name: held.title };
     return { error: 'Unknown place. Use lookup_places first and pass the handle it returns.' };
   }
   if (!stop) return { error: 'Pass an activityId from the trip or a handle from lookup_places.' };
-  return { stop, id: stop.activity.place?.id, name: stop.activity.title };
+  return { stop, id: placeIdOf(turn, stop.activity), name: stop.activity.title };
 }
 
 export function checkOpeningTool(turn: Turn): ChatTool {

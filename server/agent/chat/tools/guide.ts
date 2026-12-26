@@ -2,7 +2,11 @@
 import { z } from 'zod';
 import { isSafeHttpUrl } from '../../../../shared/links.ts';
 import { clip, fenceUntrusted, UNTRUSTED_RULE } from '../../../lib/prompt.ts';
+import { firstPlace } from '../../brief/common.ts';
+import { namesSeveral } from '../../planner/areas.ts';
+import { today } from '../prompt.ts';
 import { oneLine, words } from '../text.ts';
+import { dayInView } from '../trip.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
 
 const Parameters = z.object({
@@ -60,13 +64,22 @@ export function pickSections(sections: Record<string, string>, topic: string): [
   return overview.length > 0 ? overview : entries.slice(0, 1);
 }
 
-/** "Rome, Florence and Venice" has one guide per city; take the one on screen or the first. */
-function destinationFor(turn: Turn, given: string | undefined): string | undefined {
-  const { itinerary, context } = turn.req;
-  if (given) return given;
-  const day = itinerary?.days.find((d) => d.dayNumber === context?.selectedDayNumber);
-  const name = day?.city ?? itinerary?.destination.split(/,|&|\/|\band\b/i)[0];
-  return name?.trim() || undefined;
+const same = (a = '', b = '') => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The names to look the guide up by, best first. On a trip through several towns, the one in view.
+ * Otherwise what the trip is called, uncut: its ending tells Paris in Texas from the other one, and
+ * "Trinidad and Tobago" is one place. Only a list of places may fall back on the first of them.
+ */
+function guideNames({ req, deps }: Turn, given: string | undefined): string[] {
+  if (given) return [given];
+  if (!req.itinerary) return [];
+  const { destination, days } = req.itinerary;
+  const town = dayInView(req.itinerary, { ...req.context, today: today(deps, req) })?.city;
+  const [first, ...rest] = destination.split(',');
+  if (town && !same(town, first)) return [town];
+  const isList = namesSeveral(destination) || rest.some((part) => days.some(({ city }) => same(city, part)));
+  return [destination, ...(isList ? [town ?? firstPlace(destination)] : [])].filter((name) => name.trim());
 }
 
 export function guideTool(turn: Turn): ChatTool {
@@ -77,15 +90,16 @@ export function guideTool(turn: Turn): ChatTool {
     maxCalls: 3,
     fallbackLabel: 'Reading the travel guide',
     label: ({ destination }) => {
-      const name = destinationFor(turn, destination);
+      const name = guideNames(turn, destination)[0]?.split(',')[0];
       return name ? `Reading the ${oneLine(name, 40)} travel guide` : 'Reading the travel guide';
     },
     run: async ({ topic, destination }, { signal, emit }) => {
-      const name = destinationFor(turn, destination);
-      if (!name) return { error: 'Which destination? Pass it as `destination`.' };
+      const names = guideNames(turn, destination);
+      if (!names[0]) return { error: 'Which destination? Pass it as `destination`.' };
 
-      const guide = await turn.deps.knowledge.travelGuide(name, 'en', signal);
-      if (!guide) return { error: `No travel guide was found for ${oneLine(name, 60)}.` };
+      let guide: Awaited<ReturnType<typeof turn.deps.knowledge.travelGuide>> = null;
+      for (const name of names) guide ??= await turn.deps.knowledge.travelGuide(name, 'en', signal);
+      if (!guide) return { error: `No travel guide was found for ${oneLine(names[0], 60)}.` };
       const chosen = pickSections(guide.sections, topic);
       if (chosen.length === 0) return { error: 'The travel guide has nothing on this.' };
 

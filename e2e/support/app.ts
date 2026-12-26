@@ -1,13 +1,33 @@
 /** The steps most tests share, by role and accessible name only. */
 
 import { expect, type Locator, type Page } from '@playwright/test';
+import { addDays, dayOfWeek } from '../../shared/engine/index.ts';
 
-/** Plans a demo trip through the form and waits for it to be on screen. */
+/**
+ * The first such weekday (0 is Sunday) at least so many days from today. A fixed date would be over
+ * one day, and the default one falls on another weekday each time, with other places closed.
+ */
+export function comingDay(weekday: number, daysAway: number): string {
+  const from = addDays(new Date().toISOString().slice(0, 10), daysAway);
+  return addDays(from, (weekday - dayOfWeek(from) + 7) % 7);
+}
+
+/** A date in words: "April 5, 2027", or with other parts of it. */
+export const inWords = (
+  date: string,
+  parts: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'long', day: 'numeric' },
+): string => new Intl.DateTimeFormat('en-US', { ...parts, timeZone: 'UTC' }).format(new Date(date));
+
+/** A confirmation of a night flight that lands in Rome at 08:05 on `date`. */
+export const flightTo = (date: string): string =>
+  `Flight AZ 611 JFK - FCO departs ${inWords(addDays(date, -1))} 18:00, arrives ${inWords(date)} 08:05.`;
+
+/** Plans a trip through the form and waits for it to be on screen. */
 export async function planTrip(
   page: Page,
-  options: { destination?: string; startDate?: string } = {},
+  options: { destination?: string; startDate?: string; days?: number } = {},
 ): Promise<string> {
-  const { destination = 'Rome', startDate } = options;
+  const { destination = 'Rome', startDate, days } = options;
   await page.goto('/plan');
   await page.getByRole('combobox', { name: 'Destination' }).fill(destination);
   await page
@@ -15,9 +35,14 @@ export async function planTrip(
     .first()
     .click();
   if (startDate) await page.getByLabel('Start date').fill(startDate);
+  if (days) {
+    await page.getByRole('spinbutton', { name: 'Days' }).fill(String(days));
+    await page.keyboard.press('Enter');
+  }
   await page.getByRole('button', { name: 'Plan my trip' }).click();
   await page.waitForURL(/\/trip\/[^/]+$/);
-  await expect(stopList(page, 1)).toBeVisible();
+  // not day 1: of a trip that has begun, the days that are over stay empty
+  await expect(page.getByRole('list', { name: /^Day \d+ stops$/ }).first()).toBeVisible();
   return page.url();
 }
 
@@ -87,7 +112,9 @@ export const proposal = (page: Page): Locator => page.getByRole('article', { nam
 export async function shareLink(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Share', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Share this trip' });
-  const link = await dialog.getByRole('textbox', { name: 'Share link' }).inputValue();
+  const field = dialog.getByRole('textbox', { name: 'Share link' });
+  await expect(field).toHaveValue(/#/);
+  const link = await field.inputValue();
   await dialog.getByRole('button', { name: 'Close' }).click();
   return link;
 }

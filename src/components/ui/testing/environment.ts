@@ -106,14 +106,6 @@ export function setColorScheme(colorScheme: 'light' | 'dark'): void {
   update({ colorScheme });
 }
 
-export function setReducedMotion(reducedMotion: boolean): void {
-  update({ reducedMotion });
-}
-
-export function setPointer(pointer: 'fine' | 'coarse'): void {
-  update({ pointer });
-}
-
 const resizeObservers = new Set<StubResizeObserver>();
 
 class StubResizeObserver implements ResizeObserver {
@@ -153,55 +145,17 @@ export function resizeElement(target: Element, width: number, height: number): v
   }
 }
 
-const intersectionObservers = new Set<StubIntersectionObserver>();
-
+/** jsdom has none; nothing here comes into view on its own. */
 class StubIntersectionObserver implements IntersectionObserver {
   readonly root = null;
   readonly rootMargin = '0px';
   readonly scrollMargin = '0px';
   readonly thresholds = [0];
-  readonly targets = new Set<Element>();
-  private readonly callback: IntersectionObserverCallback;
-  constructor(callback: IntersectionObserverCallback) {
-    this.callback = callback;
-  }
-  observe(target: Element): void {
-    this.targets.add(target);
-    intersectionObservers.add(this);
-  }
-  unobserve(target: Element): void {
-    this.targets.delete(target);
-  }
-  disconnect(): void {
-    this.targets.clear();
-    intersectionObservers.delete(this);
-  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
   takeRecords(): IntersectionObserverEntry[] {
     return [];
-  }
-  report(target: Element, isIntersecting: boolean): void {
-    const rect = target.getBoundingClientRect();
-    this.callback(
-      [
-        {
-          target,
-          isIntersecting,
-          intersectionRatio: isIntersecting ? 1 : 0,
-          boundingClientRect: rect,
-          intersectionRect: rect,
-          rootBounds: null,
-          time: 0,
-        },
-      ],
-      this,
-    );
-  }
-}
-
-/** Scrolls `target` into or out of view as far as `IntersectionObserver` is concerned. */
-export function intersectElement(target: Element, isIntersecting: boolean): void {
-  for (const observer of intersectionObservers) {
-    if (observer.targets.has(target)) observer.report(target, isIntersecting);
   }
 }
 
@@ -255,5 +209,4 @@ export function resetDomEnvironment(): void {
   update(defaults);
   mediaLists.clear();
   resizeObservers.clear();
-  intersectionObservers.clear();
 }

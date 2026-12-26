@@ -27,7 +27,7 @@ export const CONDITIONS: Record<DailyWeather['condition'], { label: string; Icon
   snow: { label: 'Snow', Icon: CloudSnow },
   thunderstorm: { label: 'Thunderstorms', Icon: CloudLightning },
   windy: { label: 'Windy', Icon: Wind },
-  unknown: { label: 'Unsettled', Icon: Cloud },
+  unknown: { label: 'Conditions unknown', Icon: Cloud },
 };
 
 /** A climate normal is not a forecast, and is never worded like one. */

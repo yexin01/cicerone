@@ -40,32 +40,11 @@ export function directionsUrl(activity: Activity, trip: Itinerary): string | nul
   return destination ? (googleMapsDirectionsUrl({ destination })?.url ?? null) : null;
 }
 
-/**
- * A place that is not a stop, opened in Google Maps. A Google place is found by its id; elsewhere
- * exact coordinates beat a name that may match something else.
- */
+/** A place that is not a stop, opened in Google Maps. */
 export function placeMapsUrl(place: { name: string; at?: LatLng | undefined; ref?: PlaceRef | undefined }) {
-  const google = place.ref?.provider === 'google';
   return googleMapsPlaceUrl({
-    name: google || !place.at ? place.name : '',
-    ...(google ? { placeId: place.ref!.id } : {}),
+    name: place.name,
+    ...(place.ref?.provider === 'google' ? { placeId: place.ref.id } : {}),
     ...(place.at ? { coordinates: place.at } : {}),
   });
-}
-
-/** The kind of stop an added place becomes, from what a provider or the language model calls it. */
-const TYPE_HINTS: ReadonlyArray<readonly [RegExp, ActivityType]> = [
-  [/restaurant|cafe|café|bakery|food|\bbar\b|pub\b|coffee|gelat|pizz|trattoria|market/i, 'food'],
-  [
-    /museum|gallery|church|cathedral|basilica|temple|monument|historic|landmark|attraction|castle/i,
-    'culture',
-  ],
-  [/park|garden|beach|viewpoint|trail|nature|lake|mountain/i, 'nature'],
-  [/shop|store|mall|boutique/i, 'shopping'],
-  [/night|club|cocktail/i, 'nightlife'],
-];
-
-export function guessType(words: ReadonlyArray<string | undefined>): ActivityType {
-  const text = words.filter(Boolean).join(' ');
-  return TYPE_HINTS.find(([pattern]) => pattern.test(text))?.[1] ?? 'custom';
 }

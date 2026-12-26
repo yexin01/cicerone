@@ -18,6 +18,32 @@ import type { SyncReport } from './sync/engine.ts';
 import { createSupabaseRemote } from './sync/supabaseRemote.ts';
 import { useSupabaseConfig } from './useSession.ts';
 
+/**
+ * Deleting while signed out clears this browser, not the account, so signing in brings the trips
+ * back. Whoever meant to delete them for good can do it from here.
+ */
+function askAboutReturned(ids: string[]) {
+  const names = ids.flatMap((id) => {
+    const trip = useTripsStore.getState().trips[id];
+    return trip ? [trip.title || trip.destination] : [];
+  });
+  const one = names.length === 1;
+  toast.info(one ? `“${names[0]}” is back` : `${names.length} trips are back`, {
+    id: 'trips-returned',
+    description: `Deleted here while you were signed out, but still in your account.`,
+    duration: 15_000,
+    action: {
+      label: one ? 'Delete it' : 'Delete them',
+      onClick: () => {
+        const restores = ids.map((id) => useTripsStore.getState().deleteTrip(id).restore);
+        toast.success(one ? 'Trip deleted' : `${names.length} trips deleted`, {
+          action: { label: 'Undo', onClick: () => restores.forEach((restore) => restore()) },
+        });
+      },
+    },
+  });
+}
+
 export function CloudRuntime() {
   const config = useSupabaseConfig();
   const queryClient = useQueryClient();
@@ -44,7 +70,8 @@ export function CloudRuntime() {
       toast.info('This trip was updated from another device', { id: 'trip-updated' });
       void hydrateTrip(open);
     }
-    const added = report.added.length;
+    if (report.returned.length > 0) askAboutReturned(report.returned);
+    const added = report.added.length - report.returned.length;
     if (added > 0) {
       toast.success(
         added === 1 ? 'Added a trip from your account' : `Added ${added} trips from your account`,

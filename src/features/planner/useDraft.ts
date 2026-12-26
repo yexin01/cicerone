@@ -21,7 +21,8 @@ export function useDraft() {
   const latest = useRef(draft);
 
   const replace = (next: PlannerDraft) => {
-    latest.current = { ...next, revision: latest.current.revision + 1 };
+    // what was sent off is another draft from here on
+    latest.current = { ...next, revision: latest.current.revision + 1, submitted: undefined };
     saveDraft(latest.current);
     setDraft(latest.current);
   };

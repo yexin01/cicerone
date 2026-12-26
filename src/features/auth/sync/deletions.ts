@@ -1,10 +1,10 @@
 /**
- * Notes which saved trips are deleted (or come back) in this browser, so that sync can tell a
- * deletion from a trip it has not seen yet. It runs from app start, before anything about the cloud
- * is loaded, so deleting while offline counts too.
+ * Notes which saved trips are deleted (or come back) in this tab, so that sync can tell a deletion
+ * from a trip it has not seen yet. It runs from app start, before anything about the cloud is
+ * loaded, so deleting while offline counts too. What other tabs do, they note themselves.
  */
 
-import { emptyAccount } from './state.ts';
+import { accountIn } from './state.ts';
 import type { SyncStateStore } from './state.ts';
 import type { TripsStore } from './engine.ts';
 
@@ -19,25 +19,30 @@ export function watchDeletions(
   now: () => Date = () => new Date(),
 ): () => void {
   let known = savedIds(trips);
-  return trips.subscribe(() => {
+  return trips.subscribe((next) => {
     const current = savedIds(trips);
     const removed = [...known].filter((id) => !current.has(id));
     const added = [...current].filter((id) => !known.has(id));
     known = current;
-    if (removed.length === 0 && added.length === 0) return;
+    if (next.fromStorage || (removed.length === 0 && added.length === 0)) return;
     state.update((s) => {
-      // Signed out: deletions are not sent anywhere.
       const user = s.active;
-      if (user === null) return;
-      const account = s.accounts[user] ?? emptyAccount();
-      s.accounts[user] = account;
       const at = now().toISOString();
       for (const id of removed) {
-        if ((s.owners[id] ?? user) === user) account.deletes[id] = at;
+        const owner = s.owners[id] ?? user;
+        if (owner === null) continue;
+        // Only the account that is signed in deletes in the cloud. Another one, or the owner after
+        // signing out, may just be clearing this browser: the owner is asked on coming back.
+        const account = accountIn(s, owner);
+        (owner === user ? account.deletes : account.away)[id] = at;
       }
       for (const id of added) {
+        const owner = s.owners[id] ?? user;
+        if (owner === null) continue;
+        s.owners[id] = owner;
+        const account = accountIn(s, owner);
         delete account.deletes[id];
-        s.owners[id] ??= user;
+        delete account.away[id];
       }
     });
   });

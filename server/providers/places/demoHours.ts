@@ -56,16 +56,6 @@ export function isOpenAt(hours: OpeningHours, day: number, minutes: number): boo
   });
 }
 
-/** Short label such as `Tue 09:00-19:00`, `Mon closed` or `Sat open 24 hours`. */
-export function hoursForDay(hours: OpeningHours, day: number): string {
-  const name = (DAY_NAMES[day] ?? '').slice(0, 3);
-  if (hours.periods.some((p) => !p.close)) return `${name} open 24 hours`;
-  const ranges = hours.periods
-    .filter((p) => p.open.day === day)
-    .map((p) => `${clock(p.open.hour, p.open.minute)}-${clock(p.close?.hour ?? 0, p.close?.minute ?? 0)}`);
-  return ranges.length > 0 ? `${name} ${ranges.join(', ')}` : `${name} closed`;
-}
-
 /** Weekday (0 = Sunday) and minutes after midnight of an instant in a time zone. */
 export function localDayAndMinutes(instant: Date, timeZone: string): { day: number; minutes: number } {
   const parts = new Intl.DateTimeFormat('en-US', {

@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import type { LearnRequest, LearnResponse } from '../../../shared/api.ts';
-import { MemoryKindSchema, type MemoryItem } from '../../../shared/profile.ts';
+import type { MemoryItem } from '../../../shared/profile.ts';
 import { stableId } from '../../lib/hash.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import { fenceUntrusted, UNTRUSTED_RULE } from '../../lib/prompt.ts';
@@ -21,7 +21,6 @@ const PhrasedSchema = z.object({
     z.object({
       patternId: z.string(),
       text: z.string().min(1),
-      kind: MemoryKindSchema,
       confidence: z.number(),
     }),
   ),
@@ -31,10 +30,7 @@ type Phrased = z.infer<typeof PhrasedSchema>['memories'][number];
 
 /** How sure we can be is bounded by how much evidence there is, whatever the model says. */
 function confidence(pattern: Pattern, claimed: number): number {
-  const value =
-    pattern.source === 'statement'
-      ? Math.min(0.95, Math.max(0.5, claimed))
-      : Math.min(claimed, 0.9, 0.35 + 0.15 * pattern.count);
+  const value = Math.min(claimed, 0.9, 0.35 + 0.15 * pattern.count);
   return Math.round(Math.max(0, value) * 100) / 100;
 }
 
@@ -49,8 +45,7 @@ function toMemory(
   const key = words(text).join(' ');
   if (!key || existing.some((m) => words(m.text).join(' ') === key)) return undefined;
 
-  // a liked or disliked topic is exactly what the behaviour showed; a constraint stays one
-  const kind = pattern.source === 'signals' || pattern.kind === 'constraint' ? pattern.kind : phrased.kind;
+  const { kind } = pattern;
   const sure = confidence(pattern, phrased.confidence);
   const [closest] = existing
     .filter((m) => polarity(m.kind) === polarity(kind))
@@ -63,7 +58,7 @@ function toMemory(
     id: old?.id ?? stableId('mem', kind, [...contentWords(text)].sort().join(' ') || key),
     text,
     kind,
-    source: old?.source ?? (pattern.source === 'statement' ? 'chat' : 'feedback'),
+    source: old?.source ?? 'feedback',
     confidence: Math.max(sure, old?.confidence ?? 0),
     evidence: pattern.evidence,
     createdAt: old?.createdAt ?? now,
@@ -83,14 +78,7 @@ export async function learnFromSignals(
   const llm = requireLlm(deps);
   // topics, titles and memories may all come from imported pages
   const data = {
-    patterns: fresh.map(({ id, source, kind, topic, count, evidence }) => ({
-      id,
-      source,
-      kind,
-      topic,
-      count,
-      evidence,
-    })),
+    patterns: fresh,
     memories: existing
       // ids are ours and short; a long one would push the data past its limit and cut it apart
       .filter((m) => m.id.length <= 100)
@@ -105,7 +93,7 @@ export async function learnFromSignals(
     schema: PhrasedSchema,
     system: [
       'You word travel preferences for a traveler to approve. Each pattern already has enough evidence.',
-      'For every pattern write one short, specific line without "I" or a name, such as "Prefers family-run trattorias to fine dining", with its patternId, kind and your confidence from 0 to 1. Say only what the pattern shows.',
+      'For every pattern write one short, specific line without "I" or a name, such as "Prefers family-run trattorias to fine dining", with its patternId and your confidence from 0 to 1. Say only what the pattern shows.',
       'In `contradicted`, list the ids of existing memories that a pattern goes against.',
       language
         ? `Write in this language: ${oneLine(language, 12)}.`

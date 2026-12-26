@@ -1,5 +1,5 @@
--- Checks that one account cannot reach another's data. Run it after the migrations, as the database
--- owner (the SQL editor, or psql with the direct connection string):
+-- Checks that one account cannot reach another's data or fill the database. Run it after the
+-- migrations, as the database owner (the SQL editor, or psql with the direct connection string):
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/policies.sql
 --
@@ -19,7 +19,7 @@ set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-00000000000a","r
 insert into public.travels (id, destination, trip_data, client_id)
 values ('policy-test-trip', 'Lisbon', '{"secret":"A"}', 'policy-local-1');
 
-insert into public.profiles (data) values ('{"who":"A"}');
+insert into public.traveler_profiles (data) values ('{"who":"A"}');
 
 do $$
 declare
@@ -64,6 +64,35 @@ begin
 end
 $$;
 
+-- What an account may store ---------------------------------------------------------------------
+do $$
+declare
+  one_megabyte constant text := repeat('0123456789abcdef', 65536);
+  largest constant jsonb := jsonb_build_object('text', repeat(one_megabyte, 4));
+begin
+  insert into public.travels (id, destination, trip_data) values ('policy-test-large', '', largest);
+  begin
+    insert into public.travels (id, destination, trip_data)
+    values ('policy-test-too-large', '', jsonb_build_object('text', repeat(one_megabyte, 6)));
+    raise exception 'FAILED: a trip may be of any size';
+  exception when sqlstate 'PT413' then null;
+  end;
+  begin
+    -- A table made by hand may take rows with nothing in them.
+    insert into public.travels (id, destination, trip_data)
+    select 'policy-test-' || n, null, null from generate_series(1, 10500) as n;
+    raise exception 'FAILED: an account may have any number of trips';
+  exception when sqlstate 'PT403' or not_null_violation then null;
+  end;
+  begin
+    update public.traveler_profiles set data = jsonb_build_object('text', repeat(one_megabyte, 2));
+    raise exception 'FAILED: a profile may be of any size';
+  exception when sqlstate 'PT413' then null;
+  end;
+  update public.travels set trip_data = '{}', deleted_at = now() where id = 'policy-test-large';
+end
+$$;
+
 -- Signed in as B -------------------------------------------------------------------------------
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-00000000000b","role":"authenticated"}';
 
@@ -74,7 +103,7 @@ begin
   if exists (select 1 from public.travels) then
     raise exception 'FAILED: B can read A''s trips';
   end if;
-  if exists (select 1 from public.profiles) then
+  if exists (select 1 from public.traveler_profiles) then
     raise exception 'FAILED: B can read A''s profile';
   end if;
 
@@ -86,12 +115,12 @@ begin
   get diagnostics touched = row_count;
   if touched <> 0 then raise exception 'FAILED: B deleted A''s trip'; end if;
 
-  update public.profiles set data = '{"who":"B"}';
+  update public.traveler_profiles set data = '{"who":"B"}';
   get diagnostics touched = row_count;
   if touched <> 0 then raise exception 'FAILED: B updated A''s profile'; end if;
 
   begin
-    insert into public.profiles (user_id, data)
+    insert into public.traveler_profiles (user_id, data)
     values ('00000000-0000-4000-8000-00000000000a', '{}');
     raise exception 'FAILED: B wrote a profile for A';
   exception when insufficient_privilege then null;
@@ -114,7 +143,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    perform 1 from public.profiles;
+    perform 1 from public.traveler_profiles;
     raise exception 'FAILED: anonymous visitors can read profiles';
   exception when insufficient_privilege then null;
   end;
@@ -166,7 +195,7 @@ begin
     raise exception 'FAILED: trips outlive their account';
   end if;
   if exists (
-    select 1 from public.profiles where user_id = '00000000-0000-4000-8000-00000000000a'
+    select 1 from public.traveler_profiles where user_id = '00000000-0000-4000-8000-00000000000a'
   ) then
     raise exception 'FAILED: the profile outlives its account';
   end if;

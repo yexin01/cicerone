@@ -121,7 +121,12 @@ function LeaveBy({
     );
   }
   if (travel.minutes === 0) {
-    return <p className="text-subheading">You are there.</p>;
+    const beside = travel.from === 'stay' ? 'your stay' : travel.fromTitle;
+    return (
+      <p className="text-subheading">
+        {travel.from === 'here' ? 'You are there.' : `No journey: it is right by ${beside}.`}
+      </p>
+    );
   }
 
   const leaveAt = leaveMinute(next.start, travel);

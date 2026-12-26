@@ -38,28 +38,30 @@ export function LinkSection({
 }: {
   trip: Itinerary;
   options: ShareOptions;
-  link: ShareLink;
+  /** `null` while it is being made. */
+  link: ShareLink | null;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const { cloud } = useCapabilities();
   const [copied, setCopied] = useState<string | null>(null);
 
-  if (link.status === 'too_large') {
+  if (link?.status === 'too_large') {
     return (
       <Callout
         tone="warning"
-        title="This trip is too large to fit in a link"
+        title="This trip does not fit in a link"
         action={<DownloadCopy trip={trip} options={options} />}
         live
       >
         Send it as a file instead, with the same choices as above.
-        {cloud ? ' A short link, below, has no such limit.' : ''}
+        {cloud && link.fits ? ' A short link, below, can hold it too.' : ''}
       </Callout>
     );
   }
 
-  const { url, shared } = link;
+  const url = link?.url ?? '';
   const copy = async () => {
+    if (!link) return;
     if (await copyText(url)) {
       setCopied(url);
       toast.success('Link copied', { id: 'link-copied' });
@@ -70,7 +72,7 @@ export function LinkSection({
     toast.info('Copy the selected link yourself', { description: 'This browser did not allow copying.' });
   };
   const share = async () => {
-    if (!(await shareNatively({ title: tripName(shared), url }))) {
+    if (link && !(await shareNatively({ title: tripName(link.shared), url }))) {
       toast.error('This device could not open its share menu. Copy the link instead.');
     }
   };
@@ -85,30 +87,39 @@ export function LinkSection({
       </Field>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex flex-wrap gap-2">
-          <Button leadingIcon={<Copy aria-hidden="true" className="size-4" />} onClick={() => void copy()}>
+          <Button
+            leadingIcon={<Copy aria-hidden="true" className="size-4" />}
+            aria-disabled={!link || undefined}
+            onClick={() => void copy()}
+          >
             Copy link
           </Button>
           {canShareNatively() ? (
             <Button
               variant="outline"
               leadingIcon={<Share2 aria-hidden="true" className="size-4" />}
+              aria-disabled={!link || undefined}
               onClick={() => void share()}
             >
               Share…
             </Button>
           ) : null}
         </div>
-        <ExternalLink href={url} showHost={false} className="touch-target inline-flex items-center">
-          Open it as they will
-        </ExternalLink>
+        {link ? (
+          <ExternalLink href={url} showHost={false} className="touch-target inline-flex items-center">
+            Open it as they will
+          </ExternalLink>
+        ) : null}
       </div>
       {/* Stays mounted, so that the change is announced. */}
       <p role="status" className="text-caption font-medium text-warning empty:hidden">
-        {copied !== null && copied !== url ? 'The link has changed since you copied it. Copy it again.' : ''}
+        {link && copied !== null && copied !== url
+          ? 'The link has changed since you copied it. Copy it again.'
+          : ''}
       </p>
       {url.length > LONG_LINK_LENGTH ? (
         <div className="flex flex-col items-start gap-1.5 text-caption text-muted-foreground">
-          <p>This is a long link, and some chat apps cut those short. If so, send a file instead.</p>
+          <p>This is a long link, and some chat apps cut long links. If that happens, send a file instead.</p>
           <DownloadCopy trip={trip} options={options} />
         </div>
       ) : null}

@@ -62,6 +62,27 @@ describe('Valhalla', () => {
     await expect(createValhallaRouting(testContext()).computeChain?.(query)).resolves.toEqual([[], []]);
   });
 
+  it('does not take a request it cannot read for "no route"', async () => {
+    const calls = stubFetch(() => status(400, { error_code: 150, error: 'Exceeded max locations' }));
+    const routing = createValhallaRouting(testContext({ valhallaUrl: 'http://valhalla.internal' }));
+    await expect(routing.computeChain?.(query)).rejects.toMatchObject({ details: { upstreamStatus: 400 } });
+    // neither split nor remembered
+    await expect(routing.computeChain?.(query)).rejects.toMatchObject({ details: { upstreamStatus: 400 } });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('leaves out a drive between places that no road leads to', async () => {
+    // both ends of the shape are where the road is, and the places are 700 m from it
+    const away = ({ lat, lng }: { lat: number; lng: number }) => ({ location: { lat: lat + 0.0063, lng } });
+    stubFetch(() => routeFixture);
+    const routing = createValhallaRouting(testContext());
+    const legs = await routing.routeLegs?.({ points: [away(A), away(B), away(C)], modes: ['drive'] });
+    expect(legs).toEqual([
+      { options: [], unreachable: ['drive'] },
+      { options: [], unreachable: ['drive'] },
+    ]);
+  });
+
   it('fails on a server error', async () => {
     stubFetch(() => status(502));
     await expect(createValhallaRouting(testContext()).computeChain?.(query)).rejects.toMatchObject({

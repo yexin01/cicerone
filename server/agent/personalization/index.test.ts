@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LearnResponseSchema, type LearnRequest } from '../../../shared/api.ts';
 import { TravelerProfileSchema, type MemoryItem, type PreferenceSignal } from '../../../shared/profile.ts';
-import { createTestDeps } from '../../testing.ts';
+import { cpuTimer, createTestDeps } from '../../testing.ts';
 import type { LlmObjectRequest, LlmProvider } from '../../types.ts';
 import { learnFromSignals } from './index.ts';
 import { findPatterns } from './patterns.ts';
@@ -17,7 +17,11 @@ const did = (
   activity: { title, type, tags },
   at,
 });
-const said = (text: string): PreferenceSignal => ({ kind: 'chat', text, at });
+/** Two stops with the same tag: the least that counts as a pattern. */
+const likes = (tag: string, type?: string) => [
+  did('like', 'A', [tag], type),
+  did('locked', 'B', [tag], type),
+];
 const memory = (id: string, text: string, kind: MemoryItem['kind'] = 'like'): MemoryItem => ({
   id,
   text,
@@ -45,12 +49,7 @@ function model(answer: (req: LlmObjectRequest<unknown>) => unknown) {
   return { generateObject, deps: createTestDeps({ llm: { generateObject } as unknown as LlmProvider }) };
 }
 
-const phrase = (patternId: string, text: string, kind = 'like', confidence = 1) => ({
-  patternId,
-  text,
-  kind,
-  confidence,
-});
+const phrase = (patternId: string, text: string) => ({ patternId, text, confidence: 1 });
 
 describe('evidence thresholds', () => {
   it.each([
@@ -60,8 +59,6 @@ describe('evidence thresholds', () => {
       'a like against a dislike',
       [did('like', 'A', ['wine']), did('like', 'B', ['wine']), did('dislike', 'C', ['wine'])],
     ],
-    ['questions and reactions', [said('Do I like museums?'), said('I love this plan!'), said('I like it')]],
-    ['requests', [said('Make day 2 lighter'), said("I'd like to see the Colosseum"), said("I can't wait")]],
   ])('learns nothing from %s, without calling the model', async (_name, signals) => {
     const { generateObject, deps } = model(() => ({ memories: [], contradicted: [] }));
     expect(await learn(request(signals), deps)).toEqual({ suggestions: [], contradicted: [] });
@@ -78,25 +75,16 @@ describe('evidence thresholds', () => {
     expect(topics(req)).toEqual(['like:street food']);
   });
 
-  it('counts a single explicit statement', () => {
-    const req = request([said("Just so you know, I'm vegetarian. We hate crowded places!")]);
-    expect(topics(req)).toEqual(
-      ["constraint:Just so you know, I'm vegetarian", 'dislike:We hate crowded places'].reverse(),
-    );
-  });
-
   it('skips what the profile already says', () => {
     const req = request(
       [
-        said("I'm vegetarian"),
-        said('I love street food'),
-        did('like', 'A', ['wine']),
-        did('like', 'B', ['wine']),
+        ...likes('street_food'),
+        ...likes('wine'),
         did('removed', 'C', ['crowds']),
         did('removed', 'D', ['crowds']),
       ],
       {
-        preferences: { dietary: ['vegetarian'], loves: ['street_food'], avoid: ['crowds'] },
+        preferences: { loves: ['street_food'], avoid: ['crowds'] },
         memories: [memory('m1', 'Enjoys wine tasting')],
       },
     );
@@ -107,7 +95,7 @@ describe('evidence thresholds', () => {
 describe('suggestions', () => {
   it('words patterns, with evidence and confidence decided by code', async () => {
     const { deps } = model(() => ({
-      memories: [phrase('p1', 'Loves [street food](https://x.example) markets', 'fact', 1)],
+      memories: [phrase('p1', 'Loves [street food](https://x.example) markets')],
       contradicted: [],
     }));
     const result = await learn(
@@ -152,7 +140,7 @@ describe('suggestions', () => {
       contradicted: [],
     }));
     const result = await learn(
-      request([said('I love small quiet museums')], { memories: [memory('m1', 'Likes quiet museums')] }),
+      request(likes('small_quiet_museums', 'culture'), { memories: [memory('m1', 'Likes quiet museums')] }),
       deps,
     );
     expect(result.suggestions).toEqual([
@@ -168,7 +156,7 @@ describe('suggestions', () => {
   it('suggests nothing that is already there word for word', async () => {
     const { deps } = model(() => ({ memories: [phrase('p1', 'likes quiet museums.')], contradicted: [] }));
     const result = await learn(
-      request([said('I love small quiet museums')], { memories: [memory('m1', 'Likes quiet museums')] }),
+      request(likes('small_quiet_museums', 'culture'), { memories: [memory('m1', 'Likes quiet museums')] }),
       deps,
     );
     expect(result.suggestions).toEqual([]);
@@ -179,9 +167,8 @@ describe('suggestions', () => {
       preferences: { loves: ['museums'] },
       memories: [memory('m1', 'Dislikes museums', 'dislike'), memory('m2', 'Likes wine')],
     };
-    const signals = [did('like', 'A', ['museums'], 'culture'), did('locked', 'B', ['museums'], 'culture')];
     const { generateObject, deps } = model(() => ({ memories: [], contradicted: [] }));
-    const result = await learn(request(signals, profile), deps);
+    const result = await learn(request(likes('museums', 'culture'), profile), deps);
     expect(result).toEqual({ suggestions: [], contradicted: ['m1'] });
     expect(generateObject).not.toHaveBeenCalled();
   });
@@ -200,13 +187,13 @@ describe('suggestions', () => {
   it('works with the demo model', async () => {
     const result = await learn(
       request([
-        said("I'm vegetarian"),
+        ...likes('jazz', 'nightlife'),
         did('removed', 'A', ['shopping_mall'], 'shopping'),
         did('dislike', 'B', ['shopping_mall'], 'shopping'),
       ]),
     );
     expect(result.suggestions.map((s) => [s.kind, s.text, s.source])).toEqual([
-      ['constraint', 'Is vegetarian', 'chat'],
+      ['like', 'Enjoys jazz stops.', 'feedback'],
       ['dislike', 'Not keen on shopping mall stops.', 'feedback'],
     ]);
   });
@@ -214,27 +201,16 @@ describe('suggestions', () => {
 
 describe('the size of a request', () => {
   it('does not decide how long the patterns take', () => {
-    // every statement used to be compared with every memory: minutes for a body under the size limit
-    const signals = Array.from({ length: 100 }, (_, i) =>
-      said(
-        Array.from({ length: 25 }, (_, j) => `I hate x${i}q${j}.`)
-          .join(' ')
-          .slice(0, 500),
-      ),
-    );
-    signals.push(
-      did(
-        'like',
-        'A',
-        Array.from({ length: 100_000 }, (_, i) => `t${i}`),
-      ),
-    );
+    // everything is compared with every memory: that took minutes for a body under the size limit
+    const tags = (n: number) => Array.from({ length: 1_000 }, (_, i) => `t${n}q${i}`);
+    const signals = Array.from({ length: 99 }, (_, i) => did('like', `Stop ${i}`, tags(i >> 1)));
+    signals.push(did('like', 'A', tags(0).concat(Array<string>(100_000).fill('t'))));
     const memories = Array.from({ length: 20_000 }, (_, i) => memory(`m${i}`, `Likes loud bars ${i}`));
     const req = request(signals, { memories, preferences: { avoid: Array(100_000).fill('queues') } });
 
-    const started = performance.now();
+    const spent = cpuTimer();
     findPatterns(req.profile, req.signals);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(spent()).toBeLessThan(2000);
   });
 });
 

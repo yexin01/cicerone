@@ -10,12 +10,14 @@ import {
   localOnlyTrips,
   pendingChanges,
   profileStaysLocal,
+  someoneElse,
   syncOnce,
+  takeOverProfile,
 } from './engine.ts';
 import type { SyncDeps, SyncReport } from './engine.ts';
 import { hasSubstance } from './profileMerge.ts';
 import { RemoteError } from './remote.ts';
-import type { RemoteStore } from './remote.ts';
+import type { RemoteErrorKind, RemoteStore } from './remote.ts';
 import type { CloudStatus } from './status.ts';
 
 export interface ControllerOptions extends Pick<SyncDeps, 'userId' | 'trips' | 'profile' | 'state'> {
@@ -52,7 +54,7 @@ export interface SyncController {
   stop: () => void;
 }
 
-function withLock<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+async function withLock<T>(signal: AbortSignal, task: () => T | Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   return locks ? locks.request(LOCK, { signal }, task) : task();
 }
@@ -72,6 +74,8 @@ export function startSyncController(options: ControllerOptions): SyncController 
   let failures = 0;
   let lastRun = 0;
   let undoWindow = timing.undoWindow;
+  /** What was refused or unreadable is tried again when the app starts and when the traveler asks. */
+  let retryFailed = true;
 
   const online = () => typeof navigator === 'undefined' || navigator.onLine;
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -91,7 +95,9 @@ export function startSyncController(options: ControllerOptions): SyncController 
     timer = setTimeout(() => void run(), delay);
   };
 
-  const retry = () => {
+  const retry = (kind?: RemoteErrorKind | null) => {
+    // Missing tables or an expired sign-in do not fix themselves in seconds.
+    if (kind === 'setup' || kind === 'auth') return schedule(timing.retryMax);
     failures += 1;
     schedule(Math.min(timing.retryFirst * 2 ** (failures - 1), timing.retryMax));
   };
@@ -100,11 +106,17 @@ export function startSyncController(options: ControllerOptions): SyncController 
     let last: SyncReport | undefined;
     await withLock(lifetime.signal, async () => {
       for (let i = 0; i < MAX_PASSES; i++) {
+        const failedToo = retryFailed;
+        retryFailed = false;
         const report = await syncOnce({
           ...deps,
           remote,
           signal: lifetime.signal,
           undoWindowMs: undoWindow,
+          retryFailed: failedToo,
+        }).catch((error: unknown) => {
+          retryFailed ||= failedToo;
+          throw error;
         });
         onReport(report);
         last = report;
@@ -113,7 +125,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
     });
     const report = last;
     if (lifetime.signal.aborted || !report) return false;
-    const { failure: problem, wakeInMs, unreadable, rejected } = report;
+    const { failure: problem, wakeInMs, unreadable, rejected, refusal } = report;
     if (wakeInMs !== null) schedule(wakeInMs + 100);
     onStatus({
       state: problem ? 'error' : 'synced',
@@ -121,10 +133,11 @@ export function startSyncController(options: ControllerOptions): SyncController 
       lastSyncedAt: state.account(userId).lastSyncedAt ?? null,
       unreadable,
       rejected,
+      refusal,
       ...counts(),
     });
     // Still unsettled after several passes: back off, so that nothing can make this spin.
-    if (problem || report.again) retry();
+    if (problem || report.again) retry(problem instanceof RemoteError ? problem.kind : null);
     else failures = 0;
     return !problem;
   }
@@ -141,9 +154,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
           : 'Could not sync your trips.';
       onStatus({ state: 'error', error: message, ...counts() });
     }
-    // Missing tables or an expired sign-in do not fix themselves in seconds.
-    if (kind === 'setup' || kind === 'auth') schedule(timing.retryMax);
-    else retry();
+    retry(kind);
     return false;
   }
 
@@ -225,11 +236,19 @@ export function startSyncController(options: ControllerOptions): SyncController 
   window.addEventListener('offline', onOffline);
   document.addEventListener('visibilitychange', onVisibility);
 
+  // A pass does this too, but there is none without a connection. Until then this account would see the
+  // profile another one left here, and add to it.
+  void withLock(lifetime.signal, () => {
+    if (!someoneElse(deps)) takeOverProfile(deps);
+  }).catch(() => undefined);
   onStatus({ lastSyncedAt: state.account(userId).lastSyncedAt ?? null, ...counts() });
   schedule(0);
 
   return {
-    sync: () => run(),
+    sync() {
+      retryFailed = true;
+      return run();
+    },
     async flush(ms) {
       if (pendingChanges(deps) === 0) return 0;
       undoWindow = 0;
@@ -252,6 +271,7 @@ export function startSyncController(options: ControllerOptions): SyncController 
       await running;
       await withLock(lifetime.signal, async () => {
         await remote.purge();
+        if (someoneElse(deps)) throw new Error('Another account is signed in, in another tab.');
         detachAll(deps);
       });
       onStatus({ lastSyncedAt: null, unreadable: 0, rejected: 0, ...counts() });

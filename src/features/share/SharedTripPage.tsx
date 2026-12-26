@@ -4,12 +4,13 @@
  * account, no questions first.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Page } from '../../app/layout/Page.tsx';
 import { LoadingBlock, VisuallyHidden } from '../../components/ui/index.ts';
 import { useCapabilities, useConfig } from '../../lib/config.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
+import { isSharePayload } from '../../../shared/share.ts';
 import { readLinkPayload, readStoredShare, type SharedTrip } from './model/sharedTrip.ts';
 import { useShareBackend } from './shareBackend.ts';
 import { LinkProblemScreen, type Problem } from './shared/LinkProblemScreen.tsx';
@@ -40,7 +41,7 @@ function usePayload(): string {
     const onChange = () => {
       const next = readHash();
       // Any other fragment is a jump within the page, not another trip.
-      if (next.startsWith('c1.')) setPayload(next);
+      if (isSharePayload(next)) setPayload(next);
     };
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
@@ -68,11 +69,21 @@ function Open({ itinerary, via }: { itinerary: Itinerary; via: SharedBy }) {
 
 function FromLink() {
   const payload = usePayload();
-  const read = useMemo(() => readLinkPayload(payload), [payload]);
-  return read.ok ? (
-    <Open itinerary={read.itinerary} via="link" />
+  const [read, setRead] = useState<{ payload: string; trip: SharedTrip } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void readLinkPayload(payload).then((trip) => {
+      if (current) setRead({ payload, trip });
+    });
+    return () => {
+      current = false;
+    };
+  }, [payload]);
+  if (read?.payload !== payload) return <Loading />;
+  return read.trip.ok ? (
+    <Open itinerary={read.trip.itinerary} via="link" />
   ) : (
-    <LinkProblemScreen problem={read.problem} />
+    <LinkProblemScreen problem={read.trip.problem} />
   );
 }
 

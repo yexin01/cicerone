@@ -135,9 +135,19 @@ begin
 end
 $$;
 
--- Deleting an account deletes its trips. NOT VALID: rows whose user is already gone stay as they are.
+-- Deleting an account deletes its trips; without "cascade" the trips keep the account from being
+-- deleted at all. NOT VALID: rows whose user is already gone stay as they are.
 do $$
+declare
+  existing record;
 begin
+  for existing in
+    select conname from pg_constraint
+    where conrelid = 'public.travels'::regclass and contype = 'f'
+      and confrelid = 'auth.users'::regclass and confdeltype <> 'c'
+  loop
+    execute format('alter table public.travels drop constraint %I', existing.conname);
+  end loop;
   if not exists (
     select 1 from pg_constraint
     where conrelid = 'public.travels'::regclass and contype = 'f' and confrelid = 'auth.users'::regclass
@@ -217,3 +227,6 @@ create policy travels_delete_own on public.travels
 -- Row-level security decides which rows; grants decide who may touch the table at all.
 revoke all on table public.travels from public, anon, authenticated;
 grant select, insert, update, delete on table public.travels to authenticated, service_role;
+
+-- The API goes on with what it knew of the database until it is told. Most projects do that by themselves.
+notify pgrst, 'reload schema';

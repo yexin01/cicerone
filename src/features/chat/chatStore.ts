@@ -151,7 +151,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
   };
 
   /** Sends the last of `history`, a message of the traveler, and fills a reply with what comes. */
-  const run = (tripId: string, history: Entry[], kept: Entry[], context: ContextChoice) => {
+  const run = (tripId: string, history: Entry[], kept: ReplyEntry[], context: ContextChoice) => {
     const reply = newReply(newId('msg'), new Date().toISOString());
     put(tripId, [...history, ...kept, reply]);
     persist(tripId);
@@ -166,6 +166,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
     const basis = trip ? planSignature(trip) : '';
     const request = buildChatRequest({
       entries: history,
+      kept,
       trip,
       profile: useProfileStore.getState().learningEnabled ? getProfileForRequest() : undefined,
       context,
@@ -313,9 +314,12 @@ function onPageHide(event: PageTransitionEvent): void {
   for (const [tripId, entries] of Object.entries(threads)) {
     if (isStreaming(entries)) writeConversation(tripId, entries, new Date(), keepPlaceAnswers);
   }
+  if (event.persisted) return;
   // Deleting a trip can be undone only while the page lives; after that its conversation goes too.
+  // A trip another tab has just made is not a deleted one.
+  useTripsStore.getState().syncFromStorage();
   const { trips, persistError } = useTripsStore.getState();
-  if (event.persisted || persistError) return;
+  if (persistError) return;
   // With no trips at all, only a removal seen here counts: the list may just not have been read.
   const listed = Object.keys(trips).length > 0;
   forgetConversations((id) => Object.hasOwn(trips, id) || !(listed || removed.has(id)));

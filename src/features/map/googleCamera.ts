@@ -49,12 +49,19 @@ export function googleCamera(map: google.maps.Map): MapCamera {
         center({ lat: bounds.south, lng: bounds.west }, SINGLE_POINT_ZOOM, insets, animate);
         return;
       }
-      map.fitBounds(bounds, insets);
       // `fitBounds` has no upper limit of its own: two stops on one street would fill the screen.
-      const listener = map.addListener('idle', () => {
-        listener.remove();
-        if (zoom() > MAX_FIT_ZOOM) map.setZoom(MAX_FIT_ZOOM);
-      });
+      const from = worldPixel({ lat: bounds.north, lng: bounds.west }, MAX_FIT_ZOOM);
+      const to = worldPixel({ lat: bounds.south, lng: bounds.east }, MAX_FIT_ZOOM);
+      const { clientWidth, clientHeight } = map.getDiv();
+      if (
+        to.x - from.x < clientWidth - insets.left - insets.right &&
+        to.y - from.y < clientHeight - insets.top - insets.bottom
+      ) {
+        const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+        center(fromWorldPixel(middle, MAX_FIT_ZOOM), MAX_FIT_ZOOM, insets, animate);
+      } else {
+        map.fitBounds(bounds, insets);
+      }
     },
     center,
     reveal: (at, insets, animate) => {

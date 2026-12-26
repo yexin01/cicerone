@@ -98,6 +98,8 @@ export function ModalSurface({
       onClick={onClick}
       // close requests that do not come from a key press (e.g. the Android back gesture)
       onCancel={(event) => {
+        // closing a file picker inside the dialog sends the same event up from its input
+        if (event.target !== ref.current) return;
         event.preventDefault();
         if (dismissable) onDismiss();
       }}

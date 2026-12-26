@@ -29,7 +29,7 @@ export function stubLlm(answer: Answer, sources: SourceRef[] = []) {
       // tests script only what they are about; the schemas ignore the lists that do not apply
       const lists = { places: [], segments: [], stays: [], rentals: [], activities: [] };
       const object = request.schema.parse({ ...lists, ...(value as object) });
-      return { object, rawText: '', sources, places: [], model: 'stub' };
+      return { object, rawText: '', sources, model: 'stub' };
     },
     generateText: unused,
     streamText: unused,

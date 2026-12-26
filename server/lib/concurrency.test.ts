@@ -53,6 +53,39 @@ describe('createQueue', () => {
     expect(starts).toEqual([0, 1000, 2000]);
   });
 
+  it('gives what is urgent every second turn until it is done', async () => {
+    vi.useFakeTimers({ now: 0 });
+    const queue = createQueue({ concurrency: 1, minIntervalMs: 1000 });
+    const order: string[] = [];
+    const add = (name: string, first?: boolean, signal?: AbortSignal) =>
+      queue.run(() => Promise.resolve(order.push(name)), signal, first).catch(() => null);
+    const left = new AbortController();
+    const all = [add('a'), add('b'), add('c'), add('d'), add('left', true, left.signal), add('now', true)];
+    left.abort();
+    await vi.advanceTimersByTimeAsync(500);
+    all.push(add('and now', true), add('at last', true));
+    await vi.advanceTimersByTimeAsync(7000);
+    await Promise.all(all);
+    expect(order).toEqual(['a', 'now', 'b', 'and now', 'c', 'at last', 'd']);
+  });
+
+  it('keeps nobody waiting for a turn that no one else wants', async () => {
+    vi.useFakeTimers({ now: 0 });
+    const queue = createQueue({ concurrency: 1, minIntervalMs: 1000 });
+    const starts: number[] = [];
+    const task = () => Promise.resolve(starts.push(Date.now()));
+    const all = [
+      queue.run(task, undefined, true),
+      queue.run(task, undefined, true),
+      queue.run(task, undefined, true),
+    ];
+    await vi.advanceTimersByTimeAsync(2000);
+    all.push(queue.run(task));
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all(all);
+    expect(starts).toEqual([0, 1000, 2000, 3000]);
+  });
+
   it('limits concurrency, survives failures and drops cancelled tasks', async () => {
     const queue = createQueue({ concurrency: 1, minIntervalMs: 0 });
     const controller = new AbortController();

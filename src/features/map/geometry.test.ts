@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { dayColor } from '../../components/ui/index.ts';
 import { PIN_SPACING, declutter } from './declutter.ts';
+import { googleCamera } from './googleCamera.ts';
 import { lineStyle } from './lineStyle.ts';
 import type { MapLine } from './mapModel.ts';
 import { paintPin } from './pinFace.ts';
@@ -19,6 +20,53 @@ describe('projection', () => {
 
   it('puts the equator and meridian in the middle of the world', () => {
     expect(worldPixel({ lat: 0, lng: 0 }, 1)).toEqual({ x: 256, y: 256 });
+  });
+});
+
+describe('googleCamera', () => {
+  const insets = { top: 60, right: 40, bottom: 80, left: 40 };
+  const open = () => {
+    const div = document.createElement('div');
+    Object.defineProperties(div, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    const map = {
+      getZoom: () => 12,
+      getDiv: () => div,
+      fitBounds: vi.fn(),
+      moveCamera: vi.fn(),
+      addListener: vi.fn(),
+      setZoom: vi.fn(),
+    };
+    return { map, camera: googleCamera(map as unknown as google.maps.Map) };
+  };
+
+  it('stops at the streets for two stops on one of them, and never corrects the zoom later', () => {
+    const { map, camera } = open();
+    camera.fit(
+      [
+        { lat: 43.7731, lng: 11.256 },
+        { lat: 43.7736, lng: 11.2566 },
+      ],
+      insets,
+      false,
+    );
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    expect(map.moveCamera).toHaveBeenCalledWith(expect.objectContaining({ zoom: 16 }));
+    // Left behind, it would undo the traveler's own next zoom.
+    expect(map.addListener).not.toHaveBeenCalled();
+  });
+
+  it('leaves everything further apart to the map', () => {
+    const { map, camera } = open();
+    camera.fit(
+      [
+        { lat: 43.7731, lng: 11.256 },
+        { lat: 43.7625, lng: 11.2386 },
+      ],
+      insets,
+      false,
+    );
+    expect(map.fitBounds).toHaveBeenCalledOnce();
+    expect(map.moveCamera).not.toHaveBeenCalled();
   });
 });
 

@@ -178,7 +178,7 @@ describe('tier resolution and fallback', () => {
     const { llm, requests } = setup((request) => notFound(request.model), { listed: new Error('down') });
     await expect(llm.generateText(ask('fast'))).rejects.toMatchObject({
       code: 'upstream',
-      message: 'No usable AI model was found for this server.',
+      message: 'No AI model is available to this site. The site owner needs to check its setup.',
       retryable: false,
     });
     expect(requests).toHaveLength(3);

@@ -10,16 +10,23 @@ import type { Activity, ActivityWarning, DayPlan, LatLng } from '../schemas.ts';
 import { formatDuration } from '../format.ts';
 import { haversineMeters } from './geo.ts';
 import {
+  EARLIEST_EVENING,
+  EVENING_TAG,
   SMALL_HOURS_END,
   clearStaleLegs,
+  dinnerIndex,
   indexByTime,
+  isForTheEvening,
+  isFreeByDay,
+  isNightOwl,
+  isTimeBound,
   nextActivityIds,
   quoted,
   stripLeg,
   timelineStarts,
 } from './internal.ts';
 import { LAST_MINUTE, MINUTES_PER_DAY, formatTime, roundUpMinutes, tryParseTime } from './time.ts';
-import { getSelectedOption, legMinutes } from './transport.ts';
+import { UNKNOWN_LEG_MINUTES, getSelectedOption, legMinutes } from './transport.ts';
 
 export const DEFAULT_DAY_START = '09:00';
 export const DEFAULT_DAY_END = '22:00';
@@ -29,6 +36,8 @@ export const DEFAULT_DAY_END = '22:00';
  * day's timeline (a 00:30 bar after dinner is 24:30), which is what "earlier" and "later" mean here.
  */
 export { SMALL_HOURS_END, timelineStarts };
+/** What closing gaps and saving steps leave at its time of day. */
+export { EARLIEST_EVENING, EVENING_TAG, isForTheEvening, isTimeBound };
 
 export interface RetimeOptions {
   /** Start of the first activity. Default: the earliest time already on the day, else 09:00. */
@@ -85,7 +94,7 @@ function earliestStart(activities: ReadonlyArray<Activity>): number | null {
 
 function retimeOnce(day: DayPlan, opts: RetimeOptions): RetimeResult {
   const step = opts.roundToMinutes !== undefined && opts.roundToMinutes > 0 ? opts.roundToMinutes : 5;
-  const defaultTravel = Math.max(0, opts.defaultTravelMinutes ?? 15);
+  const defaultTravel = Math.max(0, opts.defaultTravelMinutes ?? UNKNOWN_LEG_MINUTES);
   const dayStart = tryParseTime(opts.dayStart) ?? earliestStart(day.activities) ?? 9 * 60;
   const dayEnd = dayEndMinutes(opts.dayEnd, dayStart);
   const fixedIds = new Set(opts.fixedIds ?? []);
@@ -180,15 +189,6 @@ export function retimeDay(day: DayPlan, opts: RetimeOptions = {}): RetimeResult 
   return second.day === first.day ? first : second;
 }
 
-/** Orders a day by start time (stable). Legs whose next stop changes are dropped. */
-export function sortDayByTime(day: DayPlan): DayPlan {
-  const timeline = timelineStarts(day.activities);
-  const keys = new Map(day.activities.map((a, i) => [a, timeline[i] ?? Number.MAX_SAFE_INTEGER]));
-  const sorted = [...day.activities].sort((a, b) => keys.get(a)! - keys.get(b)!);
-  if (sorted.every((activity, i) => activity === day.activities[i])) return day;
-  return { ...day, activities: clearStaleLegs(nextActivityIds([day.activities]), sorted) };
-}
-
 /** Latest end on the day's timeline, over the stops that start before `startsBefore`. */
 function latestEnd(day: DayPlan, startsBefore = Number.POSITIVE_INFINITY): number | null {
   let latest: number | null = null;
@@ -199,12 +199,6 @@ function latestEnd(day: DayPlan, startsBefore = Number.POSITIVE_INFINITY): numbe
     latest = Math.max(latest ?? 0, start + activity.durationMinutes);
   });
   return latest;
-}
-
-/** When the last thing on the day finishes (capped at 23:59), or `null` for an empty day. */
-export function dayEndTime(day: DayPlan): string | null {
-  const latest = latestEnd(day);
-  return latest === null ? null : formatTime(latest);
 }
 
 /** Unbooked stretches inside the day window, with known travel time already taken out. */
@@ -277,8 +271,9 @@ function detourMeters(activities: ReadonlyArray<Activity>, index: number, point:
 
 /**
  * Adds an activity to a day and reschedules it. An activity with a `time` goes where that time
- * belongs; one without goes where it causes the fewest conflicts, then the least detour, then the
- * latest finish. Existing stops are only ever pushed later, never pulled earlier.
+ * belongs, a night out without one at the end; any other goes where it causes the fewest conflicts, then
+ * ahead of dinner, then with the least detour, then the earliest finish. Existing stops are only ever
+ * pushed later, never pulled earlier.
  */
 export function insertActivityAtBestSlot(
   day: DayPlan,
@@ -288,9 +283,9 @@ export function insertActivityAtBestSlot(
   const wanted = tryParseTime(activity.time);
   const existingStart = earliestStart(day.activities);
   const fallbackStart = tryParseTime(DEFAULT_DAY_START) ?? 0;
+  const firstStart = existingStart === null || isFreeByDay(day.activities) ? fallbackStart : existingStart;
   const dayStart =
-    tryParseTime(opts.dayStart) ??
-    (wanted !== null ? Math.min(wanted, existingStart ?? wanted) : (existingStart ?? fallbackStart));
+    tryParseTime(opts.dayStart) ?? (wanted !== null ? Math.min(wanted, existingStart ?? wanted) : firstStart);
 
   const notBefore: Record<string, string> = {};
   for (const existing of day.activities) notBefore[existing.id] = existing.time;
@@ -309,14 +304,25 @@ export function insertActivityAtBestSlot(
     return { ...result, index };
   };
 
-  if (wanted !== null) return insertAt(indexByTime(day.activities, item.time, item.type));
+  const starts = timelineStarts(day.activities);
+  if (wanted !== null) {
+    let index = indexByTime(day.activities, item.time, item.type);
+    // Of two things at the same minute, the one that cannot move goes first and the other waits.
+    while (isFixedActivity(item) && index > 0) {
+      const before = day.activities[index - 1]!;
+      if (isFixedActivity(before) || (starts[index - 1] ?? 0) % MINUTES_PER_DAY !== wanted) break;
+      index--;
+    }
+    return insertAt(index);
+  }
 
   // Never after a past-midnight stop: that would turn it into an early-morning one and move it.
-  const late = timelineStarts(day.activities).findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
+  const late = starts.findIndex((start) => (start ?? 0) >= MINUTES_PER_DAY);
   const lastIndex = late === -1 ? day.activities.length : late;
+  const dinner = isNightOwl(item.type) ? -1 : dinnerIndex(day.activities);
 
   let best: { result: RetimeResult & { index: number }; score: number[] } | null = null;
-  for (let index = 0; index <= lastIndex; index++) {
+  for (let index = item.type === 'nightlife' ? lastIndex : 0; index <= lastIndex; index++) {
     const result = insertAt(index);
     const conflicts = Object.values(result.warnings).flat().length;
     // A late-night stop would otherwise give every candidate the same finish.
@@ -324,6 +330,7 @@ export function insertActivityAtBestSlot(
     // Distances are compared in 100 m steps so that rounding noise cannot outweigh the finish time.
     const score = [
       conflicts,
+      dinner !== -1 && index > dinner ? 1 : 0,
       Math.round(detourMeters(day.activities, index, item.coordinates) / 100),
       finish,
       -index,
@@ -331,6 +338,17 @@ export function insertActivityAtBestSlot(
     if (!best || lexicographicallyLess(score, best.score)) best = { result, score };
   }
   return best?.result ?? insertAt(lastIndex);
+}
+
+/**
+ * The position on a day of a stop that comes from another one. A meal, a night out, a view at sunset, a
+ * journey and blocked time keep their hour; when a sight was planned on the day it leaves says nothing
+ * about this one.
+ */
+export function slotOnDay(day: DayPlan, activity: Activity, dayEnd?: string): number {
+  const stop: Omit<Activity, 'time'> & { time?: string } = { ...activity };
+  if (!isFixedActivity(activity) && !isTimeBound(activity)) delete stop.time;
+  return insertActivityAtBestSlot(day, stop, dayEnd ? { dayEnd } : {}).index;
 }
 
 function lexicographicallyLess(a: number[], b: number[]): boolean {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isGoogleMode, isSupabaseConfigured, loadEnv } from './env.ts';
 
@@ -9,7 +10,6 @@ describe('loadEnv', () => {
     expect(env).toMatchObject({
       mock: false,
       geminiSearchGrounding: true,
-      geminiMapsGrounding: false,
       plannerGoogleGrounding: false,
       googleMapsEea: true,
       googlePlacesAutocomplete: 'auto',
@@ -40,6 +40,50 @@ describe('loadEnv', () => {
     expect(loadEnv({ GOOGLE_MAPS_EEA: 'maybe' }).googleMapsEea).toBe(true);
   });
 
+  it('rather asks for a sign-in than leave the paid calls open over a typo', () => {
+    expect(loadEnv({ AUTH_REQUIRED: 'ture' }).authRequired).toBe(true);
+    expect(loadEnv({ AUTH_REQUIRED: '0' }).authRequired).toBe(false);
+  });
+
+  it('reads values in quotes, which Docker passes on as they stand in an env file', () => {
+    expect(
+      loadEnv({
+        GEMINI_API_KEY: '"key"',
+        AUTH_REQUIRED: "'1'",
+        TILE_ATTRIBUTION: '"Maps" by "us"',
+        JINA_API_KEY: '""',
+      }),
+    ).toMatchObject({
+      geminiApiKey: 'key',
+      authRequired: true,
+      tileAttribution: '"Maps" by "us"',
+      jinaApiKey: undefined,
+    });
+  });
+
+  it('says which settings it could not use, and never what they hold', () => {
+    expect(loadEnv({ AUTH_REQUIRED: '1', RATE_LIMIT_PER_MINUTE: '30' }).problems).toEqual([]);
+    const env = loadEnv({
+      AUTH_REQUIRED: 'ture',
+      GOOGLE_PLACES_AUTOCOMPLETE: 'maybe',
+      RATE_LIMIT_PER_MINUTE: 'lots',
+      VITE_SUPABASE_URL: 'demo.supabase.co',
+      SUPABASE_ANON_KEY: 'sb_secret_abc',
+      NOMINATIM_URL: 'nominatim:8080',
+    });
+    expect(env.problems.map((problem) => problem.split(' ')[0]).sort()).toEqual([
+      'AUTH_REQUIRED',
+      'GOOGLE_PLACES_AUTOCOMPLETE',
+      'NOMINATIM_URL',
+      'RATE_LIMIT_PER_MINUTE',
+      'SUPABASE_ANON_KEY',
+      'VITE_SUPABASE_URL',
+    ]);
+    expect(env.problems.join()).not.toContain('sb_secret_abc');
+    // unusable addresses are as good as none: the library for accounts throws at the first of these
+    expect(env).toMatchObject({ supabaseUrl: undefined, nominatimUrl: undefined });
+  });
+
   it('follows the Gemini key fallbacks, including the legacy name', () => {
     expect(loadEnv({ API_KEY: 'legacy' }).geminiApiKey).toBe('legacy');
     expect(loadEnv({ API_KEY: 'legacy', GOOGLE_API_KEY: 'google' }).geminiApiKey).toBe('google');
@@ -68,10 +112,9 @@ describe('loadEnv', () => {
     });
     expect(env).toMatchObject({ supabaseUrl: 'https://demo.supabase.co', supabaseAnonKey: 'anon-key' });
     expect(isSupabaseConfigured(env)).toBe(true);
-    expect(loadEnv({ VITE_SUPABASE_URL: 'u', VITE_SUPABASE_PUBLISHABLE_KEY: 'k' })).toMatchObject({
-      supabaseUrl: 'u',
-      supabaseAnonKey: 'k',
-    });
+    expect(
+      loadEnv({ VITE_SUPABASE_URL: 'https://old.supabase.co', VITE_SUPABASE_PUBLISHABLE_KEY: 'k' }),
+    ).toMatchObject({ supabaseUrl: 'https://old.supabase.co', supabaseAnonKey: 'k' });
   });
 
   it('never takes a secret Supabase key for the public one', () => {
@@ -102,6 +145,16 @@ describe('loadEnv', () => {
     expect(loadEnv({ GOOGLE_PLACES_AUTOCOMPLETE: 'x' }).googlePlacesAutocomplete).toBe('auto');
   });
 
+  it('reads what .env.example explains, and nothing else', () => {
+    const read = new Set(['PORT', 'TRUST_PROXY']); // by the standalone server
+    const note = (_env: object, name: string | symbol) => void read.add(String(name));
+    loadEnv(new Proxy({}, { get: note }));
+    const example = readFileSync('.env.example', 'utf8');
+    const explained = new Set(example.match(/\b(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|PORT)\b/g));
+    // Vercel sets its own
+    expect([...read].filter((name) => !name.startsWith('VERCEL')).sort()).toEqual([...explained].sort());
+  });
+
   it('needs both Maps keys for Google mode, and no demo mode', () => {
     const keys = { GOOGLE_MAPS_API_KEY: 's', GOOGLE_MAPS_BROWSER_KEY: 'b' };
     expect(isGoogleMode(loadEnv(keys))).toBe(true);
@@ -111,6 +164,7 @@ describe('loadEnv', () => {
     expect(isGoogleMode(loadEnv(shared))).toBe(true);
     // deployed, the one key would be published to every visitor
     expect(isGoogleMode(loadEnv({ ...shared, NODE_ENV: 'production' }))).toBe(false);
+    expect(isGoogleMode(loadEnv({ ...shared, NODE_ENV: 'staging' }))).toBe(false);
     expect(isGoogleMode(loadEnv({ ...shared, VERCEL: '1' }))).toBe(false);
   });
 });

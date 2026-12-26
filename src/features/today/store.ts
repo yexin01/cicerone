@@ -22,6 +22,8 @@ const IdsSchema = z.array(z.string()).catch([]);
 const MarksSchema = z.object({
   done: IdsSchema,
   booked: IdsSchema,
+  /** Of those, the ones that nothing had locked before the tick did. */
+  lockedByTick: IdsSchema,
   updatedAt: z.number().catch(0),
 });
 export type TripMarks = z.infer<typeof MarksSchema>;
@@ -47,7 +49,7 @@ interface TodayState {
   /** The last change could not be written to the device. */
   unsaved: boolean;
   setDone: (tripId: string, activityId: string, done: boolean) => void;
-  setBooked: (tripId: string, activityId: string, booked: boolean) => void;
+  setBooked: (tripId: string, activityId: string, booked: boolean, lockedByTick: boolean) => void;
   /** Drops the ticks of trips that no longer exist. */
   forget: (tripIds: readonly string[]) => void;
 }
@@ -60,7 +62,7 @@ export const useTodayStore = create<TodayState>()((set, get) => {
     // Another tab may have written since: start from what is stored, unless the last write failed
     // and what is stored is therefore older than what is here.
     const trips = get().unsaved ? { ...get().trips } : { ...get().trips, ...read() };
-    const current = Object.hasOwn(trips, tripId) ? trips[tripId]! : { done: [], booked: [], updatedAt: 0 };
+    const current = Object.hasOwn(trips, tripId) ? trips[tripId]! : MarksSchema.parse({});
     trips[tripId] = { ...edit(current), updatedAt: Date.now() };
     const kept = Object.fromEntries(
       Object.entries(trips)
@@ -79,8 +81,12 @@ export const useTodayStore = create<TodayState>()((set, get) => {
     unsaved: false,
     setDone: (tripId, activityId, done) =>
       change(tripId, (marks) => ({ ...marks, done: toggled(marks.done, activityId, done) })),
-    setBooked: (tripId, activityId, booked) =>
-      change(tripId, (marks) => ({ ...marks, booked: toggled(marks.booked, activityId, booked) })),
+    setBooked: (tripId, activityId, booked, lockedByTick) =>
+      change(tripId, (marks) => ({
+        ...marks,
+        booked: toggled(marks.booked, activityId, booked),
+        lockedByTick: toggled(marks.lockedByTick, activityId, lockedByTick),
+      })),
     forget: (tripIds) => {
       const trips = get().unsaved ? { ...get().trips } : { ...get().trips, ...read() };
       const found = tripIds.filter((id) => Object.hasOwn(trips, id));
@@ -116,6 +122,7 @@ export function clearTodayData(): () => void {
         ? {
             done: union(marks.done, since.done),
             booked: union(marks.booked, since.booked),
+            lockedByTick: union(marks.lockedByTick, since.lockedByTick),
             updatedAt: Math.max(marks.updatedAt, since.updatedAt),
           }
         : marks;

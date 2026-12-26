@@ -1,15 +1,7 @@
 /** The Cicerone UI kit. Import from here: `import { Button, toast } from '../../components/ui/index.ts'`. */
 export { cn } from './cn.ts';
-export { DAY_COLOR_HEX, dayColor, type DayColor } from './dayColors.ts';
-export { safeExternalUrl, displayHost } from './url.ts';
-export {
-  useTheme,
-  setThemePreference,
-  type Theme,
-  type ThemePreference,
-  type ResolvedTheme,
-} from './theme.ts';
-export { transitions, EASE_STANDARD, EASE_EMPHASIZED } from './motion.ts';
+export { dayColor } from './dayColors.ts';
+export { useTheme, type ResolvedTheme } from './theme.ts';
 export type { Tone, StatusTone } from './tones.ts';
 
 // actions
@@ -20,10 +12,10 @@ export { buttonClass, type ButtonVariant, type ButtonSize, type ButtonStyleOptio
 
 // inputs
 export { Field, type FieldProps } from './Field.tsx';
-export { useFieldControl, controlClass, type FieldControl } from './fieldContext.ts';
 export { Input, type InputProps } from './Input.tsx';
 export { Textarea, type TextareaProps } from './Textarea.tsx';
 export { Select, type SelectProps, type SelectOption } from './Select.tsx';
+export { CurrencySelect, type CurrencySelectProps } from './CurrencySelect.tsx';
 export { Checkbox, type CheckboxProps } from './Checkbox.tsx';
 export { Switch, type SwitchProps } from './Switch.tsx';
 export { RadioGroup, type RadioGroupProps, type RadioOption } from './RadioGroup.tsx';
@@ -32,6 +24,7 @@ export { Slider, type SliderProps } from './Slider.tsx';
 export { Stepper, type StepperProps } from './Stepper.tsx';
 export { Chip, ToggleChip, type ChipProps, type ToggleChipProps } from './Chip.tsx';
 export { DateInput, type DateInputProps } from './DateInput.tsx';
+export { TimeInput, type TimeInputProps } from './TimeInput.tsx';
 export { Combobox, type ComboboxProps } from './Combobox.tsx';
 
 // display
@@ -57,11 +50,12 @@ export { ErrorState, type ErrorStateProps } from './ErrorState.tsx';
 export { LoadingBlock, type LoadingBlockProps } from './LoadingBlock.tsx';
 export { VisuallyHidden } from './VisuallyHidden.tsx';
 export { Collapsible, type CollapsibleProps } from './Collapsible.tsx';
+export { onDemand, type OnDemandViews } from './onDemand.tsx';
 
 // overlays
 export { Dialog, type DialogProps } from './Dialog.tsx';
+export { DialogUnavailable } from './DialogUnavailable.tsx';
 export { Sheet, type SheetProps } from './Sheet.tsx';
-export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog.tsx';
 export { ConfirmHost } from './ConfirmHost.tsx';
 export { confirm, type ConfirmOptions } from './confirm.ts';
 export { Popover, type PopoverProps } from './Popover.tsx';
@@ -86,7 +80,7 @@ export { toast, type ToastOptions, type ToastAction, type ToastPromiseMessages }
 export { Tabs, TabList, Tab, TabPanel, type TabsProps, type TabProps, type TabPanelProps } from './Tabs.tsx';
 
 // content from elsewhere
-export { Markdown, type MarkdownProps } from './Markdown.tsx';
+export { MarkdownText } from './MarkdownText.tsx';
 export { SandboxedHtml, type SandboxedHtmlProps } from './SandboxedHtml.tsx';
 export { ExternalLink, type ExternalLinkProps } from './ExternalLink.tsx';
 

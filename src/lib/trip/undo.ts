@@ -9,11 +9,6 @@ import { useTripsStore } from '../stores/trips.ts';
 export const revisionOf = (tripId: string): number | undefined =>
   useTripsStore.getState().versions[tripId]?.rev;
 
-/**
- * Call right after a change. The returned function takes that change back and says whether it did;
- * it does nothing once anything else has happened to the plan.
- */
-export function undoOfLastChange(tripId: string): () => boolean {
-  const revision = revisionOf(tripId);
-  return () => revisionOf(tripId) === revision && useTripsStore.getState().undo(tripId) !== null;
-}
+/** Takes back the change that led to `revision`. False, with nothing done, once anything newer has happened. */
+export const undoAt = (tripId: string, revision: number | undefined): boolean =>
+  revisionOf(tripId) === revision && useTripsStore.getState().undo(tripId) !== null;

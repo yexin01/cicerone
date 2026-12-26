@@ -37,33 +37,39 @@ export function StopMenu({ activity, index, count }: { activity: Activity; index
         </IconButton>
       }
     >
-      <MenuItem icon={<MapIcon aria-hidden="true" />} onSelect={() => showOnMap(activity.id)}>
-        Show on map
-      </MenuItem>
+      {activity.coordinates || activity.place ? (
+        <MenuItem icon={<MapIcon aria-hidden="true" />} onSelect={() => showOnMap(activity.id)}>
+          Show on map
+        </MenuItem>
+      ) : null}
       <MenuItem icon={<MessageCircle aria-hidden="true" />} onSelect={() => actions.ask(activity.id)}>
         Ask Cicerone
       </MenuItem>
       <MenuSeparator />
-      <MenuItem
-        icon={<ArrowUp aria-hidden="true" />}
-        disabled={anchored || index === 0}
-        onSelect={() => actions.step(activity.id, -1, 'menu')}
-      >
-        Move up
-      </MenuItem>
-      <MenuItem
-        icon={<ArrowDown aria-hidden="true" />}
-        disabled={anchored || index === count - 1}
-        onSelect={() => actions.step(activity.id, 1, 'menu')}
-      >
-        Move down
-      </MenuItem>
+      {activity.type === 'blocked' ? null : (
+        <>
+          <MenuItem
+            icon={<ArrowUp aria-hidden="true" />}
+            disabled={anchored || index === 0}
+            onSelect={() => actions.step(activity.id, -1, 'menu')}
+          >
+            Move up
+          </MenuItem>
+          <MenuItem
+            icon={<ArrowDown aria-hidden="true" />}
+            disabled={anchored || index === count - 1}
+            onSelect={() => actions.step(activity.id, 1, 'menu')}
+          >
+            Move down
+          </MenuItem>
+        </>
+      )}
       <MenuItem
         icon={<ArrowRightLeft aria-hidden="true" />}
-        disabled={anchored}
+        disabled={activity.isLocked}
         onSelect={() => open({ kind: 'move', activityId: activity.id })}
       >
-        {anchored ? 'Move to… (unlock first)' : 'Move to…'}
+        {activity.isLocked ? 'Move to… (unlock first)' : 'Move to…'}
       </MenuItem>
       <MenuItem icon={<Copy aria-hidden="true" />} onSelect={() => actions.duplicate(activity.id)}>
         Duplicate

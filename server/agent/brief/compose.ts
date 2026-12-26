@@ -22,6 +22,8 @@ export const ComposeSchema = z.object({
   phrases: z
     .array(z.object({ phrase: z.string(), translation: z.string(), pronunciation: z.string().optional() }))
     .optional(),
+  phrasesLanguage: z.string().optional(),
+  otherCountries: z.array(z.string()).optional(),
   packing: z.array(z.string()).optional(),
   bestAreas: z.array(z.object({ name: z.string(), why: z.string() })).optional(),
   entryNote: z.string().optional(),
@@ -141,9 +143,11 @@ function instructions(language: string, searched: boolean, unconfirmed: boolean)
     '- summary: two or three sentences on what the destination is like for this traveler.',
     '- tipping: one or two sentences.',
     '- transportTips, safetyTips, etiquette: up to four short items each. Never call a place completely safe.',
-    '- phrases: six to eight phrases a traveler needs, in the local language, each with its translation and a simple pronunciation. Include one for their dietary need if they have one.',
+    `- phrases: six to eight phrases a traveler needs, in the language most people in this very place speak, each with its translation and a simple pronunciation. Include one for their dietary need if they have one. Leave the list empty if that language is ${languageName(language)}.`,
+    '- phrasesLanguage: the BCP 47 tag of the language the phrases are in, for example "pt-BR".',
+    '- otherCountries: the ISO 3166-1 alpha-2 codes of the countries besides countryName that the destination itself names or spans, for example ["FR"] for "London and Paris". Empty for a place in one country.',
     '- packing: six to twelve things to bring, as short item names, chosen for the weather description, the activities and the needs of the traveler (mobility, children, diet). Name things; do not describe the weather.',
-    '- bestAreas: three or four neighbourhoods to stay in, each with why.',
+    '- bestAreas: three or four neighborhoods to stay in, each with why.',
     '- entryNote: two or three general, cautious sentences. Say that rules depend on nationality and change, and point to official government sources. Never state that a visa is or is not required, or any fee, as certain. Use passportCountry only to be more specific when you are confident.',
     searched
       ? '- events: only events between tripDates that a numbered search result reports, each with that number as source. Put dated closures, strikes and disruptions from the results into safetyTips.'
@@ -202,7 +206,7 @@ export async function compose(
 ): Promise<Composed | undefined> {
   const { input, guide, search } = request;
   try {
-    const key = `brief.compose:v1:${await digest({
+    const key = `brief.compose:v2:${await digest({
       // anything the model reads must be in the key: punctuation, emoji and invisible characters can
       // carry words of their own, and would otherwise reach whoever asks for the plain name
       input: { ...input, destination: input.destination.toLowerCase() },

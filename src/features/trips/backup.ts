@@ -10,7 +10,8 @@ import { sanitizeForSharing } from '../../../shared/storage.ts';
 
 const VERSION = 1;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_TRIPS = 500;
+/** More than a browser has room for: it only keeps a file of a million nothings from being read. */
+const MAX_TRIPS = 5_000;
 const FROM_BACKUP = / \(from backup\)$/;
 
 export function buildBackup(trips: readonly Itinerary[], now: Date = new Date()): string {

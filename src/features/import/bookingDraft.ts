@@ -3,13 +3,15 @@
  * in that the document did not state: empty stays empty, and an empty field changes nothing.
  */
 
-import { formatDate } from '../../../shared/engine/time.ts';
+import { addDays, diffDays, formatDate } from '../../../shared/engine/time.ts';
 import type { ImportBookingItem, ImportBookingResponse } from '../../../shared/api.ts';
 import type { ItineraryOp, NewActivity } from '../../../shared/ops.ts';
 import type { Itinerary, TransferType, TripLogistics } from '../../../shared/schemas.ts';
 
 export type TransportItem = Extract<ImportBookingItem, { kind: 'transport' }>;
+export type StayItem = Extract<ImportBookingItem, { kind: 'stay' }>;
 export type ExtraItem = Extract<ImportBookingItem, { kind: 'activity' | 'rental' }>;
+export type Role = 'arrival' | 'departure';
 
 export interface LegForm {
   type: TransferType | '';
@@ -19,7 +21,9 @@ export interface LegForm {
   reference: string;
   /** The day it lands or leaves, when the document says. Never typed, never guessed. */
   date: string;
-  /** The traveler wants the time on the trip although it is dated another day. */
+  /** What it was read from. */
+  item?: TransportItem;
+  /** The traveler wants it on the trip although it is dated another day. */
   anyDay?: boolean;
 }
 
@@ -28,12 +32,18 @@ export interface StayForm {
   address: string;
   checkIn: string;
   checkOut: string;
+  /** What it was read from. */
+  item?: StayItem;
+  /** The traveler wants it although its nights are not those of the trip. */
+  anyDay?: boolean;
 }
 
 export interface BookingDraft {
   arrival: LegForm;
   departure: LegForm;
   stay: StayForm;
+  /** All stays of the booking. A trip holds one. */
+  stays: StayItem[];
   /** Legs that are neither the arrival nor the departure, such as the first half of a connection. */
   otherLegs: TransportItem[];
   extras: ExtraItem[];
@@ -42,13 +52,14 @@ export interface BookingDraft {
 }
 
 const EMPTY_LEG: LegForm = { type: '', location: '', address: '', time: '', reference: '', date: '' };
+const EMPTY_STAY: StayForm = { name: '', address: '', checkIn: '', checkOut: '' };
 
 /** `""` and missing are the same thing: not stated. */
 const said = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 const spotOf = (spot: TransportItem['from']) => said(spot.code) || said(spot.name) || said(spot.city);
 
-export function legFrom(item: TransportItem, role: 'arrival' | 'departure'): LegForm {
+export function legFrom(item: TransportItem, role: Role): LegForm {
   const spot = role === 'arrival' ? item.to : item.from;
   return {
     type: item.mode === 'ferry' ? '' : item.mode,
@@ -57,7 +68,13 @@ export function legFrom(item: TransportItem, role: 'arrival' | 'departure'): Leg
     time: said(role === 'arrival' ? item.arriveTime : item.departTime),
     reference: said(item.number),
     date: said(role === 'arrival' ? item.arriveDate : item.departDate),
+    item,
   };
+}
+
+export function stayFrom(item: StayItem): StayForm {
+  const { name, address, checkIn, checkOut } = item;
+  return { name: said(name), address: said(address), checkIn: said(checkIn), checkOut: said(checkOut), item };
 }
 
 function legFromLogistics(found: ImportBookingResponse['logistics']['arrival']): LegForm {
@@ -70,27 +87,24 @@ function legFromLogistics(found: ImportBookingResponse['logistics']['arrival']):
   return { ...EMPTY_LEG, type: found.type ?? '', location, time, reference, address: said(found.address) };
 }
 
-const CAUTION = /^(Read from your attachment|Some details could not be confirmed)/;
-
 export function draftFrom(response: ImportBookingResponse): BookingDraft {
   const items = response.items ?? [];
   const legs = items.filter((item): item is TransportItem => item.kind === 'transport');
   const arriving = legs.find((leg) => leg.role === 'arrival');
   const leaving = legs.find((leg) => leg.role === 'departure');
-  const stayItem = items.find((item) => item.kind === 'stay');
-  const stay = response.logistics.accommodation;
+  const stays = items.filter((item): item is StayItem => item.kind === 'stay');
+  const { name, address } = response.logistics.accommodation ?? {};
+  const stay = { name: said(name), address: said(address), checkIn: '', checkOut: '' };
+  // the first stay may be a night at the airport on the way, with dates of its own
+  const stayItem = stays.find((item) => said(item.name) === stay.name && said(item.address) === stay.address);
   return {
     arrival: arriving ? legFrom(arriving, 'arrival') : legFromLogistics(response.logistics.arrival),
     departure: leaving ? legFrom(leaving, 'departure') : legFromLogistics(response.logistics.departure),
-    stay: {
-      name: said(stay?.name),
-      address: said(stay?.address),
-      checkIn: said(stayItem?.checkIn),
-      checkOut: said(stayItem?.checkOut),
-    },
+    stay: stayItem ? stayFrom(stayItem) : stay,
+    stays: stays.filter((item) => said(item.name) || said(item.address)),
     otherLegs: legs.filter((leg) => !leg.role),
     extras: items.filter((item): item is ExtraItem => item.kind === 'activity' || item.kind === 'rental'),
-    cautions: response.found.filter((line) => CAUTION.test(line)),
+    cautions: response.cautions ?? [],
   };
 }
 
@@ -164,13 +178,72 @@ export function mergeLogistics(
   };
 }
 
+/* On this trip --------------------------------------------------------------------------------- */
+
+/** A trip holds an arrival for its first day and a departure for its last one, both without a date. */
+export const dayOf = (trip: Itinerary, role: Role): string | undefined =>
+  (role === 'arrival' ? trip.days[0] : trip.days.at(-1))?.date;
+
 /**
- * A trip holds an arrival time for its first day and a departure time for its last one, with no
- * date of its own. The day a dated leg would be read as, when that is not the day it is on.
+ * `close`: the evening before the trip, the morning after it, or a night on the way. `apart`: some
+ * other journey, such as a train ride in the middle of the trip or a flight of another one.
  */
-export function otherDay(trip: Itinerary, role: 'arrival' | 'departure', leg: LegForm): string | undefined {
-  const day = (role === 'arrival' ? trip.days[0] : trip.days.at(-1))?.date;
-  return leg.date && day && day !== leg.date ? day : undefined;
+export type Fit = 'same' | 'close' | 'apart';
+
+/**
+ * The day it lands, or the first one it can. Many a ticket or boarding pass prints only when it leaves,
+ * and one that lands earlier in the day than it left does so on another day.
+ */
+function landingDay({ date, item }: LegForm): string {
+  const { departDate, departTime, arriveTime } = item ?? {};
+  if (date || !departDate) return date;
+  return departTime && arriveTime && arriveTime < departTime ? addDays(departDate, 1) : departDate;
+}
+
+export function fitOf(trip: Itinerary, role: Role, leg: LegForm): Fit {
+  const day = dayOf(trip, role);
+  const on = role === 'arrival' ? landingDay(leg) : leg.date;
+  if (!on || !day || on === day) return 'same';
+  const { departDate, arriveDate } = leg.item ?? {};
+  const late = diffDays(day, on);
+  const onTheWay =
+    role === 'arrival'
+      ? late === -1 || (late > 0 && late <= 2 && departDate !== undefined && departDate <= day)
+      : late === 1 || (late < 0 && late >= -2 && arriveDate !== undefined && arriveDate >= day);
+  return onTheWay ? 'close' : 'apart';
+}
+
+/** Whether none of its nights is one of the trip's, counting the one after the last day. */
+export function isAnotherStay(trip: Itinerary, { checkIn, checkOut }: StayForm): boolean {
+  const [first, last] = [dayOf(trip, 'arrival'), dayOf(trip, 'departure')];
+  if (!first || !last) return false;
+  // without its end, it can be the trip's from the evening before on
+  const over = checkOut ? checkOut <= first : checkIn !== '' && checkIn < addDays(first, -1);
+  return over || checkIn > last;
+}
+
+/** A single ticket is read as the way there. Dated the end of the trip, it is the way home. */
+export function forTrip(draft: BookingDraft, trip: Itinerary | undefined): BookingDraft {
+  const { arrival, departure, otherLegs } = draft;
+  const { item } = arrival;
+  if (!trip || !item || hasLeg(departure) || fitOf(trip, 'arrival', arrival) !== 'apart') return draft;
+  // with a change on the way, it is the first leg that leaves
+  const [first = item, ...rest] = otherLegs;
+  const home = legFrom(first, 'departure');
+  if (fitOf(trip, 'departure', home) === 'apart') return draft;
+  const others = first === item ? [] : [...rest, item];
+  return { ...draft, arrival: EMPTY_LEG, departure: home, otherLegs: others };
+}
+
+/** What of the booking the trip takes over: nothing that is dated another time, unless asked to. */
+function taken(trip: Itinerary, draft: BookingDraft): BookingDraft {
+  const leg = (role: Role): LegForm => {
+    const form = draft[role];
+    const fit = form.anyDay ? 'same' : fitOf(trip, role, form);
+    return fit === 'same' ? form : fit === 'close' ? { ...form, time: '' } : EMPTY_LEG;
+  };
+  const stay = draft.stay.anyDay || !isAnotherStay(trip, draft.stay) ? draft.stay : EMPTY_STAY;
+  return { ...draft, arrival: leg('arrival'), departure: leg('departure'), stay };
 }
 
 /* Blocks in the plan -------------------------------------------------------------------------- */
@@ -278,10 +351,7 @@ export function bookingOps(
   response: ImportBookingResponse,
   chosen: readonly Block[],
 ): ItineraryOp[] {
-  const timed = (role: 'arrival' | 'departure'): LegForm =>
-    otherDay(trip, role, draft[role]) && !draft[role].anyDay ? { ...draft[role], time: '' } : draft[role];
-  const onTrip = { ...draft, arrival: timed('arrival'), departure: timed('departure') };
-  const logistics = mergeLogistics(trip.logistics, onTrip, response);
+  const logistics = mergeLogistics(trip.logistics, taken(trip, draft), response);
   const ops: ItineraryOp[] = [];
   if (JSON.stringify(logistics) !== JSON.stringify(trip.logistics)) {
     ops.push({ op: 'update_trip', patch: { logistics } });

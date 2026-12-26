@@ -45,9 +45,9 @@ afterEach(() => {
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-async function start(remote = cloud.forUser('user-a')) {
+async function start(remote = cloud.forUser('user-a'), userId = 'user-a') {
   controller = startSyncController({
-    userId: 'user-a',
+    userId,
     trips: device.trips,
     profile: device.profile,
     state: device.state,
@@ -64,6 +64,33 @@ const titleInCloud = () => (cloud.live('user-a')[0]!.data as Itinerary).title;
 const count = (method: string) => cloud.calls.filter((c) => c === `user-a ${method}`).length;
 
 describe('a profile written while signed in', () => {
+  it('is neither shown to nor changed by the next account, also before that one has synced', async () => {
+    const memories = () => device.profile.getState().profile.memories.map((m) => m.text);
+    const inCloud = (user: string) =>
+      (cloud.profiles.get(user)?.data as { memories: { text: string }[] }).memories.map((m) => m.text);
+    const change = async (user: string) => {
+      controller?.stop();
+      device.signIn(user);
+      await start(cloud.forUser(user), user);
+    };
+    await start();
+    device.profile.getState().addMemory({ text: 'Of the first', kind: 'like' });
+    await controller!.sync();
+
+    online = false;
+    await change('user-b');
+    expect(memories()).toEqual([]);
+    device.profile.getState().addMemory({ text: 'Of the second', kind: 'like' });
+
+    online = true;
+    await controller!.sync();
+    await change('user-a');
+    await controller!.sync();
+    expect(memories()).toEqual(['Of the first']);
+    expect(inCloud('user-a')).toEqual(['Of the first']);
+    expect(inCloud('user-b')).toEqual(['Of the second']);
+  });
+
   it('stays this account’s even if it never gets out, and is not handed to the next one', async () => {
     await start();
     online = false;
@@ -124,6 +151,19 @@ describe('after a change', () => {
     await wait(TIMING.undoWindow);
     expect(cloud.live('user-a')).toHaveLength(0);
   });
+
+  it('sends a deletion made while the clock was months ahead, once it is right again', async () => {
+    added();
+    await start();
+    const now = Date.now();
+    vi.setSystemTime(now + 90 * 86_400_000);
+    device.trips.getState().deleteTrip(TRIP);
+    vi.setSystemTime(now);
+    const before = count('listTrips');
+    await wait(60_000);
+    expect(cloud.live('user-a')).toHaveLength(0);
+    expect(count('listTrips') - before).toBeLessThan(5);
+  });
 });
 
 describe('trouble', () => {
@@ -163,6 +203,20 @@ describe('trouble', () => {
     expect(status.state).toBe('error');
   });
 
+  it('says what a table that was never updated means, and does not hammer it either', async () => {
+    cloud.outdated = true;
+    added();
+    await start();
+    expect(status).toMatchObject({ state: 'error', pending: 1 });
+    expect(status.error).toMatch(/only saved in this browser until this server is updated/);
+    await wait(TIMING.period - 1000);
+    expect(count('listTrips')).toBe(1);
+
+    cloud.outdated = false;
+    await wait(1000);
+    expect(status).toMatchObject({ state: 'synced', pending: 0, error: null });
+  });
+
   it('says offline, asks nothing, and catches up when the connection returns', async () => {
     online = false;
     added();
@@ -189,6 +243,24 @@ describe('trouble', () => {
     device.trips.getState().createTrip(sampleItinerary({ id: 'trip-oslo', title: 'Oslo' }));
     await start();
     expect(status).toMatchObject({ state: 'synced', rejected: 1 });
+    expect(cloud.live('user-a')).toHaveLength(1);
+  });
+
+  it('sends what was refused again when asked to, also in the middle of a pass, but not by the clock', async () => {
+    cloud.refused.add(TRIP);
+    added();
+    const controller = await start();
+    const sent = () => cloud.sent.filter((json) => json.includes(TRIP)).length;
+    expect(sent()).toBe(1);
+    await wait(2 * TIMING.period);
+    expect(sent()).toBe(1);
+
+    cloud.refused.clear();
+    const running = controller.sync();
+    void controller.sync();
+    await running;
+    await wait(1);
+    expect(status).toMatchObject({ state: 'synced', rejected: 0 });
     expect(cloud.live('user-a')).toHaveLength(1);
   });
 });
@@ -262,6 +334,14 @@ describe('deleting the cloud data', () => {
     await wait(1);
     await expect(again).resolves.toBe(true);
     expect(titleInCloud()).toBe('Still mine');
+  });
+
+  it('does not say it is done when another tab has signed in to another account', async () => {
+    added();
+    // The server deletes what the account signed in now has there: none of this.
+    const running = await start({ ...cloud.forUser('user-a'), purge: () => Promise.resolve() });
+    device.state.setActive('user-b');
+    await expect(running.deleteCloudData()).rejects.toThrow('another tab');
   });
 
   it('changes nothing here when the cloud could not be cleared', async () => {

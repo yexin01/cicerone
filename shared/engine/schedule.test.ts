@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { act, day, leg, option, random } from '../__fixtures__/builders.ts';
 import type { Activity, DayPlan } from '../schemas.ts';
 import {
-  dayEndTime,
   findFreeSlots,
   insertActivityAtBestSlot,
   isFixedActivity,
   retimeDay,
-  sortDayByTime,
+  slotOnDay,
 } from './schedule.ts';
 import { parseTime } from './time.ts';
 
@@ -156,25 +155,6 @@ describe('retimeDay', () => {
 });
 
 describe('day helpers', () => {
-  it('sorts by time and drops legs that no longer lead anywhere right', () => {
-    const plan = day([
-      act('b', '12:00', { leg: leg(option('walk', 5)) }),
-      act('a', '09:00', { leg: leg(option('walk', 7)) }),
-      act('c', '15:00'),
-    ]);
-    const sorted = sortDayByTime(plan);
-    expect(ids(sorted)).toEqual(['a', 'b', 'c']);
-    expect(sorted.activities[0]?.leg).toBeUndefined();
-    expect(sorted.activities[1]?.leg).toBeUndefined();
-    expect(sortDayByTime(sorted)).toBe(sorted);
-  });
-
-  it('finds when the day ends', () => {
-    expect(dayEndTime(day([]))).toBeNull();
-    expect(dayEndTime(day([act('a', '09:00', { durationMinutes: 500 }), act('b', '10:00')]))).toBe('17:20');
-    expect(dayEndTime(day([act('a', '23:30')]))).toBe('23:59');
-  });
-
   it('finds free slots, leaving room for known travel', () => {
     const plan = day([act('a', '10:00', { leg: leg(option('walk', 20)) }), act('b', '14:00')]);
     expect(findFreeSlots(plan, { dayStart: '09:00', dayEnd: '18:00', minMinutes: 30 })).toEqual([
@@ -222,6 +202,18 @@ describe('insertActivityAtBestSlot', () => {
     expect(times(result.day)).toEqual(['09:00', '10:15', '11:30']);
   });
 
+  it('lets a visit wait for blocked time that starts at the same minute', () => {
+    const plan = day([act('a', '09:00'), act('b', '15:00'), act('c', '17:00')]);
+    const call = act('call', '15:00', { type: 'blocked' });
+    const result = insertActivityAtBestSlot(plan, call);
+    expect(ids(result.day)).toEqual(['a', 'call', 'b', 'c']);
+    expect(times(result.day)).toEqual(['09:00', '15:00', '16:15', '17:30']);
+    expect(result.warnings).toEqual({});
+    // Two fixed things at one time stay a clash the traveler has to settle.
+    const booked = day([act('a', '09:00'), act('b', '15:00', { isLocked: true })]);
+    expect(ids(insertActivityAtBestSlot(booked, call).day)).toEqual(['a', 'b', 'call']);
+  });
+
   it('chooses the smallest detour for an untimed activity', () => {
     const plan = day([at('south', '09:00', 0), at('mid', '11:00', 0.02), at('north', '14:00', 0.04)]);
     const untimed = withoutTime(at('new', '00:00', 0.03));
@@ -248,10 +240,100 @@ describe('insertActivityAtBestSlot', () => {
     expect(times(result.day)).toEqual(['09:00', '10:15', '14:00']);
   });
 
+  it('puts a sight behind dinner only when it cannot go before it', () => {
+    const plan = (dinner: Partial<Activity> = {}) =>
+      day([
+        at('museum', '10:00', 0),
+        at('lunch', '13:00', 0.01, { type: 'food' }),
+        at('dinner', '19:30', 0.05, { type: 'food', ...dinner }),
+      ]);
+    const near = (extra: Partial<Activity> = {}) =>
+      withoutTime(at('new', '00:00', 0.06, { type: 'culture', ...extra }));
+    // It is right next to the restaurant, so by distance alone it would be opened at 20:45.
+    expect(ids(insertActivityAtBestSlot(plan(), near()).day)).toEqual(['museum', 'lunch', 'new', 'dinner']);
+    // A night out belongs there.
+    expect(ids(insertActivityAtBestSlot(plan(), near({ type: 'nightlife' })).day)).toEqual([
+      'museum',
+      'lunch',
+      'dinner',
+      'new',
+    ]);
+    // A booked table does not move, and on this day nothing fits before it.
+    const full = day([
+      at('hike', '10:00', 0, { durationMinutes: 8 * 60 }),
+      at('dinner', '18:30', 0.05, { type: 'food', isLocked: true }),
+    ]);
+    const last = insertActivityAtBestSlot(full, near());
+    expect(ids(last.day)).toEqual(['hike', 'dinner', 'new']);
+    expect(last.warnings).toEqual({});
+  });
+
+  it('uses the day before an evening that is already planned', () => {
+    const plan = day([act('dinner', '19:30', { type: 'food', isLocked: true })]);
+    const result = insertActivityAtBestSlot(plan, withoutTime(act('new', '00:00')));
+    expect(ids(result.day)).toEqual(['new', 'dinner']);
+    expect(times(result.day)).toEqual(['09:00', '19:30']);
+    // Not when the traveler only gets there in the evening.
+    const late = day([act('arrival', '18:30', { type: 'logistics' })]);
+    expect(ids(insertActivityAtBestSlot(late, withoutTime(act('new', '00:00'))).day)).toEqual([
+      'arrival',
+      'new',
+    ]);
+  });
+
+  it('ends the day with a night out, wherever the bar is', () => {
+    const list = [
+      at('museum', '10:00', 0),
+      at('dinner', '19:30', 0.05, { type: 'food' }),
+      at('club', '00:30', 0.05, { type: 'nightlife' }),
+    ];
+    const bar = withoutTime(at('new', '00:00', 0, { type: 'nightlife' }));
+    expect(ids(insertActivityAtBestSlot(day(list.slice(0, 2)), bar).day)).toEqual([
+      'museum',
+      'dinner',
+      'new',
+    ]);
+    expect(ids(insertActivityAtBestSlot(day(list), bar).day)).toEqual(['museum', 'dinner', 'new', 'club']);
+  });
+
   it('fills an empty day', () => {
     const untimed = withoutTime(act('new', '00:00'));
     expect(times(insertActivityAtBestSlot(day([]), untimed).day)).toEqual(['09:00']);
     expect(times(insertActivityAtBestSlot(day([]), untimed, { dayStart: '10:30' }).day)).toEqual(['10:30']);
+  });
+});
+
+describe('the place of a stop that comes from another day', () => {
+  const list = [
+    act('museum', '10:00'),
+    act('lunch', '12:30', { type: 'food' }),
+    act('park', '14:30'),
+    act('dinner', '20:00', { type: 'food', durationMinutes: 90 }),
+  ];
+  const full = day(list);
+
+  it('is not behind dinner for a sight, whatever the hour it had', () => {
+    for (const time of ['09:00', '15:00', '21:30']) {
+      expect(slotOnDay(full, act('gallery', time), '22:00')).toBeLessThan(4);
+    }
+  });
+
+  it('is where the hour belongs for what has one', () => {
+    expect(slotOnDay(full, act('lunch2', '13:00', { type: 'food' }))).toBe(2);
+    expect(slotOnDay(full, act('bar', '22:30', { type: 'nightlife' }))).toBe(4);
+    expect(slotOnDay(full, act('call', '15:45', { type: 'blocked' }))).toBe(3);
+    expect(slotOnDay(full, act('sunset', '18:30', { type: 'nature', tags: ['evening'] }))).toBe(3);
+    expect(slotOnDay(full, act('concert', '21:45', { tags: ['evening'] }))).toBe(4);
+    expect(slotOnDay(full, act('tour', '09:00', { isLocked: true }))).toBe(0);
+  });
+
+  it('is ahead of the stops after midnight', () => {
+    const night = day([...list, act('club', '00:30', { type: 'nightlife' })]);
+    expect(slotOnDay(night, act('gallery', '15:00'))).toBeLessThan(5);
+  });
+
+  it('is the only one on an empty day', () => {
+    expect(slotOnDay(day([]), act('gallery', '15:00'))).toBe(0);
   });
 });
 
@@ -320,10 +402,7 @@ describe('stops after midnight', () => {
     expect(retimeDay(once).day).toBe(once);
   });
 
-  it('sorts, inserts and measures past-midnight stops at the end of the day', () => {
-    const plan = day(night());
-    expect(sortDayByTime(plan)).toBe(plan);
-    expect(dayEndTime(plan)).toBe('23:59');
+  it('inserts past-midnight stops at the end of the day', () => {
     const added = insertActivityAtBestSlot(
       day(night().slice(0, 2)),
       act('bar', '00:30', { type: 'nightlife' }),

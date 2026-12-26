@@ -2,7 +2,12 @@
 import { z } from 'zod';
 import { walkLimitMinutes } from '../../../../shared/engine/transport.ts';
 import { formatDuration } from '../../../../shared/format.ts';
-import { LatLngSchema, TravelModeSchema, type TravelMode } from '../../../../shared/schemas.ts';
+import {
+  LatLngSchema,
+  TravelModeSchema,
+  type TransportOption,
+  type TravelMode,
+} from '../../../../shared/schemas.ts';
 import type { RoutePoint } from '../../../types.ts';
 import { effectivePreferences } from '../prompt.ts';
 import { oneLine } from '../text.ts';
@@ -18,6 +23,16 @@ const Parameters = z.object({
 });
 
 const DEFAULT_MODES: TravelMode[] = ['walk', 'transit', 'drive'];
+
+/** A way of traveling in a sentence: "12 min on foot". */
+export const BY_MODE: Record<TransportOption['mode'], string> = {
+  walk: 'on foot',
+  transit: 'by public transport',
+  drive: 'by car',
+  taxi: 'by taxi',
+  bicycle: 'by bike',
+  other: 'by other means',
+};
 
 type Resolved = { point: RoutePoint; name: string } | { error: string };
 
@@ -120,7 +135,11 @@ export function travelTimeTool(turn: Turn): ChatTool {
     },
     summarize: (result) => {
       if (!Array.isArray(result.options)) return undefined;
-      const options = result.options as { mode: string; minutes: number }[];
+      const options = result.options as {
+        mode: TransportOption['mode'];
+        minutes: number;
+        approximate?: boolean;
+      }[];
       const limit = Number(result.maxWalkMinutes);
       const best =
         options.find((o) => o.mode === 'walk' && o.minutes <= limit) ??
@@ -130,7 +149,8 @@ export function travelTimeTool(turn: Turn): ChatTool {
       // Google asks for its walking and cycling notice wherever such a route is shown
       const lines = typeof result.credit === 'string' ? result.credit.split(' · ') : [];
       const credit = best.mode === 'walk' || best.mode === 'bicycle' ? lines : lines.slice(0, 1);
-      return [`${formatDuration(best.minutes)} by ${best.mode}`, ...credit].join(' · ');
+      const duration = `${best.approximate ? 'about ' : ''}${formatDuration(best.minutes)}`;
+      return [`${duration} ${BY_MODE[best.mode]}`, ...credit].join(' · ');
     },
   });
 }

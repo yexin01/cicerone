@@ -46,6 +46,26 @@ describe('parseOsmOpeningHours', () => {
     expect(checkOpen(hours, '2027-04-03', 60, 30).status).toBe('open');
   });
 
+  it('lets a night belong to the day it begins on, whatever a rule says about the next one', () => {
+    expect(week('Mo-Th 17:00-01:00; Fr 17:00-03:00; Sa 15:00-03:00; Su 15:00-23:00')?.slice(3)).toEqual([
+      'Thursday: 17:00 – 01:00',
+      'Friday: 17:00 – 03:00',
+      'Saturday: 15:00 – 03:00',
+      'Sunday: 15:00 – 23:00',
+    ]);
+    expect(week('18:00-02:00; We off')?.slice(1, 4)).toEqual([
+      'Tuesday: 18:00 – 02:00',
+      'Wednesday: Closed',
+      'Thursday: 18:00 – 02:00',
+    ]);
+    // no night at all
+    expect(week('Mo-Fr 00:00-24:00; Sa 10:00-14:00; Su 00:00-05:00')?.slice(4)).toEqual([
+      'Friday: Open 24 hours',
+      'Saturday: 10:00 – 14:00',
+      'Sunday: 00:00 – 05:00',
+    ]);
+  });
+
   it('cuts openings longer than a day at midnight', () => {
     const hours = parse('Mo off; Tu-Su 00:00-24:00');
     expect(hours?.periods).toContainEqual({ open: at(2, 0), close: at(3, 0) });
@@ -63,6 +83,7 @@ describe('parseOsmOpeningHours', () => {
     'Mo-Fr 09:00-19:00; PH 10:00-12:00',
     'Mo-Fr,PH 09:00-19:00; SH off',
     'PH off; Mo-Fr 09:00-19:00; PH -1 day 09:00-12:00',
+    'Mo-Tu 09:00-19:00, PH off, Jan-Dec We-Fr 09:00-19:00',
     'Mo-Fr 09:00-19:00 || "call us"',
   ])('ignores holiday rules and fallbacks in %s', (value) => {
     expect(week(value)).toEqual([
@@ -99,8 +120,12 @@ describe('parseOsmOpeningHours', () => {
     expect(week('Mo-Su 18:00+')?.[0]).toBe('Monday: from 18:00');
   });
 
-  it('reads "closed" as closed all week', () => {
-    expect(parse('off')?.periods).toEqual([]);
+  it.each(['off', 'Mo-Su closed', 'closed "for repairs"'])('reads %s as closed all week', (value) => {
+    expect(parse(value)?.periods).toEqual([]);
+  });
+
+  it('does not take a comment for a closure', () => {
+    expect(week('Mo-Fr 09:00-18:00 open "closed for lunch"')?.[0]).toBe('Monday: 09:00 – 18:00');
   });
 
   it.each([
@@ -108,6 +133,9 @@ describe('parseOsmOpeningHours', () => {
     '',
     '   ',
     'PH off',
+    // it says when they are closed, not when they are open
+    'Mo off',
+    'Mo,Tu off; Dec 25 off',
     '"by appointment"',
     'Mo-Fr 09:00-18:00 unknown',
     // data for a year that is over says nothing about now

@@ -61,7 +61,10 @@ const ACCEPT = {
 export class HttpStatusError extends WebFetchError {
   readonly status: number;
   constructor(status: number) {
-    super('upstream', `The site answered with status ${status}`);
+    super(
+      status === 404 || status === 410 ? 'not_found' : 'upstream',
+      `The site answered with status ${status}`,
+    );
     this.status = status;
   }
 }

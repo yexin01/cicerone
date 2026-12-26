@@ -133,8 +133,11 @@ describe('POST /api/chat', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
-  it('wants the last message to come from the user', async () => {
-    const res = await app.request(API_PATHS.chat, postJson({ messages: [{ role: 'model', text: 'hi' }] }));
+  it.each([
+    ['nothing from the traveler', { role: 'model', text: 'hi' }],
+    ['a message without words', { role: 'user', text: ' \n\t ' }],
+  ])('answers %s with a 400 instead of asking the model', async (_case, message) => {
+    const res = await app.request(API_PATHS.chat, postJson({ messages: [message] }));
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: { code: 'bad_request' } });
   });

@@ -3,43 +3,80 @@
  * leaves out what is closed for good, elsewhere, repeated or not a place, and makes sure every
  * must-visit is in the plan.
  */
-import { centroid, haversineMeters } from '../../../shared/engine/index.ts';
+import {
+  centroid,
+  checkOpen,
+  haversineMeters,
+  isForTheEvening,
+  kindOfPlace,
+  parseTime,
+} from '../../../shared/engine/index.ts';
 import type {
   Activity,
   DayPlan,
   LatLng,
   OpeningHours,
   PlaceDetails,
-  TravelPreferences,
+  PlaceSummary,
 } from '../../../shared/schemas.ts';
-import { mapLimit } from '../../lib/concurrency.ts';
-import type { AppDeps } from '../../types.ts';
-import { tolerate } from './async.ts';
-import { travelDayWindow, type TripRequest, type WishedPlace } from './context.ts';
+import { createQueue, mapLimit } from '../../lib/concurrency.ts';
+import { DAY_TRIP_METERS, unplaced, type Destination, type FindArea } from './areas.ts';
+import { stageClock } from './async.ts';
+import { planningWindow, type TripRequest } from './context.ts';
 import type { DraftDay } from './draft.ts';
 import type { Unconfirmed } from './judge.ts';
-import { CAPS, type Limits } from './limits.ts';
-import type { StopType } from './llmSchemas.ts';
-import { CITY_RADIUS_METERS, type Area, type Research } from './research.ts';
-import type { Resolution, Resolver } from './resolve.ts';
-import { holdFor, onTimeline, slotOf, type Slot } from './schedule.ts';
+import { CAPS } from './limits.ts';
+import { STOP_TYPES, type StopType } from './llmSchemas.ts';
+import { unsuitable } from './needs.ts';
+import {
+  kindWords,
+  tripStopFinder,
+  type FindStop,
+  type Resolution,
+  type Resolver,
+  type Whereabouts,
+} from './resolve.ts';
+import { byDay, holdFor, latestEnd, onTimeline, slotOf, type Slot } from './schedule.ts';
 import { proposedActivity, withPlace, type PlanMoney, type Proposal } from './stops.ts';
-import { includesPlaceName, isPlaceholderName, nameKey, words } from './text.ts';
+import { includesPlaceName, includesTown, isPlaceholderName, nameKey, words } from './text.ts';
 
+/** A must-visit, looked up before the model is asked anything. */
 export interface Wish {
   name: string;
-  /** A must-visit, as opposed to a place found in the traveler's imports. */
-  required: boolean;
   resolution: Resolution;
 }
 
+/** Looks up a drafted stop; asked again for the same one, it gives the same answer. */
+export type LookUpStop = (stop: Proposal, day: DraftDay) => Promise<Resolution>;
+
+/**
+ * The lookups of a run, a few at a time, whoever asks for them. A stop can be asked for as soon as its
+ * day is drafted, long before anybody needs the answer.
+ */
+export function createStopLookup(findStop: FindStop, signal: AbortSignal): LookUpStop {
+  const queue = createQueue({ concurrency: CAPS.lookupConcurrency, minIntervalMs: 0 });
+  const answers = new Map<Proposal, Promise<Resolution>>();
+  return (stop, day) => {
+    const known = answers.get(stop);
+    if (known) return known;
+    const answer = queue.run(() => findStop(stop, day), signal);
+    // whoever needs the answer hears of a failure; a run that ends before does not
+    answer.catch(() => undefined);
+    answers.set(stop, answer);
+    return answer;
+  };
+}
+
 export interface AssembleContext {
-  deps: AppDeps;
   request: TripRequest;
-  research: Research;
+  destination: Destination;
   resolver: Resolver;
+  findArea: FindArea;
+  /** What the traveler's imports say about which place is meant. */
+  pinned: Whereabouts['pinned'];
+  findStop: FindStop;
+  lookUp: LookUpStop;
   money: PlanMoney;
-  limits: Limits;
   signal: AbortSignal;
   /** Called as drafted stops come back from the places service. */
   onChecked?: (done: number, total: number) => Promise<void>;
@@ -50,66 +87,47 @@ export interface Assembled {
   slots: Map<string, Slot>;
   holds: Map<string, number>;
   hours: Record<string, OpeningHours>;
+  /** What is known about the places in it, by their id. */
+  details: Map<string, PlaceDetails>;
   unconfirmed: Map<string, Unconfirmed>;
   /** Ids of must-visit stops. */
   keep: Set<string>;
   notes: string[];
+  /** Where the stops were found, and how to look for more of them. */
+  destination: Destination;
+  findStop: FindStop;
 }
 
 /** Words every place in the area shares, which therefore identify none of them. */
 export const areaWords = (request: TripRequest, city = '') =>
   new Set([...words(request.destination), ...words(city)]);
 
-/** Checks the places the traveler named before the model is asked anything. */
-export async function findWishes(ctx: AssembleContext): Promise<Wish[]> {
-  const { request, research, resolver, signal } = ctx;
-  const required = new Set(request.mustVisit.map(nameKey));
-  const imported: WishedPlace[] = request.wishlist.filter((p) => !required.has(nameKey(p.name)));
-  const asked = [
-    ...request.mustVisit.map((name) => ({ name, city: undefined as string | undefined, required: true })),
-    ...imported.map(({ name, city }) => ({ name, city, required: false })),
-  ];
+/**
+ * Checks the places the traveler must see, in each part of the destination until one has them. What
+ * there is no time for is looked up with the drafted stops.
+ */
+export async function findWishes(ctx: AssembleContext, ms: number): Promise<Wish[]> {
+  const { request, destination, findStop, signal } = ctx;
+  const cities = destination.places.length > 0 ? destination.places : [destination];
+  const clock = stageClock(ms);
   return mapLimit(
-    asked,
+    request.mustVisit,
     CAPS.lookupConcurrency,
-    async ({ name, city, required: isRequired }) => ({
-      name,
-      required: isRequired,
-      resolution: await resolver.resolve({
-        name,
-        query: [name, city ?? request.destination].join(', '),
-        area: research,
-        date: request.input.startDate,
-        ignore: areaWords(request),
-      }),
-    }),
+    async (name) => {
+      let resolution: Resolution | undefined;
+      for (const { name: city } of cities) {
+        if (clock.expired()) break;
+        const found = await findStop(
+          { name, query: `${name}, ${city}` },
+          { city, date: request.input.startDate },
+        );
+        if (!resolution || found.status !== 'not_found') resolution = found;
+        if (found.status !== 'not_found' && found.status !== 'elsewhere') break;
+      }
+      return { name, resolution: resolution ?? { status: 'failed' } };
+    },
     signal,
   );
-}
-
-/** Where to look for a day's stops. Only a destination as wide as a country needs its cities found. */
-function createAreas(ctx: AssembleContext) {
-  const { deps, request, research, limits, signal } = ctx;
-  const cache = new Map<string, Promise<Area>>();
-  return (city: string): Promise<Area> => {
-    if (!research.wide || nameKey(city) === nameKey(request.destination)) return Promise.resolve(research);
-    let area = cache.get(nameKey(city));
-    if (!area) {
-      area = tolerate(
-        (s) => deps.geocoding.geocode({ query: `${city}, ${request.destination}`, limit: 1, signal: s }),
-        [],
-        limits.lookupMs,
-        signal,
-      ).then(([found]): Area =>
-        found &&
-        (!research.center || haversineMeters(research.center, found.location) <= research.radiusMeters)
-          ? { center: found.location, radiusMeters: CITY_RADIUS_METERS, countryCode: research.countryCode }
-          : research,
-      );
-      cache.set(nameKey(city), area);
-    }
-    return area;
-  };
 }
 
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
@@ -131,82 +149,93 @@ function withoutStrays<T extends { day: DraftDay; resolution: Resolution }>(look
   return lookups.map((lookup) => {
     const point = position(lookup);
     const middle = middles.get(lookup.day.city);
-    return point && middle && haversineMeters(point, middle) > CITY_RADIUS_METERS
+    return point && middle && haversineMeters(point, middle) > DAY_TRIP_METERS
       ? { ...lookup, resolution: { status: 'elsewhere' } }
       : lookup;
   });
 }
 
-const kindOfPlace = (types: readonly string[] = []): StopType => {
-  const has = (...wanted: string[]) => types.some((t) => wanted.some((w) => t.includes(w)));
-  if (has('night_club', 'bar', 'pub')) return 'nightlife';
-  if (has('restaurant', 'cafe', 'food', 'bakery')) return 'food';
-  if (has('park', 'viewpoint', 'natural', 'garden', 'beach')) return 'nature';
-  if (has('shopping', 'market', 'store', 'shop')) return 'shopping';
-  return 'culture';
-};
-
-/** Why a real place still cannot go into this traveler's plan. */
-export function unsuitable(
-  preferences: TravelPreferences,
-  proposal: Proposal,
-  details: PlaceDetails | null,
-): string | undefined {
-  if (
-    preferences.mobility === 'wheelchair' &&
-    details?.accessibility?.wheelchairAccessibleEntrance === false
-  ) {
-    return 'no wheelchair-accessible entrance';
-  }
-  const meatless = preferences.dietary?.some((d) => d === 'vegetarian' || d === 'vegan');
-  if (meatless && proposal.type === 'food' && details?.attributes?.['servesVegetarianFood'] === false) {
-    return 'no vegetarian food';
-  }
-  return undefined;
+/** The kind of stop a must-see makes. A station somebody wants to see is a sight. */
+function kindOfWish(place: PlaceSummary | undefined): StopType {
+  const kind = STOP_TYPES.find((type) => type === kindOfPlace(place ?? {}));
+  return kind ?? 'culture';
 }
+
+const SNACKS = kindWords(
+  'cafe|coffee|tea|bakery|pastry|confectionery|ice_cream|gelato|dessert|do(?:ugh)?nut|juice',
+);
+
+/** Somewhere for a coffee or an ice cream, and not for lunch or dinner. */
+const isSnackBar = ({ primaryType, types = [] }: PlaceSummary) =>
+  primaryType ? SNACKS.test(primaryType) : types.some((t) => SNACKS.test(t)) && !types.includes('restaurant');
+
+const MAKERS = kindWords('winery|vineyard|brewery|distillery');
+const RESTAURANT = kindWords('restaurant');
+
+/** Where people go to see how wine or beer is made and to taste it: a visit by day, and no meal. */
+const isMaker = ({ primaryType = '', types = [] }: PlaceSummary) => {
+  const told = [primaryType, ...types];
+  return told.some((t) => MAKERS.test(t)) && !told.some((t) => RESTAURANT.test(t));
+};
 
 export async function assembleDays(
   ctx: AssembleContext,
   drafted: DraftDay[],
   wishes: Wish[],
 ): Promise<Assembled> {
-  const { request, resolver, money, signal } = ctx;
-  const areaFor = createAreas(ctx);
+  const { request, resolver, findArea, money, signal } = ctx;
+  let { destination, findStop, lookUp } = ctx;
   const notes: string[] = [];
   /** Stops left out, grouped by why, so that the summary stays short. */
-  const dropped = new Map<string, string[]>();
-  const leaveOut = (name: string, why: string) => dropped.set(why, [...(dropped.get(why) ?? []), name]);
+  const dropped = new Map<string, Set<string>>();
+  const leaveOut = (name: string, why: string) =>
+    dropped.set(why, (dropped.get(why) ?? new Set<string>()).add(name));
+
+  const proposals = drafted.flatMap((day) => day.stops.map((proposal) => ({ day, proposal })));
+  const lookAll = (progress?: AssembleContext['onChecked']) => {
+    let done = 0;
+    return Promise.all(
+      proposals.map(async ({ day, proposal }) => {
+        const resolution = await lookUp(proposal, day);
+        await progress?.(++done, proposals.length);
+        return { day, proposal, resolution };
+      }),
+    );
+  };
+  let lookups = await lookAll(ctx.onChecked);
+  const statuses = new Set(lookups.map((l) => l.resolution.status));
+  const nothingThere = statuses.has('elsewhere') || statuses.has('not_found');
+  if (!destination.picked && destination.sure && nothingThere && !statuses.has('matched')) {
+    // the map may know another place by the name the traveler typed: go by the cities the plan names
+    destination = unplaced(destination);
+    findStop = tripStopFinder(resolver, findArea, destination, ctx.pinned);
+    lookUp = createStopLookup(findStop, signal);
+    lookups = await lookAll();
+  }
+
   const out: Assembled = {
     days: [],
     slots: new Map(),
     holds: new Map(),
     hours: {},
+    details: new Map(),
     unconfirmed: new Map(),
     keep: new Set(),
     notes,
+    destination,
+    findStop,
   };
 
-  const proposals = drafted.flatMap((day) => day.stops.map((proposal) => ({ day, proposal })));
-  let done = 0;
-  const lookups = await mapLimit(
-    proposals,
-    CAPS.lookupConcurrency,
-    async ({ day, proposal }) => {
-      const resolution = await resolver.resolve({
-        name: proposal.name,
-        query: proposal.query,
-        type: proposal.type,
-        area: await areaFor(day.city),
-        date: day.date,
-        ignore: areaWords(request, day.city),
-      });
-      await ctx.onChecked?.(++done, proposals.length);
-      return { day, proposal, resolution };
-    },
-    signal,
-  );
-
-  const checked = ctx.research.center ? lookups : withoutStrays(lookups);
+  const checked = destination.sure || destination.center ? lookups : withoutStrays(lookups);
+  const numbers = drafted.map((day) => day.dayNumber);
+  /** Whether it is open by then, and over before the day is. */
+  const worksInTheEvening = (stop: Activity, day: DraftDay, hours?: OpeningHours) => {
+    const start = parseTime(stop.time);
+    const window = planningWindow(request, day, numbers);
+    const { status } = checkOpen(hours, day.date, start, stop.durationMinutes);
+    const inTime = start + stop.durationMinutes <= latestEnd(stop, window);
+    return inTime && status !== 'closed' && status !== 'partial';
+  };
   let counter = 0;
   const seenPlaces = new Set<string>();
   const seenNames = new Set<string>();
@@ -228,13 +257,14 @@ export async function assembleDays(
       leaveOut(name, `not in ${day.city}`);
       return undefined;
     }
-    if (resolution.status === 'not_found' && !required && isPlaceholderName(name, day.city)) {
+    const at = 'at' in resolution ? resolution.at : undefined;
+    if (resolution.status === 'not_found' && !at && !required && isPlaceholderName(name, day.city)) {
       leaveOut(name, 'not a specific place');
       return undefined;
     }
     const matched = resolution.status === 'matched' ? resolution : undefined;
     if ((matched && seenPlaces.has(matched.place.id)) || seenNames.has(nameKey(name))) return undefined;
-    const reason = matched && unsuitable(request.preferences, proposal, matched.details);
+    const reason = matched && unsuitable(request.preferences, proposal.type, matched.details);
     if (reason && !required) {
       leaveOut(name, reason);
       return undefined;
@@ -247,10 +277,12 @@ export async function assembleDays(
     if (matched) {
       activity = withPlace(activity, matched);
       seenPlaces.add(matched.place.id);
+      if (matched.details) out.details.set(matched.place.id, matched.details);
       const hours = matched.details?.openingHours;
       if (hours) out.hours[matched.place.id] = hours;
       if (matched.confidence === 'ambiguous') out.unconfirmed.set(id, 'ambiguous');
     } else {
+      if (at) activity = { ...activity, coordinates: at };
       out.unconfirmed.set(id, resolution.status === 'failed' ? 'failed' : 'not_found');
     }
     seenNames.add(nameKey(name));
@@ -262,7 +294,10 @@ export async function assembleDays(
       proposed = meals === 0 ? 12 * 60 + 30 : 19 * 60 + 30;
       activity = { ...activity, time: meals === 0 ? '12:30' : '19:30' };
     }
-    const slot = slotOf(activity.type, proposed);
+    if (isForTheEvening(activity) && !worksInTheEvening(activity, day, matched?.details?.openingHours)) {
+      activity = byDay(activity);
+    }
+    const slot = slotOf(activity, proposed);
     out.slots.set(id, slot);
     const hold = holdFor(slot, proposed);
     if (hold !== undefined) out.holds.set(id, hold);
@@ -289,15 +324,24 @@ export async function assembleDays(
     };
   });
 
-  addMissingWishes(ctx, drafted, out, wishes, add);
-  for (const [why, names] of dropped) {
-    const more = names.length > NAMED_IN_A_NOTE ? ` and ${names.length - NAMED_IN_A_NOTE} more` : '';
-    notes.push(`Left out ${names.slice(0, NAMED_IN_A_NOTE).join(', ')}${more} (${why}).`);
+  addMissingWishes(ctx, drafted, out, wishes, add, leaveOut);
+  for (const [why, all] of dropped) {
+    // a stop left out of one day may have found its place on another
+    const names = [...all].filter((name) => !seenNames.has(nameKey(name)));
+    if (names.length === 0) continue;
+    notes.push(`Left out ${listed(names, NAMED_IN_A_NOTE)} (${why}).`);
   }
   return out;
 }
 
 const NAMED_IN_A_NOTE = 3;
+
+export const listed = (names: readonly string[], most: number) =>
+  `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
+
+const allStops = (days: DayPlan[]) => days.flatMap((d) => d.activities);
+
+const EVENING_SLOTS: ReadonlySet<Slot | undefined> = new Set(['evening', 'dinner', 'night']);
 
 type AddStop = (
   list: Activity[],
@@ -307,29 +351,81 @@ type AddStop = (
   required: boolean,
 ) => Activity | undefined;
 
-function findStop(out: Assembled, wish: Wish, ignore: ReadonlySet<string>): Activity | undefined {
+function plannedStop(out: Assembled, wish: Wish, ignore: ReadonlySet<string>): Activity | undefined {
   const placeId = wish.resolution.status === 'matched' ? wish.resolution.place.id : undefined;
-  const all = out.days.flatMap((d) => d.activities);
+  const all = allStops(out.days);
   return (
     all.find((a) => placeId !== undefined && a.place?.id === placeId) ??
     all.find((a) => [a.title, a.place?.name].some((n) => n && includesPlaceName(n, wish.name, ignore)))
   );
 }
 
+/**
+ * Whether a must-visit is a town the trip goes to anyway: "Uffizi Gallery, Florence" reads as two
+ * wishes, and Florence is no stop of a day in Florence.
+ */
+function visitsTown(out: Assembled, { name, resolution }: Wish): boolean {
+  if (out.days.some((day) => includesTown(day.city ?? '', name))) return true;
+  const place = resolution.status === 'matched' ? resolution.place : undefined;
+  const isTown = !place || place.types?.some((type) => type === 'locality' || type.startsWith('place='));
+  return isTown === true && allStops(out.days).some((a) => a.place && includesTown(a.location, name));
+}
+
 /** The day a missing must-visit fits best: with time to spare, close to what is planned. */
-function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefined): number {
+function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefined): number | undefined {
   const { request } = ctx;
-  const scores = out.days.map((day, i) => {
-    const window = travelDayWindow(request.window, request.input.logistics, {
-      isFirst: i === 0,
-      isLast: i === out.days.length - 1,
-    });
+  const numbers = out.days.map((d) => d.dayNumber);
+  const days = out.days.map((day, i) => {
+    const window = planningWindow(request, day, numbers);
     const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
-    const km = point && middle ? haversineMeters(point, middle) / 1000 : 3;
+    const meters = point && middle ? haversineMeters(point, middle) : 3_000;
     const free = window.end - window.start - day.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
-    return Math.min(km, 30) + day.activities.length * 2 + (free < 120 ? 50 : 0);
+    const score = meters / 1000 + day.activities.length * 2 + (free < 120 ? 50 : 0);
+    return { i, meters, score };
   });
-  return scores.indexOf(Math.min(...scores));
+  // further than that it cannot be reached and seen in one day
+  const near = days.filter(({ meters }) => meters <= DAY_TRIP_METERS);
+  return near.sort((a, b) => a.score - b.score)[0]?.i;
+}
+
+interface Table {
+  /** Index of the day. */
+  at: number;
+  start: number;
+  /** The meal that was planned for then. */
+  instead?: Activity;
+}
+
+const MEAL_MINUTES = 75;
+const MEALS = [
+  ['dinner', 19 * 60 + 30],
+  ['lunch', 13 * 60],
+] as const;
+
+/**
+ * Where a restaurant the traveler asked for comes in: as a dinner, or else a lunch, on the nearest day
+ * on which it is open then, in place of the one that was drafted.
+ */
+function tableAt(
+  { request }: AssembleContext,
+  out: Assembled,
+  { place, details }: Extract<Resolution, { status: 'matched' }>,
+): Table | undefined {
+  const numbers = out.days.map((d) => d.dayNumber);
+  const tables = out.days.flatMap((day, at) => {
+    const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
+    const meters = place.location && middle ? haversineMeters(place.location, middle) : 3_000;
+    const { start: from, end, evening = end } = planningWindow(request, day, numbers);
+    return MEALS.flatMap(([slot, usual], i) => {
+      const instead = day.activities.find((a) => out.slots.get(a.id) === slot);
+      const start = instead ? parseTime(instead.time) : usual;
+      const inTime = start >= from && start + MEAL_MINUTES <= evening;
+      if (!inTime || meters > DAY_TRIP_METERS || (instead && out.keep.has(instead.id))) return [];
+      const { status } = checkOpen(details?.openingHours, day.date, start, MEAL_MINUTES);
+      return [{ at, start, instead, score: (status === 'closed' ? 100 : 0) + 2 * i + meters / 1000 }];
+    });
+  });
+  return tables.sort((a, b) => a.score - b.score)[0];
 }
 
 function addMissingWishes(
@@ -338,51 +434,63 @@ function addMissingWishes(
   out: Assembled,
   wishes: Wish[],
   add: AddStop,
+  leaveOut: (name: string, why: string) => void,
 ): void {
-  const ignore = areaWords(ctx.request);
-  const skipped: string[] = [];
+  const { request } = ctx;
+  const ignore = areaWords(request);
+  // what is planned already is not given up for one that is not
+  for (const wish of wishes) {
+    const stop = plannedStop(out, wish, ignore);
+    if (stop) out.keep.add(stop.id);
+  }
 
   for (const wish of wishes) {
-    let stop = findStop(out, wish, ignore);
-    if (!wish.required) {
-      if (!stop) skipped.push(wish.name);
-      continue;
-    }
+    let stop = plannedStop(out, wish, ignore);
     if (!stop) {
+      if (visitsTown(out, wish)) continue;
       const { resolution } = wish;
       const place = resolution.status === 'matched' ? resolution.place : undefined;
-      const at = chooseDay(ctx, out, place?.location);
+      const type = kindOfWish(place);
+      const snack = place !== undefined && type === 'food' && isSnackBar(place);
+      const tasting = place !== undefined && type === 'food' && isMaker(place);
+      const meal = type === 'food' && !snack && !tasting;
+      const table = resolution.status === 'matched' && meal ? tableAt(ctx, out, resolution) : undefined;
+      const at = table?.at ?? chooseDay(ctx, out, place?.location);
+      if (at === undefined) {
+        leaveOut(wish.name, 'too far from the rest of the trip');
+        continue;
+      }
       const day = out.days[at] as DayPlan;
-      const list = [...day.activities];
+      const list = day.activities.filter((a) => a !== table?.instead);
       stop = add(
         list,
         drafted[at] as DraftDay,
         {
           name: wish.name,
           query: wish.name,
-          type: kindOfPlace(place?.types),
-          durationMinutes: 90,
-          indoor: true,
+          type,
+          // between meals, or it would be taken for one
+          start: table?.start ?? (snack || tasting ? 16 * 60 : undefined),
+          durationMinutes: snack ? 45 : meal ? MEAL_MINUTES : 90,
+          indoor: type !== 'nature',
           mustBook: false,
           why: 'You asked to see it.',
           description: '',
           tags: [],
           tips: [],
-          cost: 0,
           priceNote: '',
         },
         resolution,
         true,
       );
       if (!stop) continue;
+      if (table?.instead) out.notes.push(`Left out ${table.instead.title} to eat at ${wish.name}.`);
+      list.pop();
       // before the evening, so the repair pass starts from a sensible order
-      const evening = day.activities.findIndex(
-        (a) => out.slots.get(a.id) === 'dinner' || out.slots.get(a.id) === 'night',
+      const next = list.findIndex((a) =>
+        table ? parseTime(a.time) > table.start : EVENING_SLOTS.has(out.slots.get(a.id)),
       );
-      if (evening >= 0) {
-        list.pop();
-        list.splice(evening, 0, stop);
-      }
+      list.splice(next < 0 ? list.length : next, 0, stop);
       out.days[at] = { ...day, activities: list };
     }
     const id = stop.id;
@@ -393,7 +501,16 @@ function addMissingWishes(
     }));
   }
 
-  if (skipped.length > 0) {
-    out.notes.push(`From your imports, not in this plan: ${skipped.slice(0, 8).join(', ')}.`);
+  const { overlooked } = request;
+  const missing = (name: string) =>
+    !wishes.some((wish) => nameKey(wish.name) === nameKey(name)) &&
+    !plannedStop(out, { name, resolution: { status: 'not_found' } }, ignore);
+  const moreToSee = overlooked.mustVisit.filter(missing);
+  if (moreToSee.length > 0) {
+    out.notes.push(`More places to see than this trip has room for. Not planned: ${listed(moreToSee, 8)}.`);
+  }
+  const imported = [...request.wishlist.map((place) => place.name), ...overlooked.wishlist].filter(missing);
+  if (imported.length > 0) {
+    out.notes.push(`From your imports, not in this plan: ${listed(imported, 8)}.`);
   }
 }

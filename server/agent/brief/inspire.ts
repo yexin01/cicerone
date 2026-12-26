@@ -14,6 +14,7 @@ import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { requireLlm } from '../../lib/llm.ts';
 import type { AppDeps } from '../../types.ts';
 import { withPayload } from '../payload.ts';
+import { bordersOf } from '../shared/area.ts';
 import { byQualifiers, languageName, matchKey, outputLanguage, pickGeocode, qualifiersOf } from './common.ts';
 import { attempt, withDeadline } from './deadline.ts';
 import { BUDGET_MS } from './facts.ts';
@@ -36,6 +37,7 @@ export const IdeasSchema = z.object({
 });
 
 type Candidate = Omit<DestinationIdea, 'location' | 'imageUrl' | 'weatherNote'>;
+type Located = NonNullable<Awaited<ReturnType<typeof geocodeIdea>>>;
 
 const MODEL_MS = 60_000;
 const GEOCODE_MS = 12_000;
@@ -123,7 +125,9 @@ async function geocodeIdea(deps: AppDeps, idea: Candidate, signal: AbortSignal) 
       const areas = results.filter((r) => r.kind !== 'street' && r.kind !== 'address');
       const found = pickGeocode(byQualifiers(areas, qualifiersOf(full)), facts?.code);
       const location = LatLngSchema.safeParse(found?.location);
-      if (found && location.success) return { name: found.name, location: location.data };
+      if (found && location.success) {
+        return { name: found.name, location: location.data, area: bordersOf(found) };
+      }
       throwIfAborted(s);
     }
     return null;
@@ -148,12 +152,12 @@ async function pictureOf(
 async function weatherFor(
   deps: AppDeps,
   month: Month,
-  location: LatLng,
+  { location, area }: Pick<Located, 'location' | 'area'>,
   units: 'metric' | 'imperial',
   signal: AbortSignal,
 ): Promise<string | undefined> {
   const days = await attempt(deps.logger, 'weather', BUDGET_MS.weather, signal, (s) =>
-    deps.weather.getDaily({ location, start: month.start, end: month.end, signal: s }),
+    deps.weather.getDaily({ location, area, start: month.start, end: month.end, signal: s }),
   );
   return days ? monthWeatherNote(days, units) : undefined;
 }
@@ -236,12 +240,12 @@ export async function inspire(
     throw new AppError('upstream_error', 'Could not check the suggestions right now. Please try again.');
   }
 
-  const accepted: { idea: Candidate; location: LatLng }[] = [];
+  const accepted: { idea: Candidate; place: Located }[] = [];
   for (const { idea, place } of located) {
     // the geocoder's name catches other spellings ("Roma"), the distance catches the rest
     if (!place || taken.has(nameKey(place.name))) continue;
-    if (accepted.some((a) => haversineMeters(a.location, place.location) < SAME_PLACE_METERS)) continue;
-    accepted.push({ idea, location: place.location });
+    if (accepted.some((a) => haversineMeters(a.place.location, place.location) < SAME_PLACE_METERS)) continue;
+    accepted.push({ idea, place });
     if (accepted.length === MAX_IDEAS) break;
   }
 
@@ -249,10 +253,11 @@ export async function inspire(
   const ideas = await mapLimit(
     accepted,
     3,
-    async ({ idea, location }): Promise<DestinationIdea> => {
+    async ({ idea, place }): Promise<DestinationIdea> => {
+      const { location } = place;
       const [imageUrl, weatherNote] = await Promise.all([
         pictureOf(deps, idea.destination, location, signal),
-        month ? weatherFor(deps, month, location, units, signal) : undefined,
+        month ? weatherFor(deps, month, place, units, signal) : undefined,
       ]);
       return { ...idea, location, imageUrl, weatherNote };
     },

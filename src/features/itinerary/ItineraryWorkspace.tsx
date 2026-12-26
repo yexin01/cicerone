@@ -3,7 +3,6 @@
 import { Redo2, Undo2, WandSparkles } from 'lucide-react';
 import {
   Fragment,
-  Suspense,
   createElement,
   useCallback,
   useEffect,
@@ -12,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toastWithUndo } from '../../components/trip/undo.ts';
 import {
   Button,
   Callout,
@@ -24,13 +24,16 @@ import {
   useReducedMotion,
 } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
+import { whyLeftFree } from '../../lib/trip/leftFree.ts';
 import { syncLegs, useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { acceptProposalWithSignals } from '../../lib/trip/signals.ts';
+import { destinationNow } from '../../lib/trip/selectors.ts';
+import { revisionOf } from '../../lib/trip/undo.ts';
 import { useProposals, useTrip, useTripHistory, useTripMeta, useTripsStore } from '../../lib/stores/trips.ts';
 import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
-import { createActions, toastWithUndo } from './actions.ts';
+import { createActions } from './actions.ts';
 import { DaySection } from './components/DaySection.tsx';
 import { DayStrip } from './components/DayStrip.tsx';
 import { Panels } from './components/Panels.tsx';
@@ -45,7 +48,7 @@ import { pendingKit, staticKit } from './dnd/static.tsx';
 import { useDragLayer } from './dnd/useDragLayer.ts';
 import { describeTarget, locate, type DragSource, type DropTarget } from './model/drag.ts';
 import { legsSignature } from './model/lookups.ts';
-import { previewMarks } from './model/preview.ts';
+import { previewedDays, previewMarks } from './model/preview.ts';
 import { relativeTime } from './model/relativeTime.ts';
 import { savedIdeas } from './model/wishlist.ts';
 
@@ -129,8 +132,9 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
   const root = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef(workspace);
 
-  // A stop that is gone takes its open form with it, so that undoing does not bring the form back.
+  // A stop that is gone takes its open form or dialog with it, so that undoing does not bring it back.
   if (editing && !locate(trip, editing.activityId)) setEditing(null);
+  if (panel && 'activityId' in panel && !locate(trip, panel.activityId)) setPanel(null);
 
   const pending = useMemo(() => proposals.filter((p) => p.status === 'pending'), [proposals]);
   const previewed = readOnly ? undefined : pending.find((p) => p.id === previewId);
@@ -138,7 +142,13 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
     if (!previewed) return null;
     const result = useTripsStore.getState().previewProposal(tripId, previewed.id);
     if (!result) return null;
-    return { ...result, id: previewed.id, marks: previewMarks(trip, result.itinerary, result.diff) };
+    const { itinerary, errors, diff } = result;
+    return {
+      itinerary: { ...itinerary, days: previewedDays(trip, itinerary) },
+      errors,
+      id: previewed.id,
+      marks: previewMarks(trip, itinerary, diff),
+    };
   }, [tripId, previewed, trip]);
 
   const shown = preview?.itinerary ?? trip;
@@ -246,6 +256,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
 
   const shownDay = shown.days.some((d) => d.dayNumber === selectedDay) ? selectedDay : null;
   const days = shownDay === null ? shown.days : shown.days.filter((d) => d.dayNumber === shownDay);
+  const now = destinationNow(shown);
   const checked = relativeTime(trip.verifiedAt);
   const stopCount = shown.days.reduce((sum, d) => sum + d.activities.length, 0);
   // On a desktop or tablet workspace the trip header already has undo and redo.
@@ -256,6 +267,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
     rewind(root.current);
   };
   const apply = (proposalId: string) => {
+    const before = revisionOf(tripId);
     const result = acceptProposalWithSignals(tripId, proposalId);
     setPreviewId(null);
     if (!result?.applied) {
@@ -263,11 +275,11 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
       return;
     }
     const missed = result.errors.length;
-    toastWithUndo(
-      tripId,
-      'Applied the suggestion',
-      missed > 0 ? `${missed} ${missed === 1 ? 'change' : 'changes'} could not be made.` : undefined,
-    );
+    const description =
+      missed > 0 ? `${missed} ${missed === 1 ? 'change' : 'changes'} could not be made.` : undefined;
+    // An Undo here would take back whatever the traveler did before.
+    if (revisionOf(tripId) === before) toast.info('Your plan already has this change', { description });
+    else toastWithUndo(tripId, 'Applied the suggestion', { description });
     focus(shown.days.map((d) => `day:${d.dayNumber}`));
   };
   const dismiss = (proposalId: string) => {
@@ -286,13 +298,14 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
       {shown.days.length > 1 || ownHistory ? (
         <div
           className={cn(
-            'sticky z-(--z-raised) flex items-stretch border-b border-border bg-background',
+            // pinned only where it leaves room to read: not on a phone held sideways, nor with large text
+            '[@media(min-height:30rem)]:sticky z-(--z-raised) flex items-stretch border-b border-border bg-background',
             workspace ? 'top-0' : 'top-(--header-height)',
           )}
         >
           <div className="min-w-0 flex-1">
             {shown.days.length > 1 ? (
-              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} />
+              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} today={now.date} />
             ) : null}
           </div>
           {ownHistory ? (
@@ -403,6 +416,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
               day={day}
               currency={shown.currency}
               city={day.city ?? shown.destination}
+              over={day.date < now.date}
+              leftFree={day.activities.length === 0 ? whyLeftFree(shown, day, now) : null}
               checked={checked}
               editingId={here?.activityId ?? null}
               editingField={here?.field ?? null}
@@ -418,19 +433,17 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         <WeatherCredit trip={shown} />
       </div>
 
-      <Suspense fallback={null}>
-        {editable && panel ? (
-          <Panels
-            tripId={tripId}
-            trip={trip}
-            panel={panel}
-            actions={actions}
-            announce={announce}
-            focus={focus}
-            onClose={() => setPanel(null)}
-          />
-        ) : null}
-      </Suspense>
+      {editable && panel ? (
+        <Panels
+          tripId={tripId}
+          trip={trip}
+          panel={panel}
+          actions={actions}
+          announce={announce}
+          focus={focus}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
     </div>
   );
 

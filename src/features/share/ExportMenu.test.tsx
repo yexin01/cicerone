@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Itinerary } from '../../../shared/schemas.ts';
+import { Toaster } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import {
   createQueryWrapper,
@@ -63,7 +64,7 @@ describe('files', () => {
   ])('%s is saved with its name and type', async (item, name, type, content) => {
     const { pick } = setUp();
     await pick(item);
-    expect(saved.map((f) => f.name)).toEqual([name]);
+    await waitFor(() => expect(saved.map((f) => f.name)).toEqual([name]));
     expect(saved[0]?.blob.type).toContain(type);
     expect(await text(saved[0]?.blob ?? new Blob())).toContain(content);
   });
@@ -89,11 +90,34 @@ describe('files', () => {
     expect(await text(saved[0]?.blob ?? new Blob())).toContain(PRIVATE.note);
   });
 
-  it('copies the plan as text', async () => {
+  it('copies the plan as text a chat shows as it is', async () => {
     const { pick } = setUp();
     await pick('Copy as text');
-    expect(await window.navigator.clipboard.readText()).toContain('# Two days in Florence');
+    const copied = await window.navigator.clipboard.readText();
+    expect(copied).toMatch(/^Two days in Florence\n/);
+    expect(copied).not.toMatch(/\*\*|^#/m);
     expect(saved).toHaveLength(0);
+  });
+
+  it('says what of the traveler’s own is in the copied text, and where to leave it out', async () => {
+    const { pick, open } = setUp(privateTrip());
+    render(<Toaster />);
+    await pick('Copy as text');
+    const copied = await window.navigator.clipboard.readText();
+    for (const own of [PRIVATE.reference, PRIVATE.stay, PRIVATE.note, '€987.65']) {
+      expect(copied).toContain(own);
+    }
+    expect(
+      await screen.findByText(
+        'It includes booking references, where you stay, your notes, what you paid, and your budget. To send the plan without that, use Share.',
+      ),
+    ).toBeInTheDocument();
+    await open();
+    for (const name of ['Copy as text', 'Text file (.md)', 'Print or save as PDF']) {
+      expect(screen.getByRole('menuitem', { name })).toHaveAccessibleDescription(
+        /^Text, files and printouts keep your notes and bookings/,
+      );
+    }
   });
 
   it('saves the text file when copying is not allowed', async () => {
@@ -168,6 +192,23 @@ it('does not call a shared plan the reader’s own', async () => {
   render(<ExportMenu tripId={id} />, { wrapper: createQueryWrapper() });
   await user.click(screen.getByRole('button', { name: 'Export' }));
   expect(screen.getByText('Files and printouts hold what the sender shared.')).toBeInTheDocument();
+});
+
+it('names the calendar entries of a shared trip the same every time it is opened', async () => {
+  const uids: string[][] = [];
+  for (const opening of [1, 2]) {
+    useTripsStore.setState(useTripsStore.getInitialState());
+    const id = useTripsStore.getState().openEphemeralTrip(sampleItinerary());
+    const { unmount } = render(<ExportMenu tripId={id} />, { wrapper: createQueryWrapper() });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Calendar (.ics)' }));
+    await waitFor(() => expect(saved).toHaveLength(opening));
+    uids.push((await text(saved[opening - 1]!.blob)).match(/^UID:.*$/gm) ?? []);
+    unmount();
+  }
+  expect(uids[0]).toHaveLength(7);
+  expect(uids[1]).toEqual(uids[0]);
 });
 
 it('opens the print page and asks it to print', async () => {

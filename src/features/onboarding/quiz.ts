@@ -134,10 +134,10 @@ export const PAIRS: readonly Pair[] = [
       },
       {
         label: 'Where locals go',
-        detail: 'Side streets and neighbourhood places',
+        detail: 'Side streets and neighborhood places',
         icon: MapPin,
         interests: ['local_life'],
-        tags: ['local', 'neighbourhood'],
+        tags: ['local', 'neighborhood'],
       },
     ],
   },

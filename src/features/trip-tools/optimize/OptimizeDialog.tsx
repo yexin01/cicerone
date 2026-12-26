@@ -2,15 +2,23 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { editWithUndo } from '../../../components/trip/undo.ts';
 import { Button, Callout, Dialog, LoadingBlock, cn } from '../../../components/ui/index.ts';
 import { getMatrix } from '../../../lib/api/endpoints.ts';
 import { useProfileStore } from '../../../lib/stores/profile.ts';
 import { effectivePreferences } from '../../../lib/trip/itinerary.ts';
+import { destinationNow } from '../../../lib/trip/selectors.ts';
 import { formatDuration } from '../../../../shared/format.ts';
 import type { DayPlan, Itinerary, TravelMode } from '../../../../shared/schemas.ts';
-import { editWithUndo } from '../shared/undo.ts';
-import { dayMode, evaluateOrder, locatedIndexes, matrixForDay, type OrderRow } from './evaluate.ts';
+import {
+  dayMode,
+  evaluateOrder,
+  holdStarted,
+  locatedIndexes,
+  matrixForDay,
+  type OrderRow,
+} from './evaluate.ts';
 
 const MODES: Record<TravelMode, string> = {
   walk: 'walking',
@@ -73,6 +81,7 @@ export default function OptimizeDialog({
   onClose: () => void;
 }) {
   const profile = useProfileStore((s) => s.profile.preferences);
+  const [now] = useState(() => destinationNow(trip));
   const mode = dayMode(day);
   const indexes = locatedIndexes(day);
   const points = indexes.map((i) => ({ location: day.activities[i]!.coordinates! }));
@@ -92,11 +101,11 @@ export default function OptimizeDialog({
     () =>
       evaluateOrder(
         trip,
-        day,
+        holdStarted(day, now),
         effectivePreferences(trip, profile),
         durations ? matrixForDay(day, locatedIndexes(day), durations) : undefined,
       ),
-    [trip, day, profile, durations],
+    [trip, day, now, profile, durations],
   );
 
   const how = durations ? MODES[mode] : 'walking';
@@ -123,7 +132,11 @@ export default function OptimizeDialog({
         if (!open) onClose();
       }}
       title={`Optimize day ${day.dayNumber}`}
-      description="Locked stops, meals, bookings and travel stay where they are."
+      description={
+        day.date === now.date
+          ? 'What has begun stays where it is, and so do locked stops, meals, bookings, travel and stops you gave a time.'
+          : 'Locked stops, meals, bookings, travel and stops you gave a time stay where they are.'
+      }
       footer={
         offered ? (
           worse ? (

@@ -237,6 +237,7 @@ function activity(raw: Json, id: string, fallbackTime: string): Activity {
   return compact({
     id,
     time: time(raw.time) ?? fallbackTime,
+    timeChosen: flag(raw.timeChosen),
     title: nonEmpty(raw.title) ?? nonEmpty(raw.name) ?? 'Untitled stop',
     description: text(raw.description) ?? '',
     location: text(location) ?? '',

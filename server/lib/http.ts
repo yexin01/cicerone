@@ -25,6 +25,7 @@ export interface Http {
 }
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+/** A service that asks for a longer break than this gets it: the caller moves on instead. */
 const MAX_RETRY_AFTER_MS = 5_000;
 const SECRET_HEADER = /auth|key|token|secret|cookie|password/i;
 
@@ -39,7 +40,7 @@ function retryAfterMs(header: string | null): number | undefined {
   if (!header) return undefined;
   const seconds = Number(header);
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : undefined;
+  return Number.isFinite(ms) ? Math.max(ms, 0) : undefined;
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -159,8 +160,10 @@ export function createHttp(opts: {
       const manualRedirect = rest.redirect === 'manual' && res.status >= 300 && res.status < 400;
       if (!res.ok && !manualRedirect && !okStatuses.includes(res.status)) {
         await res.body?.cancel().catch(() => {});
-        if (RETRY_STATUSES.has(res.status) && attempt < attempts) {
-          const wait = retryAfterMs(res.headers.get('retry-after')) ?? backoff();
+        const asked = retryAfterMs(res.headers.get('retry-after'));
+        const worthwhile = asked === undefined || asked <= MAX_RETRY_AFTER_MS;
+        if (RETRY_STATUSES.has(res.status) && attempt < attempts && worthwhile) {
+          const wait = asked ?? backoff();
           logger.warn('http retry', { ...line, attempt, status: res.status, waitMs: Math.round(wait) });
           await sleep(wait, caller);
           continue;

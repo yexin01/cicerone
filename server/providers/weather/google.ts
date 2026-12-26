@@ -209,7 +209,7 @@ export function createGoogleWeather(
 
   return {
     id: 'google',
-    async getDaily({ location, start, end, hourly = false, signal }) {
+    async getDaily({ location, area, start, end, hourly = false, signal }) {
       throwIfAborted(signal);
       const dates = datesBetween(start, end);
       const utc = ctx.now().toISOString().slice(0, 10);
@@ -247,7 +247,7 @@ export function createGoogleWeather(
       const beyond = dates.filter((date) => date > horizon);
       if (beyond.length > 0) {
         try {
-          for (const day of await climate(location, beyond, signal)) days.set(day.date, day);
+          for (const day of await climate({ location, area }, beyond, signal)) days.set(day.date, day);
         } catch (err) {
           throwIfAborted(signal);
           // the caller fills the gap from its fallback; with nothing at all, say why

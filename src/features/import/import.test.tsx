@@ -5,6 +5,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS } from '../../../shared/api.ts';
 import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
+import { WorkspaceContext } from '../../app/trip/workspaceContext.ts';
 import { Toaster } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
@@ -114,10 +115,13 @@ describe('reviewing before saving', () => {
     await user().click(within(await review()).getByRole('button', { name: 'Save to wishlist' }));
     expect(trip()?.wishlist).toHaveLength(2);
 
-    // the confirmation of the first save
-    await user().click(screen.getAllByRole('button', { name: 'Undo' })[0]!);
-    expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1', 'imp-2']);
-    expect(screen.getByText('Something changed since, so this was not undone')).toBeVisible();
+    // one confirmation, and it is about the second save
+    await user().click(screen.getByRole('button', { name: 'Undo' }));
+    expect(trip()?.wishlist.map((item) => item.id)).toEqual(['imp-1']);
+    // it leaves with the next frame; one of the first save would stay for seconds
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument(), {
+      timeout: 1000,
+    });
   });
 
   it('puts the places into the plan on the days that suit them, in one undo step', async () => {
@@ -137,6 +141,53 @@ describe('reviewing before saving', () => {
 
     act(() => void useTripsStore.getState().undo('trip-florence'));
     expect(trip()?.days.flatMap((day) => day.activities)).toHaveLength(5);
+  });
+
+  it('shows a long list in part, with what is far from the trip unticked and last', async () => {
+    const places = [
+      { name: 'Ramen counter', location: { lat: 35.68, lng: 139.76 } },
+      ...Array.from({ length: 45 }, (_, i) => ({ name: `Stop ${i}`, location: { lat: 43.77, lng: 11.25 } })),
+    ];
+    server.use(http.post(url(API_PATHS.importText), () => answer({ places })));
+    show(<ImportInbox tripId="trip-florence" />);
+    await readNotes();
+    const card = await review();
+    const rows = () => within(card).getAllByRole('checkbox', { name: /^(Stop|Ramen)/ });
+    expect(rows()).toHaveLength(40);
+    expect(rows()[0]).toHaveAccessibleName('Stop 0');
+    expect(within(card).getByRole('checkbox', { name: 'All (45 of 46 chosen)' })).toBeVisible();
+
+    await user().click(within(card).getByRole('button', { name: 'Show all 46' }));
+    expect(rows()).toHaveLength(46);
+    expect(rows().at(-1)).toHaveAccessibleName('Ramen counter');
+    expect(rows().at(-1)).not.toBeChecked();
+    expect(card).toHaveTextContent('Far from this trip');
+  });
+
+  it('shows every ticked place that has a position on the map, matched or not', async () => {
+    act(() => useUiStore.getState().openPanel('inbox'));
+    const workspace = { mode: 'phone', mapVisible: false, activePanel: 'inbox' } as const;
+    const noop = () => undefined;
+    const doing = { openPanel: noop, closePanel: noop, showMap: noop, showPlan: noop };
+    show(
+      <WorkspaceContext value={{ ...workspace, ...doing }}>
+        <ImportInbox tripId="trip-florence" />
+      </WorkspaceContext>,
+    );
+    await readNotes();
+    const card = await review();
+    expect(card).toHaveTextContent('Pinned where your source puts it');
+    expect(screen.getByRole('button', { name: 'Show 2 places on the map' })).toBeVisible();
+    const preview = () => useUiStore.getState().previewPlaces;
+    expect(preview()).toMatchObject({
+      source: 'import',
+      places: [{ name: 'Da Enzo' }],
+      unmatched: [{ name: 'Boboli terrace' }],
+    });
+
+    await user().click(within(card).getByRole('checkbox', { name: 'Boboli terrace' }));
+    expect(screen.getByRole('button', { name: 'Show 1 place on the map' })).toBeVisible();
+    expect(preview()?.unmatched).toEqual([]);
   });
 
   it('lets an unmatched place be matched by hand', async () => {
@@ -288,7 +339,7 @@ describe('when reading fails', () => {
     ['blocked_url', 400, 'That address cannot be opened'],
     ['bad_request', 400, 'That could not be read'],
     ['too_large', 413, 'That is too much in one go'],
-    ['rate_limited', 429, 'Too many imports for the moment'],
+    ['rate_limited', 429, 'The limit is reached for now'],
     ['llm_not_configured', 503, 'Reading this needs the AI model'],
     ['provider_unavailable', 503, 'The service is unavailable right now'],
     ['upstream_error', 502, 'That could not be fetched'],
@@ -305,6 +356,24 @@ describe('when reading fails', () => {
     show(<ImportInbox />);
     await readNotes();
     expect(await screen.findByRole('alert')).toHaveTextContent(title);
+  });
+
+  it('tells a full minute from an AI quota that is used up', async () => {
+    const limits = [
+      { error: { code: 'rate_limited', message: 'The AI quota of this site is used up for now.' } },
+      { error: { code: 'rate_limited', message: 'Too many requests.', retryAfterSeconds: 40 } },
+    ];
+    server.use(
+      http.post(url(API_PATHS.importText), () => HttpResponse.json(limits.shift(), { status: 429 })),
+    );
+    show(<ImportInbox />);
+    await readNotes();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The AI quota of this site is used up for now.',
+    );
+    await user().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Too many imports for the moment')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 40 seconds.');
   });
 
   it('tries again on request, and keeps the failure to itself', async () => {
@@ -419,8 +488,13 @@ describe('files', () => {
     show(<ImportInbox />);
     await userEvent
       .setup({ applyAccept: false })
-      .upload(picker(), [new File(['x'], 'map.kmz'), new File(['x'], 'clip.mp4', { type: 'video/mp4' })]);
+      .upload(picker(), [
+        new File(['x'], 'map.kmz'),
+        new File(['x'], 'takeout.zip'),
+        new File(['x'], 'clip.mp4', { type: 'video/mp4' }),
+      ]);
     expect(screen.getByText(/Export as KML/)).toBeVisible();
+    expect(screen.getByText(/takeout\.zip: unzip it first/)).toBeVisible();
     expect(screen.getByText(/clip\.mp4: not a picture or a map file/)).toBeVisible();
     expect(useImportJobs.getState().jobs).toEqual([]);
   });
@@ -563,6 +637,46 @@ describe('BookingImportDialog', () => {
     expect(anyway).not.toBeChecked();
     await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
     expect(trip()?.logistics.departure.time).toBe('18:00');
+  });
+
+  it('says what to check, and leaves a journey of another day out unless asked', async () => {
+    addTrip();
+    const caution = 'This booking looks cancelled. Add it only if it is still on.';
+    const [leg] = flight.items;
+    booking({
+      ...flight,
+      cautions: [caution],
+      items: [{ ...leg, departDate: '2026-06-20', arriveDate: '2026-06-20' }],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    expect(screen.getByText(caution)).toBeVisible();
+    expect(screen.getByText(/It is not used as your arrival/)).toBeVisible();
+    expect(screen.getByText('There is nothing to add to this trip.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply to trip' })).toBeDisabled();
+
+    await user().click(screen.getByRole('checkbox', { name: 'Use it as your arrival anyway' }));
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.arrival).toMatchObject({ location: 'FLR', time: '10:40', reference: 'AZ 1' });
+  });
+
+  it('lists the other stays of a booking, and lets the traveler take one of them', async () => {
+    addTrip();
+    booking({
+      logistics: { accommodation: { name: 'Hotel Nuovo' } },
+      items: [
+        { kind: 'stay', name: 'Hotel Nuovo', checkIn: '2026-05-04', checkOut: '2026-05-05' },
+        { kind: 'stay', name: 'Villa Rosa', checkIn: '2026-06-01' },
+      ],
+    });
+    show(<BookingImportDialog tripId="trip-florence" open onOpenChange={() => {}} />);
+    await read();
+    await user().click(screen.getByRole('button', { name: /^Use this stay: Villa Rosa, check-in/ }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Villa Rosa');
+    expect(screen.getByRole('button', { name: /^Use this stay: Hotel Nuovo/ })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Use it for this trip anyway' })).toBeChecked();
+    await user().click(screen.getByRole('button', { name: 'Apply to trip' }));
+    expect(trip()?.logistics.accommodation).toEqual({ name: 'Villa Rosa', address: '' });
   });
 
   it('leaves alone what the booking does not state', async () => {

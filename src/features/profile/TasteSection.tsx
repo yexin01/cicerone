@@ -5,6 +5,7 @@
 
 import { RotateCcw } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { isDistinctive } from '../../../shared/personalization.ts';
 import { Button, IconButton, cn, toast } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { restoreProfileData } from '../onboarding/index.ts';
@@ -51,7 +52,9 @@ export function TasteSection() {
   const affinities = useProfileStore((s) => s.profile.affinities);
   const [all, setAll] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const entries = Object.entries(affinities).sort(([, a], [, b]) => b - a);
+  const entries = Object.entries(affinities)
+    .filter(([key]) => isDistinctive(key))
+    .sort(([, a], [, b]) => b - a);
   const strongest = new Set(
     [...entries]
       .sort(([, a], [, b]) => Math.abs(b) - Math.abs(a))

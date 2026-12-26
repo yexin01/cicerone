@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { EVENING_TAG } from './engine/schedule.ts';
 import {
+  isTelling,
   mergePreferences,
   paceSettings,
   renderProfileForPrompt,
@@ -63,7 +65,7 @@ describe('renderProfileForPrompt', () => {
       profile({
         interests: ['food', 'art'],
         preferences: { pace: 'relaxed', dietary: ['gluten_free'], companions: 'family', kidsAges: [4, 9] },
-        affinities: { 'street-food': 0.8, museum: -0.6, park: 0.05 },
+        affinities: { 'street-food': 0.8, museum: -0.6, park: 0.05, outdoor: -0.9, food: 0.9 },
         memories: [memory('1', 'Weak hunch', 0.1), memory('2', 'Loves jazz bars', 0.9)],
       }),
       { pace: 'packed', avoid: ['tourist_traps'] },
@@ -74,8 +76,8 @@ describe('renderProfileForPrompt', () => {
     expect(text).toContain('family with children aged 4, 9');
     expect(text).toContain('Food & Dining, Art & Museums');
     expect(text).toContain('Avoid: tourist traps');
-    expect(text).toContain('Tends to enjoy: street-food');
-    expect(text).toContain('Tends to skip: museum');
+    expect(text).toMatch(/Tends to enjoy: street-food$/m);
+    expect(text).toMatch(/Tends to skip: museum$/m);
     expect(text).not.toContain('park');
     expect(text).toContain('Loves jazz bars');
     expect(text).not.toContain('Weak hunch');
@@ -109,12 +111,37 @@ describe('renderProfileForPrompt', () => {
 
 describe('updateAffinities', () => {
   it('raises on likes and lowers on dislikes, on tags and type', () => {
-    const liked = updateAffinities({}, signal('like', ['Street Food']));
-    expect(liked['street-food']).toBe(0.25);
-    expect(liked.food).toBe(0.125);
+    const liked = updateAffinities({}, signal('like', ['Live Music'], 'nightlife'));
+    expect(liked['live-music']).toBe(0.25);
+    expect(liked.nightlife).toBe(0.125);
     const disliked = updateAffinities({}, signal('dislike', ['street_food']));
     expect(disliked['street-food']).toBe(-0.3);
     expect(updateAffinities({}, signal('removed', ['x']))['x']).toBe(-0.15);
+  });
+
+  it('learns nothing from what every plan is made of, nor from the planner’s own marks', () => {
+    expect(updateAffinities({}, signal('removed', ['viewpoint', 'outdoor', EVENING_TAG], 'nature'))).toEqual({
+      viewpoint: -0.15,
+      nature: -0.075,
+    });
+    expect(updateAffinities({}, signal('removed', ['indoor'], 'culture'))).toEqual({});
+    expect(isTelling({ type: 'food', tags: ['Indoor'] })).toBe(false);
+    expect(isTelling({ type: 'food', tags: ['ramen'] })).toBe(true);
+  });
+
+  it('can take a step back, whatever came before it', () => {
+    const steps = (['like', 'removed', 'added', 'dislike', 'wishlist'] as const).map((kind, i) =>
+      signal(kind, i % 2 ? ['market'] : ['market', 'jazz'], 'nightlife'),
+    );
+    const scores = [{ market: 0.4 } as Record<string, number>];
+    for (const step of steps) scores.push(updateAffinities(scores.at(-1)!, step));
+    for (const step of steps.toReversed()) {
+      const undone = updateAffinities(scores.pop()!, step, true);
+      for (const [key, score] of Object.entries(scores.at(-1)!)) expect(undone[key]).toBeCloseTo(score, 3);
+    }
+    expect(updateAffinities(updateAffinities({}, steps[0]!), steps[0]!, true)).toEqual({});
+    // forgotten in between
+    expect(updateAffinities({ park: 0.2 }, steps[0]!, true)).toEqual({ park: 0.2 });
   });
 
   it('takes smaller steps near the limit and stays within bounds', () => {
@@ -134,10 +161,10 @@ describe('updateAffinities', () => {
     expect(scores.tag).toBeGreaterThanOrEqual(-1);
   });
 
-  it('ignores structural types, chat signals and does not mutate', () => {
+  it('ignores structural types and does not mutate', () => {
     const start = { a: 0.5 };
     expect(updateAffinities(start, signal('like', undefined, 'logistics'))).toEqual(start);
-    expect(updateAffinities(start, { kind: 'chat', at: 'now', text: 'hi' })).toEqual(start);
+    expect(updateAffinities(start, { kind: 'like', at: 'now' })).toEqual(start);
     updateAffinities(start, signal('like', ['a']));
     expect(start).toEqual({ a: 0.5 });
   });

@@ -3,7 +3,15 @@
 import { bestDayForPlace, sameName, type BestDay } from '../../../../shared/engine/bestDay.ts';
 import { isSafeHttpUrl } from '../../../../shared/links.ts';
 import type { NewActivity } from '../../../../shared/ops.ts';
-import type { ActivityType, Itinerary, LatLng, PlaceRef, WishlistItem } from '../../../../shared/schemas.ts';
+import type {
+  ActivityType,
+  Itinerary,
+  LatLng,
+  PlaceSummary,
+  WishlistItem,
+} from '../../../../shared/schemas.ts';
+import { destinationNow } from '../../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../../lib/trip/stopFromPlace.ts';
 
 export interface SavedIdea {
   key: string;
@@ -11,9 +19,8 @@ export interface SavedIdea {
   note?: string;
   category?: ActivityType;
   city?: string;
-  place?: PlaceRef;
+  place?: PlaceSummary;
   coordinates?: LatLng;
-  address?: string;
   /** Where the idea came from; `url` only when it is safe to link. */
   credit?: { label: string; url?: string };
 }
@@ -46,8 +53,6 @@ export function savedIdeas(wishlist: ReadonlyArray<WishlistItem>): SavedIdea[] {
       const name = found.name.trim().slice(0, 200);
       if (!name) return [];
       const { place } = found;
-      // A Google name or address may not be copied into the trip; other providers' may.
-      const address = place && place.provider !== 'google' ? place.address : undefined;
       const coordinates = place?.location ?? found.location;
       return [
         {
@@ -56,9 +61,8 @@ export function savedIdeas(wishlist: ReadonlyArray<WishlistItem>): SavedIdea[] {
           ...(found.note ? { note: found.note } : {}),
           ...(found.category ? { category: found.category } : {}),
           ...(found.city ? { city: found.city } : {}),
-          ...(place ? { place: { provider: place.provider, id: place.id } } : {}),
+          ...(place ? { place } : {}),
           ...(coordinates ? { coordinates } : {}),
-          ...(address ? { address } : {}),
           ...(credit ? { credit } : {}),
         },
       ];
@@ -76,26 +80,11 @@ export function dayWithIdea(trip: Itinerary, idea: SavedIdea): number | null {
 export type { BestDay };
 
 export function bestDayFor(trip: Itinerary, idea: SavedIdea): BestDay | null {
-  return bestDayForPlace(trip, idea);
+  return bestDayForPlace(trip, idea, destinationNow(trip).date);
 }
 
-const LENGTHS: Partial<Record<ActivityType, number>> = {
-  culture: 90,
-  food: 75,
-  nature: 90,
-  leisure: 90,
-  nightlife: 120,
-};
-
-export function ideaActivity(idea: SavedIdea): NewActivity {
-  const type = idea.category ?? 'custom';
-  return {
-    title: idea.name,
-    type,
-    durationMinutes: LENGTHS[type] ?? 60,
-    ...(idea.note ? { description: idea.note.slice(0, 2000) } : {}),
-    ...(idea.address ? { location: idea.address.slice(0, 300) } : {}),
-    ...(idea.place ? { place: idea.place } : {}),
-    ...(idea.coordinates ? { coordinates: idea.coordinates } : {}),
-  };
-}
+export const ideaActivity = ({ name, category, place, note, coordinates }: SavedIdea): NewActivity => ({
+  ...stopFromPlace(place, { title: name, type: category }),
+  ...(note ? { description: note.slice(0, 2000) } : {}),
+  ...(coordinates ? { coordinates } : {}),
+});

@@ -7,7 +7,7 @@ import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isGoogleMode, loadEnv } from './env.ts';
+import { isGoogleMode, loadEnv, setting } from './env.ts';
 import { parseTrustedHops, resolveClientIp } from './lib/clientIp.ts';
 import { standaloneDefaults } from './lib/standalone.ts';
 import { securityHeaders } from './security.ts';
@@ -22,7 +22,7 @@ const { default: api } = await import('./app.ts');
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtml = readFileSync(`${dist}/index.html`, 'utf8');
-const trustedHops = parseTrustedHops(process.env.TRUST_PROXY);
+const trustedHops = parseTrustedHops(setting(process.env, 'TRUST_PROXY'));
 
 const server = new Hono();
 // the API answers everything under /api, unknown paths included, so they never reach the SPA

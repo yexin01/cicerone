@@ -49,6 +49,8 @@ export interface ChatTool {
   parameters: z.ZodType;
   /** Calls allowed in one reply. */
   maxCalls: number;
+  /** See `LlmToolDef.closing`. */
+  closing: boolean;
   timeoutMs: number;
   /** What the traveler reads while the call runs. */
   label: (args: unknown) => string;
@@ -61,6 +63,7 @@ export function defineTool<S extends z.ZodType>(def: {
   description: string;
   parameters: S;
   maxCalls: number;
+  closing?: boolean;
   timeoutMs?: number;
   fallbackLabel: string;
   label?: (args: z.output<S>) => string;
@@ -72,6 +75,7 @@ export function defineTool<S extends z.ZodType>(def: {
     description: def.description,
     parameters: def.parameters,
     maxCalls: def.maxCalls,
+    closing: def.closing ?? false,
     timeoutMs: def.timeoutMs ?? 15_000,
     label: (raw) => {
       const args = def.parameters.safeParse(raw);
@@ -169,6 +173,7 @@ export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmTo
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
+    closing: tool.closing,
     execute: async (raw, ctx) => {
       throwIfAborted(turn.signal);
       // parsed again here: unknown fields must be gone whatever the provider passed on

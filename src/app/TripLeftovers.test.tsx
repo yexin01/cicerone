@@ -40,6 +40,21 @@ describe('what is kept beside a trip', () => {
     expect(kept()).toContain(`done in ${stays}`);
   });
 
+  it('goes with the page for a trip opened from a link, unless a copy was saved', () => {
+    render(<TripLeftovers />);
+    const { stays } = twoTrips();
+    const shared = useTripsStore
+      .getState()
+      .openEphemeralTrip({ ...sampleItinerary(), id: 'trip-of-a-friend' });
+    useBriefStore.getState().addItem(shared, 'Looked at a friend’s trip');
+    const copy = useTripsStore.getState().adoptTrip(shared)!;
+    useBriefStore.getState().addItem(copy, 'Passport for the copy');
+    leave();
+    expect(kept()).not.toContain('Looked at a friend');
+    expect(kept()).toContain('Passport for the copy');
+    expect(kept()).toContain(`Passport for ${stays}`);
+  });
+
   it('stays when the deletion was taken back', () => {
     render(<TripLeftovers />);
     const { gone } = twoTrips();

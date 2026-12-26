@@ -5,7 +5,7 @@ import { useLocation } from 'wouter';
 import { Button, Callout, LinkButton, Spinner } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { toApiError, isAbortError } from '../../lib/api/errors.ts';
-import { useGeneration } from '../../lib/stores/generation.ts';
+import { useGeneration, useUnopenedTrip } from '../../lib/stores/generation.ts';
 import { openSampleTrip } from './sampleTrip.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
@@ -75,7 +75,8 @@ export function ModeNotice() {
 /** A plan started earlier, still running or waiting to be looked at. */
 export function RunNotice() {
   const run = useGeneration();
-  if (!run || run.status === 'cancelled') return null;
+  const unopened = useUnopenedTrip();
+  if (!run || run.status === 'cancelled' || (run.status === 'succeeded' && !unopened)) return null;
   const destination = run.request.input.destination;
   if (run.status === 'running') {
     return (
@@ -97,7 +98,7 @@ export function RunNotice() {
       tone={failed ? 'danger' : 'success'}
       title={failed ? `Planning ${destination} did not work` : `Your trip to ${destination} is ready`}
       action={
-        <LinkButton to={failed || !run.tripId ? '/plan' : `/trip/${run.tripId}`} size="sm" variant="outline">
+        <LinkButton to={failed ? '/plan' : `/trip/${unopened}`} size="sm" variant="outline">
           {failed ? 'See why' : 'Open trip'}
         </LinkButton>
       }

@@ -21,10 +21,10 @@ import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useTrip, useTripMeta } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import { allStops, findStop } from '../../lib/trip/selectors.ts';
+import { stopFromPlace } from '../../lib/trip/stopFromPlace.ts';
 import type { PlaceSummary } from '../../../shared/schemas.ts';
 import { PlaceCard } from './PlaceCard.tsx';
-import { activityFromPlace } from './activityFromPlace.ts';
-import { CATEGORIES, anchorsOf, rankNearby, resultName, type Category } from './nearby.ts';
+import { CATEGORIES, anchorsOf, rankNearby, resultName, type Anchor, type Category } from './nearby.ts';
 import { addToDay } from './planActions.ts';
 
 const LIMIT = 8;
@@ -54,7 +54,12 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const [reach, setReach] = useState(1);
   /** The day to add to and the place to search around hold until another stop is selected. */
   const [chosenDay, setChosenDay] = useState<{ day: number; selection: string | null } | null>(null);
-  const [chosenAnchor, setChosenAnchor] = useState<{ key: string; selection: string | null } | null>(null);
+  /** As it was when it was chosen or last searched: a find added to the plan moves the middle of a day. */
+  const [chosenAnchor, setChosenAnchor] = useState<{
+    anchor: Anchor;
+    day: number | undefined;
+    selection: string | null;
+  } | null>(null);
   const [onMap, setOnMap] = useState(false);
 
   const selected = trip && selectedId ? findStop(trip, selectedId) : undefined;
@@ -62,8 +67,13 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const planDay = selected?.dayNumber ?? selectedDay ?? trip?.days[0]?.dayNumber;
   const day = chosenDay && chosenDay.selection === selectedId ? chosenDay.day : planDay;
   const anchors = trip ? anchorsOf(trip, { selectedId, dayNumber: planDay, here }) : [];
-  const anchor =
-    anchors.find((a) => chosenAnchor?.selection === selectedId && a.key === chosenAnchor.key) ?? anchors[0];
+  const offered = (key: string) => anchors.find((a) => a.key === key);
+  const held =
+    chosenAnchor?.selection === selectedId &&
+    (chosenAnchor.day === planDay || offered(chosenAnchor.anchor.key))
+      ? chosenAnchor.anchor
+      : undefined;
+  const anchor = held ?? anchors[0];
   const radius = anchor ? Math.min(MAX_RADIUS, anchor.radius * reach) : 0;
 
   // Only a submitted search or a chosen category changes this: typing asks the server nothing.
@@ -80,6 +90,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
         }
       : null,
   );
+  const searched = wanted?.words;
   const places = wanted ? results.data?.places : undefined;
   const ranked = places && anchor ? rankNearby(places, anchor.at, wanted?.words ?? '', profile) : [];
 
@@ -90,14 +101,19 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
   const pinned = open || followed;
   useEffect(() => {
     if (!pinned || !places?.length) return;
-    useUiStore.getState().setPreviewPlaces({ source: 'search', places });
+    useUiStore.getState().setPreviewPlaces({ source: 'search', places, ...(searched ? { searched } : {}) });
     return () => useUiStore.getState().clearPreviewPlaces('search');
-  }, [pinned, places]);
+  }, [pinned, places, searched]);
 
   if (!trip) return null;
 
-  const find = (next: Wanted) => {
+  const searchAround = (key: string) => {
     setReach(1);
+    const chosen = offered(key) ?? held;
+    if (chosen) setChosenAnchor({ anchor: chosen, day: planDay, selection: selectedId });
+  };
+  const find = (next: Wanted) => {
+    if (anchor) searchAround(anchor.key);
     setWanted(next);
   };
   const submit = (event: FormEvent) => {
@@ -108,11 +124,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
 
   const add = (place: PlaceSummary) => {
     if (day === undefined || !wanted) return;
-    const activity = activityFromPlace(place, wanted.words);
-    addToDay(trip, tripId, day, {
-      ...activity,
-      ...(wanted.category ? { durationMinutes: wanted.category.minutes } : {}),
-    });
+    addToDay(trip, tripId, day, stopFromPlace(place, { searched: wanted.words }));
   };
 
   const planned = new Set(allStops(trip).flatMap((s) => s.activity.place?.id ?? []));
@@ -143,11 +155,11 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
         <Field label="Search around">
           <Select
             value={anchor.key}
-            onValueChange={(key) => {
-              setReach(1);
-              setChosenAnchor({ key, selection: selectedId });
-            }}
-            options={anchors.map((a) => ({ value: a.key, label: a.label }))}
+            onValueChange={searchAround}
+            options={(offered(anchor.key) ? anchors : [anchor, ...anchors]).map((a) => ({
+              value: a.key,
+              label: a.label,
+            }))}
           />
         </Field>
         <div className="flex items-end gap-2">
@@ -287,7 +299,10 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
                           <Button
                             size="sm"
                             leadingIcon={<Plus aria-hidden="true" />}
-                            onClick={() => add(place)}
+                            onClick={(event) => {
+                              // the button stays, for a second visit: a double click is still one
+                              if (event.detail <= 1) add(place);
+                            }}
                             aria-label={`Add to day ${day}: ${name}`}
                           >
                             Add to day {day}
@@ -301,6 +316,7 @@ export function NearbySearchPanel({ tripId }: { tripId: string }) {
                             useUiStore.getState().openDetails({
                               place: { provider: place.provider, id: place.id },
                               name,
+                              stop: stopFromPlace(place, { searched }),
                             })
                           }
                         >

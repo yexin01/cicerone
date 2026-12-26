@@ -153,7 +153,10 @@ describe('a model that cannot answer', () => {
 
 describe('the price of checking trips', () => {
   // one request, but a place lookup for every stop in it
-  it('limits the stops one visitor can have looked up in a minute', async () => {
+  it.each([
+    ['of whole trips', undefined],
+    ['by an id that all of them share', ['same']],
+  ])('limits the stops one visitor can have looked up in a minute: %s', async (_name, activityIds) => {
     const deps = createTestDeps({ env: { rateLimitPerMinute: 30 } });
     let lookups = 0;
     const search = deps.places.searchText.bind(deps.places);
@@ -167,7 +170,7 @@ describe('the price of checking trips', () => {
           ...day,
           activities: Array.from({ length: 250 }, (_, i) => ({
             ...day.activities[0]!,
-            id: `s${i}`,
+            id: activityIds?.[0] ?? `s${i}`,
             title: `Somewhere ${round} ${i}`,
             place: undefined,
             leg: undefined,
@@ -177,7 +180,8 @@ describe('the price of checking trips', () => {
     });
     const statuses: number[] = [];
     for (let round = 0; round < 10; round++) {
-      const res = await limited.request(API_PATHS.tripsVerify, postJson({ itinerary: crowd(round) }));
+      const body = { itinerary: crowd(round), activityIds };
+      const res = await limited.request(API_PATHS.tripsVerify, postJson(body));
       statuses.push(res.status);
     }
     expect(statuses.slice(0, 3)).toEqual([200, 200, 429]);

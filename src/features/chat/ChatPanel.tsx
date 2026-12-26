@@ -9,6 +9,7 @@ import { useNow } from '../../lib/hooks/useNow.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { useProposals, useTrip } from '../../lib/stores/trips.ts';
+import { waitLabel } from '../../lib/trip/labels.ts';
 import { useUiStore, type ChatRequestSeed } from '../../lib/stores/ui.ts';
 import { Announcer } from './Announcer.tsx';
 import { isStreaming, useChatStore, useThread } from './chatStore.ts';
@@ -345,7 +346,7 @@ function Conversation({ tripId }: { tripId: string }) {
           ) : null}
           {explainWait ? (
             <Callout tone="warning">
-              That was a lot of messages at once. You can send the next one in {wait} s.
+              That was a lot of messages at once. You can send the next one in {waitLabel(wait)}.
             </Callout>
           ) : null}
         </div>

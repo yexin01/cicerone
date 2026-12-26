@@ -170,6 +170,15 @@ function fastest(options: TransportOption[]): TransportOption | undefined {
   );
 }
 
+/**
+ * What to offer first when a walk is too long. A traveler who named no modes has probably not got a
+ * car, unless they arrive in one.
+ */
+export function legPreferences(preferences: TravelPreferences, arrivalType?: string): TravelPreferences {
+  if (preferences.transportModes?.length) return preferences;
+  return { ...preferences, transportModes: [arrivalType === 'car' ? 'drive' : 'transit'] };
+}
+
 /** Short walk first, then the traveler's preferred modes in order, otherwise the fastest. */
 export function pickDefaultOption(
   options: TransportOption[],
@@ -200,7 +209,10 @@ export function getSelectedOption(leg: TravelLeg | undefined): TransportOption |
   return leg.options.find((o) => o.id === leg.selectedOptionId) ?? pickDefaultOption(leg.options);
 }
 
+/** What a journey nobody has looked up yet is taken for. */
+export const UNKNOWN_LEG_MINUTES = 15;
+
 /** Travel time from this activity to the next one, or `fallback` when no leg is known. */
-export function legMinutes(activity: Activity, fallback = 15): number {
+export function legMinutes(activity: Activity, fallback = UNKNOWN_LEG_MINUTES): number {
   return getSelectedOption(activity.leg)?.durationMinutes ?? fallback;
 }

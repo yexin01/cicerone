@@ -6,7 +6,7 @@ import type { GroundedAnswer } from '../../../shared/api.ts';
 import { formatDate } from '../../../shared/engine/time.ts';
 import { toAppError } from '../../lib/errors.ts';
 import { LlmError, type AppDeps, type LlmProvider } from '../../types.ts';
-import { languageName } from './common.ts';
+import { firstPlace, languageName } from './common.ts';
 import { withDeadline } from './deadline.ts';
 import type { TripWindow } from './facts.ts';
 
@@ -36,9 +36,22 @@ function countryName(code: string | undefined): string | undefined {
   }
 }
 
-function questionFor({ destination, countryCode, window }: LiveQuestion): string {
+/**
+ * A bare name with its country, so that a search does not mistake it: there is a Panama City in
+ * Florida too. "Paris, Texas" and "London and Paris" say enough themselves.
+ */
+function placeFor(destination: string, countryCode: string | undefined): string {
+  if (firstPlace(destination) !== destination) return destination;
+  if (countryCode === 'GE' && /^georgia$/i.test(destination)) return 'Georgia, the country';
   const country = countryName(countryCode);
-  const place = country && !destination.includes(country) ? `${destination}, ${country}` : destination;
+  if (!country || country.startsWith(destination)) return destination;
+  return destination.replace(`${country} City`, '').includes(country)
+    ? destination
+    : `${destination}, ${country}`;
+}
+
+function questionFor({ destination, countryCode, window }: LiveQuestion): string {
+  const place = placeFor(destination, countryCode);
   const day = (date: string) => formatDate(date, 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   let when = 'right now';
   if (window) {

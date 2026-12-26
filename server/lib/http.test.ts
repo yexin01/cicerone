@@ -84,17 +84,23 @@ describe('createHttp', () => {
     });
   });
 
-  it.each([
-    ['2', 2000],
-    ['120', 5000],
-  ])('honours Retry-After %s, up to five seconds', async (header, waitMs) => {
+  it('waits as long as Retry-After asks for', async () => {
     vi.useFakeTimers();
-    const { http, fetchImpl } = setup(status(429, { 'retry-after': header }));
+    const { http, fetchImpl } = setup(status(429, { 'retry-after': '2' }));
     const result = http.fetchJson('https://api.example/x');
-    await vi.advanceTimersByTimeAsync(waitMs - 1);
+    await vi.advanceTimersByTimeAsync(1999);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it.each([
+    ['seconds', () => '120'],
+    ['a date', () => new Date(Date.now() + 120_000).toUTCString()],
+  ])('does not ask again when Retry-After (%s) is longer than a request can wait', async (_kind, header) => {
+    const { http, fetchImpl } = setup(status(429, { 'retry-after': header() }));
+    await expect(http.fetchJson('https://api.example/x')).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('times out without retrying', async () => {

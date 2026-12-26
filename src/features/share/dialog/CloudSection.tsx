@@ -82,6 +82,12 @@ function Account(props: Props) {
 
 type Task = 'create' | 'update' | 'revoke';
 
+const PROBLEM: Record<Task, string> = {
+  create: 'The link was not made',
+  update: 'The link still shows the trip as it was',
+  revoke: 'The link is still on',
+};
+
 function Links({
   tripId,
   trip,
@@ -146,7 +152,8 @@ function Links({
   };
 
   const share = async (address: string) => {
-    if (!(await shareNatively({ title: tripName(trip), url: address }))) {
+    // the title goes to another app, so it says no more than the link does
+    if (!(await shareNatively({ title: tripName(shareableTrip(trip, {})), url: address }))) {
       toast.error('This device could not open its share menu. Copy the link instead.');
     }
   };
@@ -219,7 +226,7 @@ function Links({
         <Callout
           tone="danger"
           live
-          title={failed.task === 'revoke' ? 'The link is still on' : 'The link was not made'}
+          title={PROBLEM[failed.task]}
           action={
             <Button
               size="sm"

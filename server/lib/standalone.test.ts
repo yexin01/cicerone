@@ -13,6 +13,11 @@ describe('standaloneDefaults', () => {
     expect(standaloneDefaults(example()).port).toBe(3000);
     expect(standaloneDefaults({}).port).toBe(3000);
     expect(standaloneDefaults({ PORT: '8080' }).port).toBe(8080);
+    expect(standaloneDefaults({ PORT: '"8080"' }).port).toBe(8080);
+  });
+
+  it('finds nothing to complain about in an unedited .env.example', () => {
+    expect(loadEnv(example()).problems).toEqual([]);
   });
 
   it.each([{}, { NODE_ENV: '' }])('never publishes one key as server and browser key (%o)', (set) => {

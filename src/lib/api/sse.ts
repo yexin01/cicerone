@@ -157,7 +157,8 @@ export async function postSSE<E extends StreamEvent>(
         continue;
       }
       const event = parsed.data;
-      if (event.type === 'error') throw inBandError(event);
+      // with what the schema does not name and therefore drops, such as how long to wait
+      if (event.type === 'error') throw inBandError({ ...(data as object), ...event });
       onEvent?.(event as Exclude<E, { type: 'error' }>);
       if (terminal.includes(event.type)) {
         return { event: event as Extract<E, { type: 'result' | 'done' }>, skipped };

@@ -4,17 +4,25 @@
  */
 import { DOMParser } from 'linkedom';
 import { z } from 'zod';
+import { linksInText } from '../../../shared/links.ts';
 import type { ActivityType, LatLng } from '../../../shared/schemas.ts';
-import { mapsPage, parseMapsUrl } from '../../providers/web/mapsUrl.ts';
-import { plain } from './checks.ts';
+import { nameSimilarity, SAME_PLACE } from '../../providers/places/nameMatch.ts';
+import { townIn } from '../../providers/web/mapsLabel.ts';
+import { mapsPage, parseMapsUrl, shortLink } from '../../providers/web/mapsUrl.ts';
+import { plain, squash } from './checks.ts';
 import type { Seed } from './match.ts';
 
-export const MAX_ENTRIES = 50;
+/** Entries read from one file: more than a request can carry of real ones. */
+export const MAX_ENTRIES = 2000;
+/** Maps links read from running text. */
+const MAX_LINKS = 200;
 
-export interface ShortLink {
+/** A maps link and what stands beside it. */
+export interface MapsLink {
   url: string;
   name?: string;
   note?: string;
+  address?: string;
 }
 
 export interface ParsedFile {
@@ -23,7 +31,7 @@ export interface ParsedFile {
   title?: string;
   seeds: Seed[];
   /** Links that only say which place once followed. */
-  shortLinks: ShortLink[];
+  shortLinks: MapsLink[];
   /** Entries without a usable name or spot (routes, areas, nameless pins). */
   skipped: number;
   /** The file had more entries than are read. */
@@ -34,6 +42,8 @@ interface Entry {
   name?: string;
   note?: string;
   location?: LatLng;
+  /** Where to look for it when there is no location. */
+  address?: string;
   url?: string;
 }
 
@@ -46,30 +56,61 @@ function validLocation(lat: number, lng: number): LatLng | undefined {
   return usable && (lat !== 0 || lng !== 0) ? { lat, lng } : undefined;
 }
 
-/** The places a maps link stands for: one place, or every stop of a route. */
+/** The same entry again is one place: a route that ends where it began, a point listed twice. */
+export function distinct(seeds: readonly Seed[]): Seed[] {
+  const kept = new Map<string, Seed>();
+  for (const seed of seeds) {
+    // about 100 m; nameless pins are told apart by nothing but where they are
+    const digits = seed.unnamed ? 5 : 3;
+    const at = seed.location && [seed.location.lat, seed.location.lng].map((n) => n.toFixed(digits)).join();
+    const key = `${squash(seed.name) || seed.name}|${at ?? ''}`;
+    if (!kept.has(key)) kept.set(key, seed);
+  }
+  return [...kept.values()];
+}
+
+/** What tells where a place is when its link has no position: the town in its address. */
+export const townOf = (address: string | undefined) => plain(townIn(address), 80);
+
+/**
+ * The places a maps link stands for: one place, or every stop of a route. The link says which place it
+ * is, so its own name wins over words beside it that mean something else ("our first dinner"): those
+ * are kept as a note.
+ */
 export function seedsFromMapsUrl(url: string, given: { name?: string; note?: string } = {}): Seed[] {
   const ref = parseMapsUrl(url);
-  if (ref.kind === 'unknown' || ref.kind === 'short' || ref.kind === 'list') return [];
-  const page = mapsPage(url, ref);
   if (ref.kind === 'directions') {
-    return page.structured.flatMap((stop) => {
-      const name = plain(typeof stop.name === 'string' ? stop.name : undefined, 120);
-      return name ? [{ name }] : [];
+    const stops = (ref.stops ?? []).flatMap(({ name, address, location }): Seed[] => {
+      const known = plain(name, 120);
+      if (!known) return [];
+      const note = plain(address, 300);
+      return [
+        location
+          ? { name: known, note, location, precision: 'pin' }
+          : { name: known, note, city: townOf(address) },
+      ];
     });
+    return distinct(stops);
   }
-  const spot = page.mapsPlace;
+  const spot = mapsPage(url, ref).mapsPlace;
   if (!spot) return [];
-  const name = plain(given.name, 120) ?? plain(spot.name, 120) ?? (spot.location ? PINNED : undefined);
-  if (!name && !spot.placeId) return [];
-  return [
-    {
-      name: name ?? UNNAMED,
-      note: plain(given.note, 300),
-      location: spot.location,
-      precision: spot.location ? (ref.coordSource === 'viewport' ? 'area' : 'pin') : undefined,
-      placeId: spot.placeId,
-    },
-  ];
+  const { location, placeId } = spot;
+  const own = plain(spot.name, 120);
+  const said = plain(given.name, 120);
+  const remark = own && said && nameSimilarity(own, said) < SAME_PLACE ? said : undefined;
+  const name = remark ? own : (said ?? own);
+  const about = [remark, given.note ?? ref.address].filter(Boolean).join(' · ');
+  const seed: Seed = {
+    name: name ?? (location ? PINNED : UNNAMED),
+    note: plain(about, 300),
+    location,
+    // the map's camera and Google's id of the place only say which part of the world is meant
+    precision: location && (ref.coordSource === 'pin' || ref.coordSource === 'query' ? 'pin' : 'area'),
+    placeId,
+  };
+  if (!name) seed.unnamed = true;
+  if (!location) seed.city = townOf(ref.address);
+  return [seed];
 }
 
 /** Turns entries of any file into seeds, within the limit. */
@@ -91,28 +132,30 @@ function collect(format: string, title: string | undefined, entries: readonly (E
     const note = plain(entry?.note, 300);
     const kind = entry?.url ? parseMapsUrl(entry.url).kind : 'unknown';
     if (entry?.url && kind === 'short' && !entry.location) {
-      file.shortLinks.push({ url: entry.url, name, note });
+      file.shortLinks.push({ url: entry.url, name, note, address: entry.address });
       continue;
     }
     const linked = entry?.url ? seedsFromMapsUrl(entry.url, { name, note }) : [];
     if (entry?.location) {
-      const placeId = linked.length === 1 ? linked[0]?.placeId : undefined;
+      const [link] = linked.length === 1 ? linked : [];
+      const known = name ?? (link?.unnamed ? undefined : link?.name);
       file.seeds.push({
-        name: name ?? linked[0]?.name ?? PINNED,
+        name: known ?? PINNED,
+        ...(known ? {} : { unnamed: true }),
         note,
         location: entry.location,
         precision: 'pin',
-        placeId,
+        placeId: link?.placeId,
       });
     } else if (linked.length > 0) {
       file.seeds.push(...linked.slice(0, MAX_ENTRIES - file.seeds.length));
     } else if (name) {
-      file.seeds.push({ name, note });
+      file.seeds.push({ name, note, city: townOf(entry?.address) });
     } else {
       file.skipped++;
     }
   }
-  return file;
+  return { ...file, seeds: distinct(file.seeds) };
 }
 
 /* XML: KML and GPX ------------------------------------------------------------------------------ */
@@ -250,6 +293,8 @@ function parseXml(text: string): XmlNode[] {
   return elements(document);
 }
 
+const DRAWING = /^(?:LineString|Polygon|LinearRing|Track|MultiTrack)$/;
+
 function kml(text: string): ParsedFile {
   const all = parseXml(text);
   const title = childText(
@@ -262,9 +307,7 @@ function kml(text: string): ParsedFile {
       const inside = elements(mark);
       const point = inside.find((node) => tagOf(node) === 'Point');
       // routes and areas are drawings, not places to visit
-      if (!point && inside.some((node) => /^(LineString|Polygon|LinearRing)$/.test(tagOf(node) ?? ''))) {
-        return null;
-      }
+      if (!point && inside.some((node) => DRAWING.test(tagOf(node) ?? ''))) return null;
       const [lng = '', lat = ''] = childText(point, 'coordinates')?.split(',') ?? [];
       return {
         name: childText(mark, 'name'),
@@ -325,7 +368,7 @@ function geoJson(text: string): ParsedFile | null {
   const features = root.data.type === 'Feature' ? [json] : (root.data.features ?? []);
   let takeout = false;
 
-  const entries = features.slice(0, 500).map((raw): Entry | null => {
+  const entries = features.map((raw): Entry | null => {
     const feature = FeatureSchema.safeParse(raw);
     if (!feature.success) return null;
     const { geometry, properties } = feature.data;
@@ -352,21 +395,24 @@ function geoJson(text: string): ParsedFile | null {
       location['Business Name'],
     );
     const comment = textOf(properties.Comment, properties.comment, properties.note, properties.description);
-    return { name: name ?? address, note: comment ?? (name ? address : undefined), location: spot, url };
+    const note = comment ?? (name ? address : undefined);
+    return { name: name ?? address, note, location: spot, address, url };
   });
 
   return collect(takeout ? 'Google Takeout export' : 'GeoJSON file', root.data.name, entries);
 }
 
-/* Takeout list CSV ------------------------------------------------------------------------------ */
+/* Sheets of places: Takeout lists and other CSV files -------------------------------------------- */
 
-/** RFC 4180 rows, one pass. */
-function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
+/** RFC 4180 rows. A quote nobody closes (the one at `stray`) is dropped, or it would eat the rest. */
+function csvRows(text: string, delimiter: string, maxRows: number, stray = -1): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let opened = -1;
   for (let i = 0; i < text.length && rows.length < maxRows; i++) {
+    if (i === stray) continue;
     const c = text[i] as string;
     if (quoted) {
       if (c !== '"') cell += c;
@@ -374,8 +420,10 @@ function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
         cell += '"';
         i++;
       } else quoted = false;
-    } else if (c === '"' && cell === '') quoted = true;
-    else if (c === delimiter) {
+    } else if (c === '"' && cell === '') {
+      quoted = true;
+      opened = i;
+    } else if (c === delimiter) {
       row.push(cell);
       cell = '';
     } else if (c === '\n') {
@@ -383,112 +431,161 @@ function csvRows(text: string, delimiter: string, maxRows: number): string[][] {
       rows.push(row);
       row = [];
       cell = '';
-    } else if (c !== '\r') cell += c;
+    } else cell += c;
   }
+  if (quoted && stray === -1) return csvRows(text, delimiter, maxRows, opened);
   if (cell || row.length > 0) rows.push([...row, cell]);
   return rows;
 }
 
 const TITLE_HEADERS = new Set(['title', 'name', 'titre', 'titolo', 'título', 'titel', 'nombre', 'nom']);
-const NOTE_HEADERS = new Set(['note', 'notes', 'nota', 'notiz', 'comment', 'commento', 'commentaire']);
+const NOTE_HEADERS = new Set(
+  'note notes nota notiz comment commento commentaire kommentar comentario description'.split(' '),
+);
+const LAT_HEADERS = new Set(['lat', 'latitude', 'latitud', 'latitudine', 'breitengrad']);
+const LNG_HEADERS = new Set(['lng', 'lon', 'long', 'longitude', 'longitud', 'longitudine', 'längengrad']);
+/** A list's own description stands above its header. */
+const HEADER_WITHIN = 10;
+
+interface Columns {
+  title: number;
+  notes: number[];
+  url: number;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * What the columns of a sheet hold. Takeout writes its headers in the traveler's language and leaves
+ * only "URL" alone, always third: title, note, URL, then perhaps tags, and the comment last.
+ */
+function columnsOf(row: readonly string[]): Columns | undefined {
+  const cells = row.map((c) => c.trim().toLowerCase());
+  const column = (names: ReadonlySet<string>) => cells.findIndex((c) => names.has(c));
+  const url = cells.indexOf('url');
+  const [lat, lng] = [column(LAT_HEADERS), column(LNG_HEADERS)];
+  const named = column(TITLE_HEADERS);
+  if (cells.length < 2 || (url === -1 && (named === -1 || lat === -1 || lng === -1))) return undefined;
+  const title = named !== -1 ? named : url === 0 ? 1 : 0;
+  const takeout = url === 2 && title === 0 && cells.length <= 5;
+  const notes = takeout
+    ? [1, ...(cells.length > 3 ? [cells.length - 1] : [])]
+    : cells.flatMap((c, i) => (NOTE_HEADERS.has(c) ? [i] : []));
+  return { title, notes, url, lat, lng };
+}
 
 function csv(text: string): ParsedFile | null {
-  const head = text.slice(0, 2000).split('\n', 5);
   for (const delimiter of [',', ';', '\t']) {
-    const at = head.findIndex((line) => {
-      const cells = (csvRows(line, delimiter, 1)[0] ?? []).map((c) => c.trim().toLowerCase());
-      return cells.includes('url') && cells.some((c) => TITLE_HEADERS.has(c));
-    });
-    if (at < 0) continue;
-    const rows = csvRows(text, delimiter, at + 500);
-    const header = (rows[at] ?? []).map((c) => c.trim().toLowerCase());
-    const urlColumn = header.indexOf('url');
-    const titleColumn = header.findIndex((c) => TITLE_HEADERS.has(c));
-    const noteColumns = header.flatMap((c, i) => (NOTE_HEADERS.has(c) ? [i] : []));
-    const entries = rows
-      .slice(at + 1)
-      .filter((row) => row.some((c) => c.trim()))
-      .map((row): Entry => ({
-        name: row[titleColumn]?.trim() || undefined,
-        note: noteColumns
-          .map((i) => row[i]?.trim())
-          .filter(Boolean)
-          .join(' '),
-        url: row[urlColumn]?.trim() || undefined,
-      }));
+    const rows = csvRows(text, delimiter, HEADER_WITHIN + MAX_ENTRIES + 1);
+    const at = rows.slice(0, HEADER_WITHIN).findIndex((row) => columnsOf(row) !== undefined);
+    const columns = columnsOf(rows[at] ?? []);
+    if (!columns) continue;
+    const filled = rows.slice(at + 1).filter((row) => row.some((c) => c.trim()));
+    // a sentence may hold ", url," as well: words we do not know are headers when links stand below
+    const known = (rows[at] ?? []).some((c) => TITLE_HEADERS.has(c.trim().toLowerCase()));
+    if (!known && !filled.some((row) => /^https?:/i.test(row[columns.url]?.trim() ?? ''))) continue;
+    const degrees = (cell: string | undefined) =>
+      cell?.trim() ? Number(cell.trim().replace(',', '.')) : Number.NaN;
+    const entries = filled.map((row): Entry => ({
+      name: row[columns.title]?.trim() || undefined,
+      note: columns.notes
+        .map((i) => row[i]?.trim())
+        .filter(Boolean)
+        .join(' · '),
+      url: row[columns.url]?.trim() || undefined,
+      location: validLocation(degrees(row[columns.lat]), degrees(row[columns.lng])),
+    }));
     return collect('saved places list', undefined, entries);
   }
   return null;
 }
 
-/* Lists of maps links --------------------------------------------------------------------------- */
-
-const LINK = /https?:\/\/[^\s<>"']+/i;
-const EDGE = new Set([' ', '\t', '-', '–', '—', ':', '|', '*', '•', '(', ')', '[', ']', ',', '.', ';']);
-
-/** Strips list markers and separators from both ends, in one pass. */
-function trimEdges(text: string): string {
-  let start = 0;
-  let end = text.length;
-  while (start < end && EDGE.has(text[start] as string)) start++;
-  while (end > start && EDGE.has(text[end - 1] as string)) end--;
-  return text.slice(start, end);
-}
+/* Maps links in lists and in running text -------------------------------------------------------- */
 
 const LIST_NUMBER = /^\s*\d{1,3}[.)]\s+/;
-const CLOSING = new Set([')', ']', ',', '.', ';']);
+const PHONE = /^\+?[\d\s()./-]{6,25}$/;
 
-function linkOn(line: string): { url: string; label?: string } | undefined {
-  const found = LINK.exec(line);
-  if (!found) return undefined;
-  let url = found[0];
-  while (CLOSING.has(url.at(-1) ?? '')) url = url.slice(0, -1);
-  if (parseMapsUrl(url).kind === 'unknown') return undefined;
-  const label = trimEdges(
-    `${line.slice(0, found.index)} ${line.slice(found.index + url.length)}`.replace(LIST_NUMBER, ''),
+/** Words beside a link, without list markers, emoji and separators at both ends. */
+function beside(text: string): string {
+  // far more than any name, so that a hostile line cannot keep the patterns busy
+  const words = text
+    .slice(0, 400)
+    .replace(LIST_NUMBER, '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/[^\p{L}\p{N}\p{M})]+$/u, '');
+  return words.includes('(') ? words : words.replace(/\)+$/, '');
+}
+
+const UNFINISHED = /(?:^|\s)(?:an?|and|at|by|from|here|in|is|near|of|on|or|the|to|via|with)$/i;
+/** More than a name and a remark: names inside it would be lost if it were taken for one place. */
+const isProse = (text: string) => text.length > 80 || text.split(/\s+/).length > 10 || UNFINISHED.test(text);
+
+/** The maps links of a line with the words that belong to each. */
+function linksOn(line: string): { links: MapsLink[]; prose: boolean } {
+  const found = linksInText(line).flatMap(({ url, index }) =>
+    parseMapsUrl(url).kind === 'unknown'
+      ? []
+      : [{ url: shortLink(url) ?? url, from: index, to: index + url.length }],
   );
-  return { url, label: trimEdges(label) || undefined };
+  if (found.length === 0) return { links: [], prose: false };
+  const gaps = Array.from({ length: found.length + 1 }, (_, i) =>
+    line.slice(found[i - 1]?.to ?? 0, found[i]?.from),
+  );
+  const words = gaps.map(beside);
+  // "a walk past <link> and home" is a sentence, "Pantheon: <link> (go early)" is not
+  const next = words[0] ? /^\s+[\p{L}\p{N}]/u : /^\s+\p{Ll}/u;
+  const prose = words.some(isProse) || gaps.slice(1).some((gap) => next.test(gap));
+
+  // the name stands before each link, or after each when the line begins with one
+  const first = words[0] ? 0 : 1;
+  const links = found.map(({ url }, i): MapsLink => {
+    if (prose) return { url };
+    const note = found.length === 1 && first === 0 ? words[1] : undefined;
+    return { url, name: words[i + first] || undefined, note: note || undefined };
+  });
+  return { links, prose };
 }
 
 /** A paste that is nothing but maps links, with at most a heading (or one place's name and address). */
 function linkList(text: string): ParsedFile | null {
-  const links: { url: string; label?: string }[] = [];
+  const links: MapsLink[] = [];
   const other: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();
-    if (!line) continue;
-    const link = linkOn(line);
-    if (link) links.push(link);
-    else other.push(line);
-    if (other.length > 2) return null;
+    if (!line || PHONE.test(line)) continue;
+    const { links: listed, prose } = linksOn(line);
+    links.push(...listed);
+    if (listed.length === 0) other.push(line);
+    if (prose || other.length > 2 || (listed.length === 0 && isProse(line))) return null;
+    if (links.length > MAX_ENTRIES) break;
   }
   const [only] = links;
   if (!only || other.length > (links.length === 1 ? 2 : 1)) return null;
   // the maps app shares "name, address, link"
-  const shared = links.length === 1 && !only.label;
-  const entries = links.map((link): Entry => ({
-    name: link.label ?? (shared ? other[0] : undefined),
-    note: shared ? other[1] : undefined,
-    url: link.url,
-  }));
+  const shared = links.length === 1 && !only.name;
+  const entries = shared ? [{ ...only, name: other[0], note: other[1], address: other[1] }] : links;
   const file = collect('map links', shared ? undefined : other[0], entries);
   return file.seeds.length + file.shortLinks.length + file.skipped > 0 ? file : null;
 }
 
-/** Full maps links inside running text, for merging with what the model reads. */
-export function mapsSeedsIn(text: string): Seed[] {
-  const found: Seed[] = [];
+/** Every maps link inside running text once, for merging with what the model reads. */
+export function mapsLinksIn(text: string): MapsLink[] {
+  const found = new Map<string, MapsLink>();
   for (const line of text.split('\n')) {
-    if (found.length >= MAX_ENTRIES) break;
-    const link = linkOn(line);
-    if (link) found.push(...seedsFromMapsUrl(link.url));
+    for (const link of linksOn(line).links) {
+      if (found.size >= MAX_LINKS) return [...found.values()];
+      if (!found.has(link.url)) found.set(link.url, link);
+    }
   }
-  return found.filter((seed) => seed.name !== PINNED && seed.name !== UNNAMED);
+  return [...found.values()];
 }
 
 /** `null` when the text is not one of these formats and needs a reader. */
 export function parseStructured(input: string): ParsedFile | null {
-  const text = input.replace(/^\uFEFF/, '').trim();
+  const text = input
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
   if (text.startsWith('{')) return geoJson(text);
   if (text.startsWith('<')) {
     const head = text.slice(0, 4000);
@@ -519,7 +616,6 @@ const PLACE_KINDS: readonly [type: RegExp, category: ActivityType | undefined][]
 export function seedsFromStructured(nodes: readonly Record<string, unknown>[]): Seed[] {
   const seeds: Seed[] = [];
   for (const node of nodes) {
-    if (seeds.length >= MAX_ENTRIES) break;
     const types = [node['@type']].flat().map((t) => String(t).replace(/^.*[/:]/, ''));
     const kind = PLACE_KINDS.find(([pattern]) => types.some((type) => pattern.test(type)));
     const name = plain(textOf(node.name), 120);

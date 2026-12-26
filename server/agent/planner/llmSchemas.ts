@@ -61,6 +61,8 @@ export const EditSchema = z.object({
   activityId: z.string().nullable(),
   dayNumber: z.number().nullable(),
   startTime: z.string().nullable(),
+  /** Whether the hour is the traveler's own, which later changes leave alone. */
+  hourAsked: z.boolean(),
   durationMinutes: z.number().nullable(),
   stop: DraftStopSchema.nullable(),
 });
@@ -72,8 +74,11 @@ export const AlternativesSchema = z.object({ options: z.array(DraftStopSchema) }
 
 export const ParsedSchema = z.object({
   destination: z.string().nullable(),
+  /** The words that say when, before the date that is made of them. */
+  whenWords: z.string().nullable(),
   startDate: z.string().nullable(),
   endDate: z.string().nullable(),
+  monthOnly: z.boolean(),
   durationDays: z.number().nullable(),
   travelers: z.number().nullable(),
   budgetAmount: z.number().nullable(),

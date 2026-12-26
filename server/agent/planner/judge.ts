@@ -10,15 +10,14 @@ import type {
   OpeningHours,
   TravelPreferences,
 } from '../../../shared/schemas.ts';
-import { windowPreferences, type DayWindow } from './context.ts';
 import { isOutdoor, unverifiedWarning, withMapsLinks } from './stops.ts';
 
 export type Unconfirmed = 'not_found' | 'failed' | 'ambiguous';
 
 export interface JudgeOptions {
   hours: Record<string, OpeningHours>;
+  /** The hours of a day are held against a plan only where the traveler gave them. */
   preferences: TravelPreferences;
-  window: DayWindow;
   /** Stops whose place could not be confirmed, and why. */
   unconfirmed: ReadonlyMap<string, Unconfirmed>;
   weather?: ReadonlyMap<string, DailyWeather>;
@@ -48,12 +47,9 @@ export function judge(
   itinerary: Itinerary,
   options: JudgeOptions,
 ): { itinerary: Itinerary; tripWarnings: ActivityWarning[] } {
-  const { hours, unconfirmed, weather, days: scope } = options;
+  const { hours, preferences, unconfirmed, weather, days: scope } = options;
   const inScope = (dayNumber: number) => !scope || scope.has(dayNumber);
-  const result = validateItinerary(itinerary, {
-    hoursByPlaceId: hours,
-    preferences: { ...options.preferences, ...windowPreferences(options.window) },
-  });
+  const result = validateItinerary(itinerary, { hoursByPlaceId: hours, preferences });
   const merged = mergeWarnings(itinerary, result);
 
   const days = merged.days.map((day, index) => {

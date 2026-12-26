@@ -56,9 +56,15 @@ function notesFor(reply: ReplyEntry, statusOf: StatusOf): ChatMessage[] {
 
 /**
  * The history, ending with the message being sent: the opening question, then as many of the latest
- * turns as fit the budget, with short notes about what was shown.
+ * turns as fit the budget, with short notes about what was shown. `kept` are earlier replies to that
+ * message which stay when it is asked again: without a word about them, the same change is suggested
+ * twice.
  */
-export function historyFor(entries: readonly Entry[], statusOf: StatusOf): ChatMessage[] {
+export function historyFor(
+  entries: readonly Entry[],
+  statusOf: StatusOf,
+  kept: readonly ReplyEntry[] = [],
+): ChatMessage[] {
   const all = entries.flatMap((entry): ChatMessage[] => {
     const text = (entry.role === 'user' ? entry.text : replyText(entry)).slice(0, HISTORY_MESSAGE_CHARS);
     const message = text.trim() ? [{ role: entry.role, text, createdAt: entry.createdAt }] : [];
@@ -66,6 +72,7 @@ export function historyFor(entries: readonly Entry[], statusOf: StatusOf): ChatM
   });
   const current = all.pop();
   if (!current) return [];
+  all.push(...kept.flatMap((reply) => notesFor(reply, statusOf)));
 
   const first = all.find((m) => m.role === 'user' && !m.isSystem);
   let turns = first ? 2 : 1;
@@ -90,6 +97,8 @@ export function historyFor(entries: readonly Entry[], statusOf: StatusOf): ChatM
 export interface ChatRequestInput {
   /** The conversation up to and including the message being sent. */
   entries: readonly Entry[];
+  /** Replies to that message which stay although it is asked again. */
+  kept?: readonly ReplyEntry[];
   trip: Itinerary | undefined;
   /** Left out when the traveler switched personalisation off. */
   profile: TravelerProfile | undefined;
@@ -99,9 +108,9 @@ export interface ChatRequestInput {
 }
 
 export function buildChatRequest(input: ChatRequestInput): z.input<typeof ChatRequestSchema> {
-  const { entries, trip, profile, context, statusOf, now = new Date() } = input;
+  const { entries, kept, trip, profile, context, statusOf, now = new Date() } = input;
   return {
-    messages: historyFor(entries, statusOf),
+    messages: historyFor(entries, statusOf, kept),
     ...(trip ? { itinerary: itineraryForRequest(trip) } : {}),
     ...(profile ? { profile } : {}),
     context: {

@@ -4,22 +4,21 @@
  */
 
 import type { TripWarnings } from '../../../lib/stores/trips.ts';
-import { countLabel } from '../../../lib/trip/labels.ts';
-import { allStops, type Stop } from '../../../lib/trip/selectors.ts';
+import { countLabel, distinctWarnings } from '../../../lib/trip/labels.ts';
+import { allStops, placeStops, type Places, type Stop } from '../../../lib/trip/selectors.ts';
 import { hopsOf } from '../../../lib/trip/itinerary.ts';
 import { computeBudget } from '../../../../shared/engine/budget.ts';
 import { getSelectedOption, walkLimitMinutes } from '../../../../shared/engine/transport.ts';
-import { formatDate, tryParseTime } from '../../../../shared/engine/time.ts';
+import { tryParseTime } from '../../../../shared/engine/time.ts';
 import { formatMoney } from '../../../../shared/format.ts';
 import { paceSettings } from '../../../../shared/personalization.ts';
 import type {
-  Activity,
   ActivityWarning,
   ActivityWarningCode,
   Itinerary,
   TravelPreferences,
 } from '../../../../shared/schemas.ts';
-import { sameVisit, type ActivityCheckDetails, type CheckSubject } from '../../../lib/trip/hydrate.ts';
+import { sameVisit, type HydrationState } from '../../../lib/trip/hydrate.ts';
 
 /* Findings ------------------------------------------------------------- */
 
@@ -52,15 +51,12 @@ export function findingsOf(trip: Itinerary, warnings: TripWarnings): Item[] {
     };
   });
   const stops = allStops(trip).flatMap((stop) =>
-    (warnings.byActivity[stop.activity.id] ?? [])
-      // A clash with a locked stop is reported twice in the same words; it is one finding.
-      .filter((warning, i, all) => all.findIndex((w) => w.message === warning.message) === i)
-      .map((warning): Item => ({
-        key: `${stop.activity.id}|${warning.code}|${warning.message}`,
-        warning,
-        stop,
-        dayNumber: stop.dayNumber,
-      })),
+    distinctWarnings(warnings.byActivity[stop.activity.id] ?? []).map((warning): Item => ({
+      key: `${stop.activity.id}|${warning.code}|${warning.message}`,
+      warning,
+      stop,
+      dayNumber: stop.dayNumber,
+    })),
   );
   return [...whole, ...stops];
 }
@@ -84,48 +80,7 @@ export function groupByDay(trip: Itinerary, items: readonly Item[]): DayGroup[] 
 
 export const needsAttention = (item: Item): boolean => item.warning.severity !== 'info';
 
-/* Places and opening hours -------------------------------------------- */
-
-const NOT_A_PLACE: ReadonlySet<Activity['type']> = new Set<Activity['type']>([
-  'logistics',
-  'blocked',
-  'transport',
-  'custom',
-]);
-
-/** Stops that stand for somewhere to go (the set the server looks up). */
-export const placeStops = (trip: Itinerary): Stop[] =>
-  allStops(trip).filter((s) => s.activity.place !== undefined || !NOT_A_PLACE.has(s.activity.type));
-
-export interface Places {
-  total: number;
-  verified: number;
-  /** Located, but the name could not be compared. */
-  ambiguous: number;
-  /** Where the matched places come from. */
-  sources: string[];
-  /** All of them are the demo's made-up places, which nobody should take for real ones. */
-  sample: boolean;
-}
-
-const PROVIDER_NAMES = {
-  google: 'Google Maps',
-  osm: 'OpenStreetMap',
-  wikipedia: 'Wikipedia',
-  mock: 'demo data',
-} as const;
-
-export function placesOf(trip: Itinerary): Places {
-  const stops = placeStops(trip);
-  const providers = new Set(stops.flatMap((s) => (s.activity.place ? [s.activity.place.provider] : [])));
-  return {
-    total: stops.length,
-    verified: stops.filter((s) => s.activity.verification === 'verified').length,
-    ambiguous: stops.filter((s) => s.activity.verification === 'ambiguous').length,
-    sources: [...providers].map((provider) => PROVIDER_NAMES[provider]),
-    sample: providers.size === 1 && providers.has('mock'),
-  };
-}
+/* Opening hours --------------------------------------------------------- */
 
 export interface HoursState {
   /**
@@ -138,72 +93,57 @@ export interface HoursState {
   checked: number;
   /** Checked, but the provider publishes no hours for them. */
   unpublished: number;
-  /** Changed since they were checked. */
+  /** Changed since they were checked, and not asked about again yet. */
   moved: number;
   /** `stored`: when the places were verified. */
   verifiedAt: string | undefined;
-  /** `stored`: the plan was edited after that. */
+  /** `stored`: the plan was edited after that, before it was opened here. */
   editedSince: boolean;
 }
 
 /** Verification older than this is repeated when a trip is opened. */
 const STORED_MAX_AGE_MS = 7 * 86_400_000;
-/** Saving a new trip stamps it a moment after it was verified; that is not an edit. */
-const SAVE_GRACE_MS = 60_000;
 
 export function hoursState(
   trip: Itinerary,
-  checks: Readonly<Record<string, ActivityCheckDetails>>,
-  subjects: Readonly<Record<string, CheckSubject>> | undefined,
+  hydration: Pick<HydrationState, 'checkedAt' | 'checks' | 'subjects' | 'editedBefore'> | undefined,
   now: number,
 ): HoursState {
   const stops = placeStops(trip);
-  const base = {
+  // What was found is saved with the trip, except Google's hours, which may not be stored.
+  const stored =
+    !hydration?.checkedAt &&
+    now - Date.parse(trip.verifiedAt ?? '') <= STORED_MAX_AGE_MS &&
+    !stops.some((s) => s.activity.place?.provider === 'google');
+  const state = {
     total: stops.length,
     checked: 0,
     unpublished: 0,
     moved: 0,
-    verifiedAt: undefined as string | undefined,
-    editedSince: false,
+    verifiedAt: trip.verifiedAt,
+    editedSince: stored && (hydration?.editedBefore ?? false),
   };
-
-  if (subjects && Object.keys(checks).length > 0) {
-    for (const { activity, date } of stops) {
-      const check = checks[activity.id];
-      const subject = subjects[activity.id];
-      if (!check || !subject || !sameVisit(subject, date, activity)) {
-        if (subject) base.moved += 1;
-        continue;
-      }
-      if (check.openAtScheduledTime === undefined) base.unpublished += 1;
-      else base.checked += 1;
+  let answers = 0;
+  for (const { activity, date } of stops) {
+    const check = hydration?.checks[activity.id];
+    const subject = hydration?.subjects[activity.id];
+    if (check) answers += 1;
+    if (activity.place && subject && !sameVisit(subject, date, activity)) state.moved += 1;
+    else if (check) state[check.openAtScheduledTime === undefined ? 'unpublished' : 'checked'] += 1;
+    else if (stored && activity.place && (subject || !hydration)) {
+      const unknown = activity.warnings?.some((w) => w.code === 'hours_unknown') ?? false;
+      state[unknown ? 'unpublished' : 'checked'] += 1;
     }
-    return { ...base, basis: 'session' };
   }
-
-  // What was found is saved with the trip, except Google's hours, which may not be stored.
-  const verified = Date.parse(trip.verifiedAt ?? '');
-  const google = stops.some((s) => s.activity.place?.provider === 'google');
-  if (!google && now - verified <= STORED_MAX_AGE_MS) {
-    const unpublished = stops.filter((s) =>
-      s.activity.warnings?.some((w) => w.code === 'hours_unknown'),
-    ).length;
-    return {
-      ...base,
-      basis: 'stored',
-      checked: stops.filter((s) => s.activity.place).length - unpublished,
-      unpublished,
-      verifiedAt: trip.verifiedAt,
-      editedSince: Date.parse(trip.updatedAt ?? '') - verified > SAVE_GRACE_MS,
-    };
-  }
-  return { ...base, basis: 'none', verifiedAt: trip.verifiedAt };
+  return { ...state, basis: stored ? 'stored' : answers > 0 ? 'session' : 'none' };
 }
 
 /* Travel ---------------------------------------------------------------- */
 
 export interface TravelState {
   journeys: number;
+  /** Journeys to or from a stop that nobody could locate. They have no travel time. */
+  unlocated: number;
   known: number;
   /** Journeys whose time is a straight-line or model estimate. */
   estimated: number;
@@ -212,12 +152,21 @@ export interface TravelState {
 
 export function travelState(trip: Itinerary): TravelState {
   const hops = hopsOf(trip);
+  const places = new Set(placeStops(trip).map((s) => s.activity));
+  const between = trip.days.flatMap((day) =>
+    day.activities.filter((a, i) => {
+      const next = day.activities[i + 1];
+      return next !== undefined && places.has(a) && places.has(next);
+    }),
+  );
+  const routed = new Set(hops.map((hop) => hop.from));
   const sources = hops.flatMap((hop) => {
     const option = getSelectedOption(hop.from.leg);
     return option ? [option.source] : [];
   });
   return {
     journeys: hops.length,
+    unlocated: between.filter((a) => !routed.has(a)).length,
     known: sources.length,
     estimated: sources.filter((s) => s === 'estimate' || s === 'llm').length,
     demo: sources.includes('mock'),
@@ -279,31 +228,17 @@ function hoursLine(hours: HoursState, items: readonly Item[]): CheckLine {
   if (hours.basis === 'none') {
     return line('not_checked', 'Not checked in this session. Re-check to compare them with your times.');
   }
-  if (hours.basis === 'stored') {
-    const when = formatDate((hours.verifiedAt ?? '').slice(0, 10), undefined, {
-      day: 'numeric',
-      month: 'short',
-    });
-    const notes = [
-      `Checked on ${when}.`,
-      hours.unpublished > 0 ? `Not published for ${countLabel(hours.unpublished, 'stop')}.` : '',
-      hours.editedSince ? 'The plan has changed since.' : '',
-    ].filter(Boolean);
-    return line(closed ? 'found' : hours.editedSince ? 'partial' : 'passed', notes.join(' '));
-  }
+  const open = hours.moved > 0 || hours.editedSince || hours.checked < hours.total;
+  const when = new Date(hours.verifiedAt ?? '');
   const notes = [
-    `Compared with your planned time for ${hours.checked} of ${countLabel(hours.total, 'stop')}.`,
-    hours.unpublished > 0 ? `Not published for ${hours.unpublished}.` : '',
+    hours.basis === 'stored'
+      ? `Checked on ${new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(when)}.`
+      : `Compared with your planned time for ${hours.checked} of ${countLabel(hours.total, 'stop')}.`,
+    hours.unpublished > 0 ? `Not published for ${countLabel(hours.unpublished, 'stop')}.` : '',
     hours.moved > 0 ? `${countLabel(hours.moved, 'stop')} changed since the check.` : '',
+    hours.editedSince ? 'The plan has changed since.' : '',
   ].filter(Boolean);
-  const status = closed
-    ? 'found'
-    : hours.moved > 0 || hours.checked + hours.unpublished < hours.total
-      ? 'partial'
-      : hours.unpublished > 0
-        ? 'partial'
-        : 'passed';
-  return line(status, notes.join(' '));
+  return line(closed ? 'found' : open ? 'partial' : 'passed', notes.join(' '));
 }
 
 function travelLine(travel: TravelState, items: readonly Item[]): CheckLine {
@@ -314,13 +249,17 @@ function travelLine(travel: TravelState, items: readonly Item[]): CheckLine {
     status,
     detail,
   });
-  if (travel.journeys === 0) return line('passed', 'There is nothing to travel between.');
-  const missing = travel.journeys - travel.known;
-  if (travel.known === 0) return line('not_checked', 'Travel times have not been worked out yet.');
-  if (missing > 0) {
+  const all = travel.journeys + travel.unlocated;
+  if (all === 0) return line('passed', 'There is nothing to travel between.');
+  if (travel.known === 0) {
+    const why =
+      travel.journeys === 0 ? 'Your stops have not been located' : 'Travel times have not been worked out';
+    return line('not_checked', `${why} yet.`);
+  }
+  if (travel.known < all) {
     return line(
       problem ? 'found' : 'partial',
-      `Travel times for ${travel.known} of ${countLabel(travel.journeys, 'journey')}.`,
+      `Travel times for ${travel.known} of ${countLabel(all, 'journey')}.`,
     );
   }
   if (travel.estimated > 0) {
@@ -347,7 +286,9 @@ export function checksOf(input: CheckInput): CheckLine[] {
   const pace = preferences.pace ? paceSettings(preferences.pace) : null;
 
   const placesDetail = [
-    `${places.verified} of ${places.total} matched.`,
+    places.total === 0
+      ? 'None of your stops is a place to look up.'
+      : `${places.verified} of ${places.total} matched.`,
     places.ambiguous > 0 ? `${places.ambiguous} located, name not compared.` : '',
     unmatched - places.ambiguous > 0 ? `${unmatched - places.ambiguous} not matched.` : '',
   ].filter(Boolean);
@@ -404,7 +345,11 @@ export function checksOf(input: CheckInput): CheckLine[] {
     {
       id: 'walking',
       label: 'Walking limit',
-      status: found(has(items, ['far_from_previous'])),
+      status: has(items, ['far_from_previous'])
+        ? 'found'
+        : input.travel.known === 0 && input.travel.journeys + input.travel.unlocated > 0
+          ? 'not_checked'
+          : 'passed',
       detail: `Walks over ${walk} min are flagged${preferences.maxWalkMinutes || preferences.mobility ? ', from your preferences' : ''}.`,
     },
     {

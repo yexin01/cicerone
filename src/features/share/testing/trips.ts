@@ -1,6 +1,6 @@
 /** Trips the sharing tests are about: one full of things its owner may not want to pass on. */
 
-import { decodeSharePayload } from '../../../../shared/share.ts';
+import { unpackSharePayload } from '../../../../shared/share.ts';
 import type { Itinerary } from '../../../../shared/schemas.ts';
 import { sampleItinerary } from '../../../test/msw/fixtures.ts';
 
@@ -44,7 +44,8 @@ export function googleTrip(): Itinerary {
 }
 
 /** What whoever opens a link gets. */
-export const decodeLink = (link: string): Itinerary | null => decodeSharePayload(link.split('#')[1] ?? '');
+export const decodeLink = (link: string): Promise<Itinerary | null> =>
+  unpackSharePayload(link.split('#')[1] ?? '');
 
 /** Text that does not compress, the same on every run. */
 export function noise(length: number, seed = 7): string {

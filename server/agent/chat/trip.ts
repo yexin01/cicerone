@@ -9,7 +9,7 @@ import {
   validateItinerary,
 } from '../../../shared/engine/index.ts';
 import { addMinutesToTime, formatDate, isValidDate, tryParseTime } from '../../../shared/engine/time.ts';
-import { centroid } from '../../../shared/engine/geo.ts';
+import { centroid, haversineMeters } from '../../../shared/engine/geo.ts';
 import { formatMoney } from '../../../shared/format.ts';
 import type {
   Activity,
@@ -21,6 +21,8 @@ import type {
 } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { PlacesProvider } from '../../types.ts';
+import { dayWindow, travelDayWindow, windowPreferences } from '../planner/context.ts';
+import { CITY_RADIUS_METERS } from '../planner/areas.ts';
 import { oneLine } from './text.ts';
 
 export function findStop(
@@ -34,19 +36,40 @@ export function findStop(
   return undefined;
 }
 
-const points = (activities: Activity[]) => activities.flatMap((a) => (a.coordinates ? [a.coordinates] : []));
+const located = (days: DayPlan[]) =>
+  days.flatMap((day) => day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
 
-export function dayCenter(day: DayPlan | undefined): LatLng | undefined {
-  return (day && centroid(points(day.activities))) ?? undefined;
+/** Further than this from every place it is the middle of, a point is on the way between two towns. */
+const AMONG_METERS = 15_000;
+
+/** The middle of some places, or the one nearest to it where the middle is near none. */
+function middleOf(places: LatLng[]): LatLng | undefined {
+  const middle = centroid(places);
+  if (!middle) return undefined;
+  const [nearest] = places
+    .map((place) => ({ place, meters: haversineMeters(middle, place) }))
+    .sort((a, b) => a.meters - b.meters);
+  return nearest && nearest.meters > AMONG_METERS ? nearest.place : middle;
 }
 
+const severalCities = ({ days }: Itinerary) => new Set(days.flatMap((d) => d.city ?? [])).size > 1;
+
+/** Where a trip to one city is. A trip through several is in no one place. */
 export function tripCenter(itinerary: Itinerary | undefined): LatLng | undefined {
-  if (!itinerary) return undefined;
-  return (
-    itinerary.center ??
-    centroid(points(itinerary.days.flatMap((d) => d.activities))) ??
-    itinerary.logistics.accommodation.coordinates
-  );
+  if (!itinerary || severalCities(itinerary)) return undefined;
+  const { center, days, logistics } = itinerary;
+  const stops = located(days);
+  // a trip to "Italy" that stays in Rome has its center in the middle of Italy
+  const near = (stop: LatLng) => center && haversineMeters(center, stop) <= CITY_RADIUS_METERS;
+  if (center && (stops.length === 0 || stops.some(near))) return center;
+  return middleOf(stops) ?? logistics.accommodation.coordinates;
+}
+
+/** Where a day is spent, as far as the trip tells: around its stops, or those of its city's other days. */
+export function dayCenter(itinerary: Itinerary | undefined, day: DayPlan | undefined): LatLng | undefined {
+  if (!itinerary || !day) return tripCenter(itinerary);
+  const sameCity = itinerary.days.filter((d) => d.city !== undefined && d.city === day.city);
+  return middleOf(located([day])) ?? middleOf(located(sameCity)) ?? tripCenter(itinerary);
 }
 
 /**
@@ -73,6 +96,8 @@ export interface TripViewOptions {
 }
 
 const clean = (text: string, max: number) => oneLine(text, max).replaceAll('|', '/');
+/** Said of what the trip leaves open, so that the model does not fill it in. */
+const NOT_KNOWN = 'not known';
 
 function stopLine(activity: Activity, currency: string, detailed: boolean, openData: boolean): string {
   const start = tryParseTime(activity.time);
@@ -80,6 +105,7 @@ function stopLine(activity: Activity, currency: string, detailed: boolean, openD
   const flags = [
     activity.isLocked ? 'locked' : '',
     activity.isMandatory ? 'must-visit' : '',
+    activity.timeChosen ? 'hour set by the traveler' : '',
     activity.verification === 'verified' ? '' : 'unverified',
     activity.feedback === 'neutral' ? '' : `${activity.feedback}d`,
     detailed && activity.bookingRequired ? 'booking required' : '',
@@ -101,7 +127,12 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
   const budget = computeBudget(itinerary);
   const money = (amount: number) => formatMoney(amount, budget.currency, 'en-US');
   const { arrival, departure, accommodation } = itinerary.logistics;
-  const transfer = (t: typeof arrival) => [t.type, clean(t.location, 60), t.time].filter(Boolean).join(' ');
+  // every trip has a kind of transfer; without a place or a time it is only the default
+  const transfer = ({ type, location, time }: typeof arrival) => {
+    const where = clean(location, 60);
+    if (!where && !time) return NOT_KNOWN;
+    return time ? [type, where, time].filter(Boolean).join(' ') : `${type} ${where}, time ${NOT_KNOWN}`;
+  };
   const stay = [accommodation.name, accommodation.address]
     .map((text) => clean(text, 80))
     .filter(Boolean)
@@ -117,7 +148,7 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
       ? `Budget: ${money(itinerary.totalBudget)} · planned ${money(budget.total)} · remaining ${money(budget.remaining)}`
       : `Budget: none set · planned ${money(budget.total)}`,
     `Arrival: ${transfer(arrival)} · Departure: ${transfer(departure)}`,
-    stay ? `Stay: ${stay}` : '',
+    `Stay: ${stay || NOT_KNOWN}`,
     itinerary.interests?.length ? `Interests: ${clean(itinerary.interests.join(', '), 200)}` : '',
     itinerary.notes ? `Trip brief: ${clean(itinerary.notes, 300)}` : '',
     opts.selectedDayNumber ? `Selected day: ${opts.selectedDayNumber}` : '',
@@ -134,41 +165,101 @@ function header(itinerary: Itinerary, opts: TripViewOptions): string[] {
   return lines.filter(Boolean);
 }
 
+/** The hours of a day nothing is planned in, within the traveler's day, arrival and departure. */
+function freeTime(itinerary: Itinerary, day: DayPlan, opts: TripViewOptions): string {
+  const { now } = opts;
+  if (now && day.date < now.date) return '';
+  const window = travelDayWindow(
+    dayWindow(opts.preferences ?? {}),
+    itinerary.logistics,
+    day.dayNumber,
+    itinerary.days.map((d) => d.dayNumber),
+  );
+  if (now && day.date === now.date) window.start = Math.max(window.start, tryParseTime(now.time) ?? 0);
+  if (window.start >= window.end) return '';
+  return findFreeSlots(day, { ...windowPreferences(window), minMinutes: 60 })
+    .slice(0, 3)
+    .map((slot) => `${slot.start}-${slot.end}`)
+    .join(', ');
+}
+
+/** How much is said of a day: its stops with all we know, its stops alone, or how many there are. */
+type Detail = 'full' | 'stops' | 'count';
+
+function dayLines(itinerary: Itinerary, day: DayPlan, detail: Detail, opts: TripViewOptions): string[] {
+  const stops = day.activities.length;
+  const heading = [
+    `Day ${day.dayNumber}`,
+    isValidDate(day.date) ? `${formatDate(day.date, 'en-US', { weekday: 'short' })} ${day.date}` : day.date,
+    day.city ? `in ${clean(day.city, 40)}` : '',
+    day.title ? clean(day.title, 80) : '',
+    detail === 'count' && stops > 0 ? `${stops} ${stops === 1 ? 'stop' : 'stops'}, not listed here` : '',
+    detail === 'count' && stops === 0 ? 'nothing planned yet' : '',
+  ];
+  const lines = ['', heading.filter(Boolean).join(' · ')];
+  if (detail === 'count') return lines;
+
+  for (const activity of day.activities) {
+    lines.push(stopLine(activity, itinerary.currency, detail === 'full', opts.openData));
+  }
+  // an empty day is one to be filled: how much time it has is then the question
+  const free = detail === 'full' || stops === 0 ? freeTime(itinerary, day, opts) : '';
+  if (stops === 0) lines.push(`  Nothing planned yet. Free: ${free || 'none'}`);
+  else if (free) lines.push(`  Free: ${free}`);
+  return lines;
+}
+
+/** The day a question is most likely about. */
+export function dayInView(
+  { days }: Itinerary,
+  view: { selectedDayNumber?: number; selectedActivityId?: string; today?: string },
+): DayPlan | undefined {
+  return (
+    days.find((day) => day.dayNumber === view.selectedDayNumber) ??
+    days.find((day) => day.activities.some((a) => a.id === view.selectedActivityId)) ??
+    days.find((day) => day.date === view.today) ??
+    days[0]
+  );
+}
+
 /**
- * The trip as prompt text. Days other than the selected one lose their detail first when the whole
- * does not fit.
+ * The trip as prompt text. When the whole does not fit, the days that are not in view lose their
+ * detail first. In a very long trip only the days around the one in view list their stops; the others
+ * say how many they have, so that the model knows what it cannot see.
  */
 export function renderTrip(itinerary: Itinerary, opts: TripViewOptions): string {
   const result = validateItinerary(itinerary, { preferences: opts.preferences, now: opts.now });
   const checked = mergeWarnings(itinerary, result);
   const maxChars = opts.maxChars ?? 24_000;
+  const { days } = checked;
 
-  const render = (detailAll: boolean) => {
-    const lines = header(checked, opts);
-    for (const day of checked.days) {
-      const detailed = detailAll || day.dayNumber === opts.selectedDayNumber;
-      const weekday = isValidDate(day.date) ? `${formatDate(day.date, 'en-US', { weekday: 'short' })} ` : '';
-      const title = day.title ? ` · ${clean(day.title, 80)}` : '';
-      lines.push('', `Day ${day.dayNumber} · ${weekday}${day.date}${title}`);
-      for (const activity of day.activities) {
-        lines.push(stopLine(activity, checked.currency, detailed, opts.openData));
-      }
-      if (detailed && day.activities.length > 0) {
-        const free = findFreeSlots(day, { minMinutes: 60 })
-          .slice(0, 3)
-          .map((slot) => `${slot.start}-${slot.end}`);
-        if (free.length > 0) lines.push(`  Free: ${free.join(', ')}`);
-      }
-    }
-    if (result.trip.length > 0) {
-      lines.push('', 'Trip warnings:');
-      for (const warning of result.trip.slice(0, 8)) lines.push(`* ${modelWarning(warning, opts.openData)}`);
-    }
-    return lines.join('\n');
-  };
+  const before = header(checked, opts);
+  const after =
+    result.trip.length > 0
+      ? ['', 'Trip warnings:', ...result.trip.slice(0, 8).map((w) => `* ${modelWarning(w, opts.openData)}`)]
+      : [];
+  const text = (shown: string[][]) => [...before, ...shown.flat(), ...after].join('\n');
 
-  const full = render(true);
-  return full.length <= maxChars ? full : clip(render(false), maxChars);
+  const full = text(days.map((day) => dayLines(checked, day, 'full', opts)));
+  if (full.length <= maxChars) return full;
+
+  const inView = dayInView(checked, { ...opts, today: opts.now?.date });
+  const listed = days.map((day) => dayLines(checked, day, day === inView ? 'full' : 'stops', opts));
+  const allStops = text(listed);
+  if (allStops.length <= maxChars) return allStops;
+
+  const size = (lines: string[]) => lines.reduce((sum, line) => sum + line.length + 1, 0);
+  const shown = days.map((day) => dayLines(checked, day, 'count', opts));
+  const at = days.findIndex((day) => day === inView);
+  const nearestFirst = days.map((_, i) => i).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  let used = text(shown).length;
+  for (const i of nearestFirst) {
+    const [now = [], next = []] = [shown[i], listed[i]];
+    used += size(next) - size(now);
+    if (used > maxChars) break;
+    shown[i] = next;
+  }
+  return clip(text(shown), maxChars);
 }
 
 export interface ViewedStop {
@@ -213,7 +304,7 @@ export function readTripView(text: string): ViewedTrip {
       continue;
     }
     if (line.startsWith('Destination: ')) trip.destination = line.slice('Destination: '.length);
-    if (line.startsWith('Stay: ')) trip.stay = line.slice('Stay: '.length);
+    if (line.startsWith('Stay: ') && line !== `Stay: ${NOT_KNOWN}`) trip.stay = line.slice('Stay: '.length);
     const selectedDay = /^Selected day: (\d+)/.exec(line);
     if (selectedDay) trip.selectedDayNumber = Number(selectedDay[1]);
     const selectedStop = /^Selected stop: \[(.+?)\]/.exec(line);

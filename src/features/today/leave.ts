@@ -4,7 +4,7 @@
  */
 
 import { estimateLegOptions, haversineMeters } from '../../../shared/engine/geo.ts';
-import { getSelectedOption, pickDefaultOption } from '../../../shared/engine/transport.ts';
+import { getSelectedOption, legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Itinerary,
   LatLng,
@@ -16,6 +16,8 @@ import type { DayStop } from './dayModel.ts';
 
 /** Closer than this, the traveler has arrived. */
 const HERE_METERS = 80;
+/** From further away one does not set off for a stop: the traveler is still at home, or passing time. */
+const FAR_METERS = 100_000;
 const ROUTED: ReadonlySet<TransportOption['source']> = new Set(['google', 'osrm', 'valhalla']);
 
 export interface Travel {
@@ -38,10 +40,15 @@ interface TravelRequest {
   preferences?: TravelPreferences | undefined;
 }
 
-function estimate(from: LatLng, to: LatLng, preferences: TravelPreferences | undefined) {
-  const modes: TravelMode[] = preferences?.transportModes?.length
-    ? [...new Set<TravelMode>([...preferences.transportModes, 'walk'])]
-    : ['walk', 'transit', 'drive'];
+/** A journey the way this traveler gets around, from the straight-line distance. */
+export function estimate(
+  from: LatLng,
+  to: LatLng,
+  { logistics }: Itinerary,
+  own: TravelPreferences | undefined,
+) {
+  const preferences = legPreferences(own ?? {}, logistics.arrival.type);
+  const modes: TravelMode[] = ['walk', ...(preferences.transportModes ?? [])];
   const option = pickDefaultOption(estimateLegOptions(from, to, { modes }), preferences);
   return option
     ? {
@@ -55,11 +62,12 @@ function estimate(from: LatLng, to: LatLng, preferences: TravelPreferences | und
 
 export function travelTo({ stops, next, itinerary, here, preferences }: TravelRequest): Travel | null {
   const to = next.activity.coordinates;
-  if (here && to) {
-    if (haversineMeters(here, to) <= HERE_METERS) {
-      return { from: 'here', mode: 'walk', minutes: 0, distanceMeters: 0, estimated: true };
-    }
-    const found = estimate(here, to, preferences);
+  const away = here && to ? haversineMeters(here, to) : Infinity;
+  if (away <= HERE_METERS) {
+    return { from: 'here', mode: 'walk', minutes: 0, distanceMeters: 0, estimated: true };
+  }
+  if (here && to && away <= FAR_METERS) {
+    const found = estimate(here, to, itinerary, preferences);
     if (found) return { from: 'here', ...found };
   }
 
@@ -78,7 +86,7 @@ export function travelTo({ stops, next, itinerary, here, preferences }: TravelRe
       };
     }
     if (previous.coordinates && to) {
-      const found = estimate(previous.coordinates, to, preferences);
+      const found = estimate(previous.coordinates, to, itinerary, preferences);
       return found ? { from: 'previous', fromTitle, ...found } : null;
     }
     return null;
@@ -86,7 +94,7 @@ export function travelTo({ stops, next, itinerary, here, preferences }: TravelRe
 
   const stay = itinerary.logistics.accommodation.coordinates;
   if (stay && to) {
-    const found = estimate(stay, to, preferences);
+    const found = estimate(stay, to, itinerary, preferences);
     return found ? { from: 'stay', ...found } : null;
   }
   return null;

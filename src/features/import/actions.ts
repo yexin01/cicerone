@@ -1,27 +1,13 @@
 /** What can be done with imported places. Each says what happened and offers to take it back. */
 
+import { toastWithUndo, type UndoToastOptions } from '../../components/trip/undo.ts';
 import { toast } from '../../components/ui/index.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
-import { undoOfLastChange } from '../../lib/trip/undo.ts';
 import { countLabel, tripName } from '../../lib/trip/labels.ts';
-import { editTrip, recordWishlistSave } from '../../lib/trip/signals.ts';
+import { editTrip, saveIdea } from '../../lib/trip/signals.ts';
 import type { ExtractedPlace, WishlistItem } from '../../../shared/schemas.ts';
 import { useInboxStore } from './inbox.ts';
 import { planStops } from './places.ts';
-
-export interface Undoable {
-  /** Runs after Undo has taken the change back. */
-  onUndo?: () => void;
-}
-
-/** Takes back the change just made to a trip, unless something newer happened since. */
-function undoLast(tripId: string, { onUndo }: Undoable): () => void {
-  const undo = undoOfLastChange(tripId);
-  return () => {
-    if (undo()) return onUndo?.();
-    toast.info('Something changed since, so this was not undone', { description: 'Use Undo in the trip.' });
-  };
-}
 
 /** "3 places", or what the item itself is when no place was found in it. */
 const what = (item: WishlistItem) =>
@@ -31,12 +17,12 @@ const what = (item: WishlistItem) =>
  * Adds an import to a trip's saved places. False when the trip would not take it (gone, or shared
  * read-only), after saying so.
  */
-export function saveToTrip(tripId: string, item: WishlistItem, options: Undoable = {}): boolean {
-  const saved = useTripsStore
-    .getState()
-    .setWishlist(tripId, (list) => [...list.filter((other) => other.id !== item.id), item], {
-      label: `Save ${what(item)}`,
-    });
+export function saveToTrip(
+  tripId: string,
+  item: WishlistItem,
+  options: Pick<UndoToastOptions, 'onUndo'> = {},
+): boolean {
+  const saved = saveIdea(tripId, item, `Save ${what(item)}`);
   const trip = useTripsStore.getState().trips[tripId];
   if (!saved || !trip) {
     toast.error('That could not be saved to the trip', {
@@ -44,15 +30,12 @@ export function saveToTrip(tripId: string, item: WishlistItem, options: Undoable
     });
     return false;
   }
-  for (const place of item.places ?? []) recordWishlistSave(place, trip.destination);
-  toast.success(`Saved ${what(item)} to ${tripName(trip)}`, {
-    action: { label: 'Undo', onClick: undoLast(tripId, options) },
-  });
+  toastWithUndo(tripId, `Saved ${what(item)} to ${tripName(trip)}`, options);
   return true;
 }
 
 /** Keeps an import on this device until there is a trip for it. */
-export function keepForLater(item: WishlistItem, { onUndo }: Undoable = {}): boolean {
+export function keepForLater(item: WishlistItem, { onUndo }: Pick<UndoToastOptions, 'onUndo'> = {}): boolean {
   const outcome = useInboxStore.getState().keep(item);
   if (outcome === 'full') {
     toast.error('Your saved-for-later list is full', {
@@ -102,7 +85,7 @@ export function addToPlan(
   places: readonly ExtractedPlace[],
   item: WishlistItem,
   where: number | 'best',
-  options: Undoable = {},
+  options: Pick<UndoToastOptions, 'onUndo'> = {},
 ): boolean {
   const trip = useTripsStore.getState().trips[tripId];
   if (!trip || places.length === 0) return false;
@@ -117,8 +100,6 @@ export function addToPlan(
   }
   const [first] = days;
   const onto = days.length === 1 ? `day ${first}` : `days ${days.slice(0, -1).join(', ')} and ${days.at(-1)}`;
-  toast.success(`Added ${countLabel(result.applied, 'place')} to ${onto}`, {
-    action: { label: 'Undo', onClick: undoLast(tripId, options) },
-  });
+  toastWithUndo(tripId, `Added ${countLabel(result.applied, 'place')} to ${onto}`, options);
   return true;
 }

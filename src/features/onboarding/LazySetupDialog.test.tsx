@@ -1,17 +1,18 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Toaster } from '../../components/ui/index.ts';
 import { LazySetupDialog } from './LazySetupDialog.tsx';
 
+const download = vi.hoisted(() => ({ asked: 0 }));
 vi.mock('./SetupDialog.tsx', () => ({
-  SetupDialog: () => {
+  get SetupDialog() {
+    download.asked += 1;
     throw new Error('the chunk could not be fetched');
   },
 }));
 
 describe('when the questions cannot be loaded', () => {
   it('says so to someone who asked for them, and closes', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
     const onClose = vi.fn();
     render(
       <>
@@ -21,16 +22,15 @@ describe('when the questions cannot be loaded', () => {
     );
     expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
     expect(onClose).toHaveBeenCalled();
-    vi.restoreAllMocks();
   });
 
   it('stays out of the way on a first visit', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const onClose = vi.fn();
+    const before = download.asked;
     const { container } = render(<LazySetupDialog mode="first-visit" onClose={onClose} />);
-    await waitFor(() => expect(logged).toHaveBeenCalled());
+    await vi.waitFor(() => expect(download.asked).toBeGreaterThan(before));
+    await Promise.resolve();
     expect(container).toBeEmptyDOMElement();
     expect(onClose).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
   });
 });

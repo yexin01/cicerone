@@ -44,8 +44,6 @@ export interface Env {
    * the destination brief. The provider degrades by itself when the key's tier does not include it.
    */
   geminiSearchGrounding: boolean;
-  /** `GEMINI_MAPS_GROUNDING` (default off): let the chat agent use Google Maps grounding. */
-  geminiMapsGrounding: boolean;
   /**
    * `PLANNER_GOOGLE_GROUNDING` (default off): let the planner's research step use Google Search
    * grounding. Off by default because stored itineraries would then derive from grounded results.
@@ -97,6 +95,13 @@ export interface Env {
   authRequired: boolean;
   nodeEnv: 'development' | 'test' | 'production';
   version: string;
+  /** Settings that could not be used as they are, for the log. Names only, never what they hold. */
+  problems: string[];
+}
+
+/** What the sign-in middleware leaves on a request for the handlers after it. */
+export interface AuthEnv {
+  Variables: { userId: string; accessToken: string };
 }
 
 /* ------------------------------------------------------------------ */
@@ -115,6 +120,8 @@ export interface LlmImage {
 export interface LlmMediaRef {
   fileUri: string;
   mimeType?: string;
+  /** Read only so much of it, from the beginning: a video is billed by its length. */
+  seconds?: number;
 }
 
 export interface LlmMessage {
@@ -127,8 +134,6 @@ export interface LlmMessage {
 export interface LlmGrounding {
   /** Google Search grounding: fresh web facts with citations. */
   googleSearch?: boolean;
-  /** Google Maps grounding: real places with place ids. Optionally biased around a point. */
-  googleMaps?: boolean | { near?: LatLng };
   /** Let the model read the URLs that appear in the prompt. */
   urlContext?: boolean;
   /** BCP 47 language for grounded results. */
@@ -163,21 +168,10 @@ export interface LlmUsage {
   totalTokens?: number;
 }
 
-/** A place returned by Google Maps grounding. Coordinates are not included by the API. */
-export interface GroundedPlace {
-  /** Bare Google place id (without the `places/` prefix) when available. */
-  placeId?: string;
-  title: string;
-  uri?: string;
-  text?: string;
-}
-
 export interface LlmTextResult {
   text: string;
   /** De-duplicated web sources from search grounding / URL context. */
   sources: SourceRef[];
-  /** Places from Maps grounding. */
-  places: GroundedPlace[];
   searchQueries?: string[];
   /** Google Search Suggestions HTML that must be displayed with the answer when present. */
   searchEntryPointHtml?: string;
@@ -206,6 +200,11 @@ export interface LlmToolDef<A = unknown> {
   /** A `z.object(...)` describing the arguments. */
   parameters: z.ZodType<A>;
   execute: (args: A, ctx: { signal?: AbortSignal }) => Promise<unknown>;
+  /**
+   * Belongs after a finished answer, and its result tells the model nothing. A turn that says
+   * something and calls only such tools ends the loop, which saves a request that brings silence.
+   */
+  closing?: boolean;
 }
 
 export type LlmStreamEvent = { type: 'text-delta'; text: string } | { type: 'finish'; result: LlmTextResult };
@@ -314,9 +313,9 @@ export interface PlaceAutocomplete {
 export type PlaceDetailLevel =
   /** id, name, address, location, types, business status. */
   | 'basic'
-  /** + opening hours, rating, price level, time zone. Enough for schedule validation. */
+  /** + opening hours, rating, price level, time zone, accessibility. Enough to plan with. */
   | 'planning'
-  /** + photos, summaries, website, phone, accessibility, attributes. For the details card. */
+  /** + photos, summaries, website, phone, attributes. For the details card. */
   | 'full';
 
 export interface PlacesProvider {
@@ -345,6 +344,14 @@ export interface PlacesProvider {
       signal?: AbortSignal;
     },
   ): Promise<PlaceDetails | null>;
+  /**
+   * Reads places that are about to be asked for one by one, in as few requests as the service takes.
+   * Only a head start: whatever it does not get, `getDetails` still asks for.
+   */
+  prefetch?(
+    placeIds: readonly string[],
+    opts?: { languageCode?: string; signal?: AbortSignal },
+  ): Promise<void>;
   /** May be served by a different backend than search (see `autocompleteProviderId`). */
   autocomplete(q: PlaceAutocomplete): Promise<AutocompleteSuggestion[]>;
   readonly autocompleteProviderId?: PlaceProviderId;
@@ -424,6 +431,11 @@ export interface WeatherProvider {
   /** Daily weather for an inclusive date range. Falls back to climate normals beyond the forecast horizon. */
   getDaily(q: {
     location: LatLng;
+    /**
+     * Its borders when an area is meant and not a place. The weather is then that of its lower parts:
+     * people stay there, while the middle of Bali or Tenerife is a mountain.
+     */
+    area?: GeocodeResult['boundingBox'];
     start: string;
     end: string;
     hourly?: boolean;
@@ -437,6 +449,8 @@ export interface GeocodeResult {
   displayName: string;
   location: LatLng;
   countryCode?: string;
+  /** Of an address: a large town has several streets of one name. */
+  postcode?: string;
   /** e.g. `city`, `country`, `poi`. */
   kind?: string;
   placeRef?: { provider: PlaceProviderId; id: string };
@@ -563,13 +577,16 @@ export interface FactsProvider {
   country(code: string): Promise<CountryFacts | null>;
   /** Lookup by (English or local) country name. */
   findCountry(name: string): Promise<CountryFacts | null>;
-  /** Public holidays inside an inclusive date range. Empty when unknown. */
+  /**
+   * Public holidays inside an inclusive date range; empty when there are none. `null` when that is not
+   * known, because the service does not cover the country or did not answer.
+   */
   holidays(q: {
     countryCode: string;
     start: string;
     end: string;
     signal?: AbortSignal;
-  }): Promise<PublicHoliday[]>;
+  }): Promise<PublicHoliday[] | null>;
   fx(q: { base: string; quote: string; signal?: AbortSignal }): Promise<FxRate | null>;
 }
 
@@ -618,7 +635,7 @@ export interface WebFetcher {
 }
 
 export class WebFetchError extends Error {
-  readonly code: 'blocked_url' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
+  readonly code: 'blocked_url' | 'not_found' | 'too_large' | 'timeout' | 'unsupported' | 'upstream';
   constructor(code: WebFetchError['code'], message: string) {
     super(message);
     this.name = 'WebFetchError';

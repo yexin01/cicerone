@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { httpUrl, plainText, truncate } from './text.ts';
+import { cpuTimer } from '../../testing.ts';
 
 describe('plainText', () => {
   it.each([
@@ -35,9 +36,9 @@ describe('plainText', () => {
   it.each(['<!--', '<script', '<a', '&', '<style></', '{{'])(
     'stays fast and bounded on a flood of %j',
     (fragment) => {
-      const started = performance.now();
+      const spent = cpuTimer();
       expect(plainText(fragment.repeat(200_000), 500).length).toBeLessThanOrEqual(500);
-      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(spent()).toBeLessThan(3_000);
     },
   );
 });

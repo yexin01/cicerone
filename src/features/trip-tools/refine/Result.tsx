@@ -56,12 +56,14 @@ function Changes({ before, after }: { before: Itinerary; after: Itinerary }) {
 
 export function Result({
   run,
+  unplanned,
   outcome,
   trip,
   onUndo,
   onDone,
 }: {
   run: PlanRun<RefineInput>;
+  unplanned: boolean;
   outcome: Outcome;
   trip: Itinerary;
   onUndo: () => void;
@@ -79,8 +81,8 @@ export function Result({
           {run.replacedEdits ? ' Edits made while it was planning were replaced: undo to get them back.' : ''}
         </Callout>
       ) : (
-        <Callout tone="info" live title="Nothing needed to change">
-          {run.changeSummary ?? 'The plan already matches what you asked for.'}
+        <Callout tone="info" live title={unplanned ? 'Nothing was planned' : 'Nothing was changed'}>
+          {run.changeSummary ?? 'Your plan is as it was.'}
         </Callout>
       )}
       {broken.length ? (

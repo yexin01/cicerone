@@ -1,5 +1,6 @@
 /**
  * Sign-in: another account (Google and whatever else is turned on) or an email link with a code.
+ * Accounts of the app's first version have a password, which still works; new ones get none.
  * Accounts are optional, so every other state (not set up, offline) says what still works.
  */
 
@@ -11,6 +12,7 @@ import { useCapabilities } from '../../lib/config.ts';
 import {
   forgetPendingEmail,
   sendSignInEmail,
+  signInWithPassword,
   signInWithProvider,
   startAuth,
   useAuthStore,
@@ -114,24 +116,40 @@ function StartStep({ config }: { config: SupabaseConfig }) {
   const providers = useOAuthProviders(config);
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
+  /** `null` while signing in with an email link. */
+  const [password, setPassword] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [leaving, setLeaving] = useState<OAuthProvider['id'] | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const address = email.trim();
+    setPasswordError(null);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
       setEmailError('Enter your email address, such as name@example.com.');
       input.current?.focus();
       return;
     }
     setEmailError(null);
+    if (password === '') {
+      setPasswordError('Enter your password.');
+      passwordInput.current?.focus();
+      return;
+    }
     setSending(true);
-    const outcome = await sendSignInEmail(address);
+    const outcome = await (password === null
+      ? sendSignInEmail(address)
+      : signInWithPassword(address, password));
     setSending(false);
-    setEmailError(outcome);
+    if (password === null) setEmailError(outcome);
+    else {
+      setPasswordError(outcome);
+      if (outcome) passwordInput.current?.focus();
+    }
   };
 
   const continueWith = async (provider: OAuthProvider['id']) => {
@@ -182,7 +200,7 @@ function StartStep({ config }: { config: SupabaseConfig }) {
             ref={input}
             type="email"
             name="email"
-            autoComplete="email"
+            autoComplete={password === null ? 'email' : 'username'}
             inputMode="email"
             spellCheck={false}
             data-autofocus
@@ -193,12 +211,40 @@ function StartStep({ config }: { config: SupabaseConfig }) {
             }}
           />
         </Field>
+        {password === null ? null : (
+          <Field label="Password" error={passwordError}>
+            <Input
+              ref={passwordInput}
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setPasswordError(null);
+              }}
+            />
+          </Field>
+        )}
         <Button type="submit" size="lg" fullWidth loading={sending}>
-          Email me a sign-in link
+          {password === null ? 'Email me a sign-in link' : 'Sign in'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-center"
+          onClick={() => {
+            setPassword(password === null ? '' : null);
+            setPasswordError(null);
+          }}
+        >
+          {password === null ? 'Use a password instead' : 'Email me a link instead'}
         </Button>
       </form>
       <p className="text-caption text-muted-foreground">
-        No password needed. Trips already in this browser are added to your account.
+        {password === null ? 'No password needed. ' : ''}Trips already in this browser are added to your
+        account.
       </p>
     </div>
   );

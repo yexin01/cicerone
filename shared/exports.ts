@@ -1,5 +1,5 @@
 /**
- * Trip exports: GeoJSON, GPX and KML for map apps, Markdown for pasting and a flat model for print.
+ * Trip exports: GeoJSON, GPX and KML for map apps, plain text and Markdown, and a flat model for print.
  *
  * They show the itinerary exactly as given. To leave private details out of something that will be
  * passed on, export `toShareable(itinerary)`.
@@ -91,8 +91,11 @@ function xml(text: string): string {
 const tag = (name: string, text: string) => (text ? `<${name}>${xml(text)}</${name}>` : '');
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>';
 
-const gpxPoint = (element: 'wpt' | 'rtept', at: LatLng, children: string) =>
-  `<${element} lat="${degrees(at.lat)}" lon="${degrees(at.lng)}">${children}</${element}>`;
+function gpxPoint(element: 'wpt' | 'rtept', at: LatLng, children: string): string {
+  const lon = degrees(at.lng);
+  // GPX longitudes stop short of 180: that meridian is written as -180.
+  return `<${element} lat="${degrees(at.lat)}" lon="${lon === 180 ? -180 : lon}">${children}</${element}>`;
+}
 
 /** GPX 1.1: a waypoint per stop and a route per day. */
 export function toGpx(itinerary: Itinerary): GeoExport {
@@ -209,7 +212,7 @@ export interface PrintDay {
   summary?: string;
   city?: string;
   rows: PrintRow[];
-  /** Activities and transport of the day. */
+  /** Activities and transport of the day; empty when nothing on it has a price. */
   cost: string;
 }
 
@@ -221,12 +224,11 @@ export interface PrintModel {
   logistics: Array<{ label: string; value: string }>;
   days: PrintDay[];
   totals: {
+    /** Empty when nothing in the trip has a price. */
     cost: string;
     /** Only for parties of two or more. */
     perPerson?: string;
     budget?: string;
-    /** Negative when over budget. */
-    remaining?: string;
     overBudget: boolean;
   };
 }
@@ -286,6 +288,8 @@ export function toPrintModel(itinerary: Itinerary, opts: ExportOptions = {}): Pr
   const locale = opts.locale ?? 'en';
   const budget = computeBudget(itinerary);
   const money = (amount: number) => formatMoney(amount, itinerary.currency, locale);
+  // no price anywhere means that nobody knows, not that it costs nothing
+  const sum = (amount: number) => (amount > 0 ? money(amount) : '');
   const dateLabel = (date: string) => formatDate(date, locale);
 
   const first = itinerary.days[0]?.date ?? itinerary.startDate;
@@ -312,70 +316,91 @@ export function toPrintModel(itinerary: Itinerary, opts: ExportOptions = {}): Pr
       ...(day.summary ? { summary: day.summary } : {}),
       ...(day.city ? { city: day.city } : {}),
       rows: day.activities.map((a, i) => printRow(a, i < day.activities.length - 1, itinerary, opts)),
-      cost: money(budget.byDay[dayIndex]?.total ?? 0),
+      cost: sum(budget.byDay[dayIndex]?.total ?? 0),
     })),
     totals: {
-      cost: money(budget.total),
-      ...(travelers > 1 ? { perPerson: money(budget.perPerson) } : {}),
-      ...(budget.hasBudget
-        ? { budget: money(itinerary.totalBudget), remaining: money(budget.remaining) }
-        : {}),
+      cost: sum(budget.total),
+      ...(travelers > 1 && budget.total > 0 ? { perPerson: money(budget.perPerson) } : {}),
+      ...(budget.hasBudget ? { budget: money(itinerary.totalBudget) } : {}),
       overBudget: budget.overBudget,
     },
   };
 }
 
 /* ------------------------------------------------------------------ */
-/* Markdown                                                            */
+/* Text                                                                */
 /* ------------------------------------------------------------------ */
 
-/** One line of literal text: nothing in it may start a heading, list, link or HTML tag. */
+interface TextStyle {
+  /** One line of literal text. */
+  line: (text: string) => string;
+  heading: (level: 1 | 2, text: string) => string;
+  strong: (text: string) => string;
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** Nothing in it may start a heading, list, link or HTML tag. */
 function md(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
+  return oneLine(text)
     .replace(/[\\`*_[\]<>]/g, '\\$&')
     .replace(/^([#+-])/, '\\$1')
     .replace(/^(\d+)([.)])/, '$1\\$2');
 }
 
-function markdownRow(row: PrintRow): string[] {
-  const cost = row.cost ? ` (${row.costIsEstimate ? 'about ' : ''}${md(row.cost)})` : '';
-  const location = row.location ? ` · ${md(row.location)}` : '';
+const MARKDOWN: TextStyle = {
+  line: md,
+  heading: (level, text) => `${'#'.repeat(level)} ${text}`,
+  strong: (text) => `**${text}**`,
+};
+const PLAIN: TextStyle = { line: oneLine, heading: (_, text) => text, strong: (text) => text };
+
+function textRow(row: PrintRow, { line, strong }: TextStyle): string[] {
+  const cost = row.cost ? ` (${row.costIsEstimate ? 'about ' : ''}${line(row.cost)})` : '';
+  const location = row.location ? ` · ${line(row.location)}` : '';
   const details = [
-    md(row.description),
-    ...row.tips.map((tip) => `Tip: ${md(tip)}`),
-    row.notes ? `Notes: ${md(row.notes)}` : '',
-    ...row.warnings.map((warning) => `Check: ${md(warning)}`),
-    row.travelToNext ? `Then: ${md(row.travelToNext)}` : '',
+    line(row.description),
+    ...row.tips.map((tip) => `Tip: ${line(tip)}`),
+    row.notes ? `Notes: ${line(row.notes)}` : '',
+    ...row.warnings.map((warning) => `Check: ${line(warning)}`),
+    row.travelToNext ? `Then: ${line(row.travelToNext)}` : '',
   ].filter(Boolean);
-  return [`- **${row.time}** ${md(row.title)}${location}${cost}`, ...details.map((line) => `  - ${line}`)];
+  return [
+    `- ${strong(row.time)} ${line(row.title)}${location}${cost}`,
+    ...details.map((detail) => `  - ${detail}`),
+  ];
 }
 
-/** A readable plan for pasting into notes, mail or chat. */
-export function toMarkdown(itinerary: Itinerary, opts: ExportOptions = {}): string {
+function asText(itinerary: Itinerary, opts: ExportOptions, style: TextStyle): string {
+  const { line, heading, strong } = style;
   const model = toPrintModel(itinerary, opts);
-  const blocks: string[][] = [[`# ${md(model.title)}`]];
-  if (model.subtitle) blocks.push([md(model.subtitle)]);
-  if (model.summary) blocks.push([md(model.summary)]);
+  const blocks: string[][] = [[heading(1, line(model.title))]];
+  if (model.subtitle) blocks.push([line(model.subtitle)]);
+  if (model.summary) blocks.push([line(model.summary)]);
   if (model.logistics.length > 0) {
-    blocks.push(model.logistics.map((line) => `- **${line.label}:** ${md(line.value)}`));
+    blocks.push(model.logistics.map(({ label, value }) => `- ${strong(`${label}:`)} ${line(value)}`));
   }
   for (const day of model.days) {
-    const heading = [`Day ${day.dayNumber}`, day.dateLabel, md(day.title)].filter(Boolean).join(' · ');
-    blocks.push([`## ${heading}`]);
-    if (day.summary) blocks.push([md(day.summary)]);
-    blocks.push(day.rows.length > 0 ? day.rows.flatMap(markdownRow) : ['Nothing planned yet.']);
+    const title = [`Day ${day.dayNumber}`, day.dateLabel, line(day.title)].filter(Boolean).join(' · ');
+    blocks.push([heading(2, title)]);
+    if (day.summary) blocks.push([line(day.summary)]);
+    blocks.push(
+      day.rows.length > 0 ? day.rows.flatMap((row) => textRow(row, style)) : ['Nothing planned yet.'],
+    );
   }
-  const { totals } = model;
-  blocks.push([
-    [
-      `**Estimated total:** ${md(totals.cost)}`,
-      totals.perPerson ? `${md(totals.perPerson)} per person` : '',
-      totals.budget ? `budget ${md(totals.budget)}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  ]);
+  const { cost, perPerson, budget } = model.totals;
+  const totals = [
+    cost ? `${strong('Estimated total:')} ${line(cost)}` : '',
+    perPerson ? `${line(perPerson)} per person` : '',
+    budget ? `${cost ? 'budget' : strong('Budget:')} ${line(budget)}` : '',
+  ].filter(Boolean);
+  if (totals.length > 0) blocks.push([totals.join(' · ')]);
   return `${blocks.map((block) => block.join('\n')).join('\n\n')}\n`;
 }
+
+/** A readable plan for a text file, which notes apps show with its headings and lists. */
+export const toMarkdown = (itinerary: Itinerary, opts: ExportOptions = {}) =>
+  asText(itinerary, opts, MARKDOWN);
+
+/** The same plan for pasting into a chat or mail, which would show markup as it is. */
+export const toPlainText = (itinerary: Itinerary, opts: ExportOptions = {}) => asText(itinerary, opts, PLAIN);

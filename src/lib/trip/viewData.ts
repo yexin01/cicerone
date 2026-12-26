@@ -7,32 +7,26 @@
 
 import type { VerifyResponse } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
-import { SMALL_HOURS_END, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
+import { SMALL_HOURS_END, isTimeBound, retimeDay, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { MINUTES_PER_DAY, tryParseTime } from '../../../shared/engine/time.ts';
-import { pickDefaultOption } from '../../../shared/engine/transport.ts';
+import { legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import type {
   Activity,
-  ActivityType,
   DayPlan,
   Itinerary,
   LatLng,
   TransportOption,
   TravelLeg,
   TravelPreferences,
+  TripLogistics,
 } from '../../../shared/schemas.ts';
 import { hopKey, isEqual, needsLeg } from './itinerary.ts';
 
 export type TravelChoice = TransportOption['mode'];
+type Stay = TripLogistics['accommodation'];
 
 /** Coordinates further apart than this are a different place (the reducer's rule). */
 const SAME_PLACE_METERS = 200;
-/** Types whose time of day is part of what they are (the reducer's rule). */
-const TIME_BOUND: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  'food',
-  'nightlife',
-  'transport',
-  'logistics',
-]);
 
 export const choiceKey = (fromId: string, toId: string) => `${fromId}>${toId}`;
 
@@ -72,6 +66,8 @@ export interface LegApplyOptions {
   editedDays?: ReadonlyArray<number>;
   /** Replace legs that are already there. */
   force?: boolean;
+  /** Fill in the journeys and leave every time as it is. */
+  keepTimes?: boolean;
 }
 
 /**
@@ -120,11 +116,23 @@ function retimeAfterLegs(day: DayPlan, first: number, options: LegApplyOptions):
   day.activities.forEach((activity, i) => {
     if (i <= first || activity.type === 'logistics') fixedIds.push(activity.id);
     const asked = options.pinned?.[activity.id];
-    if (!edited || TIME_BOUND.has(activity.type)) notBefore[activity.id] = activity.time;
+    if (!edited || isTimeBound(activity)) notBefore[activity.id] = activity.time;
     else if (asked !== undefined && notAfter(asked, starts[i])) notBefore[activity.id] = asked;
   });
   // Unknown journeys keep the gap they have unless the day is being rescheduled anyway.
-  return retimeDay(day, { notBefore, fixedIds, ...(edited ? {} : { defaultTravelMinutes: 0 }) }).day;
+  const next = retimeDay(day, { notBefore, fixedIds, ...(edited ? {} : { defaultTravelMinutes: 0 }) }).day;
+  return {
+    ...next,
+    activities: next.activities.map((a, i) => (a.time === day.activities[i]?.time ? a : withoutClosed(a))),
+  };
+}
+
+/** "Closed" was said of the old time. The engine recomputes every other warning, but knows no hours. */
+function withoutClosed(activity: Activity): Activity {
+  if (!activity.warnings?.some((w) => w.code === 'closed')) return activity;
+  const next = { ...activity, warnings: activity.warnings.filter((w) => w.code !== 'closed') };
+  if (next.warnings.length === 0) delete (next as Activity).warnings;
+  return next;
 }
 
 export function applyLegFacts(
@@ -132,6 +140,7 @@ export function applyLegFacts(
   facts: ReadonlyMap<string, LegFact>,
   options: LegApplyOptions,
 ): Itinerary {
+  const preferences = legPreferences(options.preferences, itinerary.logistics.arrival.type);
   return mapDays(itinerary, (day) => {
     let first = -1;
     const activities = day.activities.map((from, i) => {
@@ -141,12 +150,14 @@ export function applyLegFacts(
       if (!to || !fact || (!options.force && !needsLeg(from))) return from;
 
       const choice = options.choices?.[choiceKey(from.id, to.id)];
-      const leg = legFrom(from.leg, fact, choice, options.preferences);
+      const leg = legFrom(from.leg, fact, choice, preferences);
       if (!leg || isEqual(from.leg, leg)) return from;
       if (first === -1) first = i;
       return withLeg(from, leg);
     });
-    return first === -1 ? day : retimeAfterLegs({ ...day, activities }, first, options);
+    if (first === -1) return day;
+    const filled = { ...day, activities };
+    return options.keepTimes ? filled : retimeAfterLegs(filled, first, options);
   });
 }
 
@@ -194,20 +205,28 @@ const sameStop = (a: Activity, input: VerifiedInput) =>
   a.place?.id === input.placeId &&
   isEqual(a.coordinates, input.coordinates);
 
-/** The hotel's position as the server read it, if the trip still names the same hotel. */
-function withStayPosition(itinerary: Itinerary, position: LatLng, placeId: string | undefined): Itinerary {
+/** Where the server read or found the stay to be, if the trip still names the one that was `sent`. */
+function withStayPosition(
+  itinerary: Itinerary,
+  { stayCoordinates, stayPlace }: Pick<VerifyResponse, 'stayCoordinates' | 'stayPlace'>,
+  sent: Stay,
+): Itinerary {
   const stay = itinerary.logistics.accommodation;
-  if (!placeId || stay.place?.id !== placeId || isEqual(stay.coordinates, position)) return itinerary;
-  const accommodation = { ...stay, coordinates: position };
+  const isSame = sent.place
+    ? stay.place?.id === sent.place.id
+    : !stay.place && stay.name === sent.name && stay.address === sent.address;
+  if (!stayCoordinates || !isSame) return itinerary;
+  const accommodation = { ...stay, coordinates: stayCoordinates, ...(stayPlace ? { place: stayPlace } : {}) };
+  if (isEqual(stay, accommodation)) return itinerary;
   return { ...itinerary, logistics: { ...itinerary.logistics, accommodation } };
 }
 
 export function applyChecks(
   itinerary: Itinerary,
   inputs: ReadonlyMap<string, VerifiedInput>,
-  result: Pick<VerifyResponse, 'checks' | 'verifiedAt' | 'stayCoordinates'>,
-  /** The place id of the accommodation that was sent, for `result.stayCoordinates`. */
-  stayPlaceId?: string,
+  result: Pick<VerifyResponse, 'checks' | 'verifiedAt' | 'stayCoordinates' | 'stayPlace'>,
+  /** The accommodation that was sent, for `result.stayCoordinates`. */
+  sentStay?: Stay,
 ): Itinerary {
   const checks = new Map(result.checks.map((c) => [c.activityId, c]));
   const next = mapDays(itinerary, (day) => {
@@ -242,7 +261,7 @@ export function applyChecks(
       activities: activities.map((a, i) => (moved.has(i) || moved.has(i + 1) ? withoutRoute(a) : a)),
     };
   });
-  const stayed = result.stayCoordinates ? withStayPosition(next, result.stayCoordinates, stayPlaceId) : next;
+  const stayed = sentStay ? withStayPosition(next, result, sentStay) : next;
   // Stored Google coordinates may only be dated by a run that looked up every stored place.
   if (!result.verifiedAt || stayed.verifiedAt === result.verifiedAt) return stayed;
   return { ...stayed, verifiedAt: result.verifiedAt };

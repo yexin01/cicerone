@@ -49,6 +49,15 @@ export function browserStorage(): StorageLike | null {
   }
 }
 
+/** The same for what belongs to one tab and goes with it. */
+export function tabStorage(): StorageLike | null {
+  try {
+    return typeof window === 'undefined' ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** `undefined` means the storage could not be read, which is not the same as "nothing stored". */
 export function readItem(storage: StorageLike, key: string): string | null | undefined {
   try {

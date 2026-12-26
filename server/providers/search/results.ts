@@ -2,7 +2,7 @@
  * What the web search providers share. A result is text from an arbitrary web page: it is reduced to
  * a short plain title and snippet with an http(s) link, and stays untrusted data.
  */
-import { isValidDate } from '../../lib/dates.ts';
+import { isValidDate } from '../../../shared/engine/time.ts';
 import type { WebSearchProvider, WebSearchResult } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
 import { httpUrl, plainText } from '../knowledge/text.ts';

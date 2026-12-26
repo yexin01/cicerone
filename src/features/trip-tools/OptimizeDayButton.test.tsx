@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw/http';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_PATHS, MatrixRequestSchema } from '../../../shared/api.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import type { Activity } from '../../../shared/schemas.ts';
@@ -18,6 +18,7 @@ import { OptimizeDayButton } from './index.ts';
 
 const server = setupMswServer();
 beforeEach(() => resetDataLayer());
+afterEach(() => vi.useRealTimers());
 
 const stop = (id: string, time: string, lng: number, extra: Partial<Activity> = {}) =>
   sampleActivity({
@@ -94,6 +95,26 @@ describe('OptimizeDayButton', () => {
     expect(ids()).toEqual(['a', 'b', 'c', 'd']);
   });
 
+  it('leaves what has begun where it is on the day itself', async () => {
+    measuring();
+    createDay([...zigzag(), stop('e', '17:00', 11.253), stop('f', '18:30', 11.271)]);
+    // 11:30 in Florence: A is over and B has begun.
+    vi.setSystemTime(new Date('2026-05-04T09:30:00Z'));
+    show();
+    await userEvent.click(button());
+    const dialog = await screen.findByRole('dialog', { name: 'Optimize day 1' });
+    await within(dialog).findByText(/This order saves/);
+    expect(titlesIn('Suggested').slice(0, 2)).toEqual(['A', 'B']);
+    expect(dialog).toHaveTextContent('What has begun stays where it is');
+  });
+
+  it('has nothing to reorder once the last stops have begun', () => {
+    createDay(zigzag());
+    vi.setSystemTime(new Date('2026-05-04T14:00:00Z'));
+    show();
+    expect(button()).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('times the new journeys before judging the new order', async () => {
     measuring();
     createDay([stop('a', '09:00', 11.25), stop('b', '10:20', 11.278), stop('c', '12:00', 11.264)]);
@@ -139,6 +160,15 @@ describe('OptimizeDayButton', () => {
     await userEvent.click(button());
     expect(screen.getByRole('dialog', { name: 'Why day 1 cannot be optimized' })).toHaveTextContent(
       /two stops next to each other that are free to move/,
+    );
+  });
+
+  it('names a time of the traveler as a reason', async () => {
+    createDay([stop('a', '09:00', 11.25), stop('b', '15:30', 11.27, { timeChosen: true })]);
+    show();
+    await userEvent.click(button());
+    expect(screen.getByRole('dialog', { name: 'Why day 1 cannot be optimized' })).toHaveTextContent(
+      'stops you gave a time',
     );
   });
 

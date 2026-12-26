@@ -16,8 +16,14 @@ export class FakeCloud {
   readonly sent: string[] = [];
   /** Makes a method fail until removed. */
   readonly failures = new Map<Method, RemoteError>();
+  /** Methods whose work is done, but whose answer never reaches the browser, until removed. */
+  readonly answersLost = new Set<Method>();
   /** Rows the server refuses to take, by trip id. */
   readonly refused = new Set<string>();
+  /** How many trips fit into an account. */
+  room = Infinity;
+  /** The migrations have not been run: the table has no versions and nothing may be written to it. */
+  outdated = false;
   offline = false;
   private ticks = 0;
 
@@ -60,7 +66,9 @@ export class FakeCloud {
       const failure = this.failures.get(method);
       if (failure) return Promise.reject(failure);
       try {
-        return Promise.resolve(action());
+        const answer = action();
+        if (this.answersLost.has(method)) throw new RemoteError('offline', 'The answer was lost.');
+        return Promise.resolve(answer);
       } catch (error) {
         return Promise.reject(error as Error);
       }
@@ -69,27 +77,35 @@ export class FakeCloud {
       const row = this.rows.get(rowId);
       return row?.userId === userId ? row : undefined;
     };
-    const take = (clientId: string, upload: TripUpload) => {
-      const json = JSON.stringify(upload.data);
-      this.sent.push(json);
-      if (this.refused.has(clientId)) throw new RemoteError('rejected', 'Refused.');
+    /** What the database holds afterwards. Like jsonb, it refuses a NUL and half an emoji. */
+    const stored = (data: unknown) => {
+      const json = JSON.stringify(data);
+      if (/(?<!\\)(\\\\)*\\u(0000|d[89a-f])/.test(json)) throw new RemoteError('rejected', 'Refused.');
       return JSON.parse(json) as unknown;
+    };
+    const take = (clientId: string, upload: TripUpload) => {
+      this.sent.push(JSON.stringify(upload.data));
+      if (this.refused.has(clientId)) throw new RemoteError('rejected', 'Refused.');
+      return stored(upload.data);
     };
 
     return {
+      readOnly: () => this.outdated,
       listTrips: () =>
         run('listTrips', () =>
           [...this.rows.values()]
             .filter((r) => r.userId === userId)
-            .map(({ rowId, clientId, version, deletedAt, archived, schemaVersion, shareToken }) => ({
-              rowId,
-              clientId,
-              version,
-              deletedAt,
-              archived,
-              schemaVersion,
-              shareToken,
-            })),
+            .map(
+              ({ rowId, clientId, version, deletedAt, archived, schemaVersion, shareToken, createdAt }) => ({
+                rowId,
+                clientId,
+                version: this.outdated ? `first:${createdAt}` : version,
+                deletedAt,
+                archived,
+                schemaVersion,
+                shareToken,
+              }),
+            ),
         ),
       getTrips: (rowIds) => run('getTrips', () => rowIds.flatMap((id) => structuredClone(mine(id) ?? []))),
       insertTrip: (rowId, clientId, upload) =>
@@ -97,6 +113,7 @@ export class FakeCloud {
           const taken = [...this.rows.values()].some((r) => r.userId === userId && r.clientId === clientId);
           if (taken || this.rows.has(rowId)) return null;
           const data = take(clientId, upload);
+          if (this.live(userId).length >= this.room) throw new RemoteError('rejected', 'Full.', 'space');
           const version = this.stamp();
           this.rows.set(rowId, {
             userId,
@@ -146,14 +163,14 @@ export class FakeCloud {
         run('insertProfile', () => {
           if (this.profiles.has(userId)) return null;
           const version = this.stamp();
-          this.profiles.set(userId, { data: structuredClone(profile), version });
+          this.profiles.set(userId, { data: stored(profile), version });
           return version;
         }),
       updateProfile: (version, profile) =>
         run('updateProfile', () => {
           if (this.profiles.get(userId)?.version !== version) return null;
           const next = this.stamp();
-          this.profiles.set(userId, { data: structuredClone(profile), version: next });
+          this.profiles.set(userId, { data: stored(profile), version: next });
           return next;
         }),
       purge: () =>

@@ -8,8 +8,9 @@ import { migrateItinerary } from '../../../shared/migrate.ts';
 import { ItinerarySchema } from '../../../shared/schemas.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { sanitizeForSharing } from '../../../shared/storage.ts';
-import type { ShareBackend } from '../share/index.ts';
+import type { ShareBackend } from '../share/shareBackend.ts';
 import type { SupabaseClient } from './client.ts';
+import { storable } from './sync/content.ts';
 import { remoteError } from './sync/supabaseRemote.ts';
 import type { TripsStore } from './sync/engine.ts';
 import type { SyncStateStore } from './sync/state.ts';
@@ -83,7 +84,7 @@ export function createShareBackend(deps: ShareDeps): ShareBackend {
       )[0];
       if (!existing) throw new Error('This trip is no longer in your account.');
 
-      const copy = sanitizeForSharing(shareable);
+      const copy = storable(sanitizeForSharing(shareable));
       // The database swaps a new token for one of its own, so this one is only a placeholder.
       const update = existing.share_token
         ? { share_data: copy }

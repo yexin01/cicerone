@@ -100,7 +100,7 @@ export function ViewSwitcher({
     >
       <span
         className={cn(
-          'flex h-7 w-12 items-center justify-center rounded-full transition-colors [&_svg]:size-5',
+          'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors [&_svg]:size-5',
           options.pressed ? 'bg-primary-subtle' : 'group-hover:bg-muted',
         )}
       >

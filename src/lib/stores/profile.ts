@@ -67,7 +67,10 @@ export interface ProfileState extends ProfileData {
   addMemory: (memory: NewMemory) => MemoryItem | null;
   updateMemory: (id: string, patch: MemoryPatch) => boolean;
   removeMemory: (id: string) => void;
-  recordSignal: (signal: NewSignal) => void;
+  /** What was recorded, for `forgetSignal`; `null` when nothing was. */
+  recordSignal: (signal: NewSignal) => PreferenceSignal | null;
+  /** Takes back what a signal did, because the edit behind it was undone. */
+  forgetSignal: (signal: PreferenceSignal) => void;
   takeSignals: () => PreferenceSignal[];
   /** Puts signals back after a failed learn call. */
   restoreSignals: (signals: PreferenceSignal[]) => void;
@@ -220,8 +223,7 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
       } catch {
         return report(persistError('serialize'));
       }
-      if (raw === lastRaw) return;
-      const error = writeItem(storage, PROFILE_STORAGE_KEY, raw);
+      const error = raw === lastRaw ? null : writeItem(storage, PROFILE_STORAGE_KEY, raw);
       if (!error) lastRaw = raw;
       report(error ?? (available ? null : persistError('unavailable')));
     };
@@ -326,19 +328,33 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
           };
         }),
 
-      recordSignal: (signal) =>
-        void commit(({ profile, pendingSignals, learningEnabled }, now) => {
+      recordSignal: (signal) => {
+        let recorded: PreferenceSignal | null = null;
+        commit(({ profile, pendingSignals, learningEnabled }, now) => {
           if (!learningEnabled) return null;
-          const parsed = PreferenceSignalSchema.safeParse({
-            ...signal,
-            at: signal.at ?? now,
-            ...(signal.text === undefined ? {} : { text: signal.text.slice(0, 500) }),
-          });
+          const parsed = PreferenceSignalSchema.safeParse({ ...signal, at: signal.at ?? now });
           if (!parsed.success) return null;
+          recorded = parsed.data;
           const affinities = updateAffinities(profile.affinities, parsed.data);
           return {
             profile: { ...profile, affinities, updatedAt: now },
             pendingSignals: [...pendingSignals, parsed.data].slice(-MAX_PENDING_SIGNALS),
+          };
+        });
+        return recorded;
+      },
+
+      forgetSignal: (signal) =>
+        void commit(({ profile, pendingSignals }, now) => {
+          const same = (s: PreferenceSignal) =>
+            s.at === signal.at && s.kind === signal.kind && s.activity?.title === signal.activity?.title;
+          return {
+            profile: {
+              ...profile,
+              affinities: updateAffinities(profile.affinities, signal, true),
+              updatedAt: now,
+            },
+            pendingSignals: pendingSignals.filter((s) => !same(s)),
           };
         }),
 
@@ -407,7 +423,11 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
 
       exportProfile: () => structuredClone(get().profile),
 
-      syncFromStorage,
+      syncFromStorage: () => {
+        syncFromStorage();
+        // What could not be saved before may fit by now.
+        if (get().persistError && !newer) write();
+      },
 
       rehydrate: () => {
         rev = 0;
@@ -428,8 +448,6 @@ export function createProfileStore(deps: ProfileStoreDeps = {}) {
 }
 
 export const useProfileStore = createProfileStore();
-
-export const useProfile = () => useProfileStore((s) => s.profile);
 
 /** The profile to attach to planning, chat, import and brief requests. */
 export const getProfileForRequest = (): TravelerProfile => useProfileStore.getState().profile;

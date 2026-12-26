@@ -88,6 +88,14 @@ describe('planner prompts', () => {
     }
   });
 
+  it('give the outline the notes as long as a request may carry them', async () => {
+    const spy = spyModel(scriptedModel(drafts([[stop('Pantheon')]])));
+    const deps = testDeps({ llm: spy.llm, places: fakePlaces(romePlaces()) });
+    const notes = `${'We walk a lot. '.repeat(130)}No boats.`;
+    await plan({ durationDays: 1, notes }, { deps });
+    expect(spy.prompts[spy.calls.indexOf('planner.outline')]).toContain('No boats.');
+  });
+
   it('give a refinement the ids, flags and the day in scope, and never coordinates', async () => {
     const { of, itinerary } = await prompts();
     const { prompt } = of('planner.refine');

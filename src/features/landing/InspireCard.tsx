@@ -2,48 +2,35 @@
 
 import { Compass } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Button, Card, Field, Input, Select, ToggleChip } from '../../components/ui/index.ts';
+import { Button, Card, CurrencySelect, Field, Input, Select, ToggleChip } from '../../components/ui/index.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
 import { formatDate, todayInTimeZone } from '../../../shared/engine/time.ts';
 import { parseAmount } from '../planner/amount.ts';
 import { upcomingMonths } from '../planner/dates.ts';
+import { homeCurrencyOf } from '../planner/model.ts';
 import { useInspireStore } from './inspireStore.ts';
 import { usePlanningProblem } from './useCanPlan.ts';
 
 const VIBES = ['Food and wine', 'Sea and sun', 'Art and history', 'Nature', 'City buzz', 'Slow and quiet'];
 const LENGTHS = [2, 3, 4, 5, 7, 10, 14];
-const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
 
 export function InspireCard({ onAsked }: { onAsked: () => void }) {
   const profile = useProfileStore((s) => s.profile);
   const { form, setForm, ask } = useInspireStore();
   const [badBudget, setBadBudget] = useState(false);
   const problem = usePlanningProblem();
-  const currency = form.currency ?? (profile.homeCurrency || 'EUR');
-  const currencies = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
+  const currency = form.currency ?? homeCurrencyOf(profile);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const amount = form.budget.trim() ? parseAmount(form.budget) : null;
-    if (form.budget.trim() && amount === null) {
+    if (form.budget.trim() && parseAmount(form.budget) === null) {
       setBadBudget(true);
       event.currentTarget.querySelector<HTMLInputElement>('[data-budget]')?.focus();
       return;
     }
     if (problem) return;
-    ask({
-      form,
-      request: {
-        ...(form.vibes.length > 0 ? { vibe: form.vibes.join(', ') } : {}),
-        ...(form.month ? { when: form.month } : {}),
-        durationDays: form.days,
-        ...(amount === null ? {} : { budgetAmount: amount, currency }),
-        ...(profile.homeCity ? { origin: profile.homeCity } : {}),
-        ...(profile.interests.length > 0 ? { interests: profile.interests.slice(0, 20) } : {}),
-        profile,
-      },
-    });
+    ask(form);
     onAsked();
   };
 
@@ -112,11 +99,7 @@ export function InspireCard({ onAsked }: { onAsked: () => void }) {
             />
           </Field>
           <Field label="Currency" className="w-24 shrink-0">
-            <Select
-              value={currency}
-              onValueChange={(next) => setForm({ currency: next })}
-              options={currencies.map((code) => ({ value: code, label: code }))}
-            />
+            <CurrencySelect value={currency} onValueChange={(next) => setForm({ currency: next })} />
           </Field>
         </div>
         <Button type="submit" variant="outline" className="mt-auto self-start" disabled={problem !== null}>

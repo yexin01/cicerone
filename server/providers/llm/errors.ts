@@ -20,6 +20,7 @@ export type FailureKind =
   | 'server'
   | 'gateway_timeout'
   | 'network'
+  /** The key or its billing account is refused: neither a wait nor another model helps. */
   | 'auth'
   | 'bad_request'
   | 'schema_rejected'
@@ -37,9 +38,12 @@ export type FailureKind =
   | 'timeout'
   | 'unknown';
 
-export type GroundingTool = 'googleSearch' | 'googleMaps' | 'urlContext';
+export type GroundingTool = 'googleSearch' | 'urlContext';
 
-/** What the upstream message talks about, read from the full text before it is discarded. */
+/**
+ * What the upstream message talks about, read from the full text before it is discarded. `unspecified`
+ * is an error that names nothing: a bare 400, or a 429 without the quota it met.
+ */
 export type Topic = GroundingTool | 'grounding' | 'json' | 'schema' | 'media' | 'unspecified';
 
 export interface FailureInit {
@@ -47,7 +51,7 @@ export interface FailureInit {
   retryDelayMs?: number;
   /** Clipped, value-free summary of the upstream message, for the log only. */
   detail?: string;
-  topics?: Topic[];
+  topics?: readonly Topic[];
   /** For `grounding`: the tools the API objected to. */
   tools?: GroundingTool[];
 }
@@ -75,6 +79,19 @@ export class Failure extends Error {
 /** Failures that say "not this model" rather than "not this request". */
 export function isModelUnavailable(kind: FailureKind): boolean {
   return kind === 'model_missing' || kind === 'model_forbidden' || kind === 'quota_zero';
+}
+
+const BUSY = new Set<FailureKind>([
+  'rate_limited',
+  'quota_exhausted',
+  'overloaded',
+  'server',
+  'gateway_timeout',
+]);
+
+/** The model is open to this key but cannot serve it now. Another may: load and quotas are per model. */
+export function isModelBusy(kind: FailureKind): boolean {
+  return BUSY.has(kind);
 }
 
 /* Reading the upstream body --------------------------------------------------------------------- */
@@ -106,6 +123,16 @@ function parseError(raw: string): Node | undefined {
   }
 }
 
+/** "Please retry in 41.5s", also "1h2m3s" and "900ms": some answers name the delay in their text only. */
+function delayInText(message: string): number | undefined {
+  const found = /retry in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s))?/i.exec(message);
+  if (!found) return undefined;
+  const [, hours = 0, minutes = 0, amount = 0, unit] = found;
+  const ms =
+    Number(hours) * 3_600_000 + Number(minutes) * 60_000 + Number(amount) * (unit === 'ms' ? 1 : 1000);
+  return ms > 0 ? ms : undefined;
+}
+
 /**
  * `ApiError.message` is the JSON error body, sometimes after a `got status: ...` prefix. Streaming calls
  * get their error without a JSON content type, so the SDK wraps the body once more, as text.
@@ -133,6 +160,7 @@ function readBody(raw: string): UpstreamBody {
       if (Number.isFinite(seconds)) body.retryDelayMs = seconds * 1000;
     }
   }
+  body.retryDelayMs ??= delayInText(body.message);
   return body;
 }
 
@@ -156,10 +184,11 @@ const KEY_REASONS = new Set([
   'CONSUMER_SUSPENDED',
   'CONSUMER_INVALID',
 ]);
-const KEY_WORDS = /api key (not valid|expired)|reported as leaked|unregistered callers|has been suspended/i;
+/** The key or the account behind it is refused, whatever the status: 403, or 429 for unpaid bills. */
+const ACCOUNT_WORDS =
+  /api key (not valid|expired)|reported as leaked|unregistered callers|has been (suspended|denied access)|credits? (is|are|have been) depleted|spend(ing)? cap/i;
 
 const TOPICS: Record<Topic, RegExp> = {
-  googleMaps: /google[ _]?maps|maps grounding/i,
   urlContext: /url[ _]?context|url_retrieval/i,
   googleSearch: /google[ _]?search|search grounding|grounding with search|search[ _-]as[ _-](a[ _-])?tool/i,
   grounding: /grounding|\btools?\b[^.]*\b(not supported|unsupported|not enabled|not available)/i,
@@ -175,7 +204,7 @@ const topicsOf = (message: string) =>
 
 function fromStatus(status: number, body: UpstreamBody): FailureKind {
   const { message, statusName, reasons, quotaValues, quotaIds } = body;
-  if (reasons.some((r) => KEY_REASONS.has(r)) || KEY_WORDS.test(message)) return 'auth';
+  if (reasons.some((r) => KEY_REASONS.has(r)) || ACCOUNT_WORDS.test(message)) return 'auth';
   if (status === 401 || status === 402) return 'auth';
   if (status === 403) return 'model_forbidden';
   if (status === 404) return 'model_missing';
@@ -183,7 +212,8 @@ function fromStatus(status: number, body: UpstreamBody): FailureKind {
     if (quotaValues.includes('0') || /\blimit:\s*0(?![.\d])/.test(message)) return 'quota_zero';
     return quotaIds.some((id) => /per_?day/i.test(id)) ? 'quota_exhausted' : 'rate_limited';
   }
-  if (status === 408 || status === 504) return 'gateway_timeout';
+  // 499: cancelled on their side, not by us
+  if (status === 408 || status === 499 || status === 504) return 'gateway_timeout';
   if (status === 503 || statusName === 'UNAVAILABLE' || /overloaded/i.test(message)) return 'overloaded';
   if (status >= 500) return 'server';
   return 'bad_request';
@@ -203,11 +233,15 @@ export function classify(err: unknown): Failure {
   if (err instanceof ApiError || (err instanceof Error && err.name === 'ApiError' && 'status' in err)) {
     const status = Number((err as { status: unknown }).status);
     const body = readBody(err.message);
+    const topics = topicsOf(body.message);
+    if (status === 429 && body.quotaIds.length === 0 && body.retryDelayMs === undefined) {
+      topics.push('unspecified');
+    }
     return new Failure(fromStatus(status, body), {
       status,
       retryDelayMs: body.retryDelayMs,
       detail: summarize(body.message),
-      topics: topicsOf(body.message),
+      topics,
     });
   }
   if (err instanceof Error && isNetworkError(err)) return new Failure('network');
@@ -226,10 +260,15 @@ export interface RequestTraits {
 /** Re-reads a generic failure in the light of the features the request used. */
 export function attribute(failure: Failure, traits: RequestTraits): Failure {
   const { kind, status, detail, topics } = failure;
-  const refused = isModelUnavailable(kind) && kind !== 'model_missing';
+  // Google's own search tools need billing. Without it the answer is that a quota is used up, not which one.
+  const unpaid =
+    kind === 'rate_limited' &&
+    topics.includes('unspecified') &&
+    traits.grounding.some((tool) => tool !== 'urlContext');
+  const refused = unpaid || (isModelUnavailable(kind) && kind !== 'model_missing');
   const rejected = kind === 'bad_request';
   const as = (next: FailureKind, tools?: GroundingTool[]) =>
-    new Failure(next, { status, detail, topics: [...topics], tools });
+    new Failure(next, { status, detail, topics, tools });
 
   if (traits.grounding.length > 0) {
     const named = traits.grounding.filter((tool) => topics.includes(tool));
@@ -241,6 +280,8 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
     if (blamesTools || ((refused || exhausted) && traits.modelKnownGood)) {
       return as('grounding', named.length > 0 ? named : traits.grounding);
     }
+    // or it was the model after all: another one will tell
+    if (unpaid) return as('model_forbidden');
   }
   if (traits.media && ((rejected && topics.includes('media')) || (refused && traits.modelKnownGood))) {
     return as('unsupported');
@@ -253,30 +294,67 @@ export function attribute(failure: Failure, traits: RequestTraits): Failure {
 
 /* Public errors --------------------------------------------------------------------------------- */
 
+/**
+ * Travelers read the texts of `rate_limited` and `upstream` errors as they stand here, so they say what
+ * to do, and who has to do it. What exactly the service objected to is in the log.
+ */
 const PUBLIC: Record<FailureKind, [LlmErrorCode, string, boolean]> = {
-  model_missing: ['upstream', 'No usable AI model was found for this server.', false],
-  model_forbidden: ['upstream', 'The AI service refused access with the server credentials.', false],
-  quota_zero: ['rate_limited', 'The AI quota of this server does not cover any usable model.', false],
-  quota_exhausted: ['rate_limited', 'The daily AI quota of this server is used up.', false],
-  rate_limited: ['rate_limited', 'The AI service rate limit was reached.', true],
+  model_missing: [
+    'upstream',
+    'No AI model is available to this site. The site owner needs to check its setup.',
+    false,
+  ],
+  model_forbidden: [
+    'upstream',
+    'This site may not use the AI model. The site owner needs to check its setup.',
+    false,
+  ],
+  quota_zero: [
+    'rate_limited',
+    'The AI plan of this site does not cover this. The site owner needs to check it.',
+    false,
+  ],
+  quota_exhausted: [
+    'rate_limited',
+    'This site has used up its AI allowance for today. Please try again tomorrow.',
+    false,
+  ],
+  rate_limited: [
+    'rate_limited',
+    'The AI service is getting too many requests from this site. Please try again in a minute.',
+    true,
+  ],
   overloaded: ['overloaded', 'The AI model is overloaded.', true],
-  server: ['upstream', 'The AI service had an internal error.', true],
+  server: ['upstream', 'The AI service had a problem. Please try again.', true],
   gateway_timeout: ['timeout', 'The AI service did not answer in time.', true],
-  network: ['upstream', 'The connection to the AI service failed.', true],
-  auth: ['upstream', 'The AI service rejected the server credentials or billing setup.', false],
-  bad_request: ['upstream', 'The AI service rejected the request.', false],
-  schema_rejected: ['upstream', 'The AI service rejected the request format.', false],
+  network: ['upstream', 'The AI service could not be reached. Please try again.', true],
+  auth: [
+    'upstream',
+    'The AI service did not accept the key or the billing of this site. The site owner needs to check them.',
+    false,
+  ],
+  bad_request: ['upstream', 'The AI service could not handle this request.', false],
+  schema_rejected: ['upstream', 'The AI service could not handle this request.', false],
   grounding: ['grounding_unavailable', 'Live grounding is not available with this AI setup.', false],
   unsupported: ['unsupported', 'The AI model cannot handle this kind of request.', false],
   safety: ['safety_blocked', 'The AI model declined this request because of its content filters.', false],
-  empty: ['upstream', 'The AI model returned an empty answer.', true],
-  out_of_tokens: ['upstream', 'The AI model ran out of output tokens before answering.', false],
-  truncated: ['upstream', 'The AI answer was cut off.', true],
-  bad_reply: ['upstream', 'The AI model could not complete its answer.', true],
+  empty: ['upstream', 'The AI gave no answer. Please try again.', true],
+  out_of_tokens: ['upstream', 'The answer got too long to finish. Try asking for less at once.', false],
+  truncated: ['upstream', 'The AI answer was cut off. Please try again.', true],
+  bad_reply: ['upstream', 'The AI could not finish its answer. Please try again.', true],
   aborted: ['aborted', 'The request was cancelled.', false],
   timeout: ['timeout', 'The AI model did not answer in time.', true],
   unknown: ['upstream', 'The AI service returned an error.', false],
 };
+
+/**
+ * What to report when every model failed: the failure that leaves most hope, and of equals the first.
+ * "Overloaded, try again" must not be hidden behind a fallback model that this key may never use.
+ */
+export function worthReporting(known: Failure | undefined, failure: Failure): Failure {
+  const hope = ({ kind }: Failure) => (PUBLIC[kind][2] ? 2 : Number(isModelBusy(kind)));
+  return known && hope(known) >= hope(failure) ? known : failure;
+}
 
 export function toLlmError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;
@@ -287,5 +365,5 @@ export function toLlmError(err: unknown): LlmError {
 }
 
 export function requestedTools(grounding: LlmGrounding | undefined): GroundingTool[] {
-  return (['googleSearch', 'googleMaps', 'urlContext'] as const).filter((tool) => Boolean(grounding?.[tool]));
+  return (['googleSearch', 'urlContext'] as const).filter((tool) => Boolean(grounding?.[tool]));
 }

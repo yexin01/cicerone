@@ -132,7 +132,10 @@ export function Composer(props: ComposerProps) {
           }}
           onKeyDown={(event) => {
             // A phone keyboard's Enter is for new lines; there is a button to send.
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || phone) return;
+            if (event.key !== 'Enter' || event.shiftKey || phone) return;
+            // This Enter only accepts a word of an input method. Safari reports it once that is
+            // over, told apart by nothing but its key code.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
             send();
           }}

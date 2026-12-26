@@ -6,6 +6,8 @@ import type { FormApi } from './formApi.ts';
 export function ProfileMarker({ form, field, name }: { form: FormApi; field: ProfileField; name: string }) {
   const origin = originOf(form.draft, form.profile, field);
   if (origin === 'none') return null;
+  // the usual company, left out because it is not this many travelers
+  if (origin === 'profile' && field === 'companions' && !form.value.preferences.companions) return null;
   if (origin === 'profile') {
     return (
       <p className="flex items-center gap-1 text-xs text-muted-foreground">

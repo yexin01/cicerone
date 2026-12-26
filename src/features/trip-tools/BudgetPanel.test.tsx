@@ -56,6 +56,20 @@ describe('BudgetPanel', () => {
     expect(screen.getByText(/Prices are estimates made while planning/)).toBeVisible();
   });
 
+  it('does not take a price nobody knows for a free visit', () => {
+    const base = sampleItinerary({ id: 'gaps' });
+    const [duomo, lunch] = base.days[0]!.activities;
+    duomo!.estimatedCost = 0;
+    lunch!.estimatedCost = 0;
+    lunch!.priceDetail = { category: 'free' };
+    useTripsStore.getState().createTrip(base);
+    panel('gaps');
+    expect(totals()).toHaveTextContent('1 stop without a price is not included.');
+    const row = (title: string) => screen.getByText(title).closest('li');
+    expect(row('Duomo')).toHaveTextContent('No estimate');
+    expect(row('Trattoria Mario')).toHaveTextContent('Estimated as free');
+  });
+
   it('says how far over budget the plan is', () => {
     useTripsStore.getState().applyOps('trip-florence', [{ op: 'update_trip', patch: { totalBudget: 30 } }], {
       source: 'user',

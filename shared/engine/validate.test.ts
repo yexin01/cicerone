@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, leg, option, trip } from '../__fixtures__/builders.ts';
-import type { Activity, Itinerary, OpeningHours } from '../schemas.ts';
+import type { Activity, DayPlan, Itinerary, OpeningHours } from '../schemas.ts';
 import { mergeWarnings, validateItinerary } from './validate.ts';
-import type { ValidationContext } from './validate.ts';
+import type { DayFindings, ValidationContext } from './validate.ts';
 
 const verified = { place: { provider: 'google' as const, id: 'p1' }, verification: 'verified' as const };
 
@@ -105,6 +105,24 @@ describe('timing', () => {
     expect(result.byActivity.missed?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'error' });
     expect(result.byActivity.missed?.[0]?.message).toContain('17:00');
   });
+
+  it('counts a departure in the small hours as the end of the evening before', () => {
+    const logistics = {
+      arrival: { type: 'flight' as const, location: '', time: '' },
+      departure: { type: 'flight' as const, location: 'FLR', time: '01:30' },
+      accommodation: { name: '', address: '' },
+    };
+    const evening = [act('dinner', '20:00', verified), act('bar', '22:00', verified)];
+    const two = validateItinerary(trip([[act('first', '20:00', verified)], evening, []], { logistics }));
+    expect(two.byActivity.first).toBeUndefined();
+    expect(two.byActivity.dinner).toBeUndefined();
+    expect(two.byActivity.bar?.[0]).toMatchObject({ code: 'outside_day_window', severity: 'warn' });
+    expect(two.byActivity.bar?.[0]?.message).toContain('your flight at 01:30');
+    // on a day trip, the night after it is meant
+    const one = validateItinerary(trip([evening], { logistics }));
+    expect(one.byActivity.dinner).toBeUndefined();
+    expect(one.byActivity.bar?.[0]?.code).toBe('outside_day_window');
+  });
 });
 
 describe('opening hours', () => {
@@ -151,6 +169,24 @@ describe('places and distances', () => {
     ]);
     expect(codes(result, 'venue')).toEqual(['unverified_place']);
     expect(Object.keys(result.byActivity)).toEqual(['venue']);
+  });
+
+  it('keeps what a check said about a place: that is more than that none is set', () => {
+    const missing = { code: 'unverified_place' as const, severity: 'warn' as const, message: 'Not found.' };
+    const unsure = { ...missing, severity: 'info' as const, message: 'Maybe another one.' };
+    const result = check([
+      act('missing', '09:00', { warnings: [missing] }),
+      act('unsure', '11:00', { ...verified, verification: 'ambiguous', warnings: [unsure] }),
+      act('found', '13:00', { ...verified, warnings: [missing] }),
+      // the engine's own words, about a title that has changed since
+      act('renamed', '15:00', { warnings: [{ ...unsure, message: '"Old name" has not been matched.' }] }),
+    ]);
+    expect(result.byActivity['missing']).toEqual([missing]);
+    expect(result.byActivity['unsure']).toEqual([unsure]);
+    expect(result.byActivity['found']).toBeUndefined();
+    expect(result.byActivity['renamed']?.map((w) => w.message)).toEqual([
+      expect.stringContaining('"renamed"'),
+    ]);
   });
 
   it('flags walks longer than the limit, even when a model claimed they were short', () => {
@@ -329,6 +365,28 @@ describe('past midnight', () => {
   it('reads a day end after midnight even when no day start is set', () => {
     const result = check([act('a', '10:00', verified)], {}, { preferences: { dayEnd: '01:00' } });
     expect(result.byActivity).toEqual({});
+  });
+});
+
+describe('many versions of one plan', () => {
+  it('finds the same when the days that stay are not checked again', () => {
+    const clash = [act('a', '10:00', { durationMinutes: 120 }), act('b', '11:00')];
+    const before = trip([clash, [act('c', '10:00', verified)], clash.map((a) => ({ ...a, id: `${a.id}3` }))]);
+    const plain = { hoursByPlaceId: { p1: mondayHours } };
+    const ctx = { ...plain, checked: new WeakMap<DayPlan, DayFindings>() };
+    expect(validateItinerary(before, ctx)).toEqual(validateItinerary(before, plain));
+    const first = ctx.checked.get(before.days[0]!);
+
+    const [monday, tuesday, wednesday] = before.days;
+    const moved = {
+      ...tuesday!,
+      activities: [act('c', '10:00', { durationMinutes: 90 }), act('d', '11:00')],
+    };
+    const after = { ...before, days: [monday!, moved, wednesday!] };
+    const result = validateItinerary(after, ctx);
+    expect(result).toEqual(validateItinerary(after, plain));
+    expect(codes(result, 'd')).toContain('overlap');
+    expect(ctx.checked.get(monday!)).toBe(first);
   });
 });
 

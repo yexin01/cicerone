@@ -12,12 +12,13 @@ import { resetUiStore } from '../../lib/stores/ui.ts';
 import { resetHydration } from '../../lib/trip/hydrate.ts';
 import { resetLegSync } from '../../lib/trip/legSync.ts';
 
-/** Empties localStorage and every store. Call in `beforeEach`. */
+/** Empties the browser's storage and every store. Call in `beforeEach`. */
 export function resetDataLayer(): void {
   resetGenerationStore();
   resetHydration();
   resetLegSync();
   localStorage.clear();
+  sessionStorage.clear();
   useTripsStore.getState().rehydrate();
   useProfileStore.getState().rehydrate();
   resetUiStore();

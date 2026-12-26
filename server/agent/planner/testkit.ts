@@ -101,6 +101,8 @@ export interface FakePlace {
   hours?: OpeningHours;
   closedForGood?: boolean;
   wheelchair?: boolean;
+  /** Such as `{ servesVeganFood: false }`. */
+  attributes?: Record<string, boolean>;
   address?: string;
   website?: string;
 }
@@ -151,6 +153,7 @@ export function fakePlaces(
           ...(p.wheelchair === undefined
             ? {}
             : { accessibility: { wheelchairAccessibleEntrance: p.wheelchair } }),
+          ...(p.attributes ? { attributes: p.attributes } : {}),
         }
       : {}),
   });

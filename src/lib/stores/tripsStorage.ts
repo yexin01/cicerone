@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { migrateItinerary } from '../../../shared/migrate.ts';
-import { ItinerarySchema } from '../../../shared/schemas.ts';
+import { ItinerarySchema, SCHEMA_VERSION } from '../../../shared/schemas.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import type { TravelChoice } from '../trip/viewData.ts';
 import { isRecord, parseJson } from './persistence.ts';
@@ -78,7 +78,11 @@ export function defaultMeta(itinerary: Itinerary, now: string): TripMeta {
 }
 
 /** `null` when the entry holds nothing recognisable as a trip. */
-export function readRecord(id: string, entry: unknown, now: string): TripRecord | null {
+export function readRecord(
+  id: string,
+  entry: unknown,
+  now: string,
+): (TripRecord & { /** Nothing had to be repaired. */ intact: boolean }) | null {
   if (!isRecord(entry) || !isSafeId(id)) return null;
   const strict = ItinerarySchema.safeParse(entry.itinerary);
   const itinerary = strict.success ? strict.data : migrateItinerary(entry.itinerary);
@@ -91,8 +95,12 @@ export function readRecord(id: string, entry: unknown, now: string): TripRecord 
     rev: finite(entry.rev),
     metaRev: finite(entry.metaRev),
     hints: { modes: ModesSchema.parse(hints.modes ?? {}), pinned: PinnedSchema.parse(hints.pinned ?? {}) },
+    intact: strict.success && strict.data.id === id && meta.success,
   };
 }
+
+const isNewer = (entry: unknown) =>
+  isRecord(entry) && isRecord(entry.itinerary) && finite(entry.itinerary.schemaVersion) > SCHEMA_VERSION;
 
 export type Envelope =
   | {
@@ -111,7 +119,7 @@ export function parseEnvelope(raw: string): Envelope {
   const deleted = isRecord(value.deleted) ? value.deleted : {};
   return {
     status: 'ok',
-    newer: finite(value.version) > ENVELOPE_VERSION,
+    newer: finite(value.version) > ENVELOPE_VERSION || Object.values(value.trips).some(isNewer),
     entries: Object.entries(value.trips),
     order: Array.isArray(value.order) ? value.order.filter((v): v is string => typeof v === 'string') : [],
     deleted: Object.fromEntries(

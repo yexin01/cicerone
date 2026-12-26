@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BriefResponse } from '../../../shared/api.ts';
 import { useTripsStore } from '../../lib/stores/trips.ts';
 import {
   createQueryWrapper,
@@ -9,6 +10,7 @@ import {
   sampleItinerary,
   setupMswServer,
 } from '../../test/msw/server.ts';
+import { resetBriefStore, useBriefStore } from '../brief/store.ts';
 import { PrintPage } from './index.ts';
 import { printStarted, requestPrint } from './model/printRequest.ts';
 import { googleTrip, PRIVATE, privateTrip } from './testing/trips.ts';
@@ -18,6 +20,7 @@ const print = vi.fn();
 setupMswServer();
 beforeEach(() => {
   resetDataLayer();
+  resetBriefStore();
   printStarted();
   print.mockReset();
   window.print = print;
@@ -96,6 +99,42 @@ describe('the printed plan', () => {
     });
     show(id, client);
     expect(screen.getByText('Emergency number').nextSibling).toHaveTextContent('112');
+  });
+
+  it('still has it after a reload, from the briefing kept on this device', () => {
+    const id = create();
+    useBriefStore.getState().keep(
+      id,
+      { signature: 'any dates' },
+      {
+        brief: { destination: 'Florence', summary: '', emergencyNumber: '112', sources: [] },
+        meta: { mode: 'live' },
+      } as unknown as BriefResponse,
+      '2026-05-01T00:00:00Z',
+    );
+    show(id);
+    expect(screen.getByText('Emergency number').nextSibling).toHaveTextContent('112');
+  });
+
+  it('gives no total for a day, or a trip, without any price', () => {
+    const trip = sampleItinerary({ totalBudget: 0 });
+    for (const stop of trip.days.flatMap((day) => day.activities)) {
+      stop.estimatedCost = 0;
+      delete stop.actualCost;
+      delete stop.leg;
+    }
+    trip.days[1]!.activities[0]!.estimatedCost = 12;
+    const first = show(create(trip));
+    const days = screen.getAllByRole('region', { name: /^Day \d$/ });
+    expect(days[0]).not.toHaveTextContent('Day total');
+    expect(days[1]).toHaveTextContent('Day total: about €12');
+    expect(screen.getByText('Estimated cost').nextSibling).toHaveTextContent('€12');
+    first.unmount();
+
+    trip.days[1]!.activities[0]!.estimatedCost = 0;
+    show(create({ ...trip, id: 'unpriced' }));
+    expect(screen.queryByText('Estimated cost')).not.toBeInTheDocument();
+    expect(screen.queryByText(/€0/)).not.toBeInTheDocument();
   });
 
   it('handles a trip with nothing in it', () => {

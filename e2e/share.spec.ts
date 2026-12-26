@@ -1,9 +1,9 @@
-import { decodeSharePayload, encodeSharePayload } from '../shared/share.ts';
+import { encodeSharePayload, packSharePayload, unpackSharePayload } from '../shared/share.ts';
 import { sampleItinerary } from '../src/test/msw/fixtures.ts';
 import { planTrip, shareLink, stopTitles, tabTo } from './support/app.ts';
 import { expect, test } from './support/fixtures.ts';
 
-const decode = (link: string) => decodeSharePayload(link.split('#')[1] ?? '');
+const decode = (link: string) => unpackSharePayload(link.split('#')[1] ?? '');
 
 test('a link holds only what was chosen, and a friend can keep a copy', async ({ page, newTraveler }) => {
   await planTrip(page);
@@ -11,13 +11,17 @@ test('a link holds only what was chosen, and a friend can keep a copy', async ({
   await page.getByRole('button', { name: 'Share', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Share this trip' });
   const field = dialog.getByRole('textbox', { name: 'Share link' });
+  await expect(field).toHaveValue(/#d1\./);
 
   // The demo plan says why it picked each stop: that is the traveler's own, and stays by default.
-  const plain = decode(await field.inputValue());
+  const link = await field.inputValue();
+  const plain = await decode(link);
   expect(plain?.days.flatMap((day) => day.activities).some((stop) => stop.why)).toBe(false);
   expect(plain?.totalBudget).toBe(0);
   await dialog.getByRole('switch', { name: 'Your notes' }).check();
-  const withNotes = decode(await field.inputValue());
+  await expect(field).toHaveValue(/#d1\./);
+  await expect(field).not.toHaveValue(link);
+  const withNotes = await decode(await field.inputValue());
   expect(withNotes?.days.flatMap((day) => day.activities).some((stop) => stop.why)).toBe(true);
 
   const friend = await newTraveler();
@@ -33,7 +37,7 @@ test('a link holds only what was chosen, and a friend can keep a copy', async ({
 });
 
 test('a shared trip that is only looked at leaves nothing behind', async ({ page }) => {
-  await page.goto(`/s#${encodeSharePayload(sampleItinerary())}`);
+  await page.goto(`/s#${await packSharePayload(sampleItinerary())}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Two days in Florence' })).toBeVisible();
   await expect.poll(() => stopTitles(page)).toHaveLength(3);
   await page.goto('/trips');
@@ -126,7 +130,9 @@ test.describe('on a phone', () => {
     await dialog.getByRole('button', { name: 'Preview what they will see' }).click();
     await expect(dialog.getByRole('heading', { name: /^Day 1/ })).toBeVisible();
 
-    const link = await dialog.getByRole('textbox', { name: 'Share link' }).inputValue();
+    const field = dialog.getByRole('textbox', { name: 'Share link' });
+    await expect(field).toHaveValue(/#/);
+    const link = await field.inputValue();
     const friend = await newTraveler();
     await friend.setViewportSize({ width: 320, height: 640 });
     await friend.goto(link);

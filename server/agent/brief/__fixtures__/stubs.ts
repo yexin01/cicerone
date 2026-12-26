@@ -34,12 +34,12 @@ export function stubLlm(handlers: StubHandlers = {}) {
     async generateText(req) {
       texts.push(req);
       const answer = (await handlers.text?.(req)) ?? GROUNDED;
-      return { text: '', sources: [], places: [], model: 'stub', ...answer };
+      return { text: '', sources: [], model: 'stub', ...answer };
     },
     async generateObject<T>(req: LlmObjectRequest<T>) {
       objects.push(req);
       const object = (await handlers.object?.(req)) ?? { summary: 'A fine place to visit.' };
-      return { object: object as T, rawText: '', sources: [], places: [], model: 'stub' };
+      return { object: object as T, rawText: '', sources: [], model: 'stub' };
     },
     streamText: unused,
     runAgent: unused,
