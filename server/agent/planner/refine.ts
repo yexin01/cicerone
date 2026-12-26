@@ -103,19 +103,17 @@ async function refreshPlaces(
       return place && needed && place.provider === deps.places.id ? [{ day, activity, id: place.id }] : [];
     }),
   );
-  await mapLimit(
-    wanted.slice(0, CAPS.verifyActivities),
-    CAPS.lookupConcurrency,
-    async ({ day, activity, id }) => {
-      // a day that keeps its times only needs positions, which spares the slow hours lookup
-      const level = changed.has(day.dayNumber) ? 'planning' : 'basic';
-      const details = await resolver.details(id, activity.title, day.date, level);
-      if (!details) return;
-      fresh.add(id);
-      if (details.openingHours) hours[id] = details.openingHours;
-      if (details.location) coordinates.set(id, details.location);
-    },
-  );
+  const asked = wanted.slice(0, CAPS.verifyActivities);
+  await resolver.prefetch(asked.map(({ id }) => id));
+  await mapLimit(asked, CAPS.lookupConcurrency, async ({ day, activity, id }) => {
+    // a day that keeps its times only needs positions, which spares the slow hours lookup
+    const level = changed.has(day.dayNumber) ? 'planning' : 'basic';
+    const details = await resolver.details(id, activity.title, day.date, level);
+    if (!details) return;
+    fresh.add(id);
+    if (details.openingHours) hours[id] = details.openingHours;
+    if (details.location) coordinates.set(id, details.location);
+  });
   let stay = logistics.accommodation;
   const position = await readStay(deps, resolver, stay);
   if (position && stay.place) {

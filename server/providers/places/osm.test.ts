@@ -648,6 +648,56 @@ describe('open service etiquette', () => {
   });
 });
 
+describe('prefetch', () => {
+  const listed = (osmId: string) => ({
+    ...fx.nominatimPantheon,
+    osm_id: Number(osmId.slice(1)),
+    name: `Place ${osmId}`,
+    namedetails: {},
+  });
+  /** Knows every way except number 3, which only Overpass has. */
+  const answers: Responder = ({ url }) =>
+    url.host === 'overpass-api.de'
+      ? fx.overpassElements(fx.overpassNode(3, 41.9, 12.49, { name: 'Unlisted', amenity: 'cafe' }))
+      : (url.searchParams.get('osm_ids') ?? '')
+          .split(',')
+          .filter((osmId) => osmId !== 'W3')
+          .map(listed);
+  const asked = (sent: Sent[]) => sent.map((r) => r.url.searchParams.get('osm_ids') ?? r.url.host);
+
+  it('reads many places in one request, which the details then come from', async () => {
+    const { places, sent } = setup(answers);
+    const ids = ['osm:way/1', 'osm:way/2', 'osm:way/1', 'osm:way/3', 'osm:geonames/9', 'elsewhere'];
+    await settle(Promise.resolve(places.prefetch?.(ids)));
+    expect(asked(sent)).toEqual(['W1,W2,W3']);
+
+    const found = await settle(Promise.all([1, 2, 3].map((n) => places.getDetails(`osm:way/${n}`))));
+    expect(found.map((p) => p?.name)).toEqual(['Place W1', 'Place W2', 'Unlisted']);
+    expect(asked(sent)).toEqual(['W1,W2,W3', 'overpass-api.de']);
+  });
+
+  it('asks for fifty at once, and not again for what is on file', async () => {
+    const { places, sent } = setup(answers);
+    await settle(places.getDetails('osm:way/10'));
+    const ids = Array.from({ length: 62 }, (_, i) => `osm:way/${i + 10}`);
+    await settle(Promise.resolve(places.prefetch?.(ids)));
+    expect(asked(sent).map((list) => list.split(',').length)).toEqual([1, 50, 11]);
+    await settle(Promise.resolve(places.prefetch?.(ids)));
+    expect(sent).toHaveLength(3);
+  });
+
+  it('leaves everything to be asked for when a server takes fewer', async () => {
+    const { places, sent } = setup((request) =>
+      request.url.search.includes('%2C') ? new Response('too many ids', { status: 400 }) : answers(request),
+    );
+    await expect(
+      settle(Promise.resolve(places.prefetch?.(['osm:way/1', 'osm:way/2']))),
+    ).rejects.toMatchObject({ code: 'upstream_error' });
+    await expect(settle(places.getDetails('osm:way/2'))).resolves.toMatchObject({ name: 'Place W2' });
+    expect(asked(sent)).toEqual(['W1,W2', 'W2']);
+  });
+});
+
 describe('getDetails', () => {
   const details = () =>
     setup(

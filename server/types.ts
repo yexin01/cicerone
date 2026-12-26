@@ -335,6 +335,14 @@ export interface PlacesProvider {
       signal?: AbortSignal;
     },
   ): Promise<PlaceDetails | null>;
+  /**
+   * Reads places that are about to be asked for one by one, in as few requests as the service takes.
+   * Only a head start: whatever it does not get, `getDetails` still asks for.
+   */
+  prefetch?(
+    placeIds: readonly string[],
+    opts?: { languageCode?: string; signal?: AbortSignal },
+  ): Promise<void>;
   /** May be served by a different backend than search (see `autocompleteProviderId`). */
   autocomplete(q: PlaceAutocomplete): Promise<AutocompleteSuggestion[]>;
   readonly autocompleteProviderId?: PlaceProviderId;

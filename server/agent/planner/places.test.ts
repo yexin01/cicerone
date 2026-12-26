@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ItinerarySchema, type PlaceSummary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
-import { photonAnswer, photonFeature } from '../../providers/places/__fixtures__/open.ts';
+import { nominatimPantheon, photonAnswer, photonFeature } from '../../providers/places/__fixtures__/open.ts';
 import { createOsmPlaces } from '../../providers/places/osm.ts';
 import { fakeClock, settle, testContext } from '../../providers/places/testkit.ts';
 import type { KnowledgeProvider, LlmProvider, PlacesProvider, WikiSummary } from '../../types.ts';
@@ -282,6 +282,45 @@ describe('several trips planned at once on one server', () => {
     };
     const confirmed = await settle(Promise.all(['Alta', 'Bassa', 'Chiara', 'Dolce'].map(checkTrip)));
     expect(confirmed).toEqual([8, 8, 8, 8]);
+  });
+});
+
+describe('a saved trip on the open map', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const saved = async (ids: string[]) => {
+    const { itinerary } = await plan({}, { deps: testDeps({ places: fakePlaces(romePlaces()) }) });
+    const [day] = itinerary.days;
+    const [like] = day?.activities ?? [];
+    if (!day || !like) throw new Error('the plan has no stops');
+    const activities = ids.map((id, i) => ({
+      ...like,
+      id: `stop-${i}`,
+      title: `Museum ${i}`,
+      place: { provider: 'osm' as const, id, name: `Museum ${i}` },
+      coordinates: near(0),
+    }));
+    return { ...itinerary, days: [{ ...day, activities }] };
+  };
+
+  it.each([
+    ['in one request', true, 1],
+    ['one by one when the server takes fewer', false, 7],
+  ])('is checked %s', async (_how, together, requests) => {
+    const itinerary = await saved([1, 2, 3, 4, 5, 6].map((n) => `osm:way/${n}`));
+    fakeClock();
+    const { ctx, sent } = testContext({}, ({ url }) => {
+      const ids = (url.searchParams.get('osm_ids') ?? '').split(',');
+      if (ids.length > 1 && !together) return new Response('too many ids', { status: 400 });
+      return ids.map((id) => ({ ...nominatimPantheon, osm_id: Number(id.slice(1)) }));
+    });
+    const deps = testDeps({ places: createOsmPlaces(ctx) });
+    const { checks, verifiedAt } = await settle(verifyTrip(deps, { itinerary }, live()));
+    expect(checks.map((c) => c.verification)).toEqual(Array(6).fill('verified'));
+    expect(verifiedAt).toBeDefined();
+    expect(sent).toHaveLength(requests);
   });
 });
 

@@ -608,6 +608,7 @@ async function hoursFor(
     .filter(({ place }) => place?.provider === turn.deps.places.id && !Object.hasOwn(read, place.id))
     .slice(0, Math.max(0, MAX_HOURS - Object.keys(read).length));
 
+  await resolver.prefetch(stops.flatMap(({ place }) => place?.id ?? []));
   const entries = await mapLimit(
     stops,
     3,

@@ -67,6 +67,8 @@ export interface Resolver {
     date?: string,
     level?: PlaceDetailLevel,
   ): Promise<PlaceDetails | null | undefined>;
+  /** A head start for many `details`: read together, where the provider can. */
+  prefetch(placeIds: readonly string[]): Promise<void>;
   /** How many lookups could not be completed. */
   failures(): number;
 }
@@ -228,6 +230,20 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
     return answer ? answer.value : undefined;
   }
 
+  async function prefetch(placeIds: readonly string[]) {
+    const { places } = deps;
+    const { clock } = lanes.details;
+    if (!places.prefetch || placeIds.length < 2) return;
+    // no failure is counted: what this does not get is asked for again, one by one
+    await clock.run(() =>
+      attempt(
+        async (s) => places.prefetch?.(placeIds, { languageCode, signal: s }),
+        Math.min(clock.left(limits.detailsMs), left()),
+        signal,
+      ),
+    );
+  }
+
   async function lookUp(query: PlaceQuery): Promise<Resolution> {
     const { content } = deps.places;
     if (content === 'reference' && isVagueName(query.name, whereIn(query).join(' '))) {
@@ -272,6 +288,7 @@ export function createResolver(deps: AppDeps, options: LookupOptions): Resolver 
       return pending;
     },
     details,
+    prefetch,
     failures: () => failures,
   };
 }

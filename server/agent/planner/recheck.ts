@@ -131,6 +131,11 @@ export async function verifyTrip(
   const areas = storedAreas(createAreaFinder(deps, lookups), itinerary);
 
   const stops = itinerary.days.flatMap((day) => day.activities.map((activity) => ({ day, activity })));
+  await resolver.prefetch(
+    stops
+      .slice(0, CAPS.verifyActivities)
+      .flatMap(({ activity: { place } }) => (place?.provider === deps.places.id ? [place.id] : [])),
+  );
   const looked = await mapLimit(
     stops,
     CAPS.lookupConcurrency,

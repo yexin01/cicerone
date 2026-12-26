@@ -562,6 +562,14 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     return details;
   }
 
+  const prefetch: PlacesProvider['prefetch'] = (placeIds, { languageCode, signal } = {}) => {
+    const refs = placeIds.flatMap((placeId) => {
+      const [, type, id] = OSM_ID.exec(placeId) ?? [];
+      return type && id ? [`${type}/${id}`] : [];
+    });
+    return data.nominatimPrefetch(refs, primaryLanguage(languageCode) ?? 'en', signal);
+  };
+
   function toSuggestion(feature: OsmFeature): AutocompleteSuggestion[] {
     const { address } = feature;
     const street = streetAddress(feature);
@@ -661,6 +669,7 @@ export function createOsmPlaces(ctx: ProviderContext): PlacesProvider {
     content: 'full',
     searchText,
     getDetails,
+    prefetch,
     autocomplete,
     // photos are direct Wikimedia addresses, so there is nothing to resolve
     resolvePhoto: () => Promise.resolve(null),
