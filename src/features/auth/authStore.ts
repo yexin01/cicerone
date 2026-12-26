@@ -205,6 +205,22 @@ export async function signOutHere(): Promise<Outcome> {
   return outcome;
 }
 
+/** A renewal refused with one of these is refused for good; anything else may be different next time. */
+const SESSION_OVER: ReadonlySet<unknown> = new Set([400, 401, 403, 404]);
+
+/**
+ * The server refused a request for want of a sign-in: is signing in the way on? A session that was
+ * ended on another device looks fine here until it is renewed, up to an hour later, so that is tried now.
+ */
+export async function signInNeeded(): Promise<boolean> {
+  const { status } = useAuthStore.getState();
+  if (status !== 'signed-in') return status === 'signed-out';
+  const { error } = await (await current()).auth.refreshSession();
+  if (!SESSION_OVER.has(error?.status)) return false;
+  await signOutHere();
+  return true;
+}
+
 /** Ends every session of this account, then this one. */
 export async function signOutEverywhere(): Promise<void> {
   const failed = await attempt((client) => client.auth.signOut({ scope: 'global' }));
