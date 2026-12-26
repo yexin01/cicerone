@@ -82,6 +82,20 @@ describe('overlapping stops', () => {
     expect(changes(fixes(before, 'lunch', warning)).length).toBeGreaterThan(0);
   });
 
+  it('moves a visit out of the way of blocked time rather than cutting it to a glance', () => {
+    const call = (time: string) =>
+      trip({ uffizi: { type: 'blocked', title: 'Work call', time, isLocked: false } });
+    const offered = (before: Itinerary) => {
+      const warning = warningsOf(before, 'uffizi').find((w) => w.code === 'overlap')!;
+      return changes(fixes(before, 'uffizi', warning)).map((f) => f.text);
+    };
+    // Lunch from 12:30 to 13:30, and the call half an hour into it.
+    expect(offered(call('13:00'))).toEqual([
+      'Start Trattoria Mario at 11:45',
+      'Move Trattoria Mario to 14:15',
+    ]);
+  });
+
   it('never sends a stop out before the day starts to make room', () => {
     // No train to catch, so only the hour the day starts holds the first visit back.
     const { logistics } = sampleItinerary();
