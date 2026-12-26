@@ -109,7 +109,7 @@ describe('the forecast', () => {
     ]);
   });
 
-  it('keeps dates right far from Greenwich and drops the placeholders of polar days', async () => {
+  it('keeps dates right far from Greenwich', async () => {
     stubFetch(() => ({
       timezone: 'Pacific/Auckland',
       utc_offset_seconds: 46_800,
@@ -117,12 +117,33 @@ describe('the forecast', () => {
         time: [epoch('2027-03-02T00:00:00Z') - 46_800],
         temperature_2m_max: [22],
         temperature_2m_min: [15],
-        sunrise: [0],
       },
     }));
     const [day] = await weather().getDaily(range('2027-03-02', '2027-03-02'));
     expect(day).toMatchObject({ date: '2027-03-02', tempMaxC: 22 });
-    expect(day).not.toHaveProperty('sunrise');
+  });
+
+  it('has no sunrise at 00:00 where the sun does not rise or set', async () => {
+    const midnight = epoch('2027-03-02T00:00:00Z') - 3600;
+    const day = 86_400;
+    stubFetch(() => ({
+      timezone: 'Arctic/Longyearbyen',
+      utc_offset_seconds: 3600,
+      daily: {
+        time: [midnight, midnight + day, midnight + 2 * day],
+        temperature_2m_max: [-8, -8, -8],
+        temperature_2m_min: [-15, -15, -15],
+        // what the service sends for a polar night and for the midnight sun, then an ordinary day
+        sunrise: [midnight, midnight + day, midnight + 2 * day + 8 * 3600],
+        sunset: [midnight, midnight + 2 * day, midnight + 2 * day + 16 * 3600],
+      },
+    }));
+    const days = await weather().getDaily(range('2027-03-02', '2027-03-04'));
+    expect(days.map((d) => [d.sunrise, d.sunset])).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+      ['08:00', '16:00'],
+    ]);
   });
 
   it('lists the hour that happens twice once', async () => {
@@ -205,7 +226,8 @@ describe('typical weather beyond the forecast', () => {
   it('takes the dry days’ weather when most days are dry', async () => {
     stubFetch(service);
     const [day] = await weather().getDaily(range('2027-06-16', '2027-06-16'));
-    expect(day).toMatchObject({ condition: 'clear', precipProbability: 43 });
+    // the rain of a dry day, not of the wet ones that there are as well
+    expect(day).toMatchObject({ condition: 'clear', precipProbability: 43, precipMm: 0.4 });
   });
 
   it('asks once per year for a whole range and keeps the answers for a month', async () => {

@@ -9,21 +9,25 @@ const WET: ReadonlySet<WeatherCondition> = new Set(['drizzle', 'rain', 'heavy_ra
 
 const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
 
+/** Whether the day is wet, as 0 or 1. For typical weather the share of such days on which it rains. */
+function wetness({ kind, condition, precipProbability: chance, precipMm = 0 }: DailyWeather): number {
+  if (kind === 'climate' && chance !== undefined) return chance / 100;
+  return Number(WET.has(condition) || (chance ?? 0) >= 50 || precipMm >= 1);
+}
+
 function statsOf(days: DailyWeather[]) {
   return {
     high: mean(days.map((d) => d.tempMaxC)),
     low: mean(days.map((d) => d.tempMinC)),
     days: days.length,
-    wet: days.filter(
-      (d) => WET.has(d.condition) || (d.precipProbability ?? 0) >= 50 || (d.precipMm ?? 0) >= 1,
-    ).length,
+    wet: days.reduce((sum, d) => sum + wetness(d), 0),
     snow: days.some((d) => d.condition === 'snow'),
     strongSun: mean(days.map((d) => d.uvIndex ?? 0)) >= 6,
   };
 }
 
 function rainWords({ wet, days }: { wet: number; days: number }): string {
-  if (wet === 0) return 'mostly dry';
+  if (wet / days < 0.1) return 'mostly dry';
   if (wet / days > 0.6) return 'rain on most days';
   if (wet >= 2 && wet / days >= 0.25) return 'rain on several days';
   return 'rain on a few days';
