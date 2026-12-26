@@ -99,6 +99,20 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(stopNamed(itinerary, 'Capitoline Museums').estimatedCost).toBe(0);
   });
 
+  it('plans a must-see that is called much like another stop, or like the town', async () => {
+    const sights = ['Palazzo Vecchio', 'Ponte Vecchio', 'Tower of Rome'];
+    const deps = testDeps({
+      llm: scriptedModel(drafts([[stop('Palazzo Vecchio')]])),
+      places: fakePlaces(sights.map((name, i) => ({ name, location: near(0.002 * i) }))),
+    });
+    const { itinerary } = await plan({ mustVisit: 'Ponte Vecchio, Tower of Rome' }, { deps });
+    expect(
+      stopsOf(itinerary)
+        .map((a) => a.title)
+        .sort(),
+    ).toEqual(sights);
+  });
+
   it('takes a must-see for what it is: a bath is no bar, and a market no lunch', async () => {
     const places = [
       { name: 'Terme di Roma', location: near(0.003), types: ['public_bath', 'amenity=public_bath'] },

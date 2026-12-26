@@ -4,6 +4,7 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
+  includesTown,
   isPlaceholderName,
   matchNames,
   namedForChange,
@@ -56,6 +57,48 @@ describe('place names', () => {
     expect(includesPlaceName('Armando al Pantheon', 'Pantheon')).toBe(false);
     expect(samePlaceName('The Pantheon', 'Visit the Pantheon')).toBe(true);
     expect(includesPlaceName('Colosseum and Roman Forum', 'Roman Forum')).toBe(true);
+  });
+});
+
+describe('two names', () => {
+  it.each([
+    ['Uffizi', 'Uffizi Gallery'],
+    ['Colosseum', 'Colosseo'],
+    ['Louvre Museum', 'Musée du Louvre'],
+    ['Vatican Museums', 'Musei Vaticani'],
+    ['Sagrada Familia', 'Basílica de la Sagrada Família'],
+    ['Park Güell', 'Parc Güell'],
+  ])('are of one place: %s, %s', (a, b) => {
+    expect(samePlaceName(a, b)).toBe(true);
+    expect(includesPlaceName(`${b} and Garden`, a)).toBe(true);
+  });
+
+  it.each([
+    ['Ponte Vecchio', 'Palazzo Vecchio'],
+    ["St. Peter's Basilica", "St. Peter's Square"],
+    ['Basilica di San Marco', 'Piazza San Marco'],
+    ['Ginkaku-ji', 'Kinkaku-ji'],
+    ['Brooklyn Bridge', 'Brooklyn Museum'],
+    ['Old Town Hall', 'New Town Hall'],
+    ['Central Park', 'Central Park Zoo'],
+    ['Trattoria Maria', 'Trattoria Mario'],
+  ])('are of two places: %s, %s', (a, b) => {
+    expect(samePlaceName(a, b)).toBe(false);
+    expect(samePlaceName(b, a)).toBe(false);
+    expect(includesPlaceName(a, b)).toBe(false);
+  });
+
+  it.each([
+    ['Florence', 'Florence', true],
+    ['Firenze', 'Florence', true],
+    ['Kyoto & Nara', 'Nara', true],
+    ['Via dei Neri 1, Florence', 'Florence', true],
+    ['New York', 'New York City', true],
+    ['London', 'Tower of London', false],
+    ['Edinburgh', 'Edinburgh Castle', false],
+    ['Florence', 'Florence Cathedral', false],
+  ])('tell a town from what stands in it: %s, %s', (where, name, expected) => {
+    expect(includesTown(where, name)).toBe(expected);
   });
 });
 

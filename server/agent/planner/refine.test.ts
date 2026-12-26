@@ -225,6 +225,34 @@ describe('refineTrip: scope and checks', () => {
     expect(result.changeSummary).toContain('already in the trip');
   });
 
+  it('tells two sights of one name apart', async () => {
+    const places = fakePlaces(
+      ['Palazzo Vecchio', 'Uffizi Gallery', 'Ponte Vecchio'].map((name, i) => ({
+        name,
+        location: near(0.002 * i),
+      })),
+    );
+    const llm = scriptedModel(drafts([[stop('Palazzo Vecchio'), stop('Uffizi Gallery')]]));
+    const { itinerary } = await plan({}, { deps: testDeps({ llm, places }) });
+    const change = async (instruction: string, ...edits: Edit[]) => {
+      const deps = testDeps({ llm: editing(edits).llm, places });
+      return titlesOf((await refine({ itinerary, instruction }, { deps })).itinerary)[0]?.sort();
+    };
+    const add = edit('add', null, { dayNumber: 1, stop: stop('Ponte Vecchio') });
+    const remove = edit('remove', stopNamed(itinerary, 'Palazzo Vecchio').id);
+
+    expect(await change('Add the Ponte Vecchio', add)).toEqual([
+      'Palazzo Vecchio',
+      'Ponte Vecchio',
+      'Uffizi Gallery',
+    ]);
+    // and not as moving the palace
+    expect(await change('Swap the Palazzo Vecchio for the bridge', remove, add)).toEqual([
+      'Ponte Vecchio',
+      'Uffizi Gallery',
+    ]);
+  });
+
   it('reads taking a stop out and adding it elsewhere as moving it', async () => {
     const noted: Itinerary = {
       ...trip,
