@@ -144,12 +144,12 @@ function mergeDay(planned: Proposal[], detailed: Proposal[]): Proposal[] {
 export async function draftDays(
   ctx: DraftContext,
   outline: TripOutline,
-  onDay: (day: DraftDay, detailed: boolean) => Promise<void>,
+  onDay: (day: DraftDay) => Promise<void>,
 ): Promise<DraftDay[]> {
   const { llm, request, currency, limits, within, signal } = ctx;
   const clock = stageClock(within(limits.draftStageMs, limits.afterDraftMs));
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
-  let unavailable = false;
+  let failures = 0;
   // nothing fits on a day without time: a must-see the outline put there goes to another day
   const isFree = (day: DraftDay) => dayFacts(ctx, day.dayNumber).freeTime !== NO_FREE_TIME;
   const outlined = outline.days.map((day) => (isFree(day) ? day : { ...day, stops: [] }));
@@ -182,7 +182,7 @@ export async function draftDays(
       });
       let answer: DayDraft | undefined;
       const ms = clock.left(limits.dayMs);
-      if (!unavailable && ms >= limits.leastModelMs) {
+      if (failures < CAPS.breakerFailures && ms >= limits.leastModelMs) {
         try {
           const { object } = await askModel(
             llm,
@@ -198,10 +198,11 @@ export async function draftDays(
             signal,
           );
           answer = object;
+          failures = 0;
         } catch (err) {
           throwIfAborted(signal);
           // a quota or key problem will not go away for the next day
-          unavailable ||= modelUnavailable(err);
+          failures += modelUnavailable(err) ? CAPS.breakerFailures : 1;
         }
       }
 
@@ -221,7 +222,7 @@ export async function draftDays(
         summary,
         stops: detailed.length > 0 ? mergeDay(day.stops, detailed) : day.stops,
       };
-      await onDay(next, detailed.length > 0);
+      await onDay(next);
       return next;
     },
     signal,

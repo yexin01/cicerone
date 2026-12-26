@@ -311,6 +311,28 @@ describe('repairDays', () => {
     expect(result.ids[0]).toContain('dinner');
   });
 
+  it('puts the day together anew when that is what makes room for lunch', () => {
+    const lunch = at('lunch', '13:30', { type: 'food', durationMinutes: 75 });
+    const sights = [
+      lasting('garden', '10:00', 45),
+      lasting('fountain', '10:45', 30),
+      lasting('church', '11:15', 45),
+      lasting('arena', '12:00', 180),
+    ];
+    const short = rules(
+      { lunch: hours('12:30', '15:00') },
+      {
+        windowFor: () => ({ start: 10 * 60, end: 17 * 60 }),
+        slots: new Map([['lunch', 'lunch']]),
+        holds: new Map([['lunch', parseTime('13:30')]]),
+      },
+    );
+    const result = repair(days(sights), short, days([...sights, lunch]));
+    expect(result.issues).toEqual([]);
+    expect(timesOf(result.days[0])?.slice(0, 3)).toEqual(['10:00 church', '10:45 arena', '13:45 lunch']);
+    expect(result.ids[0]).toHaveLength(4);
+  });
+
   it('never has lunch in the evening', () => {
     const lunch = at('lunch', '13:00', { type: 'food', durationMinutes: 75 });
     const dinner = at('dinner', '20:00', { type: 'food' });
@@ -362,7 +384,8 @@ describe('repairDays', () => {
       );
       expect(result.issues).toEqual([]);
       expect(result.ids[0]).toHaveLength(3);
-      expect(seen(result)?.time).toBe('10:30');
+      // before or after the museum
+      expect(['09:00', '10:30']).toContain(seen(result)?.time);
       expect(seen(result)?.tags).toEqual(['outdoor']);
     });
   });

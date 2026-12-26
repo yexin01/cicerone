@@ -512,6 +512,11 @@ describe('a destination that is not on the map', () => {
     );
   });
 
+  it('is not said to be misspelled when the map did not answer', async () => {
+    const { changeSummary } = await planned(failingPlaces());
+    expect(changeSummary).toBe('Planned 2 stops over 1 day.');
+  });
+
   it('is no reason for anything when its places were found', async () => {
     const found = ['Old Harbor Museum', 'Hill Fort'].map((name, i) => ({ name, location: near(i / 100, 0) }));
     const { itinerary, changeSummary } = await planned(fakePlaces(found));

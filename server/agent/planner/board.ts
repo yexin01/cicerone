@@ -584,7 +584,9 @@ export function repairDays(
     const rest = out ? without(day, out.id) : day;
     if (trials.exhausted() || visits(rest) >= rules.maxStops) return undefined;
     const cost = dayCost(day, rules);
-    const order = withStop(rest, stop).find((next) => trials.costOf(next) <= cost);
+    const works = (next: DayPlan) => trials.costOf(next) <= cost;
+    let order = withStop(rest, stop).find(works);
+    if (!order && lossOf(rules, stop) > LEAST_LOSS) order = [rebuilt(insert(rest, stop, 0))].find(works);
     return order && settle(order, rules, legs);
   };
 
@@ -669,7 +671,8 @@ export function repairNotes(
   const shortened = new Set<number>();
   for (const { dayNumber, date, activities } of drafted) {
     const weekday = weekdayName(date);
-    const full = days.some((day) => day.dayNumber === dayNumber && visits(day) >= rules.maxStops);
+    // with more must-sees than that on it, the day does not keep to the number
+    const full = days.some((day) => day.dayNumber === dayNumber && visits(day) === rules.maxStops);
     for (const stop of activities) {
       const { id, title, durationMinutes } = stop;
       const now = homes.get(id);
