@@ -3,7 +3,7 @@
  * repair. The model proposes; code and provider data decide.
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
-import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
+import { dateRange, haversineMeters, legPreferences } from '../../../shared/engine/index.ts';
 import { countLabel } from '../../../shared/format.ts';
 import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
@@ -25,7 +25,6 @@ import { runClock, tolerate } from './async.ts';
 import { createLegBook, issuesOf, orderDay, repairDays, settle, type LegBook, type Rules } from './board.ts';
 import {
   languageCode,
-  legPreferences,
   readRequest,
   requireRealDates,
   travelDayWindow,

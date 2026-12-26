@@ -11,7 +11,7 @@ import { estimateLegOptions } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
 import { dayEndMinutes, isFixedActivity, timelineStarts } from '../../../shared/engine/schedule.ts';
 import { normalizeTime, tryParseTime } from '../../../shared/engine/time.ts';
-import { pickDefaultOption } from '../../../shared/engine/transport.ts';
+import { legPreferences, pickDefaultOption } from '../../../shared/engine/transport.ts';
 import {
   ARRIVAL_BUFFER_MINUTES,
   departureLimit,
@@ -77,6 +77,7 @@ export function locate(trip: Itinerary, activityId: string): Located | null {
 
 /** Fills journeys that have no travel data with straight-line estimates, for checking only. */
 export function withEstimatedLegs(trip: Itinerary, preferences: TravelPreferences): Itinerary {
+  const modes = legPreferences(preferences, trip.logistics.arrival.type);
   return {
     ...trip,
     days: trip.days.map((day) => ({
@@ -85,7 +86,7 @@ export function withEstimatedLegs(trip: Itinerary, preferences: TravelPreference
         const next = day.activities[i + 1];
         if (activity.leg?.options.length || !next?.coordinates || !activity.coordinates) return activity;
         const options = estimateLegOptions(activity.coordinates, next.coordinates);
-        const selected = pickDefaultOption(options, preferences);
+        const selected = pickDefaultOption(options, modes);
         return { ...activity, leg: { options, ...(selected ? { selectedOptionId: selected.id } : {}) } };
       }),
     })),
