@@ -237,6 +237,34 @@ describe('refineTrip: scope and checks', () => {
     expect(result.itinerary.days[0]).toEqual(trip.days[0]);
   });
 
+  it('goes on doubting a stop of that day that nobody could confirm', async () => {
+    const doubt = {
+      code: 'unverified_place' as const,
+      severity: 'warn' as const,
+      message: 'We could not confirm this place. Check it before you go.',
+    };
+    const doubted: Itinerary = {
+      ...trip,
+      days: trip.days.map((d) => ({
+        ...d,
+        activities: d.activities.map((a) =>
+          a.title === 'Roman Forum'
+            ? {
+                ...a,
+                title: 'Secret Garden',
+                place: undefined,
+                verification: 'unverified',
+                warnings: [doubt],
+              }
+            : a,
+        ),
+      })),
+    };
+    const { deps } = editing([edit('retime', idOf('Colosseum'), { startTime: '11:00' })]);
+    const { itinerary } = await refine({ itinerary: doubted, instruction: 'later' }, { deps });
+    expect(stopNamed(itinerary, 'Secret Garden').warnings).toContainEqual(doubt);
+  });
+
   it('does not add a stop that is already in the trip, or one in another city', async () => {
     const places = fakePlaces([
       ...romePlaces(),

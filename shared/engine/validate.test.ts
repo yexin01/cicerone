@@ -171,6 +171,24 @@ describe('places and distances', () => {
     expect(Object.keys(result.byActivity)).toEqual(['venue']);
   });
 
+  it('keeps what a check said about a place: that is more than that none is set', () => {
+    const missing = { code: 'unverified_place' as const, severity: 'warn' as const, message: 'Not found.' };
+    const unsure = { ...missing, severity: 'info' as const, message: 'Maybe another one.' };
+    const result = check([
+      act('missing', '09:00', { warnings: [missing] }),
+      act('unsure', '11:00', { ...verified, verification: 'ambiguous', warnings: [unsure] }),
+      act('found', '13:00', { ...verified, warnings: [missing] }),
+      // the engine's own words, about a title that has changed since
+      act('renamed', '15:00', { warnings: [{ ...unsure, message: '"Old name" has not been matched.' }] }),
+    ]);
+    expect(result.byActivity['missing']).toEqual([missing]);
+    expect(result.byActivity['unsure']).toEqual([unsure]);
+    expect(result.byActivity['found']).toBeUndefined();
+    expect(result.byActivity['renamed']?.map((w) => w.message)).toEqual([
+      expect.stringContaining('"renamed"'),
+    ]);
+  });
+
   it('flags walks longer than the limit, even when a model claimed they were short', () => {
     const a = at('a', '09:00', 43.77, { leg: leg(option('walk', 10, { source: 'llm' })) });
     const far = check([a, at('b', '12:00', 43.81)]);

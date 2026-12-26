@@ -86,6 +86,8 @@ async function lookAt(
           place: placeRef(found.place, activity.title),
           coordinates: found.place.location,
           verification: found.confidence === 'verified' ? 'verified' : 'ambiguous',
+          // that it could not be found, or not be looked up, was true until now
+          warnings: activity.warnings?.filter((w) => w.code !== 'unverified_place'),
         },
         details: found.details,
         unconfirmed: found.confidence === 'ambiguous' ? 'ambiguous' : undefined,

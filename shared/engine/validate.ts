@@ -40,7 +40,7 @@ import { getSelectedOption, walkLimitMinutes } from './transport.ts';
 export interface ValidationContext {
   /**
    * Opening hours by `activity.place.id`. Where none are given, a `closed` warning already on the
-   * activity (verified earlier) is carried forward rather than lost.
+   * activity (verified earlier) is carried forward rather than lost, as is a doubt about its place.
    */
   hoursByPlaceId?: Record<string, OpeningHours | undefined>;
   /** Overrides `itinerary.preferences` field by field. */
@@ -328,7 +328,15 @@ function checkHours(
 
 function checkVenues(activities: Activity[], warn: Warn): void {
   for (const activity of activities) {
-    if (!VENUE_TYPES.has(activity.type) || activity.place || activity.verification === 'verified') continue;
+    if (activity.verification === 'verified') continue;
+    // "looked for and not found" or "maybe another one" was said by a check; a note on a stop without
+    // a place is this one's own
+    const known = activity.warnings?.find((w) => w.code === 'unverified_place');
+    if (known && (activity.place || known.severity !== 'info')) {
+      warn(activity.id, known);
+      continue;
+    }
+    if (!VENUE_TYPES.has(activity.type) || activity.place) continue;
     warn(activity.id, {
       code: 'unverified_place',
       severity: 'info',
