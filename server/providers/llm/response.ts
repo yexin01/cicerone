@@ -132,6 +132,15 @@ const BROKEN = new Set<FinishReason>([
   FinishReason.MALFORMED_RESPONSE,
 ]);
 
+/** Now and then a model writes its call into the text, as code, instead of making it. */
+const WRITTEN_CALLS = [
+  '```tool_code',
+  '```tool_call',
+  '```pythonprint(default_api',
+  'print(default_api',
+  'default_api',
+];
+
 /** An empty object or a bare empty string carries nothing; anything else (a signature) is kept. */
 const isNoise = (part: Part) => {
   const keys = Object.keys(part);
@@ -153,6 +162,20 @@ export function createTurnCollector(): TurnCollector {
   let finishReason: FinishReason | undefined;
   let usage: LlmUsage | undefined;
   let blocked = false;
+  /** The beginning, as long as it can still become a call written as code. */
+  let held: string | undefined = '';
+  let isCode = false;
+
+  const pass = (delta: string): string => {
+    if (held === undefined) return isCode ? '' : delta;
+    held += delta;
+    const start = held.replace(/\s+/g, '');
+    isCode = WRITTEN_CALLS.some((call) => start.startsWith(call));
+    if (!isCode && !finishReason && WRITTEN_CALLS.some((call) => call.startsWith(start))) return '';
+    const opening = held;
+    held = undefined;
+    return isCode ? '' : opening;
+  };
 
   return {
     add(response) {
@@ -176,7 +199,7 @@ export function createTurnCollector(): TurnCollector {
         else if (part.text && !part.thought) delta += part.text;
       }
       text += delta;
-      return delta;
+      return pass(delta);
     },
 
     finish({ streamed }) {
@@ -185,6 +208,8 @@ export function createTurnCollector(): TurnCollector {
         throw new Failure('bad_reply', { detail: `finishReason ${finishReason}` });
       }
       if (streamed && !finishReason) throw new Failure('truncated');
+      if (isCode && calls.length === 0) throw new Failure('bad_reply', { detail: 'call written as text' });
+      if (isCode) text = '';
       if (!text && calls.length === 0) {
         throw new Failure(finishReason === FinishReason.MAX_TOKENS ? 'out_of_tokens' : 'empty');
       }
