@@ -274,6 +274,8 @@ export const VerifyRequestSchema = z.object({
   itinerary: ItinerarySchema,
   /** Only these stops are looked up and reported; the rest of the trip is context. Default all. */
   activityIds: z.array(z.string()).max(1000).optional(),
+  /** With `activityIds`: look for the stay as well. Without them that is always done. */
+  stay: z.boolean().optional(),
 });
 export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
 
@@ -298,8 +300,12 @@ export const VerifyResponseSchema = z.object({
   checkedAt: z.string(),
   /** Set only when every place in the trip was looked up in this run: copy to `itinerary.verifiedAt`. */
   verifiedAt: z.string().optional(),
-  /** A Google hotel's position as read in this run: copy to `itinerary.logistics.accommodation`. */
+  /**
+   * Where the stay is, as read or found in this run: copy to `itinerary.logistics.accommodation`,
+   * with the place it was found to be.
+   */
   stayCoordinates: LatLngSchema.optional(),
+  stayPlace: PlaceRefSchema.optional(),
   provider: z.string(),
 });
 export type VerifyResponse = z.infer<typeof VerifyResponseSchema>;

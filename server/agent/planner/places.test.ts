@@ -26,6 +26,7 @@ import {
   stopNamed,
   stopsOf,
   testDeps,
+  titlesOf,
 } from './testkit.ts';
 
 const slug = (text: string) => text.toLowerCase().replace(/\W+/g, '-');
@@ -442,6 +443,54 @@ describe('research from the encyclopaedia and the guide', () => {
     expect(search).toEqual(['sights']);
     expect(summary).toEqual(['Rome']);
   });
+});
+
+describe('a hotel that was only typed in', () => {
+  const stayingAt = (name: string, address = '') => ({
+    arrival: { type: 'flight' as const, location: '', time: '' },
+    departure: { type: 'flight' as const, location: '', time: '' },
+    accommodation: { name, address },
+  });
+  /** The shortest walk between them, but not the shortest way there from a hotel by the Colosseum. */
+  const DRAFTED = ['Spanish Steps', 'Pantheon', 'Trevi Fountain', 'Colosseum'];
+  const hotels = [
+    { name: 'Hotel Aurora', location: near(-0.0085, 0.0165), types: ['lodging'], address: 'Via Labicana 9' },
+  ];
+  const planned = async (name: string, options: Parameters<typeof fakePlaces>[1] = {}) => {
+    const llm = scriptedModel(drafts([DRAFTED.map((title) => stop(title))]));
+    const places = fakePlaces([...romePlaces(), ...hotels], options);
+    return (await plan({ logistics: stayingAt(name) }, { deps: testDeps({ llm, places }) })).itinerary;
+  };
+
+  it('is found on the map, and the day leads from there and back', async () => {
+    const itinerary = await planned('Hotel Aurora');
+    expect(itinerary.logistics.accommodation).toEqual({
+      name: 'Hotel Aurora',
+      address: '',
+      coordinates: hotels[0]?.location,
+      place: { provider: 'mock', id: 'id-hotel-aurora', name: 'Hotel Aurora', address: 'Via Labicana 9' },
+    });
+    expect(titlesOf(itinerary)).toEqual([['Pantheon', 'Spanish Steps', 'Trevi Fountain', 'Colosseum']]);
+  });
+
+  it('keeps no more of a Google hotel than its id', async () => {
+    const { accommodation } = (await planned('hotel aurora', { provider: 'google' })).logistics;
+    expect(accommodation).toEqual({
+      name: 'hotel aurora',
+      address: '',
+      coordinates: hotels[0]?.location,
+      place: { provider: 'google', id: 'id-hotel-aurora', name: 'hotel aurora' },
+    });
+  });
+
+  it.each(['Hotel Boreale', 'our Airbnb', ''])(
+    'stays as it was typed when nobody knows it: "%s"',
+    async (name) => {
+      const itinerary = await planned(name);
+      expect(itinerary.logistics.accommodation).toEqual({ name, address: '' });
+      expect(titlesOf(itinerary)).toEqual([DRAFTED]);
+    },
+  );
 });
 
 describe('a hotel picked from Google', () => {

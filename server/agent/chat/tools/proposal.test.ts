@@ -465,6 +465,27 @@ describe('propose_changes', () => {
     expect(op?.patch.logistics?.arrival).toEqual(itinerary.logistics.arrival);
   });
 
+  it('finds a changed accommodation by its name, and keeps no more than the id of a Google place', async () => {
+    const zeta = {
+      ...summary('ChIJzeta', 'Hotel Zeta Roma'),
+      provider: 'google' as const,
+      types: ['lodging'],
+    };
+    const places = stubPlaces({ search: () => [zeta] }).provider;
+    const h = setup({ ...places, id: 'google' }, 'we now stay at Hotel Zeta');
+    await h.call('propose_changes', {
+      summary: 'New hotel',
+      ops: [{ op: 'update_trip', patch: { logistics: { accommodation: { name: 'Hotel Zeta' } } } }],
+    });
+    const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
+    expect(op?.patch.logistics?.accommodation).toEqual({
+      name: 'Hotel Zeta',
+      address: '',
+      coordinates: zeta.location,
+      place: { provider: 'google', id: 'ChIJzeta' },
+    });
+  });
+
   it('computes the warnings the trip would have, including closures', async () => {
     const places = stubPlaces({
       search: () => [summary('mock:shut', 'Shut Museum')],

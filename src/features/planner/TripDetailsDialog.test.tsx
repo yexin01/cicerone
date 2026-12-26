@@ -68,6 +68,26 @@ describe('TripDetailsDialog', () => {
     expect(useTripsStore.getState().history['trip-florence']?.past).toHaveLength(1);
   });
 
+  it.each([
+    ['drops a position that was found by the address, with the address', undefined],
+    ['keeps the position of a chosen place', { provider: 'osm' as const, id: 'osm:node/7', name: 'Anna' }],
+  ])('%s', async (_name, place) => {
+    const coordinates = { lat: 43.7687, lng: 11.2531 };
+    const accommodation = { name: 'Anna', address: 'Lungarno 1', coordinates, ...(place ? { place } : {}) };
+    const { logistics } = trip();
+    resetDataLayer();
+    useTripsStore.getState().createTrip(sampleItinerary({ logistics: { ...logistics, accommodation } }));
+
+    const { user, dialog } = open();
+    await user.type(dialog.getByRole('textbox', { name: /Address/ }), '2');
+    await user.click(dialog.getByRole('button', { name: 'Save details' }));
+    expect(trip().logistics.accommodation).toEqual({
+      name: 'Anna',
+      address: 'Lungarno 12',
+      ...(place ? { place, coordinates } : {}),
+    });
+  });
+
   it('does not save without a first day', async () => {
     const { user, dialog, onClose } = open();
     await user.clear(dialog.getByLabelText('Start date'));

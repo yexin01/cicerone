@@ -4,14 +4,7 @@
  */
 import type { GenerateRequest } from '../../../shared/api.ts';
 import { dateRange, haversineMeters } from '../../../shared/engine/index.ts';
-import type {
-  ActivityWarning,
-  DailyWeather,
-  DayPlan,
-  Itinerary,
-  LatLng,
-  TripLogistics,
-} from '../../../shared/schemas.ts';
+import type { ActivityWarning, DailyWeather, DayPlan, Itinerary } from '../../../shared/schemas.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError } from '../../lib/errors.ts';
 import { stableId } from '../../lib/hash.ts';
@@ -58,8 +51,9 @@ import { judge } from './judge.ts';
 import { CAPS, LIMITS, type Limits } from './limits.ts';
 import { emptyDays, findProblems, repairWithModel } from './modelRepair.ts';
 import { researchSources, researchTrip, type Research } from './research.ts';
-import { createResolver, readStay, tripStopFinder, type Resolver } from './resolve.ts';
+import { createResolver, tripStopFinder } from './resolve.ts';
 import { fileStop } from './schedule.ts';
+import { locateStay } from './stay.ts';
 import { stageEvents, type PlanEmit } from './stages.ts';
 import { cleanName, includesPlaceName } from './text.ts';
 
@@ -184,6 +178,15 @@ export async function generateTrip(
     await progress(`Found ${found} of ${count(wishes.length, 'place')} you named`);
   }
 
+  // a few lookups, one after another: they are done by the time the days are written
+  const staying = locateStay(deps, resolver, input.logistics.accommodation, {
+    destination: destination.places[0]?.name ?? destination.name,
+    near: destination.center,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(limits.wishesMs)]),
+  });
+  // a run that fails before anyone waits for it leaves nothing behind
+  staying.catch(() => undefined);
+
   const drafting: DraftContext = { llm, request, research, currency, dates, limits, within, signal };
   const draft: TripOutline = await stage('draft', `Drafting ${count(dates.length, 'day')}`, async () => {
     const outline = await waiting('Still working on the outline', limits.progressEveryMs, () =>
@@ -240,7 +243,8 @@ export async function generateTrip(
   );
   const route = createRouter(legs, signal);
   const rules = planRules(request, plan);
-  const stay: LatLng | undefined = input.logistics.accommodation.coordinates;
+  const accommodation = await staying;
+  const stay = accommodation.coordinates;
   /** A day in another city starts and ends there, wherever the trip's one hotel is. */
   const inOrder = (day: DayPlan) => {
     const middle = middleOf(day);
@@ -262,7 +266,7 @@ export async function generateTrip(
     totalBudget: request.budget ?? 0,
     currency,
     days,
-    logistics: await freshStay(deps, resolver, input.logistics),
+    logistics: { ...input.logistics, accommodation },
     wishlist: input.wishlist ?? [],
     startDate: input.startDate,
     durationDays: input.durationDays,
@@ -385,23 +389,6 @@ export async function generateTrip(
     ],
     grounding: research.grounded?.grounding,
   });
-}
-
-/**
- * `verifiedAt` will also date a Google hotel's position, so it is read again like every other place,
- * or left out.
- */
-async function freshStay(
-  deps: AppDeps,
-  resolver: Resolver,
-  logistics: TripLogistics,
-): Promise<TripLogistics> {
-  if (logistics.accommodation.place?.provider !== 'google') return logistics;
-  const position = await readStay(deps, resolver, logistics.accommodation);
-  const accommodation = { ...logistics.accommodation };
-  delete accommodation.coordinates;
-  if (position) accommodation.coordinates = position;
-  return { ...logistics, accommodation };
 }
 
 const currencyOf = (research: Research) => {
