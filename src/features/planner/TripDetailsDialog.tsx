@@ -81,7 +81,11 @@ function DetailsForm({ tripId, trip, onClose }: TripDetailsDialogProps & { trip:
       <form id={formId} onSubmit={save} noValidate className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-start gap-x-3 gap-y-4">
-            <Field label="Start date" error={attempted ? problem : undefined} className="min-w-44 flex-1">
+            <Field
+              label="Start date"
+              error={attempted ? problem : undefined}
+              className="min-w-[min(11rem,100%)] flex-1"
+            >
               <DateInput value={details.startDate} onValueChange={(startDate) => change({ startDate })} />
             </Field>
             <Stepper

@@ -45,7 +45,7 @@ export function WhereWhen({ form }: { form: FormApi }) {
           />
         </div>
         <div className="flex flex-wrap items-start gap-4">
-          <div data-field="startDate" className="min-w-44 flex-1">
+          <div data-field="startDate" className="min-w-[min(11rem,100%)] flex-1">
             {flexible ? (
               <Field label="Month" error={errors.month}>
                 <Select

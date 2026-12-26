@@ -298,7 +298,8 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
       {shown.days.length > 1 || ownHistory ? (
         <div
           className={cn(
-            'sticky z-(--z-raised) flex items-stretch border-b border-border bg-background',
+            // pinned only where it leaves room to read: not on a phone held sideways, nor with large text
+            '[@media(min-height:30rem)]:sticky z-(--z-raised) flex items-stretch border-b border-border bg-background',
             workspace ? 'top-0' : 'top-(--header-height)',
           )}
         >

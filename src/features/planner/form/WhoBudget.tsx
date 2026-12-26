@@ -21,7 +21,7 @@ export function WhoBudget({ form }: { form: FormApi }) {
             onValueChange={(travelers) => change(chooseTravelers(draft, travelers))}
           />
         </div>
-        <div className="flex min-w-44 flex-1 flex-col gap-1.5">
+        <div className="flex min-w-[min(11rem,100%)] flex-1 flex-col gap-1.5">
           <Field label="Who is going">
             <Select
               value={preferences.companions ?? ''}

@@ -45,7 +45,7 @@ export function ContinuePlanning() {
     >
       <ul className="grid gap-3 sm:grid-cols-3">
         {recent.map(({ entry: { id, trip }, phase }) => (
-          <li key={id}>
+          <li key={id} className="min-w-0">
             <Card interactive className="relative flex h-full overflow-hidden sm:flex-col">
               <TripCover
                 destination={trip.destination}
