@@ -197,9 +197,10 @@ These come from the providers' terms; this is a description, not legal advice.
 
 ## Known limits
 
-- The tests use stand-ins for Gemini, Google and the open-data services, so they cannot notice when one
-  of those changes. The Google mode has never run with real keys, its map and UI Kit under the
-  Content-Security-Policy included.
+- The automated tests use stand-ins for Gemini, Google and the open-data services: they cannot tell
+  whether the real ones answer as expected, or when one of them changes. `npm run smoke:live` can.
+  The Google mode has never run with real keys, its map and UI Kit under the Content-Security-Policy
+  included.
 - Accounts, sync and short links have never run against a real Supabase project.
 - A link carries the whole trip in its address, so a long trip makes a long link; some chat apps
   cut it. Send a file, or use a short link.
