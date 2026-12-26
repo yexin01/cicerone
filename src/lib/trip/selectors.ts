@@ -1,5 +1,6 @@
 /** Pure questions about a trip that more than one screen asks. */
 
+import { centroid } from '../../../shared/engine/geo.ts';
 import { timelineStarts } from '../../../shared/engine/schedule.ts';
 import {
   MINUTES_PER_DAY,
@@ -9,7 +10,7 @@ import {
   todayInTimeZone,
   tryParseTime,
 } from '../../../shared/engine/time.ts';
-import type { Activity, ActivityType, DayPlan, Itinerary } from '../../../shared/schemas.ts';
+import type { Activity, ActivityType, DayPlan, Itinerary, LatLng } from '../../../shared/schemas.ts';
 
 export const DAY_COLOR_COUNT = 8;
 
@@ -110,6 +111,12 @@ export const nextStop = (itinerary: Itinerary, activityId: string) => neighbour(
 export function locatedStops(itinerary: Itinerary, dayNumber?: number): Stop[] {
   const stops = dayNumber === undefined ? allStops(itinerary) : stopsForDay(itinerary, dayNumber);
   return stops.filter((s) => s.activity.coordinates !== undefined);
+}
+
+/** Where to look for a place of a day: the middle of its stops, otherwise the trip's center. */
+export function searchCentre(itinerary: Itinerary, dayNumber: number | undefined): LatLng | undefined {
+  const stops = dayNumber === undefined ? [] : locatedStops(itinerary, dayNumber);
+  return centroid(stops.flatMap((s) => s.activity.coordinates ?? [])) ?? itinerary.center ?? undefined;
 }
 
 export function tripDateRange(itinerary: Itinerary): { start: string; end: string } | null {

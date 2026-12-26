@@ -235,15 +235,22 @@ describe('TripMap on OpenStreetMap', () => {
     expect(ui().focusRequest?.activityId).toBe('boboli');
   });
 
-  it('says which stops are missing and finds them', async () => {
-    const trip = sampleItinerary();
+  /** "Find this place" for the lunch of day 1, which has no position. */
+  const findLunch = async (trip = sampleItinerary()) => {
     delete trip.days[0]!.activities[1]!.coordinates;
     open({ trip });
     await userEvent.click(await screen.findByRole('button', { name: /1 stop not on the map/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Find this place: Trattoria Mario' }));
-    const dialog = screen.getByRole('dialog', { name: /Trattoria Mario/ });
-    await userEvent.type(within(dialog).getByRole('combobox'), 'Market');
-    await userEvent.click((await within(dialog).findAllByRole('option'))[0]!);
+    return screen.getByRole('dialog', { name: /Trattoria Mario/ });
+  };
+
+  it('says which stops are missing and finds them', async () => {
+    const dialog = await findLunch();
+    // Looked up by its name at once, and only a real place will do.
+    expect(within(dialog).getByRole('combobox')).toHaveValue('Trattoria Mario');
+    const options = await within(dialog).findAllByRole('option');
+    expect(within(dialog).queryByRole('option', { name: /^Use / })).not.toBeInTheDocument();
+    await userEvent.click(options[0]!);
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const stop = useTripsStore.getState().trips[TRIP]?.days[0]?.activities[1];
@@ -253,7 +260,42 @@ describe('TripMap on OpenStreetMap', () => {
     expect(useTripsStore.getState().lastUndoLabel(TRIP)).toMatch(/Trattoria Mario/);
   });
 
-  it('shows suggestions until their source clears them, and adds one to a day', async () => {
+  it('looks for a missing stop where its day takes place, not around the middle of the trip', async () => {
+    let near: string | null = null;
+    server.use(
+      http.get(url(API_PATHS.placesAutocomplete), ({ request }) => {
+        near = new URL(request.url).searchParams.get('lat');
+        return HttpResponse.json({ provider: 'osm', suggestions: [] });
+      }),
+    );
+    const trip = sampleItinerary();
+    trip.center = { lat: 41.9, lng: 12.5 };
+    await findLunch(trip);
+    await waitFor(() => expect(Number(near)).toBeCloseTo(43.77, 1));
+  });
+
+  it('looks a position up once, and says so when there is none', async () => {
+    let lookups = 0;
+    server.use(
+      http.get(url(API_PATHS.placesAutocomplete), () =>
+        HttpResponse.json({
+          provider: 'osm',
+          suggestions: [{ provider: 'osm', placeId: 'osm:way/7', primaryText: 'Da Mario' }],
+        }),
+      ),
+      http.get(url(API_PATHS.placesDetails), () => {
+        lookups += 1;
+        return HttpResponse.json({ error: 'not_found' }, { status: 404 });
+      }),
+    );
+    const dialog = await findLunch();
+    await userEvent.click(await within(dialog).findByRole('option', { name: /^Da Mario/ }));
+    expect(await within(dialog).findByText(/position could not be found/)).toBeVisible();
+    expect(lookups).toBe(1);
+    expect(useTripsStore.getState().canUndo(TRIP)).toBe(false);
+  });
+
+  it('shows suggestions until their source clears them, and adds one where it fits the day', async () => {
     open();
     await pin('Day 1, stop 1: Duomo');
     const market = placeSummary({ name: 'Mercato Centrale' });
@@ -265,8 +307,13 @@ describe('TripMap on OpenStreetMap', () => {
     await userEvent.click(within(card(/Mercato Centrale/)).getByRole('button', { name: /Add to day/ }));
     const dialog = screen.getByRole('dialog', { name: 'Add Mercato Centrale' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add to plan' }));
-    const added = useTripsStore.getState().trips[TRIP]?.days[0]?.activities.at(-1);
-    expect(added).toMatchObject({ title: 'Mercato Centrale', place: { id: market.id } });
+    const stops = useTripsStore.getState().trips[TRIP]!.days[0]!.activities;
+    // Next to the lunch, and not after everything else at the other end of town.
+    expect(stops.at(-1)?.id).toBe('uffizi');
+    expect(stops.find((a) => a.title === 'Mercato Centrale')).toMatchObject({
+      type: 'shopping',
+      place: { id: market.id },
+    });
 
     act(() => ui().clearPreviewPlaces('search'));
     expect(screen.queryByRole('button', { name: /^Search result/ })).not.toBeInTheDocument();
@@ -419,7 +466,9 @@ describe('TripMap on Google Maps', () => {
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Name for this stop/ }), 'Dinner');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add to plan' }));
 
-    const added = useTripsStore.getState().trips[TRIP]?.days[0]?.activities.at(-1);
+    const added = useTripsStore
+      .getState()
+      .trips[TRIP]?.days[0]?.activities.find((a) => a.place?.id === 'ChIJ9');
     expect(added).toMatchObject({ title: 'Dinner', place: { provider: 'google', id: 'ChIJ9' } });
     expect(added?.location).not.toBe(found.address);
     expect(JSON.stringify(added)).not.toContain('Zà Zà');
