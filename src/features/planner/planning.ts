@@ -11,6 +11,7 @@ import type { GroundingInfo } from '../../../shared/api.ts';
 import { getProfileForRequest } from '../../lib/stores/profile.ts';
 import { clearDraft, loadDraft, saveDraft } from './draft.ts';
 import { effective, profileForRequest, toTripInput, type PlannerDraft } from './model.ts';
+import { holdWhilePlanning } from './otherTab.ts';
 import type { WishlistItem } from '../../../shared/schemas.ts';
 
 export interface PlanReport {
@@ -36,10 +37,12 @@ export const usePlanReports = create<ReportsState>()((set) => ({
 
 function settle(run: PlanRun<GenerateInput>): void {
   const draft = loadDraft();
-  // Edits made while the plan was being written are the start of the next one. (A retry plans the
-  // same request again, so the revision it came from still counts.)
-  if (run.status === 'succeeded' && draft.revision === requested) clearDraft();
-  else if (draft.submitted !== undefined) saveDraft({ ...draft, submitted: undefined });
+  // Whatever was filled in while the plan was being written, here or in another tab, is the start of
+  // the next one and does not say that it was sent off.
+  if (draft.submitted === requested) {
+    if (run.status === 'succeeded') clearDraft();
+    else saveDraft({ ...draft, submitted: undefined });
+  }
 
   const path = window.location.pathname;
   if (run.status === 'failed' && path !== '/plan') {
@@ -73,9 +76,12 @@ function watch(): void {
   // Runs inside the store's update, so it is done before any screen reacts to the result.
   useGenerationStore.subscribe(({ generation }, { generation: before }) => {
     if (!generation || generation.status === before?.status) return;
-    // also when it is tried again: without an outcome, the next page load says it was cut off
-    if (generation.status === 'running') saveDraft({ ...loadDraft(), submitted: requested });
-    else if (before?.status === 'running') settle(generation);
+    if (generation.status === 'running') {
+      holdWhilePlanning();
+      // also when it is tried again: without an outcome, the next page load says it was cut off
+      const draft = loadDraft();
+      if (draft.revision === requested) saveDraft({ ...draft, submitted: requested });
+    } else if (before?.status === 'running') settle(generation);
   });
 }
 

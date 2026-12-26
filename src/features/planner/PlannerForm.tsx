@@ -38,6 +38,7 @@ import {
   type Overrides,
   type PlannerDraft,
 } from './model.ts';
+import { useUnfinishedPlan } from './otherTab.ts';
 import { startPlanning } from './planning.ts';
 import { chosenWishlist, sortForDestination, useSavedPlaces } from './savedPlaces.ts';
 import { needsSummary, placesSummary, requestSentence, staySummary, travelSummary } from './summary.ts';
@@ -100,8 +101,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
   // a booking for another day than the one chosen: said for as long as that day stays chosen
   const [otherDay, setOtherDay] = useState<{ note: string; chosen: string } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  // A plan sent from here that has no outcome was cut off, by a reload for instance.
-  const [interrupted, setInterrupted] = useState(() => draft.submitted !== undefined && !notice);
+  const { unfinished, forget } = useUnfinishedPlan(draft.submitted !== undefined && !notice);
 
   const { status, canPlan, authRequired } = useCapabilities();
   const signedOut = useSession().status === 'signed-out';
@@ -187,7 +187,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
   const restore = () => {
     const earlier = DraftSchema.safeParse(replaced);
     if (!earlier.success) return;
-    replace({ ...earlier.data, intake: undefined, submitted: undefined });
+    replace({ ...earlier.data, intake: undefined });
     setOpen(filledSections(earlier.data));
   };
 
@@ -252,16 +252,22 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
         className="flex flex-col gap-4 max-md:[&_:is(a,button,input,select,textarea)]:scroll-mb-40"
       >
         {notice}
-        {interrupted ? (
+        {unfinished ? (
           <Callout
             tone="info"
-            title="Your last plan did not finish"
+            title={
+              unfinished === 'elsewhere'
+                ? 'Another tab is planning this trip'
+                : 'Your last plan did not finish'
+            }
             onDismiss={() => {
-              setInterrupted(false);
+              forget();
               toStart();
             }}
           >
-            Your details are still here.
+            {unfinished === 'elsewhere'
+              ? 'It will be under My trips when it is done. For another trip, change the details here.'
+              : 'Your details are still here.'}
           </Callout>
         ) : null}
         <IntakeNote
