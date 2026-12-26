@@ -770,6 +770,19 @@ describe('refineTrip: what the traveler depends on', () => {
     expect((await adding('One more museum on day 2')).changeSummary).toContain(unknown);
     expect((await adding('One more museum on day 2', true)).changeSummary).not.toContain('Wheelchair');
   });
+
+  it('speaks of the new meals only: the others of the trip were looked up when it was planned', async () => {
+    const luzzi = stop('Trattoria Luzzi', { type: 'food', startTime: '19:30' });
+    const { llm } = editing([edit('add', null, { dayNumber: 2, stop: luzzi })]);
+    const profile = { ...createDefaultProfile(), preferences: { dietary: ['halal'] } };
+    const { changeSummary } = await refine(
+      { itinerary: trip, instruction: 'Dinner on day 2', profile },
+      { deps: testDeps({ llm, places: fakePlaces(romePlaces()) }) },
+    );
+    expect(changeSummary).toContain(
+      'Food for your diet is not confirmed for any new meal: ask before you go.',
+    );
+  });
 });
 
 describe('refineTrip: a stop from the imports', () => {

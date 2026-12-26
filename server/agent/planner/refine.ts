@@ -450,7 +450,7 @@ export async function refineTrip(
     preferences,
     news,
     ({ place }) => (place ? applied.details.get(place.id) : undefined),
-    'new stop',
+    'new ',
   );
   const closed = closedNotes(finished.itinerary.days, ({ id }) => applied.notes.has(id));
   const filled = toFill.every(({ dayNumber: n }) => changed.has(n));

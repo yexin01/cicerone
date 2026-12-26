@@ -33,12 +33,12 @@ function caters(dietary: readonly string[], details: PlaceDetails | undefined): 
   );
 }
 
-/** At how many of these stops nobody confirmed what the traveler depends on. */
+/** At how many of these stops nobody confirmed what the traveler depends on; `which` ones, if not all. */
 export function needsNotes(
   { mobility, dietary = [] }: TravelPreferences,
   stops: readonly Activity[],
   detailsOf: (stop: Activity) => PlaceDetails | undefined,
-  one = 'stop',
+  which: '' | 'new ' = '',
 ): string[] {
   const visits = stops.filter((a) => !STRUCTURAL.has(a.type));
   const note = (subject: string, among: Activity[], thing: string, sure: (d?: PlaceDetails) => boolean) => {
@@ -50,13 +50,18 @@ export function needsNotes(
   };
   return [
     ...(mobility === 'wheelchair'
-      ? note('Wheelchair access', visits, one, (d) => d?.accessibility?.wheelchairAccessibleEntrance === true)
+      ? note(
+          'Wheelchair access',
+          visits,
+          `${which}stop`,
+          (d) => d?.accessibility?.wheelchairAccessibleEntrance === true,
+        )
       : []),
     ...(dietary.length > 0
       ? note(
           'Food for your diet',
           visits.filter((a) => a.type === 'food'),
-          'meal',
+          `${which}meal`,
           (d) => caters(dietary, d),
         )
       : []),
