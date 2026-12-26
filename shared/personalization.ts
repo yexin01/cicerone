@@ -1,5 +1,6 @@
 /** Pure personalization maths: merging preferences, affinity scores and prompt-safe summaries. */
 
+import { EVENING_TAG } from './engine/schedule.ts';
 import { AVOID_OPTIONS, DIETARY_OPTIONS, INTEREST_OPTIONS } from './profile.ts';
 import type { MemoryItem, PreferenceSignal, TravelerProfile } from './profile.ts';
 import type { Pace, TravelPreferences } from './schemas.ts';
@@ -192,7 +193,8 @@ function itemKeys(item: { type?: string; tags?: string[] }): Map<string, number>
   if (type && !NEUTRAL_TYPES.has(type)) keys.set(type, TYPE_WEIGHT);
   for (const tag of item.tags ?? []) {
     const key = affinityKey(tag);
-    if (key && key !== '__proto__') keys.set(key, 1);
+    // the planner's own mark says when a stop is meant for, not what the traveler likes
+    if (key && key !== EVENING_TAG && key !== '__proto__') keys.set(key, 1);
   }
   return keys;
 }

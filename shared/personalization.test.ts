@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { EVENING_TAG } from './engine/schedule.ts';
 import {
   mergePreferences,
   paceSettings,
@@ -115,6 +116,13 @@ describe('updateAffinities', () => {
     const disliked = updateAffinities({}, signal('dislike', ['street_food']));
     expect(disliked['street-food']).toBe(-0.3);
     expect(updateAffinities({}, signal('removed', ['x']))['x']).toBe(-0.15);
+  });
+
+  it('learns nothing from the mark that says when a stop is meant for', () => {
+    expect(updateAffinities({}, signal('removed', ['viewpoint', EVENING_TAG], 'nature'))).toEqual({
+      viewpoint: -0.15,
+      nature: -0.075,
+    });
   });
 
   it('takes smaller steps near the limit and stays within bounds', () => {
