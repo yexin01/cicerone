@@ -52,6 +52,8 @@ export interface ChatTool {
   maxCalls: number;
   /** See `LlmToolDef.closing`. */
   closing: boolean;
+  /** Finds something out, and so belongs to what a reply stops doing when the traveler has waited enough. */
+  lookup: boolean;
   timeoutMs: number;
   /** What the traveler reads while the call runs. */
   label: (args: unknown) => string;
@@ -65,6 +67,7 @@ export function defineTool<S extends z.ZodType>(def: {
   parameters: S;
   maxCalls: number;
   closing?: boolean;
+  lookup: boolean;
   timeoutMs?: number;
   fallbackLabel: string;
   label?: (args: z.output<S>) => string;
@@ -77,6 +80,7 @@ export function defineTool<S extends z.ZodType>(def: {
     parameters: def.parameters,
     maxCalls: def.maxCalls,
     closing: def.closing ?? false,
+    lookup: def.lookup,
     timeoutMs: def.timeoutMs ?? 15_000,
     label: (raw) => {
       const args = def.parameters.safeParse(raw);
@@ -87,8 +91,10 @@ export function defineTool<S extends z.ZodType>(def: {
   };
 }
 
-/** Calls allowed in one reply across all tools. */
-export const MAX_TOOL_CALLS = 20;
+/** Look-ups allowed in one reply across all tools. */
+export const MAX_LOOKUPS = 20;
+/** From then on a reply makes do with what it has: each look-up costs another turn of the model as well. */
+export const LOOKUP_MS = 45_000;
 export const MAX_RESULT_CHARS = 9_000;
 
 function shrink(value: unknown, maxString: number, maxItems: number): unknown {
@@ -150,7 +156,7 @@ async function runGuarded(
     if (turn.signal.aborted || callSignal?.aborted) throw abortedError(err);
     if (timeout.signal.aborted) {
       turn.deps.logger.warn('chat tool timed out', { tool: tool.name });
-      return { error: 'That took too long, so it was abandoned.' };
+      return { error: 'That took too long, so it was abandoned. Do without it.', cutShort: 'Took too long' };
     }
     turn.deps.logger.warn('chat tool failed', {
       tool: tool.name,
@@ -166,9 +172,23 @@ async function runGuarded(
 
 /** The tools as the LLM provider runs them. Call once per turn: the budget lives in the closure. */
 export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmToolDef[] {
+  const started = Date.now();
   const calls = new Map<string, number>();
   const made = new Map<string, Promise<ToolResult>>();
-  let total = 0;
+  let lookups = 0;
+
+  /** The answer to a call once the reply has done enough of its kind. */
+  const refuse = (tool: ChatTool): ToolResult | undefined => {
+    const isLate = tool.lookup && Date.now() - started > LOOKUP_MS;
+    const isMany = (calls.get(tool.name) ?? 0) >= tool.maxCalls || (tool.lookup && lookups >= MAX_LOOKUPS);
+    if (!isLate && !isMany) return undefined;
+    if (!tool.lookup) return { error: 'Too many calls in this reply. Answer with what you already have.' };
+    const why = isLate ? 'There is no time left to look things up' : 'Too many look-ups';
+    return {
+      error: `${why} in this reply. Answer, or propose the change, with what you already have.`,
+      cutShort: 'Left out, to answer sooner',
+    };
+  };
 
   return tools.map((tool) => ({
     name: tool.name,
@@ -185,12 +205,10 @@ export function toLlmTools(turn: Turn, tools: ChatTool[], emit: ChatEmit): LlmTo
       const earlier = made.get(key);
       if (earlier) return { ...(await earlier), note: 'You already made this exact call in this reply.' };
 
-      const used = calls.get(tool.name) ?? 0;
-      if (used >= tool.maxCalls || total >= MAX_TOOL_CALLS) {
-        return { error: 'Too many tool calls in this reply. Answer with what you already have.' };
-      }
-      calls.set(tool.name, used + 1);
-      total += 1;
+      const refused = refuse(tool);
+      if (refused) return refused;
+      calls.set(tool.name, (calls.get(tool.name) ?? 0) + 1);
+      if (tool.lookup) lookups += 1;
 
       const work = runGuarded(turn, tool, args.data, emit, ctx.signal);
       made.set(key, work);

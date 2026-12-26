@@ -11,7 +11,7 @@ import {
 import type { RoutePoint } from '../../../types.ts';
 import { effectivePreferences } from '../prompt.ts';
 import { oneLine } from '../text.ts';
-import { findStop } from '../trip.ts';
+import { BY_MODE, findStop } from '../trip.ts';
 import { defineTool, type ChatTool, type Turn } from './turn.ts';
 
 const Endpoint = z.union([z.string().min(1).max(300), LatLngSchema]);
@@ -23,16 +23,6 @@ const Parameters = z.object({
 });
 
 const DEFAULT_MODES: TravelMode[] = ['walk', 'transit', 'drive'];
-
-/** A way of traveling in a sentence: "12 min on foot". */
-export const BY_MODE: Record<TransportOption['mode'], string> = {
-  walk: 'on foot',
-  transit: 'by public transport',
-  drive: 'by car',
-  taxi: 'by taxi',
-  bicycle: 'by bike',
-  other: 'by other means',
-};
 
 type Resolved = { point: RoutePoint; name: string } | { error: string };
 
@@ -85,6 +75,7 @@ export function travelTimeTool(turn: Turn): ChatTool {
     description: 'Travel time and distance between two stops or places, per mode.',
     parameters: Parameters,
     maxCalls: 8,
+    lookup: true,
     fallbackLabel: 'Checking travel time',
     label: ({ from, to }) => {
       const a = resolve(turn, from);

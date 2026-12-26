@@ -48,7 +48,7 @@ describe('runChat', () => {
     const seen: LlmAgentRequest[] = [];
     await run(chatRequest('hi', { itinerary: romeTrip() }), { llm: replay([finish('Hello')], seen) });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ tier: 'smart', purpose: 'chat.agent', maxSteps: 8 });
+    expect(seen[0]).toMatchObject({ tier: 'smart', thinking: 'low', purpose: 'chat.agent', maxSteps: 8 });
     expect(seen[0]?.tools.map((t) => t.name)).toEqual([
       'lookup_places',
       'check_opening',
@@ -137,6 +137,25 @@ describe('runChat', () => {
     // nothing written for the model leaks into the summaries
     expect(JSON.stringify(done)).not.toMatch(/nowhere|Invalid arguments|Unknown tool/);
     expect(text(events)).toBe('I could not work that out.');
+  });
+
+  it('says so when a look-up took too long, and not that there is none', async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider } = stubPlaces({ search: () => new Promise(() => {}) });
+      const pending = run(chatRequest('x', { itinerary: romeTrip() }), {
+        places: provider,
+        llm: scripted(async function* (_ctx, api) {
+          await api.call('lookup_places', { queries: ['a cafe'] });
+          yield 'I could not look that up.';
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const done = (await pending).filter((e) => e.type === 'tool' && e.status !== 'start');
+      expect(done).toMatchObject([{ status: 'error', summary: 'Took too long' }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('adds suggestions only when the agent offered none', async () => {

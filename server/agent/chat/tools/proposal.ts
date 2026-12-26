@@ -29,6 +29,7 @@ import {
   type Activity,
   type ActivityType,
   type ActivityWarning,
+  type DayPlan,
   type Itinerary,
   type LatLng,
   type OpeningHours,
@@ -42,6 +43,7 @@ import { throwIfAborted } from '../../../lib/errors.ts';
 import { isNamedIn } from '../../../providers/places/nameMatch.ts';
 import { LIMITS, type Limits } from '../../planner/limits.ts';
 import { CITY_RADIUS_METERS } from '../../planner/areas.ts';
+import { tolerate } from '../../planner/async.ts';
 import { unsuitable } from '../../planner/needs.ts';
 import { createResolver, type Resolver } from '../../planner/resolve.ts';
 import { townOfStay } from '../../planner/stay.ts';
@@ -49,7 +51,7 @@ import { fold, isPlaceholderName, words as placeWords } from '../../planner/text
 import { findStay } from '../../shared/stay.ts';
 import { effectivePreferences, today } from '../prompt.ts';
 import { nameWords, oneLine, words, withoutUrls } from '../text.ts';
-import { findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
+import { endOf, findStop, hoursAreOpenData, modelWarning } from '../trip.ts';
 import type { KnownPlace } from './handles.ts';
 import { defineTool, type ChatTool, type ToolResult, type Turn } from './turn.ts';
 import { placeOfDay } from './where.ts';
@@ -669,26 +671,41 @@ async function hoursFor(
   return { ...read, ...Object.fromEntries(entries) };
 }
 
-const SEVERITY = { error: 0, warn: 1, info: 2 } as const;
+interface Checked {
+  /** Said of the trip as a whole. */
+  trip: ActivityWarning[];
+  /** The days, their stops with what was found. */
+  days: DayPlan[];
+}
 
-function warningsAfter(
-  turn: Turn,
-  itinerary: Itinerary,
-  dayNumbers: number[],
-  visits: Visit[],
-  hoursByPlaceId: Record<string, OpeningHours | undefined>,
-) {
-  const openData = hoursAreOpenData(turn.deps.places);
-  const checkedNow = new Set(visits.map(({ activity }) => activity.id));
+function check(turn: Turn, itinerary: Itinerary, hoursByPlaceId: Attached['hours']): Checked {
   const result = validateItinerary(itinerary, {
     hoursByPlaceId,
     preferences: effectivePreferences(turn.req),
     now: { date: today(turn.deps, turn.req), time: turn.req.context?.localTime ?? '00:00' },
   });
-  const checked = mergeWarnings(itinerary, result);
+  return { trip: result.trip, days: mergeWarnings(itinerary, result).days };
+}
+
+const isShut = ({ warnings }: Activity) =>
+  warnings?.some((w) => w.code === 'closed' && w.severity === 'error') ?? false;
+
+/** The stops a change itself puts at closed doors. */
+function shutBy(before: Itinerary, { days }: Checked, visits: Visit[]): Activity[] {
+  const stops = (list: readonly DayPlan[]) => list.flatMap((day) => day.activities);
+  const already = new Set(stops(before.days).flatMap((a) => (isShut(a) ? a.id : [])));
+  const placed = new Set(visits.map(({ activity }) => activity.id));
+  return stops(days).filter((a) => isShut(a) && placed.has(a.id) && !already.has(a.id));
+}
+
+const SEVERITY = { error: 0, warn: 1, info: 2 } as const;
+
+function warningsAfter(turn: Turn, { trip, days }: Checked, dayNumbers: number[], visits: Visit[]) {
+  const openData = hoursAreOpenData(turn.deps.places);
+  const checkedNow = new Set(visits.map(({ activity }) => activity.id));
   const found: (ActivityWarning & { stop?: string })[] = [
-    ...result.trip,
-    ...checked.days
+    ...trip,
+    ...days
       .filter((day) => dayNumbers.includes(day.dayNumber))
       .flatMap((day) =>
         day.activities.flatMap((a) =>
@@ -711,7 +728,42 @@ function warningsAfter(
     }));
 }
 
+/** Days the model is shown as they would be. */
+const MAX_DAYS_SHOWN = 3;
+
+/** What the change comes to, so that the model can say when things are without working it out itself. */
+const scheduleAfter = ({ days }: Itinerary, changed: readonly number[]) =>
+  days
+    .filter((day) => changed.includes(day.dayNumber))
+    .slice(0, MAX_DAYS_SHOWN)
+    .map((day) => ({
+      day: day.dayNumber,
+      stops: day.activities.map((a) => `${a.time}-${endOf(a)} ${oneLine(a.title, 80)}`),
+    }));
+
 /* The tool ----------------------------------------------------------------------------------- */
+
+/** How long the card waits for the opening hours. The open map answers for one place a second. */
+const HOURS_FIRST_MS = 5_000;
+/** How often in one reply the model is asked for a better time before the traveler sees the change. */
+const MAX_SECOND_THOUGHTS = 2;
+
+/** The answer to a change that sends the traveler to closed doors. */
+function shutDoors(turn: Turn, shut: Activity[]): ToolResult {
+  const openData = hoursAreOpenData(turn.deps.places);
+  return {
+    error:
+      'The traveler has not been shown this change: it puts stops where they are closed. Propose another time, day or place if there is one. If there is none, or the traveler wants it all the same, call propose_changes again with the same edits and say so.',
+    closed: shut
+      .slice(0, 8)
+      .flatMap(({ title, warnings = [] }) =>
+        warnings
+          .filter((w) => w.code === 'closed')
+          .map((w) => ({ stop: oneLine(title, 80), message: modelWarning(w, openData) })),
+      ),
+    reason: `${oneLine(shut[0]?.title ?? '', 80)} is closed then.`,
+  };
+}
 
 function refusal(problems: Problem[]): ToolResult {
   const shown = problems.find((p) => p.shown)?.shown;
@@ -725,13 +777,16 @@ function refusal(problems: Problem[]): ToolResult {
 export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
   const dryRun = (ops: ItineraryOp[]) =>
     applyOps(itinerary, ops, { respectLocks: true, preferences: effectivePreferences(turn.req) });
+  /** The edits the model was asked to think over. The same ones again are meant. */
+  const thoughtOver = new Set<string>();
 
   return defineTool({
     name: 'propose_changes',
     description:
-      'Propose edits to the open trip for the traveler to accept or dismiss. The only way to change it. Put all related edits in one call, using the ids shown in the trip. Days are added and removed only at the end of the trip, with durationDays.',
+      'Propose edits to the open trip for the traveler to accept or dismiss. The only way to change it. Put all related edits in one call, using the ids shown in the trip. It times the changed days anew, with the travel between stops, checks the opening hours, finds the places you name, and answers with the new schedule and what does not fit. Days are added and removed only at the end of the trip, with durationDays.',
     parameters: ProposalParameters,
     maxCalls: 4,
+    lookup: false,
     // more than all lookups together may take, so that no card is followed by a failure
     timeoutMs: 50_000,
     fallbackLabel: 'Drafting changes to your plan',
@@ -758,7 +813,20 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       if (attached.problems.length > 0) return refusal(attached.problems);
 
       const { itinerary: edited, changedDayNumbers } = dryRun(draft.ops);
+      const visits = newVisits(itinerary, edited);
+      const reading = hoursFor(turn, visits, attached.hours, resolver, signal);
+      // a slow map does not hold the card up: what it says later still reaches the model
+      const early = await tolerate(() => reading, undefined, HOURS_FIRST_MS, signal);
       throwIfAborted(signal);
+
+      const edits = JSON.stringify(ops);
+      if (early && !thoughtOver.has(edits) && thoughtOver.size < MAX_SECOND_THOUGHTS) {
+        const shut = shutBy(itinerary, check(turn, edited, early), visits);
+        if (shut.length > 0) {
+          thoughtOver.add(edits);
+          return { ...shutDoors(turn, shut), newSchedule: scheduleAfter(edited, changedDayNumbers) };
+        }
+      }
 
       const rest = rationale ? oneLine(withoutUrls(rationale), 400) : '';
       const change: ProposedChange = ProposedChangeSchema.parse({
@@ -770,16 +838,14 @@ export function proposeChangesTool(turn: Turn, itinerary: Itinerary): ChatTool {
       turn.flags.proposed = true;
       await emit({ type: 'proposal', change });
 
-      // after the card, which does not need them: the open map answers for one place a second
-      const visits = newVisits(itinerary, edited);
-      const hours = await hoursFor(turn, visits, attached.hours, resolver, signal);
-
+      const checked = check(turn, edited, await reading);
       return {
         proposed: true,
         changeId: change.id,
         changedDays: changedDayNumbers,
         changes: describeOps(itinerary, change.ops).slice(0, 12),
-        warningsAfter: warningsAfter(turn, edited, changedDayNumbers, visits, hours),
+        newSchedule: scheduleAfter(edited, changedDayNumbers),
+        warningsAfter: warningsAfter(turn, checked, changedDayNumbers, visits),
         ...(attached.unverified.length > 0 ? { unverified: attached.unverified } : {}),
         ...(attached.unsuitable.length > 0 ? { notWhatTheTravelerNeeds: attached.unsuitable } : {}),
         note: 'Pending: the trip is unchanged until the traveler accepts this in the app. Do not say it is done.',
