@@ -466,6 +466,36 @@ describe('propose_changes', () => {
     expect(op?.patch.logistics?.arrival).toEqual(itinerary.logistics.arrival);
   });
 
+  it('drops the flight number when the ride home changes, not when its airport is only named in full', async () => {
+    const itinerary = romeTrip();
+    itinerary.logistics.departure = {
+      type: 'flight',
+      location: 'FCO',
+      time: '10:15',
+      address: 'Rome Fiumicino',
+      reference: 'AZ 608',
+    };
+    const change = async (departure: object) => {
+      const h = setup(undefined, 'our way home changed', itinerary);
+      await h.call('propose_changes', {
+        summary: 'New way home',
+        ops: [{ op: 'update_trip', patch: { logistics: { departure } } }],
+      });
+      const [op] = proposedOps(h) as Extract<ItineraryOp, { op: 'update_trip' }>[];
+      return op?.patch.logistics?.departure;
+    };
+    expect(await change({ location: 'CIA', time: '21:35' })).toEqual({
+      type: 'flight',
+      location: 'CIA',
+      time: '21:35',
+    });
+    expect(await change({ type: 'train' })).not.toHaveProperty('reference');
+    expect(await change({ location: 'Rome Fiumicino (FCO)', time: '11:15' })).toMatchObject({
+      address: 'Rome Fiumicino',
+      reference: 'AZ 608',
+    });
+  });
+
   it('finds a changed accommodation by its name, and keeps no more than the id of a Google place', async () => {
     const zeta = {
       ...summary('ChIJzeta', 'Hotel Zeta Roma'),
