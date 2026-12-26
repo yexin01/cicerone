@@ -1,21 +1,20 @@
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  lazy,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
-import { Button, Callout, Card, Collapsible, toast } from '../../components/ui/index.ts';
+  Button,
+  Callout,
+  Card,
+  Collapsible,
+  DialogUnavailable,
+  onDemand,
+  toast,
+} from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useProfileStore } from '../../lib/stores/profile.ts';
 import type { ImportBookingResponse } from '../../../shared/api.ts';
 import { todayInTimeZone } from '../../../shared/engine/time.ts';
 import { AuthDialog, useSession } from '../auth/index.ts';
+import type { BookingImportDialogProps } from '../import/BookingImportDialog.tsx';
 import { takeForSetup } from '../import/handoff.ts';
 import { bookingFill } from './form/booking.ts';
 import { DailyNeeds } from './form/DailyNeeds.tsx';
@@ -24,6 +23,7 @@ import type { FormApi } from './form/formApi.ts';
 import { IntakeNote } from './form/IntakeNote.tsx';
 import { MustSees, Notes, Stay } from './form/StayAndPlaces.tsx';
 import { Travel } from './form/Travel.tsx';
+import { stopAtUnfinished } from './form/unfinished.ts';
 import { WhereWhen } from './form/WhereWhen.tsx';
 import { WhoBudget } from './form/WhoBudget.tsx';
 import {
@@ -46,8 +46,9 @@ import { useDraft } from './useDraft.ts';
 
 // Loaded when first asked for. The file, not the feature's index: importing the whole index on
 // demand makes a chunk cycle and loads the inbox screens along with the dialog.
-const BookingImportDialog = lazy(() =>
-  import('../import/BookingImportDialog.tsx').then((module) => ({ default: module.BookingImportDialog })),
+const BookingImportDialog = onDemand<BookingImportDialogProps>(
+  () => import('../import/BookingImportDialog.tsx').then((module) => module.BookingImportDialog),
+  { Unavailable: ({ onOpenChange }) => <DialogUnavailable onClose={() => onOpenChange(false)} /> },
 );
 
 type SectionId = 'needs' | 'travel' | 'stay' | 'places' | 'notes';
@@ -134,15 +135,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    // "9:--" is on screen but is not a time, and would be left out of the plan without a word: the
-    // browser itself says what is missing
-    const unfinished = [...(element.current?.querySelectorAll('input') ?? [])].find(
-      (input) => input.validity.badInput,
-    );
-    if (unfinished) {
-      unfinished.reportValidity();
-      return;
-    }
+    if (stopAtUnfinished(element.current)) return;
     const current = latest.current;
     const found = validate(current, effective(current, profile, today), today);
     setAttempted(true);
@@ -151,7 +144,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
       return;
     }
     // those in the destination go first: a plan has room for only so many
-    const places = sortForDestination(saved, current.destination.name);
+    const places = sortForDestination(saved, current.destination);
     startPlanning(current, today, chosenWishlist(places, current.savedPlaces));
   };
 
@@ -385,11 +378,7 @@ export function PlannerForm({ notice }: { notice?: ReactNode }) {
           </Button>
         </div>
       </form>
-      {importing ? (
-        <Suspense fallback={null}>
-          <BookingImportDialog open onOpenChange={setImporting} onResult={takeBooking} />
-        </Suspense>
-      ) : null}
+      {importing ? <BookingImportDialog open onOpenChange={setImporting} onResult={takeBooking} /> : null}
       <AuthDialog open={signingIn} onOpenChange={setSigningIn} />
     </>
   );

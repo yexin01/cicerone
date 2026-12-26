@@ -10,7 +10,9 @@ import {
   chunk,
   collect,
   notFound,
+  quotaFailure,
   reply,
+  retryInfo,
   script,
   setup,
   textReply,
@@ -311,6 +313,54 @@ describe('agent loop', () => {
   });
 });
 
+describe('a tool that closes the answer', () => {
+  const next = (execute: Tool['execute'] = () => Promise.resolve({ shown: 1 })): Tool => ({
+    name: 'suggest_next',
+    description: 'What to ask next.',
+    parameters: z.object({ prompts: z.array(z.string()) }),
+    execute,
+    closing: true,
+  });
+  const answer = { text: 'It is sunny.' };
+  const suggest = callPart('suggest_next', { prompts: ['And tomorrow?'] }, 's1');
+  const tools = () => [weather(), next()];
+
+  it('is the end when it comes with the answer', async () => {
+    const execute = vi.fn(() => Promise.resolve({ shown: 1 }));
+    const { llm, requests } = setup(script(callTurn(answer, suggest)));
+    const events = await collect(llm.runAgent(run({ tools: [weather(), next(execute)] })));
+    expect(requests).toHaveLength(1);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(ofType(events, 'tool-result')).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      type: 'finish',
+      text: 'It is sunny.',
+      stopReason: 'complete',
+      steps: 1,
+    });
+  });
+
+  it('is the end even when the call was no good', async () => {
+    const { llm, requests } = setup(script(callTurn(answer, callPart('suggest_next', {}, 's1'))));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', stopReason: 'complete' });
+  });
+
+  it.each([
+    ['nothing has been said yet', callTurn(suggest)],
+    [
+      'another tool still has to answer',
+      callTurn(answer, callPart('get_weather', { city: 'Rome' }), suggest),
+    ],
+  ])('is not the end when %s', async (_name, turn) => {
+    const { llm, requests } = setup(script(turn, textReply('Take a hat.')));
+    const events = await collect(llm.runAgent(run({ tools: tools() })));
+    expect(requests).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', text: 'Take a hat.' });
+  });
+});
+
 describe('step limit', () => {
   it.each([
     [undefined, 8],
@@ -436,17 +486,64 @@ describe('failures and cancellation', () => {
     expect(requests[2]!.contents).toEqual(requests[1]!.contents);
   });
 
-  it('does not change model in the middle of a conversation', async () => {
-    const { llm, requests } = setup(script(rome(), notFound('gemini-helium'), textReply('other model')));
+  // its thought signatures go back with every step, and another model may refuse them
+  it.each([
+    ['missing', () => notFound('gemini-helium'), 'upstream', 1],
+    ['overloaded', () => apiError(503), 'overloaded', 3],
+    ['out of quota', () => apiError(429, 'x', [quotaFailure('9', 'PerDayPerModel')]), 'rate_limited', 1],
+  ])('does not change model in the middle of a conversation (%s)', async (_name, failure, code, attempts) => {
+    let calls = 0;
+    const { llm, requests } = setup(() => (calls++ === 0 ? rome() : failure()));
     const { error } = await outcome(llm, run());
-    expect(error).toMatchObject({ code: 'upstream' });
-    expect(requests.map((r) => r.model)).toEqual(['gemini-helium', 'gemini-helium']);
+    expect(error).toMatchObject({ code });
+    const models = Array.from({ length: 1 + attempts }, () => 'gemini-helium');
+    expect(requests.map((r) => r.model)).toEqual(models);
   });
 
-  it('can fall back before the first reply', async () => {
-    const { llm, requests } = setup(script(notFound('gemini-helium'), rome(), textReply('ok')));
+  const quota = (id: string, delay: string) => apiError(429, 'x', [quotaFailure('5', id), retryInfo(delay)]);
+
+  it('sits out a limit per minute in the middle of a conversation', async () => {
+    vi.useFakeTimers();
+    const limit = quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '41s');
+    const { llm, requests } = setup(script(rome(), limit, textReply('ok')));
+    const result = collect(llm.runAgent(run({ tier: 'smart' })));
+    await vi.advanceTimersByTimeAsync(40_900);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', steps: 2 });
+    expect(new Set(requests.map((r) => r.model)).size).toBe(1);
+  });
+
+  it('does not start a wait that cannot end in time', async () => {
+    const { llm, requests } = setup(script(rome(), quota('PerMinute', '300s')));
+    const { error } = await outcome(llm, run({ tier: 'smart' }));
+    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
+    expect(requests).toHaveLength(2);
+  });
+
+  it('invites another try when only the model of this conversation is out for the day', async () => {
+    const usedUp = quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '20s');
+    const { llm, requests } = setup(script(rome(), usedUp, rome(), textReply('ok')));
+    const { error } = await outcome(llm, run());
+    expect(error).toMatchObject({ code: 'rate_limited', retryable: true });
     await collect(llm.runAgent(run()));
-    expect(requests.map((r) => r.model)).toEqual(['gemini-helium', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+    const [first, second, third, fourth] = requests.map((r) => r.model);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+    expect(fourth).toBe(third);
+  });
+
+  it.each([
+    ['missing', [notFound('gemini-helium')]],
+    ['overloaded', [apiError(503), apiError(503)]],
+  ])('can fall back before the first reply (%s)', async (_name, failures) => {
+    const { llm, requests } = setup(script(...failures, rome(), textReply('ok')));
+    await collect(llm.runAgent(run()));
+    expect(requests.map((r) => r.model)).toEqual([
+      ...failures.map(() => 'gemini-helium'),
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen',
+    ]);
   });
 
   it('declares tools in words when the API refuses their schema', async () => {

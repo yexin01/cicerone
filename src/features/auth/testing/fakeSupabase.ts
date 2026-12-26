@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
 export const EMAIL_CODE = '123456';
+export const PASSWORD = 'correct horse';
 
 export const session = (id = 'user-a', email = 'ann@example.com'): Session => ({
   access_token: `token-of-${id}`,
@@ -41,6 +42,13 @@ export function createFakeSupabase() {
     signInWithOtp: vi.fn((_options: unknown): Promise<{ error: unknown }> => ok()),
     verifyOtp: vi.fn(({ token }: { token: string }): Promise<{ error: unknown }> => {
       if (token !== EMAIL_CODE) return Promise.resolve({ error: { code: 'otp_expired', status: 403 } });
+      emit('SIGNED_IN', session());
+      return ok();
+    }),
+    signInWithPassword: vi.fn(({ password }: { password: string }): Promise<{ error: unknown }> => {
+      if (password !== PASSWORD) {
+        return Promise.resolve({ error: { code: 'invalid_credentials', status: 400 } });
+      }
       emit('SIGNED_IN', session());
       return ok();
     }),

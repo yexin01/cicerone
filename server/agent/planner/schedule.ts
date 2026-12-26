@@ -14,6 +14,7 @@ import {
   type RetimeResult,
   SMALL_HOURS_END,
   timelineStarts,
+  tryParseTime,
 } from '../../../shared/engine/index.ts';
 import type { Activity, ActivityType, DayPlan, OpeningHours } from '../../../shared/schemas.ts';
 import type { DayWindow } from './context.ts';
@@ -47,6 +48,19 @@ const HOLDS: Partial<Record<Slot, [earliest: number, latest: number]>> = {
 export function holdFor(slot: Slot, proposed: number | undefined): number | undefined {
   const range = HOLDS[slot];
   return range && Math.min(range[1], Math.max(range[0], proposed ?? range[0]));
+}
+
+/** Files a stop under the part of the day its own time puts it in, with the hold that goes with it. */
+export function fileStop(
+  { id, type, time }: Activity,
+  { slots, holds }: { slots: Map<string, Slot>; holds: Map<string, number> },
+): void {
+  const minutes = tryParseTime(time) ?? undefined;
+  const slot = slotOf(type, minutes);
+  const hold = holdFor(slot, minutes === undefined ? undefined : onTimeline(type, minutes));
+  slots.set(id, slot);
+  if (hold === undefined) holds.delete(id);
+  else holds.set(id, hold);
 }
 
 export interface ScheduleOptions {
@@ -92,23 +106,27 @@ function retime(day: DayPlan, o: ScheduleOptions, buffer: number): RetimeResult 
   const fixed = new Set(o.fixedIds ?? []);
 
   let result = run();
-  // each pass can only push stops later, so this settles within one pass per stop
+  // each pass can only push stops later; more than two are rare, one per stop is the most it takes
   for (let pass = 0; pass <= day.activities.length; pass++) {
     let changed = false;
     let busyUntil = 0;
     const timeline = timelineStarts(result.day.activities);
     result.day.activities.forEach((activity, i) => {
-      const start = timeline[i] ?? o.window.start;
+      let start = timeline[i] ?? o.window.start;
       if (!isFixedActivity(activity) && !fixed.has(activity.id)) {
         const previous = result.day.activities[i - 1];
         let wanted = previous
-          ? Math.max(start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
+          ? Math.max(start, o.window.start, roundUpMinutes(busyUntil + legMinutes(previous) + buffer, 5))
           : start;
         const hours = o.hours(activity);
-        if (hours) wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, o.window.end);
+        if (hours) {
+          const end = latestEnd(activity, o.window);
+          wanted = openingFrom(hours, day.date, wanted, activity.durationMinutes, end);
+        }
         if (wanted > start) {
           notBefore[activity.id] = formatTime(wanted % MINUTES_PER_DAY);
           changed = true;
+          start = wanted;
         }
       }
       busyUntil = Math.max(busyUntil, start + activity.durationMinutes);
@@ -134,9 +152,11 @@ export interface Issue {
   id: string;
   kind: IssueKind;
   weight: number;
+  /** How far a stop is too late, or runs into another one. */
+  minutes: number;
 }
 
-const WEIGHTS: Record<IssueKind, number> = {
+export const ISSUE_WEIGHTS: Record<IssueKind, number> = {
   closed: 100,
   overlap: 80,
   late: 50,
@@ -152,7 +172,7 @@ export const closedAllDay = (hours: OpeningHours, date: string) =>
 /** A night out may run past the usual end of the day, but never past a departure. */
 function latestEnd(activity: Activity, window: DayWindow): number {
   if (window.cutoff !== undefined && window.cutoff <= window.end) return window.cutoff;
-  return activity.type === 'nightlife' ? (window.cutoff ?? 26 * 60) : window.end;
+  return activity.type === 'nightlife' ? (window.cutoff ?? Math.max(26 * 60, window.end)) : window.end;
 }
 
 export function dayIssues(
@@ -161,24 +181,27 @@ export function dayIssues(
 ): Issue[] {
   const fixed = new Set(o.fixedIds ?? []);
   const issues: Issue[] = [];
-  const add = (id: string, kind: IssueKind) => issues.push({ id, kind, weight: WEIGHTS[kind] });
+  const add = (id: string, kind: IssueKind, minutes = 0) =>
+    issues.push({ id, kind, weight: ISSUE_WEIGHTS[kind], minutes });
   const isFixed = (activity: Activity) => isFixedActivity(activity) || fixed.has(activity.id);
   const timeline = timelineStarts(day.activities);
   const spans = day.activities.map((activity, i) => {
     const start = timeline[i] ?? 0;
     return { activity, start, end: start + activity.durationMinutes };
   });
-  const pinned = spans.filter((s) => isFixed(s.activity));
   let busyUntil = 0;
 
-  for (const { activity, start, end } of spans) {
-    // a fixed stop may sit later in the list than the one that runs into it
-    const overlaps = start < busyUntil || pinned.some((p) => start < p.end && p.start < end);
+  for (const [i, { activity, start, end }] of spans.entries()) {
+    // the list is the order of the day: it must be over before any fixed stop further down
+    const overlap = spans
+      .slice(i + 1)
+      .reduce((most, s) => (isFixed(s.activity) ? Math.max(most, end - s.start) : most), busyUntil - start);
     busyUntil = Math.max(busyUntil, end);
     if (isFixed(activity)) continue;
 
-    if (overlaps) add(activity.id, 'overlap');
-    if (end > latestEnd(activity, o.window)) add(activity.id, 'late');
+    if (overlap > 0) add(activity.id, 'overlap', overlap);
+    const over = end - latestEnd(activity, o.window);
+    if (over > 0) add(activity.id, 'late', over);
     if (start < o.window.start) add(activity.id, 'early');
     const slot = o.slot?.(activity);
     if ((slot === 'lunch' && start > 15 * 60) || (slot === 'dinner' && start < 17 * 60 + 30)) {

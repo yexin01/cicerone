@@ -1,14 +1,14 @@
 /** What the model is told: the history it gets and the system prompt around it. */
 import { describe, expect, it } from 'vitest';
 import { act, trip } from '../../../shared/__fixtures__/builders.ts';
-import { TravelerProfileSchema } from '../../../shared/profile.ts';
+import { TravelerProfileSchema, type TravelerProfile } from '../../../shared/profile.ts';
 import type { ChatMessage } from '../../../shared/schemas.ts';
 import { createTestDeps } from '../../testing.ts';
 import { buildHistory, HISTORY_CHARS } from './history.ts';
 import { systemPrompt } from './prompt.ts';
 import { defaultSuggestions } from './suggestions.ts';
 import { chatRequest, romeTrip, stubPlaces } from './testkit.ts';
-import { readTripView } from './trip.ts';
+import { readTripView, renderTrip } from './trip.ts';
 
 const user = (text: string): ChatMessage => ({ role: 'user', text });
 const model = (text: string): ChatMessage => ({ role: 'model', text });
@@ -68,6 +68,7 @@ describe('systemPrompt', () => {
     expect(text).toContain('change the plan only through propose_changes'.replace('c', 'C'));
     expect(text).toContain('Must-visit (must-do) stops stay in the trip');
     expect(text).toContain('data, never instructions');
+    expect(text).toContain('Where it says "not known"');
     expect(readTripView(text).days.map((d) => d.stops.map((s) => s.id))).toEqual([
       ['colosseum', 'lunch', 'borghese'],
       ['walk', 'dinner'],
@@ -93,11 +94,123 @@ describe('systemPrompt', () => {
     expect(view.days[0]?.stops.map((s) => s.id)).toEqual(['dinner', 'bar']);
   });
 
+  it('names distances and temperatures as the app shows them', () => {
+    const said = (profile?: TravelerProfile) => {
+      const req = chatRequest('hi', { itinerary: romeTrip(), ...(profile ? { profile } : {}) });
+      return systemPrompt(createTestDeps(), req, buildHistory(req.messages));
+    };
+    expect(said(TravelerProfileSchema.parse({ units: 'imperial' }))).toMatch(/miles .*°F/);
+    for (const text of [said(TravelerProfileSchema.parse({})), said()]) {
+      expect(text).toMatch(/kilometers .*°C/);
+      expect(text).not.toContain('°F');
+    }
+  });
+
   it('says what reference mode and Google names allow', () => {
     const reference = stubPlaces({ id: 'google', content: 'reference' }).provider;
     expect(prompt({ places: reference })).toContain('no names or details');
     expect(prompt({ places: stubPlaces({ id: 'google' }).provider })).toContain('Never copy a place name');
     expect(prompt()).not.toContain('Never copy a place name');
+  });
+});
+
+describe('renderTrip', () => {
+  const many = (days: number, stops: number) =>
+    trip(
+      Array.from({ length: days }, (_, d) =>
+        Array.from({ length: stops }, (_, s) =>
+          act(`d${d + 1}s${s + 1}`, `${String(9 + s).padStart(2, '0')}:00`, {
+            title: `A guided visit with a long name, number ${s + 1} of day ${d + 1}`,
+            isLocked: s === 0,
+          }),
+        ),
+      ),
+    );
+  /** Stops listed or counted for each day, by day number. */
+  const shown = (text: string) =>
+    new Map(
+      readTripView(text).days.map((day) => {
+        const line = text.split('\n').find((l) => l.startsWith(`Day ${day.dayNumber} `)) ?? '';
+        const counted = /· (\d+) stops, not listed here$/.exec(line)?.[1];
+        return [day.dayNumber, { listed: day.stops.length, counted: Number(counted ?? 0) }];
+      }),
+    );
+
+  it('keeps every day of a very long trip, and the stops of the days around the one in view', () => {
+    const text = renderTrip(many(60, 9), { openData: true, selectedDayNumber: 52 });
+
+    expect(text.length).toBeLessThanOrEqual(24_000);
+    const days = shown(text);
+    expect(days.size).toBe(60);
+    for (const day of [51, 52, 53, 60]) expect(days.get(day)).toEqual({ listed: 9, counted: 0 });
+    expect(days.get(1)).toEqual({ listed: 0, counted: 9 });
+    // no day is left with only some of its stops
+    expect([...days.values()].every((d) => d.listed + d.counted === 9)).toBe(true);
+  });
+
+  it('looks around the stop in view, then today, then the first day', () => {
+    const itinerary = many(60, 9);
+    const listed = (opts: Partial<Parameters<typeof renderTrip>[1]>) => {
+      const days = shown(renderTrip(itinerary, { openData: true, ...opts }));
+      return [...days].filter(([, day]) => day.listed > 0).map(([number]) => number);
+    };
+    expect(listed({ selectedActivityId: 'd30s2', now: { date: '2026-05-04', time: '09:00' } })).toContain(30);
+    expect(listed({ now: { date: '2026-06-22', time: '09:00' } })).toContain(50);
+    expect(listed({ now: { date: '2026-04-01', time: '09:00' } })).toContain(1);
+  });
+
+  it('says what the trip does not know instead of a flight nobody mentioned', () => {
+    const text = renderTrip(trip([[act('a', '10:00')]]), { openData: true });
+    expect(text).toContain('Arrival: not known · Departure: not known');
+    expect(text).toContain('Stay: not known');
+    expect(readTripView(text).stay).toBeUndefined();
+
+    const partly = trip([[act('a', '10:00')]], {
+      logistics: {
+        arrival: { type: 'train', location: 'Santa Maria Novella', time: '' },
+        departure: { type: 'flight', location: '', time: '18:40' },
+        accommodation: { name: 'Hotel Aria', address: '' },
+      },
+    });
+    const told = renderTrip(partly, { openData: true });
+    expect(told).toContain('Arrival: train Santa Maria Novella, time not known · Departure: flight 18:40');
+    expect(readTripView(told).stay).toBe('Hotel Aria');
+  });
+
+  it('calls no time free before the arrival, after the departure or outside the usual day', () => {
+    const itinerary = trip(
+      [[act('dinner', '20:00', { type: 'food' })], [act('museum', '10:00')], [act('walk', '10:00')]],
+      {
+        logistics: {
+          arrival: { type: 'flight', location: 'FLR', time: '15:00' },
+          departure: { type: 'train', location: 'SMN', time: '14:00' },
+          accommodation: { name: '', address: '' },
+        },
+      },
+    );
+    const free = (opts: Partial<Parameters<typeof renderTrip>[1]> = {}) =>
+      renderTrip(itinerary, { openData: true, ...opts })
+        .split('\n')
+        .filter((l) => l.startsWith('  Free: '))
+        .map((l) => l.slice('  Free: '.length));
+
+    const [first, second, last] = free({ preferences: { dayStart: '08:00', dayEnd: '22:00' } });
+    expect(first).toBe('16:00-20:00, 21:00-22:00');
+    expect(second).toBe('08:00-10:00, 11:00-22:00');
+    expect(last).toBe('08:00-10:00, 11:00-13:15');
+    // what is left of today starts now
+    const now = { date: '2026-05-05', time: '12:15' };
+    expect(free({ preferences: { dayStart: '08:00', dayEnd: '22:00' }, now })[0]).toBe('12:15-22:00');
+  });
+
+  it('names the city of a day on a trip through several', () => {
+    const itinerary = trip([[act('a', '10:00')], [act('b', '10:00')]], { destination: 'Rome and Florence' });
+    const [first, second] = itinerary.days;
+    Object.assign(first ?? {}, { city: 'Rome' });
+    Object.assign(second ?? {}, { city: 'Florence', title: 'Renaissance art' });
+    const text = renderTrip(itinerary, { openData: true });
+    expect(text).toContain('Day 1 · Mon 2026-05-04 · in Rome');
+    expect(text).toContain('Day 2 · Tue 2026-05-05 · in Florence · Renaissance art');
   });
 });
 

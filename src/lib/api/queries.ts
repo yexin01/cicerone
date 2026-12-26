@@ -6,7 +6,7 @@
 import { keepPreviousData, skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import type { z } from 'zod';
-import type { BriefRequestSchema, InspireRequestSchema } from '../../../shared/api.ts';
+import type { BriefRequestSchema, BriefResponse, InspireRequestSchema } from '../../../shared/api.ts';
 import { newId } from '../../../shared/id.ts';
 import type { LatLng, PlaceRef } from '../../../shared/schemas.ts';
 import { useDebouncedValue } from '../hooks/useDebouncedValue.ts';
@@ -36,6 +36,7 @@ import { queryKeys } from './keys.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 export function useWeather(params: WeatherParams | null) {
   return useQuery({
@@ -143,12 +144,25 @@ export function useAutocomplete(input: string, options: AutocompleteOptions = {}
   };
 }
 
-/** Destination brief. Not refetched when the profile or the trip's stops change. */
-export function useBrief(request: z.input<typeof BriefRequestSchema> | null) {
-  return useQuery({
+/** A brief on screen. `kept` marks the copy from this device, which has no live updates. */
+export type BriefAnswer = BriefResponse & { kept?: true };
+
+/**
+ * Destination brief. Not refetched when the profile or the trip's stops change, and asked for once a
+ * day at most: every answer costs a model call and a web search. `saved` is an answer to the same
+ * question that this device has kept, so that a reload or another tab does not pay for it again.
+ */
+export function useBrief(
+  request: z.input<typeof BriefRequestSchema> | null,
+  saved?: { response: BriefResponse; at: number },
+) {
+  return useQuery<BriefAnswer>({
     queryKey: request ? queryKeys.brief(request) : ['brief', null],
     queryFn: request ? ({ signal }) => getBrief(request, { signal }) : skipToken,
-    staleTime: HOUR,
+    ...(request && saved
+      ? { initialData: { ...saved.response, kept: true as const }, initialDataUpdatedAt: saved.at }
+      : {}),
+    staleTime: DAY,
     gcTime: 2 * HOUR,
     refetchOnReconnect: false,
   });

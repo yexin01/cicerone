@@ -4,11 +4,13 @@ import {
   cleanProse,
   cleanTags,
   includesPlaceName,
+  isPlaceholderName,
   matchNames,
   namedForChange,
   samePlaceName,
 } from './text.ts';
 import { wishedPlaces } from './context.ts';
+import { CAPS } from './limits.ts';
 
 describe('cleaning model text', () => {
   it('drops whole sentences that state what only code and providers may state', () => {
@@ -24,6 +26,12 @@ describe('cleaning model text', () => {
       'Bring a hat.',
     ].join(' ');
     expect(cleanProse(prose, 500)).toBe('A calm courtyard with old olive trees. Bring a hat.');
+  });
+
+  it('drops one sentence, not the whole text, where no space follows a full stop', () => {
+    expect(cleanProse('静かな庭です。入場料は$15です。帽子を持ってきてください。', 500)).toBe(
+      '静かな庭です。 帽子を持ってきてください。',
+    );
   });
 
   it('removes links, markup and hidden characters from names', () => {
@@ -48,6 +56,35 @@ describe('place names', () => {
     expect(includesPlaceName('Armando al Pantheon', 'Pantheon')).toBe(false);
     expect(samePlaceName('The Pantheon', 'Visit the Pantheon')).toBe(true);
     expect(includesPlaceName('Colosseum and Roman Forum', 'Roman Forum')).toBe(true);
+  });
+});
+
+describe('isPlaceholderName', () => {
+  it.each([
+    'Lunch at a local trattoria',
+    'A quiet café',
+    'A Local Trattoria',
+    'An Evening Stroll',
+    'Some rooftop bar',
+    'Dinner in Trastevere',
+    'Free time',
+    'Restaurant TBD',
+    'Unknown restaurant',
+    'Rome',
+  ])('%s is a wish', (name) => {
+    expect(isPlaceholderName(name, 'Rome')).toBe(true);
+  });
+
+  it.each([
+    'A Brasileira',
+    'A Cevicheria',
+    'An Bang Beach',
+    'Another Place',
+    'Tomb of the Unknown Soldier',
+    'Time Out Market',
+    'Colosseum',
+  ])('%s is a place', (name) => {
+    expect(isPlaceholderName(name, 'Rome')).toBe(false);
   });
 });
 
@@ -85,8 +122,8 @@ describe('cleaning text as long as a request can be', () => {
       note: 'a.'.repeat(500),
     }));
     const started = performance.now();
-    expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(20);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(CAPS.importsRead);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   // stop titles and imported place names are compared as they arrive

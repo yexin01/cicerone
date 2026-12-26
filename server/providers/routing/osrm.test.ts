@@ -5,6 +5,7 @@ import type { ChainQuery, RoutePoint } from '../../types.ts';
 import { status, stubFetch, testContext, type Call } from './__fixtures__/context.ts';
 import routeFixture from './__fixtures__/osrm-route.json' with { type: 'json' };
 import tableFixture from './__fixtures__/osrm-table.json' with { type: 'json' };
+import { fakeClock, never, settle } from '../places/testkit.ts';
 import { RouterBusyError } from './common.ts';
 import { createOsrmRouting } from './osrm.ts';
 
@@ -33,6 +34,7 @@ const spaced = (n: number): RoutePoint[] =>
 describe('OSRM', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('routes a whole day in one request per profile, at most one request a second', async () => {
@@ -91,6 +93,19 @@ describe('OSRM', () => {
     expect(calls[0]?.url.href).toMatch(/^http:\/\/osrm\.internal:5000\/routed-foot\/route\/v1\/driving\//);
   });
 
+  it("does not make the owner's own server wait a second between requests", async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch(route);
+    const routing = createOsrmRouting(testContext({ osrmUrl: 'http://osrm.internal:5000' }));
+    const days = Array.from({ length: 30 }, async (_, i) =>
+      routing.computeChain?.(query({ points: spaced(i + 2).slice(i) })),
+    );
+    // more than the public server would let wait
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await Promise.all(days)).every((legs) => legs?.[0]?.length === 1)).toBe(true);
+    expect(calls).toHaveLength(30);
+  });
+
   it('caches every pair and only asks for what is new', async () => {
     vi.useFakeTimers();
     const calls = stubFetch(route);
@@ -129,6 +144,115 @@ describe('OSRM', () => {
     expect(calls).toHaveLength(sent);
   });
 
+  describe('a day that starts and ends in town, with two stops on an island', () => {
+    const town = (n: number) => ({ location: { lat: 40.63 + n / 1000, lng: 14.6 } });
+    const island = (n: number) => ({ location: { lat: 40.55 + n / 1000, lng: 14.24 } });
+    const day = [town(1), town(2), island(1), island(2), town(3), town(4)];
+    /** The car ferry does not run, so no road connects 14.6 with 14.24. */
+    const withoutFerry = (call: Call) =>
+      call.url.pathname.includes('14.6,') && call.url.pathname.includes('14.24,')
+        ? status(400, { code: 'NoRoute' })
+        : route(call);
+
+    it('is taken apart at the crossings', async () => {
+      fakeClock();
+      const calls = stubFetch(withoutFerry);
+      const routing = createOsrmRouting(testContext());
+      const legs = await settle(routing.routeLegs!({ points: day, modes: ['drive'] }));
+      expect(legs.map(({ options }) => options.length > 0)).toEqual([true, false, true, false, true]);
+      expect(legs.map(({ unreachable }) => unreachable)).toEqual([[], ['drive'], [], ['drive'], []]);
+      // the day, then the first crossing with what is before and after it, then the second one
+      expect(calls).toHaveLength(7);
+    });
+
+    it('keeps what is known when the time is up', async () => {
+      fakeClock();
+      // the town answers, and whatever has to do with the island takes forever
+      const calls = stubFetch((call) =>
+        calls.length > 1 && call.url.pathname.includes('14.24,') ? never() : withoutFerry(call),
+      );
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 4_000);
+      const legs = await settle(
+        createOsrmRouting(testContext()).routeLegs!({
+          points: day,
+          modes: ['drive'],
+          signal: stop.signal,
+        }),
+      );
+      expect(legs.map(({ options }) => options.length > 0)).toEqual([true, false, false, false, false]);
+      expect(legs.flatMap(({ unreachable }) => unreachable)).toEqual([]);
+    });
+  });
+
+  describe('where cars do not get', () => {
+    /** Two sights of Venice, both of which the car profile takes to the same car park. */
+    const rialto = { lat: 45.438, lng: 12.3359 };
+    const sanMarco = { lat: 45.4343, lng: 12.3388 };
+    const rennes = { lat: 48.1173, lng: -1.6778 };
+    const montSaintMichel = { lat: 48.636, lng: -1.5114 };
+    const near = { lat: rialto.lat + 0.0027, lng: rialto.lng };
+
+    it.each([
+      ['two places far from any road', 'drive', [rialto, sanMarco], [1300, 1600], 0, []],
+      ['the walk to the car and from it is the whole way', 'drive', [rialto, near], [160, 170], 40, []],
+      [
+        'a long drive ends before a village without cars',
+        'drive',
+        [rennes, montSaintMichel],
+        [5, 2100],
+        70_000,
+        ['drive', 'taxi'],
+      ],
+      ['a pedestrian zone', 'drive', [rialto, sanMarco], [90, 120], 900, ['drive', 'taxi']],
+      ['a bicycle has to stay outside as well', 'bicycle', [rialto, sanMarco], [1300, 1600], 0, []],
+      ['the middle of a lake', 'walk', [rialto, sanMarco], [10, 700], 200, ['walk']],
+      ['no path for miles', 'walk', [rennes, montSaintMichel], [10, 9000], 200, []],
+    ] as const)('%s', async (_name, mode, places, gaps, meters, expected) => {
+      stubFetch(() => ({
+        code: 'Ok',
+        routes: [{ legs: [{ distance: meters, duration: meters / 10, steps: [] }] }],
+        waypoints: gaps.map((distance) => ({ distance, name: '', location: [12, 45] })),
+      }));
+      const [leg] =
+        (await createOsrmRouting(testContext()).routeLegs?.({
+          points: places.map((location) => ({ location })),
+          modes: [mode],
+        })) ?? [];
+      expect(leg?.options.map((o) => o.id)).toEqual(expected);
+      expect(leg?.unreachable).toEqual(expected.length > 0 ? [] : [mode]);
+    });
+
+    it.each([
+      // a small island has paths that the map lacks; nobody takes a bus for that
+      ['a short walk', 'walk', 1400],
+      // the owner's own server may hold a single country
+      ['a place its map does not cover', 'drive', 900_000],
+    ] as const)('leaves %s open to an estimate', async (_name, mode, gap) => {
+      stubFetch(() => ({
+        code: 'Ok',
+        routes: [{ legs: [{ distance: 0, duration: 0, steps: [] }] }],
+        waypoints: [{ distance: gap }, { distance: gap }],
+      }));
+      const points = [rialto, sanMarco].map((location) => ({ location }));
+      const legs = await createOsrmRouting(testContext()).routeLegs?.({ points, modes: [mode] });
+      expect(legs).toEqual([{ options: [], unreachable: [] }]);
+    });
+
+    it('never makes a walk shorter than the straight line', async () => {
+      // both places are taken to the same corner
+      stubFetch(() => ({
+        code: 'Ok',
+        routes: [{ legs: [{ distance: 0, duration: 0, steps: [] }] }],
+        waypoints: [{ distance: 150 }, { distance: 160 }],
+      }));
+      const points = [rialto, near].map((location) => ({ location }));
+      const [leg] =
+        (await createOsrmRouting(testContext()).computeChain?.({ points, modes: ['walk'] })) ?? [];
+      expect(leg?.[0]).toMatchObject({ distanceMeters: 300, durationMinutes: 4 });
+    });
+  });
+
   it('breaks very long days into requests the server accepts', async () => {
     vi.useFakeTimers();
     const calls = stubFetch(route);
@@ -151,7 +275,7 @@ describe('OSRM', () => {
     const calls = stubFetch(route);
     const routing = createOsrmRouting(testContext());
     const controller = new AbortController();
-    const requests = Array.from({ length: 21 }, async (_, i) =>
+    const requests = Array.from({ length: 9 }, async (_, i) =>
       routing.computeChain?.(query({ points: spaced(i + 2).slice(i), signal: controller.signal })),
     );
     const results = Promise.allSettled(requests);

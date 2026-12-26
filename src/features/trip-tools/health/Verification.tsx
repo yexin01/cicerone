@@ -1,13 +1,14 @@
 /** How much of the plan has been checked against real places, and checking it again. */
 
-import { CircleCheck, RefreshCw } from 'lucide-react';
+import { CircleCheck, CircleDashed, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useId, useRef } from 'react';
 import { Button, Callout, Progress, cn } from '../../../components/ui/index.ts';
 import { useOnlineStatus } from '../../../lib/hooks/useOnlineStatus.ts';
 import { cancelHydration, type HydrationState } from '../../../lib/trip/hydrate.ts';
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { recheckTrip, type CheckChange, type RecheckResult } from './checked.ts';
-import type { CheckLine, Places } from './report.ts';
+import type { Places } from '../../../lib/trip/selectors.ts';
+import type { CheckLine } from './report.ts';
 
 /** "today at 14:02", "yesterday at 09:10", "on 4 May". */
 function checkedWhen(iso: string, now: Date): string {
@@ -56,6 +57,13 @@ function Changes({ result }: { result: RecheckResult }) {
   );
 }
 
+function PlacesIcon({ places: { total, verified, ambiguous } }: { places: Places }) {
+  const icon = 'mt-0.5 size-4 shrink-0';
+  if (verified === total) return <CircleCheck aria-hidden="true" className={cn(icon, 'text-success')} />;
+  if (verified + ambiguous > 0) return <CircleDashed aria-hidden="true" className={cn(icon, 'text-info')} />;
+  return <TriangleAlert aria-hidden="true" className={cn(icon, 'text-warning')} />;
+}
+
 export interface VerificationProps {
   tripId: string;
   readOnly: boolean;
@@ -94,17 +102,15 @@ export function Verification({
         Verification
       </h3>
       <div className="flex flex-col gap-2.5 rounded-lg bg-muted p-3">
-        <p className="flex items-start gap-2 font-semibold">
-          <CircleCheck
-            aria-hidden="true"
-            className={cn(
-              'mt-0.5 size-4 shrink-0',
-              places.verified === places.total ? 'text-success' : 'text-muted-foreground',
-            )}
-          />
-          {places.verified} of {countLabel(places.total, 'stop')} matched to a{' '}
-          {places.sample ? 'sample' : 'real'} place
-        </p>
+        {places.total === 0 ? (
+          <p className="font-semibold">None of your stops is a place to look up</p>
+        ) : (
+          <p className="flex items-start gap-2 font-semibold">
+            <PlacesIcon places={places} />
+            {places.verified} of {countLabel(places.total, 'stop')} matched to a{' '}
+            {places.sample ? 'sample' : 'real'} place
+          </p>
+        )}
         {facts.length ? <p className="text-caption text-muted-foreground">{facts.join(' · ')}</p> : null}
         <dl className="flex flex-col gap-1.5">
           {[hours, travel].map((line) =>

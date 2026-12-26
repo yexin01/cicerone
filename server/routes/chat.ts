@@ -7,10 +7,10 @@ import { sse } from '../lib/sse.ts';
 import { jsonBody } from '../lib/validate.ts';
 import type { AppDeps } from '../types.ts';
 
-const ChatBodySchema = ChatRequestSchema.refine((req) => req.messages.at(-1)?.role === 'user', {
-  message: 'The last message must come from the user.',
-  path: ['messages'],
-});
+const ChatBodySchema = ChatRequestSchema.refine(
+  ({ messages }) => messages.at(-1)?.role === 'user' && messages.at(-1)?.text.trim() !== '',
+  { message: 'The last message must come from the user and say something.', path: ['messages'] },
+);
 
 export function chatRoutes(deps: AppDeps): Hono {
   const app = new Hono();

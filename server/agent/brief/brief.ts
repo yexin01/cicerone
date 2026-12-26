@@ -117,6 +117,16 @@ function reportedEvents({ draft, pages }: Composed): TripEvent[] {
   });
 }
 
+/** A language tag in its usual form; `undefined` for a name ("Italian") or anything else. */
+function languageTag(value: string | undefined): string | undefined {
+  if (!value || !/^[a-z]{2,3}(?:-|$)/i.test(value)) return undefined;
+  try {
+    return Intl.getCanonicalLocales(value)[0];
+  } catch {
+    return undefined;
+  }
+}
+
 /** The model's prose, with anything it must not say removed. Fields are picked one by one. */
 function judgement(composed: Composed, facts: KnownFacts, language: string) {
   const { draft } = composed;
@@ -126,6 +136,9 @@ function judgement(composed: Composed, facts: KnownFacts, language: string) {
     if (!phrase || !translation) return [];
     return [{ phrase, translation, pronunciation: plain(entry.pronunciation, 120) }];
   });
+  const spoken = languageTag(draft.phrasesLanguage);
+  // nobody needs phrases in their own language
+  const foreign = spoken?.split('-')[0] !== language.toLowerCase().split('-')[0];
   const bestAreas = (draft.bestAreas ?? []).flatMap((area) => {
     const name = plain(area.name, 80);
     const why = cleanProse(area.why, facts, 240);
@@ -136,7 +149,7 @@ function judgement(composed: Composed, facts: KnownFacts, language: string) {
     transportTips: cleanList(draft.transportTips, facts, 5, 240),
     safetyTips: cleanList(draft.safetyTips, facts, 6, 240),
     etiquette: cleanList(draft.etiquette, facts, 5, 240),
-    phrases: phrases.length > 0 ? phrases.slice(0, 10) : undefined,
+    ...(foreign && phrases.length > 0 ? { phrases: phrases.slice(0, 10), phrasesLanguage: spoken } : {}),
     packing: cleanPacking(draft.packing, facts),
     bestAreas: bestAreas.length > 0 ? bestAreas.slice(0, 5) : undefined,
     entryNote: cleanEntryNote(draft.entryNote, facts, language),
@@ -262,7 +275,7 @@ export async function buildBrief(
       ? judgement(composed, facts, language)
       : { entryNote: cleanEntryNote(undefined, facts, language) }),
     ...facts,
-    events: events && events.length > 0 ? events : undefined,
+    events,
     destination,
     summary: written ?? fallback?.summary ?? '',
     sources,

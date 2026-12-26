@@ -5,6 +5,7 @@
 
 import { Paperclip, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react';
+import { toastWithUndo } from '../../components/trip/undo.ts';
 import {
   Button,
   Callout,
@@ -23,7 +24,6 @@ import { useOnlineStatus } from '../../lib/hooks/useOnlineStatus.ts';
 import { useGeneration } from '../../lib/stores/generation.ts';
 import { useTripList, useTripMeta } from '../../lib/stores/trips.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
-import { undoOfLastChange } from '../../lib/trip/undo.ts';
 import { tripName } from '../../lib/trip/labels.ts';
 import { editTrip } from '../../lib/trip/signals.ts';
 import type { ImportBookingResponse } from '../../../shared/api.ts';
@@ -177,17 +177,7 @@ function BookingFlow({ tripId, onOpenChange, onResult }: Omit<BookingImportDialo
         });
         return;
       }
-      const failed = result.errors.length;
-      const undo = undoOfLastChange(target);
-      toast.success('Booking details added', {
-        ...(failed > 0 ? { description: result.errors[0]?.message ?? '' } : {}),
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            if (!undo()) toast.info('The plan has changed since. Use Undo in the trip.');
-          },
-        },
-      });
+      toastWithUndo(target, 'Booking details added', { description: result.errors[0]?.message });
     }
     onResult?.(reviewedResponse(read.draft, read.response));
     onOpenChange(false);

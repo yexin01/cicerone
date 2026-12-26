@@ -163,6 +163,20 @@ describe('trouble', () => {
     expect(status.state).toBe('error');
   });
 
+  it('says what a table that was never updated means, and does not hammer it either', async () => {
+    cloud.outdated = true;
+    added();
+    await start();
+    expect(status).toMatchObject({ state: 'error', pending: 1 });
+    expect(status.error).toMatch(/only saved in this browser until this server is updated/);
+    await wait(TIMING.period - 1000);
+    expect(count('listTrips')).toBe(1);
+
+    cloud.outdated = false;
+    await wait(1000);
+    expect(status).toMatchObject({ state: 'synced', pending: 0, error: null });
+  });
+
   it('says offline, asks nothing, and catches up when the connection returns', async () => {
     online = false;
     added();
@@ -189,6 +203,24 @@ describe('trouble', () => {
     device.trips.getState().createTrip(sampleItinerary({ id: 'trip-oslo', title: 'Oslo' }));
     await start();
     expect(status).toMatchObject({ state: 'synced', rejected: 1 });
+    expect(cloud.live('user-a')).toHaveLength(1);
+  });
+
+  it('sends what was refused again when asked to, also in the middle of a pass, but not by the clock', async () => {
+    cloud.refused.add(TRIP);
+    added();
+    const controller = await start();
+    const sent = () => cloud.sent.filter((json) => json.includes(TRIP)).length;
+    expect(sent()).toBe(1);
+    await wait(2 * TIMING.period);
+    expect(sent()).toBe(1);
+
+    cloud.refused.clear();
+    const running = controller.sync();
+    void controller.sync();
+    await running;
+    await wait(1);
+    expect(status).toMatchObject({ state: 'synced', rejected: 0 });
     expect(cloud.live('user-a')).toHaveLength(1);
   });
 });

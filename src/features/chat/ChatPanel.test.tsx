@@ -7,7 +7,7 @@ import type { ItineraryOp } from '../../../shared/ops.ts';
 import { setViewport } from '../../components/ui/testing/environment.ts';
 import { Toaster } from '../../components/ui/Toaster.tsx';
 import { useProfileStore } from '../../lib/stores/profile.ts';
-import { useTripsStore } from '../../lib/stores/trips.ts';
+import { createTripsStore, useTripsStore } from '../../lib/stores/trips.ts';
 import { useUiStore } from '../../lib/stores/ui.ts';
 import {
   controlledStream,
@@ -74,10 +74,11 @@ const propose = (summary: string, ...ops: ItineraryOp[]): ChatStreamEvent => ({
   type: 'proposal',
   change: { id: `chg-${summary}`, summary, rationale: 'You asked for it.', ops },
 });
+const gelato = { title: 'Gelato', type: 'food', durationMinutes: 30 } as const;
 const addGelato: ItineraryOp = {
   op: 'add_activity',
   dayNumber: 1,
-  activity: { title: 'Gelato', type: 'food', time: '17:00', durationMinutes: 30 },
+  activity: { ...gelato, time: '17:00' },
 };
 
 describe('proposals', () => {
@@ -145,6 +146,51 @@ describe('proposals', () => {
     expect(titles()).toContain('Gelato');
     expect(suggestion).toHaveTextContent(`Not applied: "${lunch}" is locked`);
     expect(within(suggestion).getByRole('status')).toHaveTextContent('Applied 1 of 2 changes.');
+  });
+
+  it('describes the rest as it will be, without what is refused', async () => {
+    edit({ op: 'update_activity', activityId: 'uffizi', patch: { isLocked: true } });
+    answer(
+      propose(
+        'A break after the museum',
+        { op: 'update_activity', activityId: 'uffizi', patch: { title: 'Uffizi highlights' } },
+        { op: 'add_activity', dayNumber: 1, afterActivityId: 'uffizi', activity: gelato },
+      ),
+    );
+    open();
+    await ask('Add a break');
+    const changes = within(await card()).getByRole('list', { name: 'Changes' });
+    expect(changes).toHaveTextContent('"Uffizi" is locked, so only its notes and feedback can change.');
+    expect(changes).toHaveTextContent('Add "Gelato" to Day 1 after "Uffizi"');
+  });
+
+  it('still names what was refused after it was undone and redone', async () => {
+    edit({ op: 'update_activity', activityId: 'lunch', patch: { isLocked: true } });
+    answer(propose('Free the afternoon', { op: 'remove_activity', activityId: 'lunch' }, addGelato));
+    open();
+    await ask('Lighten day 1');
+    const suggestion = await card();
+    await userEvent.click(within(suggestion).getByRole('button', { name: /^Apply 1 of 2/ }));
+    await userEvent.click(within(suggestion).getByRole('button', { name: /^Undo/ }));
+    act(() => void useTripsStore.getState().redo(TRIP));
+    expect(suggestion).toHaveTextContent('Applied');
+    expect(suggestion).toHaveTextContent('Not applied: ');
+  });
+
+  it('says so when the plan has the change already', async () => {
+    const longer: ItineraryOp = {
+      op: 'update_activity',
+      activityId: 'duomo',
+      patch: { durationMinutes: 200 },
+    };
+    answer(propose('More time at the Duomo', longer));
+    open();
+    await ask('More time');
+    const suggestion = await card();
+    edit(longer);
+    expect(suggestion).toHaveTextContent('Your plan already has this change.');
+    expect(within(suggestion).getByRole('button', { name: /^Apply/ })).toBeDisabled();
+    expect(within(suggestion).getByRole('button', { name: /^Dismiss/ })).toBeEnabled();
   });
 
   it('cannot be applied when everything in it is refused', async () => {
@@ -666,6 +712,19 @@ describe('the box', () => {
     expect(box()).toHaveValue('');
   });
 
+  it('does not send on the Enter that ends a word written with an input method', () => {
+    const sent = answer({ type: 'text', delta: 'Ok.' });
+    open();
+    fireEvent.change(box(), { target: { value: '近くの美術館' } });
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    // Safari reports that key after the composition is over; only the old code tells it apart
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 });
+    expect(box()).toHaveValue('近くの美術館');
+    expect(sent).toHaveLength(0);
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 13 });
+    expect(box()).toHaveValue('');
+  });
+
   it('breaks the line on Enter on a phone', async () => {
     setViewport(390, 844);
     open();
@@ -764,6 +823,60 @@ describe('the box', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('microphone is blocked');
   });
 
+  it('does not repeat every half-heard phrase on Android', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Mobile Safari/537.36',
+    );
+    /** Chrome for Android, at least up to 144, calls every guess final while `continuous` is on. */
+    class Recognition {
+      static latest: Recognition | undefined;
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      results: object[] = [];
+      start() {
+        Recognition.latest = this;
+      }
+      abort() {}
+      hear(transcript: string, over: boolean) {
+        const isFinal = over || this.continuous;
+        const at = this.results.findIndex((r) => !(r as { isFinal: boolean }).isFinal);
+        const index = at === -1 ? this.results.length : at;
+        this.results[index] = { isFinal, 0: { transcript } };
+        this.onresult?.({ resultIndex: index, results: this.results });
+        if (over) this.onend?.();
+      }
+    }
+    vi.stubGlobal('webkitSpeechRecognition', Recognition);
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+    act(() => Recognition.latest?.hear('museums', false));
+    act(() => Recognition.latest?.hear('museums near', false));
+    expect(screen.getByText('museums near')).toBeVisible();
+    act(() => Recognition.latest?.hear('museums near me', true));
+    expect(box()).toHaveValue('museums near me');
+    expect(screen.getByRole('button', { name: 'Dictate message' })).toBeVisible();
+  });
+
+  it('says so when the language of the browser cannot be dictated', async () => {
+    class Recognition {
+      static latest: Recognition | undefined;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        Recognition.latest = this;
+      }
+      abort() {}
+    }
+    vi.stubGlobal('webkitSpeechRecognition', Recognition);
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+    act(() => Recognition.latest?.onerror?.({ error: 'language-not-supported' }));
+    act(() => Recognition.latest?.onend?.());
+    expect(screen.getByRole('alert')).toHaveTextContent('does not support your browser’s language');
+  });
+
   it('has no dictation button where the browser cannot', () => {
     open();
     expect(screen.queryByRole('button', { name: 'Dictate message' })).not.toBeInTheDocument();
@@ -845,6 +958,26 @@ describe('a reply in progress', () => {
     expect(await card()).toBeVisible();
     expect(screen.getAllByRole('listitem', { name: 'You' })).toHaveLength(1);
     expect(conversation().queryByText('Half an')).not.toBeInTheDocument();
+  });
+
+  it('tells the assistant which suggestions are still there when it is asked again', async () => {
+    const stream = controlledStream();
+    server.use(http.post(url(API_PATHS.chat), () => stream.response(), { once: true }));
+    open();
+    await ask('Add gelato');
+    await waitFor(() => expect(stream.requested()).toBe(true));
+    stream.send(propose('A gelato stop', addGelato));
+    await card();
+    await userEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+
+    const sent = answer({ type: 'text', delta: 'It is above.' });
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    await said('It is above.');
+    expect(sent[0]?.messages.map((m) => m.text)).toEqual([
+      'Suggested change the traveler has not decided on yet: A gelato stop',
+      'Add gelato',
+    ]);
+    expect(await card()).toBeVisible();
   });
 
   it('gives the words back when nothing could be sent, without doubling them', async () => {
@@ -1209,5 +1342,22 @@ describe('the saved conversation', () => {
     act(() => void useTripsStore.getState().deleteTrip(TRIP));
     window.dispatchEvent(new PageTransitionEvent('pagehide'));
     expect(localStorage.getItem(CHAT_STORAGE_KEY)).not.toContain('deleted');
+  });
+
+  it('of a trip made in another tab is not deleted by a tab that has not heard of it', async () => {
+    answer({ type: 'text', delta: 'Ok.' });
+    open();
+    await ask('In this tab');
+    await said('Ok.');
+    // the other tab saves its trip and its words; this one is left before the news arrives
+    const other = createTripsStore({ listen: false });
+    other.getState().createTrip(sampleItinerary({ id: 'made-elsewhere' }));
+    const file = JSON.parse(localStorage.getItem(CHAT_STORAGE_KEY) ?? '{}') as {
+      conversations: Record<string, object>;
+    };
+    file.conversations['made-elsewhere'] = { updatedAt: new Date().toISOString(), messages: [] };
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(file));
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    expect(localStorage.getItem(CHAT_STORAGE_KEY)).toContain('made-elsewhere');
   });
 });

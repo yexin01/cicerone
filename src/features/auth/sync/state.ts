@@ -6,9 +6,10 @@
  */
 
 import { z } from 'zod';
+import { TravelerProfileSchema } from '../../../../shared/profile.ts';
 import { browserStorage, createMemoryStorage, parseJson } from '../../../lib/stores/persistence.ts';
 import { readItem, writeItem } from '../../../lib/stores/persistence.ts';
-import type { StorageLike } from '../../../lib/stores/persistence.ts';
+import type { PersistError, StorageLike } from '../../../lib/stores/persistence.ts';
 
 export const SYNC_STORAGE_KEY = 'cicerone.sync.v1';
 
@@ -21,11 +22,21 @@ const LinkSchema = z.object({
   archived: z.boolean(),
   /**
    * `deleted`: the trip is deleted in the cloud. `detached`: kept in this browser only.
-   * `rejected`: the server refused it; it is tried again once it changes.
+   * `rejected`: the server refused it; it is tried again once it changes, or there may be room.
    */
   state: z.enum(['live', 'deleted', 'detached', 'rejected']),
+  refusal: z.enum(['size', 'space']).optional().catch(undefined),
+  /** Fingerprint of the plan in the cloud at that version: a new version of the same plan is no edit. */
+  print: z.string().optional(),
 });
 export type TripLink = z.infer<typeof LinkSchema>;
+
+/** A write that has not been answered. If the answer never comes, this tells what is its result. */
+const SentSchema = LinkSchema.omit({ version: true, state: true, refusal: true }).extend({
+  /** Set when it was a deletion. */
+  deletedAt: z.string().optional(),
+});
+export type SentTrip = z.infer<typeof SentSchema>;
 
 /** What the profile looked like when both sides last agreed. Fingerprints only, no content. */
 const ProfileBaseSchema = z.object({
@@ -47,9 +58,15 @@ const AccountSchema = z.object({
   trips: z.record(z.string(), LinkSchema).catch({}),
   /** Local trip id -> when it was deleted here, not yet sent. */
   deletes: z.record(z.string(), z.string()).catch({}),
+  /** Local trip id -> when it was deleted here while this account was not signed in. Not sent. */
+  away: z.record(z.string(), z.string()).catch({}),
+  /** Local trip id -> writes on their way, latest last. */
+  sent: z.record(z.string(), z.array(SentSchema)).catch({}),
   /** Cloud row id -> version of rows this app cannot read; they are left alone. */
   unreadable: z.record(z.string(), z.string()).catch({}),
   profile: ProfileBaseSchema.optional().catch(undefined),
+  /** This account's profile, kept while another one uses the browser: it has changes not yet sent. */
+  aside: TravelerProfileSchema.optional().catch(undefined),
   lastSyncedAt: z.string().optional().catch(undefined),
 });
 export type AccountSync = z.infer<typeof AccountSchema>;
@@ -66,12 +83,26 @@ const StateSchema = z.object({
 export type SyncState = z.infer<typeof StateSchema>;
 
 export const emptyState = (): SyncState => ({ version: 1, active: null, owners: {}, accounts: {} });
-export const emptyAccount = (): AccountSync => ({ trips: {}, deletes: {}, unreadable: {} });
+export const emptyAccount = (): AccountSync => ({
+  trips: {},
+  deletes: {},
+  away: {},
+  sent: {},
+  unreadable: {},
+});
+
+export const accountIn = (state: SyncState, userId: string): AccountSync =>
+  (state.accounts[userId] ??= emptyAccount());
 
 export interface SyncStateStore {
   read: () => SyncState;
-  /** Reads what is stored, applies the change and writes it back, so writers do not undo each other. */
-  update: (change: (state: SyncState) => void) => void;
+  /** Who deletions made from now on belong to: the account signed in, or nobody. */
+  setActive: (userId: string | null) => void;
+  /**
+   * Reads what is stored, applies the change and writes it back, so writers do not undo each other.
+   * Returns why it could not be saved, if so.
+   */
+  update: (change: (state: SyncState) => void) => PersistError | null;
   /** `update` for the part belonging to one account. */
   updateAccount: (userId: string, change: (account: AccountSync, state: SyncState) => void) => void;
   account: (userId: string) => AccountSync;
@@ -88,17 +119,18 @@ export function createSyncStateStore(
   const update = (change: (state: SyncState) => void) => {
     const state = read();
     change(state);
-    writeItem(storage, SYNC_STORAGE_KEY, JSON.stringify(state));
+    return writeItem(storage, SYNC_STORAGE_KEY, JSON.stringify(state));
   };
   return {
     read,
     update,
-    updateAccount: (userId, change) =>
+    setActive: (userId) => {
+      if (read().active === userId) return;
       update((state) => {
-        const account = state.accounts[userId] ?? emptyAccount();
-        state.accounts[userId] = account;
-        change(account, state);
-      }),
+        state.active = userId;
+      });
+    },
+    updateAccount: (userId, change) => void update((state) => change(accountIn(state, userId), state)),
     account: (userId) => read().accounts[userId] ?? emptyAccount(),
   };
 }

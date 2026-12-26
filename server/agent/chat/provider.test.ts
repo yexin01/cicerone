@@ -115,16 +115,27 @@ describe('an empty answer after a tool round', () => {
     expect(types(events)).toContain('suggestions');
   });
 
-  it('is no failure when the answer came with the follow-ups', async () => {
+  it('is not even asked for when the answer came with the follow-ups', async () => {
     const followUps = callPart('suggest_followups', { prompts: ['And day 2?'] });
-    const turn = reply([{ text: 'Day 1 is the busy one.' }, followUps]);
-    const { done, events } = await run(script(turn, silence(), silence()));
+    const { done, events, requests } = await run(
+      script(reply([{ text: 'Day 1 is the busy one.' }, followUps])),
+    );
     await expect(done).resolves.toBeUndefined();
+    expect(requests).toHaveLength(1);
     expect(text(events)).toBe('Day 1 is the busy one.');
     // the model's own follow-ups, and no second set of default ones
     expect(events.filter((e) => e.type === 'suggestions')).toEqual([
       { type: 'suggestions', prompts: ['And day 2?'] },
     ]);
+  });
+
+  it('is no failure when the answer came with something to remember', async () => {
+    const remember = callPart('remember', { items: [{ text: 'Eats no meat', kind: 'constraint' }] });
+    const turn = reply([{ text: 'Noted, no meat.' }, remember]);
+    const { done, events } = await run(script(turn, silence(), silence()));
+    await expect(done).resolves.toBeUndefined();
+    expect(types(events)).toContain('memory');
+    expect(text(events)).toBe('Noted, no meat.');
   });
 
   it('is still an error when only a preamble was said', async () => {

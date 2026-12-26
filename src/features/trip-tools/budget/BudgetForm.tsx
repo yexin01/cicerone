@@ -1,9 +1,9 @@
 /** The total budget and the currency the trip is priced in. */
 
 import { useRef, useState, type FormEvent } from 'react';
+import { editWithUndo } from '../../../components/trip/undo.ts';
 import { Button, Field, Input, Select } from '../../../components/ui/index.ts';
 import { parseLocalizedNumber } from '../../../../shared/currency.ts';
-import { editWithUndo } from '../shared/undo.ts';
 
 const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
 

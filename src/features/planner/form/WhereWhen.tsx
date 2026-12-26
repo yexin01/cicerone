@@ -2,6 +2,7 @@ import { DateInput, Field, SegmentedControl, Select, Stepper } from '../../../co
 import { countLabel } from '../../../lib/trip/labels.ts';
 import { formatMonth, formatStay, monthOf, upcomingMonths } from '../dates.ts';
 import { addDays } from '../../../../shared/engine/time.ts';
+import { MAX_TRIP_DAYS } from '../../../../shared/schemas.ts';
 import { DestinationField } from './DestinationField.tsx';
 import type { FormApi } from './formApi.ts';
 
@@ -63,7 +64,7 @@ export function WhereWhen({ form }: { form: FormApi }) {
             <Stepper
               label="Days"
               min={1}
-              max={30}
+              max={MAX_TRIP_DAYS}
               value={draft.days}
               onValueChange={(days) => change({ days })}
             />

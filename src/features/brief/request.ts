@@ -1,12 +1,15 @@
 /** What the briefing asks for, and what makes a saved copy still fit the trip. */
 
 import type { z } from 'zod';
+import { queryKeys } from '../../lib/api/keys.ts';
 import { tripDateRange } from '../../lib/trip/selectors.ts';
 import type { BriefRequestSchema } from '../../../shared/api.ts';
 import type { TravelerProfile } from '../../../shared/profile.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 
 const MAX_HINTS = 60;
+/** As the API takes it; a longer tag still goes along in the profile. */
+const MAX_LANGUAGE = 12;
 
 /** A three-letter currency code in capitals, or `undefined`. */
 export function currencyCode(value: string | undefined): string | undefined {
@@ -22,6 +25,7 @@ export function briefRequest(
   if (!destination) return null;
   const range = tripDateRange(trip);
   const home = currencyCode(profile.homeCurrency);
+  const { language } = profile.preferences;
   const hints = [
     ...new Set(
       trip.days
@@ -36,6 +40,8 @@ export function briefRequest(
     ...(trip.center ? { location: trip.center } : {}),
     ...(range ? { startDate: range.start, endDate: range.end } : {}),
     ...(home ? { homeCurrency: home } : {}),
+    // on its own as well, because the profile is not part of what tells two briefs apart
+    ...(language && language.length <= MAX_LANGUAGE ? { language } : {}),
     profile,
     ...(hints.length > 0 ? { activityHints: hints } : {}),
   };
@@ -45,4 +51,9 @@ export function briefRequest(
 export function briefSignature(trip: Itinerary): string {
   const range = tripDateRange(trip);
   return JSON.stringify([trip.destination.trim(), range?.start ?? null, range?.end ?? null]);
+}
+
+/** What makes it another question, with currency and language: a saved answer to the same one can stand in. */
+export function briefQuestion(request: z.input<typeof BriefRequestSchema>): string {
+  return JSON.stringify(queryKeys.brief(request));
 }

@@ -2,59 +2,25 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-const CODES: Record<string, string> = {
-  arabic: 'ar',
-  bulgarian: 'bg',
-  catalan: 'ca',
-  chinese: 'zh',
-  croatian: 'hr',
-  czech: 'cs',
-  danish: 'da',
-  dutch: 'nl',
-  english: 'en',
-  estonian: 'et',
-  finnish: 'fi',
-  french: 'fr',
-  german: 'de',
-  greek: 'el',
-  hebrew: 'he',
-  hindi: 'hi',
-  hungarian: 'hu',
-  icelandic: 'is',
-  indonesian: 'id',
-  italian: 'it',
-  japanese: 'ja',
-  korean: 'ko',
-  latvian: 'lv',
-  lithuanian: 'lt',
-  malay: 'ms',
-  mandarin: 'zh',
-  norwegian: 'nb',
-  polish: 'pl',
-  portuguese: 'pt',
-  romanian: 'ro',
-  russian: 'ru',
-  serbian: 'sr',
-  slovak: 'sk',
-  slovenian: 'sl',
-  spanish: 'es',
-  swahili: 'sw',
-  swedish: 'sv',
-  thai: 'th',
-  turkish: 'tr',
-  ukrainian: 'uk',
-  vietnamese: 'vi',
-};
+/** Codes that browsers use for one language, by the one they are compared under. */
+const SAME: Record<string, string> = { no: 'nb', nn: 'nb', tl: 'fil', iw: 'he', in: 'id' };
 
-/** BCP 47 tag for the first language of the country; `undefined` when it is not one we know. */
-export function speechTag(
-  languages: readonly string[] | undefined,
-  countryCode: string | undefined,
-): string | undefined {
-  const words = languages?.[0]?.toLocaleLowerCase().split(/[^a-z]+/) ?? [];
-  const code = words.map((word) => (Object.hasOwn(CODES, word) ? CODES[word] : undefined)).find(Boolean);
-  if (!code) return undefined;
-  return countryCode && /^[A-Za-z]{2}$/.test(countryCode) ? `${code}-${countryCode.toUpperCase()}` : code;
+interface Spoken {
+  language: string;
+  region: string | undefined;
+}
+
+/** What is spoken: "pt_BR" and "pt-BR" are one, and "zh-HK" is Cantonese, which Mandarin voices cannot read. */
+function spoken(tag: string, countryCode?: string): Spoken | undefined {
+  const [, language, region] =
+    /^([a-z]{2,3})(?:[-_][a-z]{4})?(?:[-_]([a-z]{2}|\d{3})(?![a-z\d]))?/i.exec(tag) ?? [];
+  if (!language) return undefined;
+  const code = language.toLowerCase();
+  const where = (region ?? countryCode)?.toUpperCase();
+  if (code === 'yue' || (code === 'zh' && (where === 'HK' || where === 'MO'))) {
+    return { language: 'yue', region: where };
+  }
+  return { language: SAME[code] ?? code, region: where };
 }
 
 function synth(): SpeechSynthesis | undefined {
@@ -65,16 +31,13 @@ function synth(): SpeechSynthesis | undefined {
     : undefined;
 }
 
-/** A voice for the language, the same region first. */
-function voiceFor(tag: string): SpeechSynthesisVoice | undefined {
-  const wanted = tag.toLowerCase();
-  const language = wanted.split('-')[0]!;
-  const voices = synth()?.getVoices() ?? [];
-  const tagOf = (voice: SpeechSynthesisVoice) => voice.lang.toLowerCase().replace('_', '-');
-  return (
-    voices.find((v) => tagOf(v) === wanted) ??
-    voices.find((v) => tagOf(v) === language || tagOf(v).startsWith(`${language}-`))
-  );
+/** A voice for the language, that of the region first. */
+function voiceFor(wanted: Spoken): SpeechSynthesisVoice | undefined {
+  const voices = (synth()?.getVoices() ?? []).flatMap((voice) => {
+    const speaks = spoken(voice.lang);
+    return speaks?.language === wanted.language ? [{ voice, region: speaks.region }] : [];
+  });
+  return (voices.find(({ region }) => region === wanted.region) ?? voices[0])?.voice;
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -84,11 +47,18 @@ function subscribe(onChange: () => void): () => void {
   return () => speech?.removeEventListener?.('voiceschanged', onChange);
 }
 
-/** `undefined` when the browser cannot speak this language, so that no button is offered. */
-export function useSpeaker(tag: string | undefined): ((text: string) => void) | undefined {
+/**
+ * Reads text in the language `tag` as it is spoken in the country. `undefined` when the language is not
+ * known or the browser cannot speak it, so that no button is offered.
+ */
+export function useSpeaker(
+  tag: string | undefined,
+  countryCode: string | undefined,
+): ((text: string) => void) | undefined {
+  const wanted = tag ? spoken(tag, countryCode) : undefined;
   const available = useSyncExternalStore(
     subscribe,
-    () => tag !== undefined && voiceFor(tag) !== undefined,
+    () => wanted !== undefined && voiceFor(wanted) !== undefined,
     () => false,
   );
   const spoke = useRef(false);
@@ -99,15 +69,15 @@ export function useSpeaker(tag: string | undefined): ((text: string) => void) | 
     },
     [],
   );
-  if (!available || !tag) return undefined;
+  if (!available || !wanted) return undefined;
   return (text) => {
     const speech = synth();
-    if (!speech) return;
+    const voice = voiceFor(wanted);
+    if (!speech || !voice) return;
     speech.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = tag;
-    const voice = voiceFor(tag);
-    if (voice) utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.voice = voice;
     utterance.rate = 0.9;
     speech.speak(utterance);
     spoke.current = true;

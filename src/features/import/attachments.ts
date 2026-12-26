@@ -3,6 +3,8 @@
  * text, pictures are scaled down on the device so that they stay under the request limit.
  */
 
+import { haversineMeters } from '../../../shared/engine/geo.ts';
+import type { LatLng } from '../../../shared/schemas.ts';
 import { MAX_TEXT } from './detect.ts';
 
 /** The server takes this much after base64 decoding. */
@@ -14,8 +16,10 @@ export const MAX_EDGE = 2000;
 export const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
 const MAX_PIXELS = 100_000_000;
 const MAX_TEXT_FILE_BYTES = 15 * 1024 * 1024;
-/** More entries than are read server side, so that unusable ones do not cost places. */
-const KEPT_ENTRIES = 80;
+/** As many as the server lists from one file. */
+const KEPT_ENTRIES = 300;
+/** Where an entry without a position is taken to be: it may well be on the way. */
+const UNPLACED_METERS = 100_000;
 
 /** A problem with a file, worded for the traveler. */
 export class AttachmentError extends Error {
@@ -63,8 +67,48 @@ export interface TextFile {
   notice?: string;
 }
 
-/** Keeps the first entries of a JSON export. */
-function shortenJson(text: string): TextFile | null {
+interface Entry {
+  at?: LatLng | undefined;
+  text: () => string;
+}
+
+/** The entries of a large file that are sent: those closest to the trip, or the first without one. */
+function fitting(entries: readonly Entry[], room: number, near: LatLng | undefined): string[] {
+  const ranked = entries.map(({ at, text }, index) => ({
+    index,
+    text,
+    away: near && at ? haversineMeters(near, at) : UNPLACED_METERS,
+  }));
+  const kept: { index: number; text: string }[] = [];
+  let left = room;
+  for (const entry of ranked.sort((a, b) => a.away - b.away)) {
+    if (kept.length >= KEPT_ENTRIES) break;
+    const text = entry.text();
+    // a drawing with thousands of points does not keep the places after it out
+    if (text.length >= left) continue;
+    left -= text.length + 1;
+    kept.push({ index: entry.index, text });
+  }
+  return kept.sort((a, b) => a.index - b.index).map(({ text }) => text);
+}
+
+/** Said when a file did not fit; nothing when all its places did. */
+function partial(kept: number, total: number, near: LatLng | undefined): { notice?: string } {
+  if (kept >= total) return {};
+  return {
+    notice: near
+      ? `This file is large, so only the ${kept} of its ${total} places closest to your trip were read.`
+      : `This file is large, so only the first ${kept} of its ${total} places were read.`,
+  };
+}
+
+/** A position as written in a file; exports write 0,0 for "none". */
+function spot(lat: unknown, lng: unknown): LatLng | undefined {
+  const at = { lat: Number(lat), lng: Number(lng) };
+  return Number.isFinite(at.lat) && Number.isFinite(at.lng) && (at.lat || at.lng) ? at : undefined;
+}
+
+function shortenJson(text: string, near: LatLng | undefined): TextFile | null {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -74,43 +118,40 @@ function shortenJson(text: string): TextFile | null {
   if (typeof json !== 'object' || json === null || !('features' in json) || !Array.isArray(json.features)) {
     return null;
   }
-  const features = json.features as unknown[];
-  for (let kept = KEPT_ENTRIES; kept > 0; kept = Math.floor(kept / 2)) {
-    const shortened = JSON.stringify({ ...json, features: features.slice(0, kept) });
-    if (shortened.length <= MAX_TEXT) {
-      return { text: shortened, notice: partial(Math.min(kept, features.length), features.length) };
-    }
-  }
-  return null;
+  const { features, ...rest } = json as { features: unknown[] };
+  const entries = features.map((feature): Entry => {
+    const { geometry } = (feature ?? {}) as { geometry?: { coordinates?: unknown } | null };
+    const point = Array.isArray(geometry?.coordinates) ? (geometry.coordinates as unknown[]) : [];
+    return { at: spot(point[1], point[0]), text: () => JSON.stringify(feature) };
+  });
+  const head = JSON.stringify({ ...rest, features: [] }).slice(0, -2);
+  const parts = fitting(entries, MAX_TEXT - head.length - 2, near);
+  if (parts.length === 0) return null;
+  return { text: `${head}${parts.join(',')}]}`, ...partial(parts.length, entries.length, near) };
 }
 
-const partial = (kept: number, total: number) =>
-  `This file is large, so only its first ${kept} of ${total} entries were sent.`;
-
-/** Keeps the first waypoints or placemarks of a KML or GPX file, without styles and drawings. */
-function shortenXml(text: string): TextFile | null {
+/** Keeps waypoints or placemarks of a KML or GPX file, without styles and drawings. */
+function shortenXml(text: string, near: LatLng | undefined): TextFile | null {
   const document = new DOMParser().parseFromString(text, 'application/xml');
   if (document.getElementsByTagName('parsererror').length > 0) return null;
-  const all = [...document.getElementsByTagName('*')];
-  const root = document.documentElement;
-  const gpx = root.localName === 'gpx';
-  const entries = all.filter((node) =>
-    gpx ? node.localName === 'wpt' || node.localName === 'rtept' : node.localName === 'Placemark',
-  );
-  if (entries.length === 0) return null;
+  const inside = (node: Document | Element, tag: string) => [...node.getElementsByTagNameNS('*', tag)];
   const serializer = new XMLSerializer();
-  const head = gpx ? '<gpx version="1.1">' : '<kml><Document>';
-  const tail = gpx ? '</gpx>' : '</Document></kml>';
-  const parts: string[] = [];
-  let length = head.length + tail.length;
-  for (const entry of entries.slice(0, KEPT_ENTRIES)) {
-    const part = serializer.serializeToString(entry);
-    if (length + part.length > MAX_TEXT) break;
-    parts.push(part);
-    length += part.length;
-  }
+  const gpx = document.documentElement.localName === 'gpx';
+  const nodes = gpx
+    ? [...inside(document, 'wpt'), ...inside(document, 'rtept')]
+    : inside(document, 'Placemark').filter(
+        (mark) => inside(mark, 'Point').length > 0 || inside(mark, 'coordinates').length === 0,
+      );
+  const entries = nodes.map((node): Entry => {
+    const [point] = inside(node, 'Point');
+    const [lng, lat] = (point && inside(point, 'coordinates')[0]?.textContent?.split(',')) ?? [];
+    const at = gpx ? spot(node.getAttribute('lat'), node.getAttribute('lon')) : spot(lat, lng);
+    return { at, text: () => serializer.serializeToString(node) };
+  });
+  const [head, tail] = gpx ? ['<gpx version="1.1">', '</gpx>'] : ['<kml><Document>', '</Document></kml>'];
+  const parts = fitting(entries, MAX_TEXT - head.length - tail.length, near);
   if (parts.length === 0) return null;
-  return { text: `${head}${parts.join('')}${tail}`, notice: partial(parts.length, entries.length) };
+  return { text: `${head}${parts.join('')}${tail}`, ...partial(parts.length, entries.length, near) };
 }
 
 /** Whole lines of a list, never cutting a quoted cell in half. */
@@ -121,13 +162,16 @@ function shortenLines(text: string): TextFile {
     if (text[i] === '"') quoted = !quoted;
     else if (text[i] === '\n' && !quoted) end = i;
   }
+  // a quote nobody closes would leave next to nothing
+  if (end < MAX_TEXT / 2) end = text.lastIndexOf('\n', MAX_TEXT);
   return {
-    text: text.slice(0, end || MAX_TEXT),
-    notice: 'This file is large, so only its first part was sent.',
+    text: text.slice(0, end > 0 ? end : MAX_TEXT),
+    notice: 'This file is large, so only its first part was read.',
   };
 }
 
-export async function readTextFile(file: File): Promise<TextFile> {
+/** `near` is where the trip goes: of a file too large to send, the places closest to it are kept. */
+export async function readTextFile(file: File, near?: LatLng): Promise<TextFile> {
   if (file.size > MAX_TEXT_FILE_BYTES) {
     throw new AttachmentError(
       'That file is too large to read here. Export a shorter list and add that instead.',
@@ -141,10 +185,10 @@ export async function readTextFile(file: File): Promise<TextFile> {
   if (text.length <= MAX_TEXT) return { text };
 
   if (text.startsWith('{')) {
-    const shortened = shortenJson(text);
+    const shortened = shortenJson(text, near);
     if (shortened) return shortened;
   } else if (text.startsWith('<')) {
-    const shortened = shortenXml(text);
+    const shortened = shortenXml(text, near);
     if (shortened) return shortened;
   } else return shortenLines(text);
   throw new AttachmentError(

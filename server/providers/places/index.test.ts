@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../../types.ts';
 import { createGeocodingProvider } from '../geocoding/index.ts';
 import * as google from './__fixtures__/google.ts';
-import { colosseum, nominatimPantheon, photonAnswer } from './__fixtures__/open.ts';
+import { colosseum, nominatimPantheon, openMeteoRome, photonAnswer } from './__fixtures__/open.ts';
 import { createPlacesProvider } from './index.ts';
 import { fakeClock, settle, testContext } from './testkit.ts';
 
@@ -12,6 +12,7 @@ function setup(env: Partial<Env>) {
   const { ctx, sent } = testContext(env, ({ url }) => {
     if (url.host === 'photon.komoot.io') return photonAnswer(colosseum);
     if (url.host === 'nominatim.openstreetmap.org') return [nominatimPantheon];
+    if (url.host === 'geocoding-api.open-meteo.com') return openMeteoRome;
     if (url.pathname === '/v1/places:searchText') return google.searchIds;
     if (url.pathname === '/v1/places:autocomplete') return google.autocompleteAnswer;
     return { id: google.COLOSSEUM_ID, location: { latitude: 41.89, longitude: 12.49 } };

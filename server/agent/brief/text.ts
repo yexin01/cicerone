@@ -1,7 +1,7 @@
 /**
  * Guards for text the model wrote before it is stored with a trip. The prompt already asks for all
  * of this; these rules make the important parts hold when the model does not listen. They read
- * English best; other languages are covered for numbers, symbols and links.
+ * English best; other languages are covered for emergency numbers, symbols and links.
  */
 import type { DestinationBrief } from '../../../shared/schemas.ts';
 import { clip } from '../../lib/prompt.ts';
@@ -18,7 +18,8 @@ export function plain(value: string | undefined, max: number): string | undefine
     .replace(MARKDOWN_LINK, '$1')
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>()]+/gi, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
-    .replace(/\p{Cf}|\*\*|__|`/gu, '')
+    // zero-width joiners stay between letters: Sinhala and Persian are misspelled without them
+    .replace(/(?!(?<=[\p{L}\p{M}])[\u200C\u200D](?=\p{L}))\p{Cf}|\*\*|__|`/gu, '')
     .replace(/\(\s*\)/g, '')
     .replace(/ {2,}/g, ' ')
     .trim();
@@ -49,9 +50,27 @@ export const isWeatherStatement = (text: string) => TEMPERATURE.test(text) || FO
 const PLUG_TALK = /\b(?:plugs?|adapters?|adaptors?|sockets?|outlets?)\b/i;
 const PLUG_TYPES =
   /\b[Tt]ypes?[\s-]+[A-O]\b(?:\s*(?:\/|,|&|\+|\bor\b|\band\b)\s*(?:[Tt]ype[\s-]+)?[A-O]\b)*/g;
-const EMERGENCY_TALK = /\b(?:emergenc\w*|police|ambulance|fire (?:brigade|department|service)|dial)\b/i;
+// "Emergency", "police", "ambulance" and "fire service" in the languages briefs are written in: a
+// wrong number is dangerous in any of them.
+const EMERGENCY = [
+  'emerg[eê]n[czt]|urg[eê]n[cz]|secours|\\bdial\\b|ambul[aâ]n|carabinieri|vigili del fuoco|pompier|bombe[ir]',
+  'fire (?:brigade|department|service)|pol[ií]+(?:c(?!y|ies)|z|ti(?:e|et|en)?(?!\\p{L})|s(?!h))',
+  'notruf|notfall|rettung|krankenwagen|feuerwehr|nood(?:n|g)|alarmn|brandweer|brandk|brandv|brannv|n[øö]d(?:n|s|l|f)|räddning',
+  'hätä|palokun|nagły|alarmow|pogotow|karetk|straż|tísň|záchran|hasič|(?<!\\p{L})acil|[iİ]tfaiye|khẩn cấp|cảnh sát|cấp cứu|cứu hỏa|darurat|pemadam',
+  'έκτακτ|αστυνομ|ασθενοφ|πυροσβεστ|екстрен|поліці|швидк\\p{L}+ допомог|пожежн|экстренн|полици|скор(?:ая|ой|ую)|пожарн',
+  'طوارئ|شرطة|إسعاف|إطفاء|חירום|משטר|אמבולנס|כיבוי|आपात|पुलिस|एम्बुलेंस|दमकल|ฉุกเฉิน|ตำรวจ|รถพยาบาล|ดับเพลิง',
+  '緊急|紧急|警察|警方|报警|報警|救急|急救|救护|救護|消防|긴급|응급|경찰|구급|소방',
+].join('|');
+const EMERGENCY_TALK = new RegExp(EMERGENCY, 'iu');
 // three or four digits that are not a year, a time or part of a longer figure
 const SHORT_NUMBER = /(?<![\d:]|\d[.,])(?!(?:19|20)\d\d)\d{3,4}(?![\d:]|[.,]\d)/g;
+// two or five digits are an everyday figure, unless they stand right beside the service: "17 (police)"
+const BESIDE = '[^\\d.!?。]{0,16}';
+const ODD_NUMBER = '(?<![\\d:]|\\d[.,])(\\d{2}|\\d{5})(?![\\d:%]|[.,]\\d)';
+const DIALED = [
+  new RegExp(`(?:${EMERGENCY})\\p{L}*${BESIDE}${ODD_NUMBER}`, 'giu'),
+  new RegExp(`${ODD_NUMBER}${BESIDE}(?:${EMERGENCY})`, 'giu'),
+];
 const DRIVING = /\b(?:driv(?:e|es|ing)|traffic (?:keeps|moves|drives))\b[^.!?]{0,40}\bon the (left|right)\b/i;
 const UTC_OFFSET = /\b(?:UTC|GMT)\s*[+\-−–]\s*\d/;
 
@@ -75,7 +94,8 @@ export function contradictsFacts(sentence: string, facts: KnownFacts): boolean {
 
   if (!EMERGENCY_TALK.test(sentence)) return false;
   const known: string[] = facts.emergencyNumber?.match(/\d+/g) ?? [];
-  return (sentence.match(SHORT_NUMBER) ?? []).some((number) => !known.includes(number));
+  const beside = DIALED.flatMap((pattern) => [...sentence.matchAll(pattern)].map((match) => match[1]!));
+  return [...(sentence.match(SHORT_NUMBER) ?? []), ...beside].some((number) => !known.includes(number));
 }
 
 const ABSOLUTE_SAFETY =

@@ -1,12 +1,15 @@
 /** Re-plan one day or the whole trip from an instruction. */
 
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { Dialog, LoadingBlock } from '../../components/ui/index.ts';
+import { useEffect, useState } from 'react';
+import { Dialog, LoadingBlock, onDemand } from '../../components/ui/index.ts';
 import { useRefinement } from '../../lib/stores/generation.ts';
 import { watch } from './refine/run.ts';
 import { Unavailable } from './shared/Unavailable.tsx';
 
-const Refine = lazy(() => import('./refine/Refine.tsx').catch(() => ({ default: Unavailable })));
+const Refine = onDemand(() => import('./refine/Refine.tsx').then((m) => m.default), {
+  Loading: () => <LoadingBlock label="Opening" />,
+  Unavailable,
+});
 
 export interface RefineDialogProps {
   tripId: string;
@@ -43,16 +46,14 @@ function OpenRefineDialog({
       title={scope === undefined ? 'Re-plan the trip' : `Re-plan day ${scope}`}
       description="Locked stops stay as they are. The result is one step you can undo."
     >
-      <Suspense fallback={<LoadingBlock label="Opening" />}>
-        <Refine
-          tripId={tripId}
-          dayNumber={dayNumber}
-          scope={scope}
-          onScopeChange={setPicked}
-          initialInstruction={initialInstruction}
-          onClose={close}
-        />
-      </Suspense>
+      <Refine
+        tripId={tripId}
+        dayNumber={dayNumber}
+        scope={scope}
+        onScopeChange={setPicked}
+        initialInstruction={initialInstruction}
+        onClose={close}
+      />
     </Dialog>
   );
 }

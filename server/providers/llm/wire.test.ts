@@ -91,13 +91,12 @@ describe('on the wire', () => {
   });
 
   it('sends attachments and grounding tools, and reads the grounding back', async () => {
-    const maps = { placeId: 'places/ChIJ1', title: 'Pantheon', uri: 'https://maps.google.com/?cid=1' };
     replies.push(
       respond(
         200,
         answer([{ text: 'The Pantheon.' }], {
           groundingMetadata: {
-            groundingChunks: [{ maps }],
+            groundingChunks: [{ web: { uri: 'https://pantheon.example', title: 'Pantheon' } }],
             searchEntryPoint: { renderedContent: '<div></div>' },
           },
           urlContextMetadata: {
@@ -108,18 +107,18 @@ describe('on the wire', () => {
         }),
       ),
     );
-    const { llm } = provider({ geminiMapsGrounding: true });
+    const { llm } = provider();
 
     const result = await llm.generateText({
       tier: 'fast',
       prompt: 'What is this?',
       images: [{ mimeType: 'image/png', dataBase64: 'aGVsbG8=' }],
       media: [{ fileUri: 'https://www.youtube.com/watch?v=abc' }],
-      grounding: { googleMaps: { near: { lat: 41.9, lng: 12.5 } }, urlContext: true, languageCode: 'en' },
+      grounding: { googleSearch: true, urlContext: true, languageCode: 'en' },
       maxOutputTokens: 900,
     });
 
-    expect(sent[0]!.url.pathname).toBe('/v1/models/gemini-helium:generateContent');
+    expect(sent[0]!.url.pathname).toBe('/v1beta/models/gemini-helium:generateContent');
     expect(sent[0]!.body).toMatchObject({
       contents: [
         {
@@ -131,12 +130,11 @@ describe('on the wire', () => {
           ],
         },
       ],
-      tools: [{ googleMaps: {} }, { urlContext: {} }],
-      toolConfig: { retrievalConfig: { latLng: { latitude: 41.9, longitude: 12.5 }, languageCode: 'en' } },
+      tools: [{ googleSearch: {} }, { urlContext: {} }],
+      toolConfig: { retrievalConfig: { languageCode: 'en' } },
       generationConfig: { maxOutputTokens: 900 },
     });
-    expect(result.places).toEqual([{ placeId: 'ChIJ1', title: 'Pantheon', uri: maps.uri }]);
-    expect(result.sources.map((s) => s.url)).toEqual(['https://rome.example']);
+    expect(result.sources.map((s) => s.url)).toEqual(['https://pantheon.example', 'https://rome.example']);
     expect(result.searchEntryPointHtml).toBe('<div></div>');
   });
 
@@ -213,12 +211,22 @@ describe('on the wire', () => {
   });
 
   it('does not let the SDK retry on its own', async () => {
-    replies.push(failure(503, 'overloaded'), failure(503, 'overloaded'), failure(503, 'overloaded'));
+    replies.push(
+      ...Array.from({ length: 5 }, () => failure(503, 'overloaded')),
+      respond(200, { models: [] }),
+    );
     const { llm } = provider();
     await expect(llm.generateText({ tier: 'fast', prompt: 'x' })).rejects.toMatchObject({
       code: 'overloaded',
     });
-    expect(sent).toHaveLength(3);
+    expect(sent.map((request) => request.url.pathname)).toEqual([
+      '/v1/models/gemini-helium:generateContent',
+      '/v1/models/gemini-helium:generateContent',
+      '/v1/models/gemini-4-hydrogen:generateContent',
+      '/v1/models/gemini-4-hydrogen:generateContent',
+      '/v1/models/gemini-3.5-flash-lite:generateContent',
+      '/v1/models',
+    ]);
   });
 
   // streaming errors come as `text/event-stream`, and the SDK then wraps the JSON body as a string
@@ -235,13 +243,14 @@ describe('on the wire', () => {
       '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
       violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel', quotaValue: '50' }],
     };
-    replies.push(streamFailure(429, 'You exceeded your current quota.', [daily]));
+    const exhausted = streamFailure(429, 'You exceeded your current quota.', [daily]);
+    replies.push(exhausted, exhausted, exhausted, respond(200, { models: [] }));
     const { llm, logs } = provider();
     await expect(collect(llm.streamText({ tier: 'fast', prompt: 'x' }))).rejects.toMatchObject({
       code: 'rate_limited',
       retryable: false,
     });
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(4);
     expect(logs().at(-1)).toMatchObject({ detail: 'You exceeded your current quota.' });
   });
 
@@ -276,7 +285,7 @@ describe('on the wire', () => {
     const { llm } = provider();
     await expect(llm.generateText({ tier: 'fast', prompt: 'x' })).rejects.toMatchObject({
       code: 'upstream',
-      message: 'The connection to the AI service failed.',
+      message: 'The AI service could not be reached. Please try again.',
     });
     expect(sent).toHaveLength(3);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATEGORIES, categoryForQuery, categoryForType, describeTag } from './osmTypes.ts';
+import { CATEGORIES, categoryForQuery, categoryForType, describeTag, whereInQuery } from './osmTypes.ts';
 import { boxAround, isPlausibleMatch, splitQuery } from './proximity.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 
@@ -62,8 +62,34 @@ describe('type mapping', () => {
     ['museums', 'museum'],
     ['art museums in Florence, Italy', 'museum'],
     ['coffee', 'cafe'],
+    ['coffee shops', 'cafe'],
+    ['ramen near Shibuya', 'restaurant'],
+    ['bookshop', 'book_store'],
   ])('reads %j as a search for a kind of place', (query, type) => {
     expect(categoryForQuery(query)?.type).toBe(type);
+  });
+
+  it.each([
+    ['best noodles in Toronto', '["cuisine"~"noodle"]'],
+    ['sandwiches', '["cuisine"~"sandwich"]'],
+    ['vegan pizza near me', '["diet:vegan"~"^(yes|only)$"]["cuisine"~"pizza"]'],
+    ['food', undefined],
+  ])('asks for the kitchen that %j names', (query, filter) => {
+    expect(categoryForQuery(query)).toMatchObject({ type: 'restaurant' });
+    expect(categoryForQuery(query)?.filter).toBe(filter);
+  });
+
+  it.each([
+    ['museums in Florence, Italy', { place: 'Florence, Italy', whole: true }],
+    ['museums, Florence', { place: 'Florence', whole: true }],
+    ['food near the Colosseum', { place: 'Colosseum', whole: false }],
+    ['things to do in The Hague in July', { place: 'The Hague', whole: true }],
+    ['museums', undefined],
+    ['coffee near me', undefined],
+    ['restaurants in the old town', undefined],
+    ['things to do in winter', undefined],
+  ])('reads where %j looks', (query, where) => {
+    expect(whereInQuery(query)).toEqual(where);
   });
 
   it.each([
@@ -71,7 +97,8 @@ describe('type mapping', () => {
     'Natural History Museum',
     'Hard Rock Cafe',
     'Cafe Florian',
-    'ramen near Shibuya',
+    'Curry 36, Berlin',
+    'Ichiran Ramen, Tokyo',
     'bars and museums',
     '',
   ])('reads %j as a name', (query) => {

@@ -1,11 +1,11 @@
 /** The model's two passes: an outline of the whole trip, then each day in detail. */
-import { formatTime } from '../../../shared/engine/index.ts';
 import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted } from '../../lib/errors.ts';
 import { clip } from '../../lib/prompt.ts';
 import type { LlmProvider } from '../../types.ts';
-import { stageClock } from './async.ts';
-import { travelDayWindow, type TripRequest } from './context.ts';
+import { stageClock, type Within } from './async.ts';
+import { freeTimeIn, NO_FREE_TIME, travelDayWindow, type TripRequest } from './context.ts';
+import { dayTitle, tripTitle } from './finish.ts';
 import { CAPS, type Limits } from './limits.ts';
 import { DayDraftSchema, OutlineSchema, type DayDraft, type Outline } from './llmSchemas.ts';
 import { askModel, modelUnavailable } from './model.ts';
@@ -37,31 +37,29 @@ export interface DraftContext {
   currency: string;
   dates: string[];
   limits: Limits;
+  within: Within;
   signal: AbortSignal;
 }
 
 /** More than the pace allows, so that unconfirmed or closed places can go and leave a full day. */
 const spareStops = (request: TripRequest) => request.pace.maxActivitiesPerDay + 3;
 
-const NO_FREE_TIME = 'no free time';
-
 export function dayFacts(ctx: DraftContext, dayNumber: number): DayFacts {
   const { request, research, dates } = ctx;
   const date = dates[dayNumber - 1] as string;
-  const window = travelDayWindow(request.window, request.input.logistics, {
-    isFirst: dayNumber === 1,
-    isLast: dayNumber === dates.length,
-  });
+  const window = travelDayWindow(
+    request.window,
+    request.input.logistics,
+    dayNumber,
+    dates.map((_, i) => i + 1),
+  );
   const weather = research.weather.get(date);
   const rain = weather?.precipProbability;
   const holidays = research.holidays.filter((h) => h.date === date).map((h) => clip(h.name, 80));
   return {
     dayNumber,
     date,
-    freeTime:
-      window.end - window.start >= 60
-        ? `${formatTime(window.start)}-${formatTime(window.end % 1440)}`
-        : NO_FREE_TIME,
+    freeTime: freeTimeIn(window),
     maxStops: request.pace.maxActivitiesPerDay,
     weather: weather
       ? `${weather.kind === 'climate' ? 'typically ' : ''}${weather.condition.replace('_', ' ')}, ${Math.round(weather.tempMaxC)} C${rain === undefined ? '' : `, rain ${Math.round(rain)}%`}`
@@ -89,14 +87,12 @@ export function normaliseOutline(outline: Outline, request: TripRequest, dates: 
       stops.push(proposal);
     }
     const theme = cleanName(source?.theme, 100);
-    return { dayNumber: i + 1, date, title: theme || `Day ${i + 1} in ${city}`, summary: '', city, stops };
+    return { dayNumber: i + 1, date, title: theme || dayTitle(i + 1, city), summary: '', city, stops };
   });
 
   const budget = outline.proposedBudget;
   return {
-    title:
-      cleanName(outline.title, 100) ||
-      `${dates.length} ${dates.length === 1 ? 'day' : 'days'} in ${request.destination}`,
+    title: cleanName(outline.title, 100) || tripTitle(dates.length, request.destination),
     summary: cleanProse(outline.summary, 500),
     proposedBudget: typeof budget === 'number' && Number.isFinite(budget) && budget > 0 ? budget : undefined,
     days,
@@ -108,7 +104,7 @@ export const hasFreeTime = (ctx: DraftContext) =>
   ctx.dates.some((_, i) => dayFacts(ctx, i + 1).freeTime !== NO_FREE_TIME);
 
 export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
-  const { llm, request, currency, dates, limits, signal } = ctx;
+  const { llm, request, currency, dates, limits, within, signal } = ctx;
   const { system, prompt } = outlinePrompt({
     request,
     currency,
@@ -118,7 +114,7 @@ export async function draftOutline(ctx: DraftContext): Promise<TripOutline> {
   const answer = await askModel(
     llm,
     { tier: 'smart', purpose: 'planner.outline', schema: OutlineSchema, system, prompt },
-    limits.outlineMs + dates.length * limits.outlinePerDayMs,
+    within(limits.outlineMs, limits.afterDraftMs),
     signal,
   );
   const outline = normaliseOutline(answer, request, dates);
@@ -136,7 +132,7 @@ function mergeDay(planned: Proposal[], detailed: Proposal[]): Proposal[] {
     return {
       ...stop,
       why: stop.why || before.why,
-      cost: stop.cost || before.cost,
+      cost: stop.cost || (before.cost ?? stop.cost),
       mustBook: stop.mustBook || before.mustBook,
     };
   });
@@ -150,17 +146,21 @@ export async function draftDays(
   outline: TripOutline,
   onDay: (day: DraftDay, detailed: boolean) => Promise<void>,
 ): Promise<DraftDay[]> {
-  const { llm, request, currency, limits, signal } = ctx;
-  const clock = stageClock(limits.draftStageMs);
+  const { llm, request, currency, limits, within, signal } = ctx;
+  const clock = stageClock(within(limits.draftStageMs, limits.afterDraftMs));
   const listed = (days: DraftDay[]) => days.flatMap((d) => d.stops.map((s) => s.name));
   let unavailable = false;
+  // nothing fits on a day without time: a must-see the outline put there goes to another day
+  const isFree = (day: DraftDay) => dayFacts(ctx, day.dayNumber).freeTime !== NO_FREE_TIME;
+  const outlined = outline.days.map((day) => (isFree(day) ? day : { ...day, stops: [] }));
 
   return mapLimit(
-    outline.days,
+    outlined,
     CAPS.draftConcurrency,
     async (day) => {
+      if (!isFree(day)) return day;
       const facts = dayFacts(ctx, day.dayNumber);
-      const elsewhere = listed(outline.days.filter((d) => d !== day));
+      const elsewhere = listed(outlined.filter((d) => d !== day));
       const { system, prompt } = dayPrompt({
         request,
         currency,
@@ -181,7 +181,8 @@ export async function draftDays(
         elsewhere,
       });
       let answer: DayDraft | undefined;
-      if (!unavailable && !clock.expired()) {
+      const ms = clock.left(limits.dayMs);
+      if (!unavailable && ms >= limits.leastModelMs) {
         try {
           answer = await askModel(
             llm,
@@ -193,7 +194,7 @@ export async function draftDays(
               system,
               prompt,
             },
-            clock.left(limits.dayMs),
+            ms,
             signal,
           );
         } catch (err) {

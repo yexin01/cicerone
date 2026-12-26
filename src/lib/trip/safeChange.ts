@@ -14,7 +14,7 @@ import { normalizeTime, tryParseTime } from '../../../shared/engine/time.ts';
 import { pickDefaultOption } from '../../../shared/engine/transport.ts';
 import {
   ARRIVAL_BUFFER_MINUTES,
-  DEPARTURE_BUFFER_MINUTES,
+  departureLimit,
   validateItinerary,
   type ValidationResult,
 } from '../../../shared/engine/validate.ts';
@@ -110,7 +110,7 @@ interface Window {
 /** When stops on this day may start and have to be over. */
 export function windowFor(trip: Itinerary, day: DayPlan, preferences: TravelPreferences): Window {
   const numbers = trip.days.map((d) => d.dayNumber);
-  const { arrival, departure } = trip.logistics;
+  const { arrival } = trip.logistics;
   const opens = tryParseTime(preferences.dayStart);
   let from = opens;
   let until = dayEndMinutes(preferences.dayEnd, opens ?? 9 * 60);
@@ -118,13 +118,8 @@ export function windowFor(trip: Itinerary, day: DayPlan, preferences: TravelPref
     const landing = tryParseTime(normalizeTime(arrival.time));
     if (landing !== null) from = Math.max(from ?? 0, landing + ARRIVAL_BUFFER_MINUTES[arrival.type]);
   }
-  if (day.dayNumber === Math.max(...numbers)) {
-    const leaving = tryParseTime(normalizeTime(departure.time));
-    if (leaving !== null) {
-      const over = leaving - DEPARTURE_BUFFER_MINUTES[departure.type];
-      until = Math.min(until ?? over, over);
-    }
-  }
+  const home = departureLimit(trip.logistics, day.dayNumber, numbers);
+  if (home) until = Math.min(until ?? home.over, home.over);
   return { from, until };
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applyOps } from '../../../../shared/engine/ops.ts';
 import { ProposedChangeSchema, type ItineraryOp } from '../../../../shared/ops.ts';
 import { chatRequest, harness, romeTrip, stubPlaces, summary } from '../testkit.ts';
@@ -88,6 +88,19 @@ describe('propose_changes', () => {
       expect(JSON.stringify(result.problems)).toMatch(/locked/i);
       expect(h.of('proposal')).toEqual([]);
     }
+  });
+
+  it('makes the trip longer and fills the new day in one proposal', async () => {
+    const h = setup();
+    const result = await h.call('propose_changes', {
+      summary: 'One more day',
+      ops: [
+        { op: 'update_trip', patch: { durationDays: 3 } },
+        { ...add('Ostia Antica'), dayNumber: 3 },
+      ],
+    });
+    expect(result.problems).toBeUndefined();
+    expect(h.of('proposal')).toHaveLength(1);
   });
 
   it('looks up at most twelve places for one proposal', async () => {
@@ -463,5 +476,51 @@ describe('propose_changes', () => {
     expect(result.warningsAfter).toContainEqual(
       expect.objectContaining({ code: 'closed', stop: 'Shut Museum' }),
     );
+  });
+
+  describe('opening hours of the edited days', () => {
+    /** Day 2 has a museum at 10:00, and the trip is still ahead. */
+    const asked = (places: ReturnType<typeof stubPlaces>['provider']) => {
+      const itinerary = romeTrip();
+      Object.assign(itinerary.days[1]!.activities[0]!, {
+        title: 'Shut Museum',
+        type: 'culture',
+        place: { provider: 'mock', id: 'mock:shut' },
+      });
+      const context = { today: '2026-05-01' };
+      return harness(chatRequest('change day 2', { itinerary, context }), { places });
+    };
+    const noDinner = { summary: 'No dinner', ops: [{ op: 'remove_activity', activityId: 'dinner' }] };
+    const later = {
+      summary: 'Later',
+      ops: [{ op: 'update_activity', activityId: 'walk', patch: { time: '11:00' } }],
+    };
+
+    it('are read only for the stops that are new or at another time', async () => {
+      const { provider, detailCalls } = stubPlaces();
+      const unknown = expect.objectContaining({ code: 'hours_unknown', stop: 'Shut Museum' }) as object;
+
+      const removed = await asked(provider).call('propose_changes', noDinner);
+      expect(detailCalls).toEqual([]);
+      // nobody looked, so nobody may say that they are not known
+      expect(removed.warningsAfter).not.toContainEqual(unknown);
+
+      const moved = await asked(provider).call('propose_changes', later);
+      expect(detailCalls).toEqual(['mock:shut']);
+      expect(moved.warningsAfter).toContainEqual(unknown);
+    });
+
+    it('do not keep the card waiting', async () => {
+      let answer: (() => void) | undefined;
+      const h = asked({
+        ...stubPlaces().provider,
+        getDetails: () => new Promise<null>((resolve) => (answer = () => resolve(null))),
+      });
+      const called = h.call('propose_changes', later);
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      expect(h.of('proposal')).toHaveLength(1);
+      answer?.();
+      expect(await called).toMatchObject({ proposed: true });
+    });
   });
 });

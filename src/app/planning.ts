@@ -1,12 +1,12 @@
 import { useGenerationStore } from '../lib/stores/generation.ts';
 
+const isRunning = (state: ReturnType<typeof useGenerationStore.getState>): boolean =>
+  state.generation?.status === 'running' ||
+  Object.values(state.refinements).some((run) => run.status === 'running');
+
 /** Whether a trip is being planned or re-planned right now. Such a run ends with the page. */
-export const usePlanningNow = (): boolean =>
-  useGenerationStore(
-    (state) =>
-      state.generation?.status === 'running' ||
-      Object.values(state.refinements).some((run) => run.status === 'running'),
-  );
+export const isPlanningNow = (): boolean => isRunning(useGenerationStore.getState());
+export const usePlanningNow = (): boolean => useGenerationStore(isRunning);
 
 /**
  * Keeps the screen on until the returned function is called. A phone that locks itself after half a

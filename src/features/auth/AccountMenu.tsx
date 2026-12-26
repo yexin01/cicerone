@@ -20,6 +20,7 @@ import { AuthDialog } from './AuthDialog.tsx';
 import { useAuthStore } from './authStore.ts';
 import type { AuthUser } from './authStore.ts';
 import { DeleteCloudDataDialog } from './DeleteCloudDataDialog.tsx';
+import { restart } from './restart.ts';
 import { useCloudStore } from './runtime.ts';
 import type { CloudStatus } from './sync/status.ts';
 import { useSupabaseConfig } from './useSession.ts';
@@ -47,14 +48,20 @@ export function AccountMenu() {
   const signedInUser = cloud ? user : null;
   const attention = signedInUser !== null && needsAttention(sync);
 
-  const leave = async () => {
+  /** Sends what is waiting; says how much is left if anything is. */
+  const sendFirst = async (): Promise<string | null> => {
     const saving = sync.pending > 0 ? toast.info('Saving your changes…', { duration: Infinity }) : null;
     const left = await unsentChanges();
     if (saving) toast.dismiss(saving);
-    if (left > 0) {
+    return left > 0 ? `${plural(left, 'change has', 'changes have')} not reached your account yet` : null;
+  };
+
+  const leave = async () => {
+    const left = await sendFirst();
+    if (left) {
       const anyway = await confirm({
         title: 'Sign out with unsent changes?',
-        body: `${plural(left, 'change has', 'changes have')} not reached your account yet. They stay in this browser and are sent the next time you sign in here. Unsent changes to your profile are lost if another account signs in here first.`,
+        body: `${left}. They stay in this browser and are sent the next time you sign in here.`,
         confirmLabel: 'Sign out',
         cancelLabel: 'Stay signed in',
       });
@@ -63,6 +70,36 @@ export function AccountMenu() {
     const failed = await signOut();
     if (failed) toast.error('Could not sign out', { id: 'account', description: failed });
     else toast.success('Signed out', { id: 'account', description: 'Your trips stay in this browser.' });
+  };
+
+  const leaveNothing = async (userId: string) => {
+    const left = await sendFirst();
+    // Fetched when needed: this menu is on every page.
+    const clearing = await import('./clearBrowser.ts').catch(() => null);
+    if (!clearing) {
+      toast.error('Could not clear this browser', {
+        id: 'account',
+        description: 'Check your connection and try again.',
+      });
+      return;
+    }
+    const onlyHere = clearing.tripsOnlyHere(userId);
+    const sure = await confirm({
+      title: 'Sign out and clear this browser?',
+      body: [
+        'Your trips, profile, conversations, drafts and places saved for later are removed from this browser. What is in your account stays there.',
+        ...(left ? [`${left} and will be lost.`] : []),
+        ...(onlyHere > 0
+          ? [`${plural(onlyHere, 'trip is', 'trips are')} not in your account and will be gone for good.`]
+          : []),
+      ].join(' '),
+      confirmLabel: 'Sign out and clear',
+      danger: true,
+    });
+    if (!sure) return;
+    const failed = await clearing.signOutAndClear(userId);
+    if (failed) toast.error('Could not sign out', { id: 'account', description: failed });
+    else restart();
   };
 
   return (
@@ -106,6 +143,10 @@ export function AccountMenu() {
                   onSignOut={() => {
                     close();
                     void leave();
+                  }}
+                  onSignOutAndClear={() => {
+                    close();
+                    void leaveNothing(signedInUser.id);
                   }}
                   onDelete={() => open('delete')}
                 />
@@ -222,12 +263,14 @@ function SignedIn({
   sync,
   close,
   onSignOut,
+  onSignOutAndClear,
   onDelete,
 }: {
   user: AuthUser;
   sync: CloudStatus;
   close: () => void;
   onSignOut: () => void;
+  onSignOutAndClear: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -247,8 +290,13 @@ function SignedIn({
       ) : null}
       {sync.rejected > 0 ? (
         <p className="text-caption text-muted-foreground">
-          The server did not accept {plural(sync.rejected, 'trip', 'trips')}.{' '}
-          {sync.rejected === 1 ? 'It stays' : 'They stay'} in this browser.
+          {sync.refusal === 'space'
+            ? `Your account is full. ${plural(sync.rejected, 'trip is', 'trips are')} only in this browser. Delete trips you no longer need to make room.`
+            : `${
+                sync.refusal === 'size'
+                  ? `${plural(sync.rejected, 'trip is', 'trips are')} too large for your account.`
+                  : `The server did not accept ${plural(sync.rejected, 'trip', 'trips')}.`
+              } ${sync.rejected === 1 ? 'It stays' : 'They stay'} in this browser.`}
         </p>
       ) : null}
       {sync.localOnly > 0 || sync.profileLocal ? (
@@ -274,6 +322,9 @@ function SignedIn({
         </Button>
         <Button variant="ghost" size="sm" className="justify-start" onClick={onSignOut}>
           Sign out
+        </Button>
+        <Button variant="ghost" size="sm" className="justify-start" onClick={onSignOutAndClear}>
+          Sign out and clear this browser…
         </Button>
         <Button
           variant="ghost"

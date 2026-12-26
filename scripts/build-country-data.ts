@@ -16,7 +16,7 @@
  * - eggert/tz (IANA time zone database), zone.tab, public domain: time zones.
  * - Left-hand traffic: list derived from Wikidata, CC0 (as extracted by jcari-dev/pyworldatlas).
  * The small tables below (primary time zone, currency actually in use, language order, emergency
- * numbers of much visited countries) are hand-checked corrections of those sources.
+ * numbers) are hand-checked corrections of those sources.
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -64,6 +64,8 @@ const CURRENCY: Record<string, string> = {
   IM: 'GBP',
   JE: 'GBP',
   KI: 'AUD',
+  // there are balboa coins, but no notes
+  PA: 'USD',
   PS: 'ILS',
   SH: 'GBP',
   TV: 'AUD',
@@ -172,56 +174,103 @@ const PRIMARY_ZONE: Record<string, string> = {
 };
 const EXTRA_ZONES: Record<string, string[]> = { XK: ['Europe/Belgrade'] };
 
-/** The EU, the EEA and neighbours where 112 reaches every emergency service. */
+/** The EU and neighbours where 112 reaches every emergency service (in Norway it is the police). */
 const USES_112 = (
-  'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK IS LI NO ' +
+  'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK IS LI ' +
   'AD AX CH FO GF GI GL GP MC ME MF MK MQ RE SM VA XK YT'
 ).split(' ');
+const NORWAY = '112 (police), 113 (ambulance), 110 (fire)';
+/** From a mobile phone, which is what a traveler has; the shorter 19 and 15 need a landline. */
+const MOROCCO = '190 (police), 150 (fire, ambulance), 177 (police outside cities)';
 
-/** Much visited countries, checked by hand. Elsewhere the source's numbers are used as listed. */
+/**
+ * Checked by hand. The source of the rest was compared with two databases that phones use (the
+ * emergency number list of Android and libphonenumber) and, where they disagreed, with the travel
+ * advice of governments; whatever turned out wrong or out of date in it is corrected here.
+ */
 const EMERGENCY: Record<string, string> = {
   ...Object.fromEntries(USES_112.map((code) => [code, '112'])),
   AE: '999 (police), 998 (ambulance), 997 (fire)',
   AL: '129 (police), 127 (ambulance), 128 (fire)',
-  AR: '911',
+  AO: '113 (police), 112 (ambulance), 115 (fire)',
+  AR: '911 or 101 (police), 107 (ambulance), 100 (fire)',
   AU: '000',
+  BI: '112',
+  BJ: '117 (police), 118 (fire, ambulance)',
   BR: '190 (police), 192 (ambulance), 193 (fire)',
   CA: '911',
+  CI: '111 or 170 (police), 185 (ambulance), 180 (fire)',
+  CK: '999 (police), 998 (ambulance), 996 (fire)',
   CL: '133 (police), 131 (ambulance), 132 (fire)',
+  CM: '117 (police), 119 (ambulance), 118 (fire)',
   CN: '110 (police), 120 (ambulance), 119 (fire)',
   CO: '123',
   CR: '911',
   CU: '106 (police), 104 (ambulance), 105 (fire)',
+  CW: '911 (police, fire), 912 (ambulance)',
+  DJ: '17 (police), 18 (fire)',
   DO: '911',
   EC: '911',
   EG: '122 (police), 123 (ambulance), 180 (fire)',
+  EH: MOROCCO,
+  ET: '991 or 911 (police), 907 (ambulance), 939 (fire)',
+  GA: '177 (police), 1300 (ambulance), 18 (fire)',
   GB: '999',
   GE: '112',
+  GN: '117 (police), 18 (fire, ambulance)',
+  GT: '110 (police), 122 or 123 (fire, ambulance)',
+  GW: '117 (police), 119 (ambulance), 118 (fire)',
   HK: '999',
-  ID: '110 (police), 118 (ambulance), 113 (fire)',
+  ID: '110 (police), 118 or 119 (ambulance), 113 (fire)',
   IL: '100 (police), 101 (ambulance), 102 (fire)',
   IN: '112',
   JO: '911',
   JP: '110 (police), 119 (fire, ambulance)',
   KE: '999',
   KH: '117 (police), 119 (ambulance), 118 (fire)',
+  KI: '192 (police), 994 (ambulance), 193 (fire)',
   KR: '112 (police), 119 (fire, ambulance)',
+  LA: '1191 (police), 1195 (ambulance), 1190 (fire)',
   LK: '119 (police), 1990 (ambulance), 110 (fire)',
-  MA: '19 (police), 15 (fire, ambulance)',
+  LS: '112',
+  LY: '1415',
+  MA: MOROCCO,
+  MN: '102 (police), 103 (ambulance), 101 (fire)',
   MO: '999',
+  MR: '117 (police), 101 (ambulance), 118 (fire)',
+  MU: '999 (police), 114 (ambulance), 115 (fire)',
   MV: '119 (police), 102 (ambulance), 118 (fire)',
   MX: '911',
   MY: '999',
+  NA: '10111 (police), 112 (from mobiles)',
+  NC: '17 (police), 15 (ambulance), 18 (fire)',
+  NF: '000',
+  NO: NORWAY,
   NP: '100 (police), 102 (ambulance), 101 (fire)',
+  NR: '110 (police), 111 (ambulance), 112 (fire)',
   NZ: '111',
   PA: '911',
   PE: '105 (police), 106 (ambulance), 116 (fire)',
+  PG: '112 (police), 111 (ambulance), 110 (fire)',
   PH: '911',
+  PM: '17 (police), 15 (ambulance), 18 (fire)',
   QA: '999',
   RU: '112',
+  RW: '112 (police), 912 (ambulance)',
   SA: '911',
+  SB: '999 (police), 111 (ambulance), 988 (fire)',
   SG: '999 (police), 995 (fire, ambulance)',
+  SJ: NORWAY,
+  SN: '17 (police), 1515 (ambulance), 18 (fire)',
+  SO: '888 (police), 999 (ambulance), 555 (fire)',
+  SR: '115 (police), 113 (ambulance), 110 (fire)',
+  SS: '777 (police)',
+  SZ: '999 (police), 977 (ambulance), 933 (fire)',
+  TG: '117 (police), 8200 (ambulance), 118 (fire)',
   TH: '191 (police), 1669 (ambulance), 199 (fire)',
+  TJ: '102 (police), 103 (ambulance), 101 (fire)',
+  TL: '112 (police), 110 (ambulance), 115 (fire)',
+  TM: '002 (police), 003 (ambulance), 001 (fire)',
   TN: '197 (police), 190 (ambulance), 198 (fire)',
   TR: '112',
   TW: '110 (police), 119 (fire, ambulance)',
@@ -229,7 +278,9 @@ const EMERGENCY: Record<string, string> = {
   US: '911',
   UY: '911',
   VN: '113 (police), 115 (ambulance), 114 (fire)',
+  VU: '111 (police), 112 (ambulance), 113 (fire)',
   ZA: '10111 (police), 10177 (ambulance), 112 (from mobiles)',
+  ZW: '999, 112 (from mobiles)',
 };
 
 const VOLTAGE: Record<string, string> = {

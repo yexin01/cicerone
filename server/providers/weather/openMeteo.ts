@@ -10,7 +10,7 @@ import { mapLimit } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { WeatherProvider } from '../../types.ts';
 import type { ProviderContext } from '../context.ts';
-import { upstreamStatus } from '../places/common.ts';
+import { isOutage } from '../upstream.ts';
 import { datesBetween, round1, summarize } from './common.ts';
 
 /** Days of forecast, today included. */
@@ -188,12 +188,6 @@ function hoursByDate({ hourly, timezone }: Response): Map<string, HourlyWeather[
 const FAILURE_SECONDS = 30;
 const OUTAGES_BEFORE_PAUSE = 3;
 const PAUSE_MS = 30_000;
-
-/** The service not coping, as opposed to refusing this one question. */
-function isOutage(error: AppError): boolean {
-  const status = upstreamStatus(error);
-  return status === undefined || status === 429 || status >= 500;
-}
 
 function createClient(ctx: ProviderContext) {
   const key = ctx.env.openMeteoApiKey;

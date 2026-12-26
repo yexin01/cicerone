@@ -5,6 +5,7 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { ErrorScreen } from './ErrorScreen.tsx';
 import { PageSkeleton } from './PageSkeleton.tsx';
 import { RouteArrival } from './RouteArrival.tsx';
+import { reloadForPage } from './reloadForPage.ts';
 import { RouteTitle } from './RouteTitle.tsx';
 import { startScrollMemory } from './scrollMemory.ts';
 
@@ -16,7 +17,7 @@ interface RouteEntry {
 }
 
 const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
-  lazy(() => load().then((module) => ({ default: module[name] })));
+  lazy(() => load().then((module) => ({ default: module[name] }), reloadForPage));
 
 const routes: RouteEntry[] = [
   { path: '/', title: null, page: page(() => import('./pages/HomePage.tsx'), 'HomePage') },

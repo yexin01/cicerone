@@ -22,7 +22,14 @@ function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name.toLowerCase().replace(/[-_]/g, ''));
 }
 
-function sanitize(value: unknown, ancestors: Set<object>): unknown {
+interface Sanitizing {
+  /** Whether errors keep their stack traces. */
+  stacks: boolean;
+  ancestors: Set<object>;
+}
+
+function sanitize(value: unknown, options: Sanitizing): unknown {
+  const { stacks, ancestors } = options;
   if (typeof value === 'string') return redactText(value);
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'function' || typeof value === 'symbol') return undefined;
@@ -34,14 +41,14 @@ function sanitize(value: unknown, ancestors: Set<object>): unknown {
   ancestors.add(value);
   let result: unknown;
   if (Array.isArray(value)) {
-    result = value.map((item) => sanitize(item, ancestors));
+    result = value.map((item) => sanitize(item, options));
   } else {
     const entries: [string, unknown][] =
       value instanceof Error
         ? [
             ['name', value.name],
             ['message', value.message],
-            ['stack', value.stack],
+            ['stack', stacks ? value.stack : undefined],
             ['cause', value.cause],
             ...Object.entries(value),
           ]
@@ -51,7 +58,7 @@ function sanitize(value: unknown, ancestors: Set<object>): unknown {
     result = Object.fromEntries(
       entries.map(([name, item]) => [
         name,
-        isSecretName(name) && item !== undefined ? '[redacted]' : sanitize(item, ancestors),
+        isSecretName(name) && item !== undefined ? '[redacted]' : sanitize(item, options),
       ]),
     );
   }
@@ -71,7 +78,10 @@ export function createLogger(opts: { level: LogLevel; sink?: (line: string) => v
     if (RANK[level] < RANK[opts.level]) return;
     const entry: Record<string, unknown> = { time: new Date().toISOString(), level, msg: redactText(msg) };
     if (data) {
-      for (const [name, value] of Object.entries(sanitize(data, new Set()) as Record<string, unknown>)) {
+      // A warning is about trouble that was foreseen, such as a service that is down: where in the
+      // code it was met helps nobody, and an outage would write it hundreds of times.
+      const safe = sanitize(data, { stacks: level === 'error', ancestors: new Set() });
+      for (const [name, value] of Object.entries(safe as Record<string, unknown>)) {
         if (!(name in entry)) entry[name] = value;
       }
     }

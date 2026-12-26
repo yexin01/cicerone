@@ -67,7 +67,7 @@ export type TravelerProfile = z.infer<typeof TravelerProfileSchema>;
 
 /** A behavioural signal the client records and periodically sends to `/api/profile/learn`. */
 export const PreferenceSignalSchema = z.object({
-  kind: z.enum(['like', 'dislike', 'removed', 'added', 'locked', 'replaced', 'chat', 'wishlist']),
+  kind: z.enum(['like', 'dislike', 'removed', 'added', 'locked', 'replaced', 'wishlist']),
   activity: z
     .object({
       title: z.string(),
@@ -77,8 +77,6 @@ export const PreferenceSignalSchema = z.object({
       destination: z.string().optional(),
     })
     .optional(),
-  /** For `chat` signals: what the traveler said. */
-  text: z.string().max(500).optional(),
   at: z.string(),
 });
 export type PreferenceSignal = z.infer<typeof PreferenceSignalSchema>;

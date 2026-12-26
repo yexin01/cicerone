@@ -1,15 +1,15 @@
 /** Swap suggestions for one stop. */
 
-import { lazy, Suspense } from 'react';
-import { Dialog, LoadingBlock, Sheet, useIsMobile } from '../../components/ui/index.ts';
+import { Dialog, LoadingBlock, onDemand, Sheet, useIsMobile } from '../../components/ui/index.ts';
 import { useCapabilities } from '../../lib/config.ts';
 import { useTrip } from '../../lib/stores/trips.ts';
 import { findStop } from '../../lib/trip/selectors.ts';
 import { Unavailable } from './shared/Unavailable.tsx';
 
-const Alternatives = lazy(() =>
-  import('./alternatives/Alternatives.tsx').catch(() => ({ default: Unavailable })),
-);
+const Alternatives = onDemand(() => import('./alternatives/Alternatives.tsx').then((m) => m.default), {
+  Loading: () => <LoadingBlock label="Opening suggestions" />,
+  Unavailable,
+});
 
 export interface AlternativesDialogProps {
   tripId: string;
@@ -34,14 +34,12 @@ export function AlternativesDialog({
   if (!open || title === undefined) return null;
 
   const body = (
-    <Suspense fallback={<LoadingBlock label="Opening suggestions" />}>
-      <Alternatives
-        tripId={tripId}
-        activityId={activityId}
-        initialHint={initialHint}
-        onDone={() => onOpenChange(false)}
-      />
-    </Suspense>
+    <Alternatives
+      tripId={tripId}
+      activityId={activityId}
+      initialHint={initialHint}
+      onDone={() => onOpenChange(false)}
+    />
   );
   const shared = {
     open: true,
