@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyOps, diffItineraries } from '../../../../shared/engine/ops.ts';
 import { validateItinerary } from '../../../../shared/engine/validate.ts';
 import type { ActivityWarning, Itinerary, OpeningHours } from '../../../../shared/schemas.ts';
@@ -12,6 +12,8 @@ import { durationChoices, parseAmount } from './input.ts';
 import { previewMarks, previewedDays } from './preview.ts';
 import { relativeTime } from './relativeTime.ts';
 import { bestDayFor, dayWithIdea, ideaActivity, savedIdeas } from './wishlist.ts';
+
+afterEach(() => vi.useRealTimers());
 
 const trip = () => sampleItinerary();
 const day1 = (t: Itinerary = trip()) => t.days[0]!;
@@ -387,6 +389,15 @@ describe('saved ideas', () => {
     expect(bestDayFor(t, market!)).toEqual({ dayNumber: 1, reason: 'near' });
     expect(bestDayFor(t, bakery!)).toEqual({ dayNumber: 2, reason: 'room' });
     expect(bestDayFor(sampleItinerary({ days: [] }), bakery!)).toBeNull();
+  });
+
+  it('does not add to a day that is over', () => {
+    const [market] = savedIdeas(wishlist);
+    vi.setSystemTime(new Date('2026-05-05T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(2);
+    // With no day left, the trip is being written down after the fact.
+    vi.setSystemTime(new Date('2026-06-01T10:00:00Z'));
+    expect(bestDayFor(trip(), market!)?.dayNumber).toBe(1);
   });
 });
 

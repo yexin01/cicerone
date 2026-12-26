@@ -303,7 +303,7 @@ function Plan({ tripId, trip, readOnly }: { tripId: string; trip: Itinerary; rea
         >
           <div className="min-w-0 flex-1">
             {shown.days.length > 1 ? (
-              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} />
+              <DayStrip days={shown.days} selected={shownDay} onSelect={selectDay} today={now.date} />
             ) : null}
           </div>
           {ownHistory ? (

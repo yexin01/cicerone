@@ -4,6 +4,7 @@
  * the source used, the place id and coordinates.
  */
 
+import { destinationNow } from '../../lib/trip/selectors.ts';
 import { bestDayForPlace, sameName } from '../../../shared/engine/bestDay.ts';
 import { haversineMeters } from '../../../shared/engine/geo.ts';
 import { applyOps } from '../../../shared/engine/ops.ts';
@@ -145,7 +146,8 @@ export function activityFor(extracted: ExtractedPlace, item: WishlistItem): NewA
 
 /** The day that suits a place (see the engine's `bestDayForPlace`). */
 export function bestDayFor(trip: Itinerary, extracted: ExtractedPlace): number | null {
-  const best = bestDayForPlace(trip, { city: extracted.city, coordinates: coordinatesOf(extracted) });
+  const wanted = { city: extracted.city, coordinates: coordinatesOf(extracted) };
+  const best = bestDayForPlace(trip, wanted, destinationNow(trip).date);
   return best?.dayNumber ?? null;
 }
 

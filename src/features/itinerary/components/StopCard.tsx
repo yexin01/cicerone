@@ -45,6 +45,8 @@ export interface StopCardProps {
   checked: string | null;
   editing: EditField | null;
   marks?: Mark[] | undefined;
+  /** The day is in the past, seen from the destination. */
+  over?: boolean;
   /** A stop a suggestion would remove, listed for comparison. */
   ghost?: boolean;
 }
@@ -97,6 +99,7 @@ export const StopCard = memo(function StopCard({
   checked,
   editing,
   marks,
+  over = false,
   ghost = false,
 }: StopCardProps) {
   const env = useTimeline();
@@ -115,7 +118,8 @@ export const StopCard = memo(function StopCard({
   const changes = editable && !ghost;
   const unverified = activity.verification !== 'verified' && activity.verification !== 'ambiguous';
 
-  const warnings = rankWarnings(activity.warnings);
+  // Nothing about a day that is over can be put right any more.
+  const warnings = over ? [] : rankWarnings(activity.warnings);
   const top = warnings[0];
 
   useEffect(

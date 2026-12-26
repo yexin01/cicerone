@@ -25,6 +25,7 @@ import { sanitizeForStorage } from '../../../shared/storage.ts';
 import { effectivePreferences, isEqual, revalidate, sameContent } from '../trip/itinerary.ts';
 import { planProposal, proposalBasis, withStableIds } from '../trip/proposals.ts';
 import type { OpFailure, ProposalStatus, TripProposal } from '../trip/proposals.ts';
+import { destinationNow, type LocalMoment } from '../trip/selectors.ts';
 import { applyChoices, carryViewData, choiceKey } from '../trip/viewData.ts';
 import {
   browserStorage,
@@ -1258,13 +1259,16 @@ const NO_WARNINGS: TripWarnings = { trip: [], byActivity: {}, score: 100, count:
  */
 const WORKED_OUT_HERE: ReadonlySet<string> = new Set(['over_budget', 'outside_day_window']);
 
+/** With `now`, days that are over are left out: nothing about them can be put right any more. */
 export function tripWarningsOf(
   trip: Itinerary | undefined,
   server: ActivityWarning[] = [],
   profile?: TravelPreferences,
+  now?: LocalMoment,
 ): TripWarnings {
   if (!trip) return NO_WARNINGS;
-  const result = validateItinerary(trip, { preferences: effectivePreferences(trip, profile) });
+  const preferences = effectivePreferences(trip, profile);
+  const result = validateItinerary(trip, { preferences, ...(now ? { now } : {}) });
   const seen = new Set<string>();
   const told = server.filter((w) => !WORKED_OUT_HERE.has(w.code));
   const overall = [...result.trip, ...told].filter((w) => {
@@ -1273,7 +1277,7 @@ export function tripWarningsOf(
   });
   const byActivity: Record<string, ActivityWarning[]> = {};
   let count = overall.length;
-  for (const activity of trip.days.flatMap((d) => d.activities)) {
+  for (const activity of trip.days.flatMap((d) => (now && d.date < now.date ? [] : d.activities))) {
     if (!activity.warnings?.length) continue;
     byActivity[activity.id] = activity.warnings;
     count += activity.warnings.length;
@@ -1285,7 +1289,11 @@ export function useTripWarnings(id: string | null | undefined): TripWarnings {
   const trip = useTrip(id);
   const server = useTripsStore((s) => (id ? own(s.serverWarnings, id) : undefined));
   const preferences = useProfileStore((s) => s.profile.preferences);
-  return useMemo(() => tripWarningsOf(trip, server, preferences), [trip, server, preferences]);
+  const today = trip && destinationNow(trip).date;
+  return useMemo(
+    () => tripWarningsOf(trip, server, preferences, today ? { date: today, time: '00:00' } : undefined),
+    [trip, server, preferences, today],
+  );
 }
 
 export interface TripHistoryStatus {

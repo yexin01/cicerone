@@ -142,7 +142,7 @@ export function DayHeader({
               {stats.spendEstimated ? ' est.' : ''}
             </li>
           ) : null}
-          {stats.attention > 0 ? (
+          {stats.attention > 0 && !over ? (
             <li className="inline-flex items-center gap-1 font-semibold text-warning">
               <TriangleAlert aria-hidden="true" className="size-3.5" />
               {stats.attention} to check

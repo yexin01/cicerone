@@ -15,7 +15,7 @@ import { useDistanceUnits, useUiStore } from '../../lib/stores/ui.ts';
 import { useHydrationStore } from '../../lib/trip/hydrate.ts';
 import { effectivePreferences } from '../../lib/trip/itinerary.ts';
 import { countLabel } from '../../lib/trip/labels.ts';
-import { allStops, placesOf, type Stop } from '../../lib/trip/selectors.ts';
+import { allStops, destinationNow, placesOf, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { AlternativesDialog } from './AlternativesDialog.tsx';
 import { RefineDialog } from './RefineDialog.tsx';
@@ -76,6 +76,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   const suggest = canPlan || status === 'loading';
   const preferences = useMemo(() => effectivePreferences(trip, profile), [trip, profile]);
   const items = useMemo(() => findingsOf(trip, warnings), [trip, warnings]);
+  const today = destinationNow(trip, now).date;
   const fixes = useMemo(() => {
     const found = new Map<string, Fix[]>();
     if (readOnly) return found;
@@ -84,12 +85,12 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
         item.key,
         fixesFor(
           { warning: item.warning, ...(item.stop ? { activityId: item.stop.activity.id } : {}) },
-          { trip, preferences, hours, canPlan: suggest },
+          { trip, preferences, hours, canPlan: suggest, today },
         ),
       );
     }
     return found;
-  }, [items, trip, preferences, hours, suggest, readOnly]);
+  }, [items, trip, preferences, hours, suggest, today, readOnly]);
 
   const stops = allStops(trip);
   if (stops.length === 0) {
@@ -106,7 +107,7 @@ function Health({ tripId, trip }: { tripId: string; trip: Itinerary }) {
   }
 
   const places = placesOf(trip);
-  const rough = roughDays(trip, weather.days);
+  const rough = roughDays(trip, weather.days).filter(({ day }) => day.date >= today);
   const kinds = { forecast: 0, climate: 0, observed: 0 };
   for (const day of weather.days.values()) kinds[day.kind] += 1;
   const checks = checksOf({

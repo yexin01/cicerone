@@ -521,6 +521,19 @@ describe('undo and redo keys', () => {
 });
 
 describe('warnings', () => {
+  beforeEach(() => void vi.setSystemTime(new Date('2026-05-01T12:00:00Z')));
+  afterEach(() => void vi.useRealTimers());
+
+  it('are not brought up for a day that is over', async () => {
+    vi.setSystemTime(new Date('2026-05-05T06:00:00Z'));
+    const warnings = [{ code: 'closed' as const, severity: 'error' as const, message: 'It is closed then.' }];
+    await open(variant({ duomo: { warnings }, boboli: { warnings } }));
+    expect(inStop('Duomo').queryByText('It is closed then.')).not.toBeInTheDocument();
+    expect(inStop('Boboli Gardens').getByText('It is closed then.')).toBeVisible();
+    expect(screen.getAllByText('1 to check')).toHaveLength(1);
+    expect(screen.getAllByText(', 1 to check')).toHaveLength(1);
+  });
+
   it('offer the way out next to the message', async () => {
     const { user } = await open(
       variant({
