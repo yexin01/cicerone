@@ -124,6 +124,49 @@ describe('generateTrip: what the model proposes is checked', () => {
     expect(stopsOf(itinerary).every((a) => a.time < '19:00')).toBe(true);
   });
 
+  it.each([
+    ['dinner', '18:00', 'Osteria Corvo', '20:00'],
+    ['lunch when it is closed in the evening', '12:00', 'Trattoria Luzzi', '12:30'],
+  ])(
+    'eats at a restaurant that has to be in the plan, and nowhere else: %s',
+    async (_name, from, left, time) => {
+      const teo = { name: 'Da Teo', location: near(0.003), types: ['restaurant'] };
+      const deps = testDeps({
+        llm: scriptedModel(
+          drafts([
+            [
+              stop('Pantheon', { startTime: '10:00' }),
+              stop('Trattoria Luzzi', { type: 'food', startTime: '12:30', durationMinutes: 75 }),
+              stop('Colosseum', { startTime: '15:00' }),
+              stop('Osteria Corvo', { type: 'food', startTime: '20:00', durationMinutes: 75 }),
+            ],
+          ]),
+        ),
+        places: fakePlaces([
+          ...romePlaces(),
+          { ...teo, hours: hours(from, from === '12:00' ? '15:00' : '23:00') },
+        ]),
+      });
+      const { itinerary, changeSummary } = await plan({ durationDays: 1, mustVisit: 'Da Teo' }, { deps });
+      const meals = stopsOf(itinerary).filter((a) => a.type === 'food');
+      expect(meals).toHaveLength(2);
+      expect(stopNamed(itinerary, 'Da Teo')).toMatchObject({ time, isMandatory: true });
+      expect(changeSummary).toContain(`Left out ${left} to eat at Da Teo.`);
+    },
+  );
+
+  it('has a coffee or an ice cream in the afternoon, and dinner all the same', async () => {
+    const llm = scriptedModel(
+      drafts([[stop('Pantheon'), stop('Osteria Corvo', { type: 'food', startTime: '20:00' })]]),
+    );
+    const gelato = { name: 'Gelateria Neve', location: near(0.003), types: ['ice_cream', 'food'] };
+    const deps = testDeps({ llm, places: fakePlaces([...romePlaces(), gelato]) });
+    const { itinerary } = await plan({ durationDays: 1, mustVisit: 'Gelateria Neve' }, { deps });
+    expect(stopNamed(itinerary, 'Gelateria Neve')).toMatchObject({ type: 'food', durationMinutes: 45 });
+    expect(stopNamed(itinerary, 'Gelateria Neve').time < '19:00').toBe(true);
+    expect(stopNamed(itinerary, 'Osteria Corvo').time).toBe('20:00');
+  });
+
   it('does not take a must-see for the town it is named after, or for a neighbor of its name', async () => {
     const places = [
       { name: 'Rome Cathedral', location: near(0.003) },

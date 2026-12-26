@@ -170,6 +170,12 @@ function kindOfPlace(place: PlaceSummary | undefined): StopType {
   return (place?.primaryType && kindOf([place.primaryType])) || kindOf(place?.types ?? []) || 'culture';
 }
 
+const SNACKS = kindWords('cafe|coffee|tea|bakery|ice_cream|dessert');
+
+/** Somewhere for a coffee or an ice cream, and not for lunch or dinner. */
+const isSnackBar = ({ primaryType, types = [] }: PlaceSummary) =>
+  primaryType ? SNACKS.test(primaryType) : types.some((t) => SNACKS.test(t)) && !types.includes('restaurant');
+
 /** Why a real place still cannot go into this traveler's plan. */
 export function unsuitable(
   preferences: TravelPreferences,
@@ -397,6 +403,46 @@ function chooseDay(ctx: AssembleContext, out: Assembled, point: LatLng | undefin
   return near.sort((a, b) => a.score - b.score)[0]?.i;
 }
 
+interface Table {
+  /** Index of the day. */
+  at: number;
+  start: number;
+  /** The meal that was planned for then. */
+  instead?: Activity;
+}
+
+const MEAL_MINUTES = 75;
+const MEALS = [
+  ['dinner', 19 * 60 + 30],
+  ['lunch', 13 * 60],
+] as const;
+
+/**
+ * Where a restaurant the traveler asked for comes in: as a dinner, or else a lunch, on the nearest day
+ * on which it is open then, in place of the one that was drafted.
+ */
+function tableAt(
+  { request }: AssembleContext,
+  out: Assembled,
+  { place, details }: Extract<Resolution, { status: 'matched' }>,
+): Table | undefined {
+  const numbers = out.days.map((d) => d.dayNumber);
+  const tables = out.days.flatMap((day, at) => {
+    const middle = centroid(day.activities.flatMap((a) => (a.coordinates ? [a.coordinates] : [])));
+    const meters = place.location && middle ? haversineMeters(place.location, middle) : 3_000;
+    const { start: from, end, evening = end } = planningWindow(request, day, numbers);
+    return MEALS.flatMap(([slot, usual], i) => {
+      const instead = day.activities.find((a) => out.slots.get(a.id) === slot);
+      const start = instead ? parseTime(instead.time) : usual;
+      const inTime = start >= from && start + MEAL_MINUTES <= evening;
+      if (!inTime || meters > DAY_TRIP_METERS || (instead && out.keep.has(instead.id))) return [];
+      const { status } = checkOpen(details?.openingHours, day.date, start, MEAL_MINUTES);
+      return [{ at, start, instead, score: (status === 'closed' ? 100 : 0) + 2 * i + meters / 1000 }];
+    });
+  });
+  return tables.sort((a, b) => a.score - b.score)[0];
+}
+
 function addMissingWishes(
   ctx: AssembleContext,
   drafted: DraftDay[],
@@ -407,6 +453,11 @@ function addMissingWishes(
 ): void {
   const { request } = ctx;
   const ignore = areaWords(request);
+  // what is planned already is not given up for one that is not
+  for (const wish of wishes) {
+    const stop = plannedStop(out, wish, ignore);
+    if (stop) out.keep.add(stop.id);
+  }
 
   for (const wish of wishes) {
     let stop = plannedStop(out, wish, ignore);
@@ -414,14 +465,19 @@ function addMissingWishes(
       if (visitsTown(out, wish)) continue;
       const { resolution } = wish;
       const place = resolution.status === 'matched' ? resolution.place : undefined;
-      const at = chooseDay(ctx, out, place?.location);
+      const type = kindOfPlace(place);
+      const snack = place !== undefined && type === 'food' && isSnackBar(place);
+      const table =
+        resolution.status === 'matched' && type === 'food' && !snack
+          ? tableAt(ctx, out, resolution)
+          : undefined;
+      const at = table?.at ?? chooseDay(ctx, out, place?.location);
       if (at === undefined) {
         leaveOut(wish.name, 'too far from the rest of the trip');
         continue;
       }
       const day = out.days[at] as DayPlan;
-      const list = [...day.activities];
-      const type = kindOfPlace(place);
+      const list = day.activities.filter((a) => a !== table?.instead);
       stop = add(
         list,
         drafted[at] as DraftDay,
@@ -429,7 +485,8 @@ function addMissingWishes(
           name: wish.name,
           query: wish.name,
           type,
-          durationMinutes: 90,
+          start: table?.start ?? (snack ? 16 * 60 : undefined),
+          durationMinutes: snack ? 45 : type === 'food' ? MEAL_MINUTES : 90,
           indoor: type !== 'nature',
           mustBook: false,
           why: 'You asked to see it.',
@@ -442,12 +499,13 @@ function addMissingWishes(
         true,
       );
       if (!stop) continue;
+      if (table?.instead) out.notes.push(`Left out ${table.instead.title} to eat at ${wish.name}.`);
+      list.pop();
       // before the evening, so the repair pass starts from a sensible order
-      const evening = day.activities.findIndex((a) => EVENING_SLOTS.has(out.slots.get(a.id)));
-      if (evening >= 0) {
-        list.pop();
-        list.splice(evening, 0, stop);
-      }
+      const next = list.findIndex((a) =>
+        table ? parseTime(a.time) > table.start : EVENING_SLOTS.has(out.slots.get(a.id)),
+      );
+      list.splice(next < 0 ? list.length : next, 0, stop);
       out.days[at] = { ...day, activities: list };
     }
     const id = stop.id;
