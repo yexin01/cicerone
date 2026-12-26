@@ -24,12 +24,12 @@ import { useLegSyncStore } from '../../lib/trip/legSync.ts';
 import { locatedStops } from '../../lib/trip/selectors.ts';
 import { useTripWorkspace } from '../../app/trip/workspaceContext.ts';
 import type { Activity, Itinerary } from '../../../shared/schemas.ts';
+import { FindPlaceDialog } from '../places/index.ts';
 import { AddToPlanDialog } from './AddToPlanDialog.tsx';
 import type { CanvasProps, Insets, MapCamera, MarkerSpec } from './canvas.ts';
 import { CanvasBoundary } from './CanvasBoundary.tsx';
 import { GoogleCanvas, LeafletCanvas } from './canvases.ts';
 import { declutter } from './declutter.ts';
-import { FindPlaceDialog } from './FindPlaceDialog.tsx';
 import type { GoogleFailure } from './GoogleCanvas.tsx';
 import { lineStyle } from './lineStyle.ts';
 import { MapLoading } from './MapLoading.tsx';
@@ -553,9 +553,9 @@ export function MapView({ tripId, trip, readOnly, provider, notice, onRestart }:
           trip={trip}
           stop={finding}
           onClose={() => setFinding(null)}
-          onFound={(activityId) => {
+          onFound={() => {
             control.userMoved();
-            useUiStore.getState().focusOnMap(activityId);
+            useUiStore.getState().focusOnMap(finding.activityId);
           }}
         />
       ) : null}

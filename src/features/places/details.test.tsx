@@ -237,6 +237,7 @@ describe('a stop that was not matched to a place', () => {
               provider: 'osm',
               placeId: 'osm:way/7',
               primaryText: 'Cattedrale di Santa Maria',
+              secondaryText: 'Piazza del Duomo, Florence, Italy',
               location: { lat: 43.7732, lng: 11.2561 },
             },
           ],
@@ -246,7 +247,7 @@ describe('a stop that was not matched to a place', () => {
     open({ activityId: 'duomo' }, unverified());
     expect(screen.getByText('We could not match this to a real place')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Find the right place' }));
-    const box = screen.getByRole('combobox', { name: 'Find the right place' });
+    const box = screen.getByRole('combobox', { name: 'Search for the place' });
     expect(box).toHaveValue('Duomo');
     expect(box).toHaveFocus();
     await userEvent.click(await screen.findByRole('option', { name: /^Cattedrale/ }));
@@ -254,6 +255,7 @@ describe('a stop that was not matched to a place', () => {
     expect(stop('duomo')).toMatchObject({
       title: 'Duomo',
       place: { provider: 'osm', id: 'osm:way/7', name: 'Cattedrale di Santa Maria' },
+      location: 'Piazza del Duomo, Florence, Italy',
       coordinates: { lat: 43.7732, lng: 11.2561 },
       verification: 'verified',
     });
@@ -279,7 +281,8 @@ describe('a stop that was not matched to a place', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Find the right place' }));
     await userEvent.click(await screen.findByRole('option', { name: /^Google Given Name/ }));
     await waitFor(() => expect(stop('duomo')?.place).toEqual({ provider: 'google', id: 'ChIJx' }));
-    expect(stop('duomo')?.title).toBe('Duomo');
+    // no address either, rather than that of whatever the stop was before
+    expect(stop('duomo')).toMatchObject({ title: 'Duomo', location: '' });
     expect(JSON.stringify(localStorage)).not.toContain('Google Given Name');
   });
 
@@ -296,16 +299,36 @@ describe('a stop that was not matched to a place', () => {
     expect(screen.queryByText('We could not match this to a real place')).not.toBeInTheDocument();
   });
 
-  it('offers to pick again when the match is doubtful', async () => {
+  it('stops doubting a match once the traveler has picked it, though it was right all along', async () => {
     details();
-    open(
-      { activityId: 'duomo' },
-      trip((t) => {
-        t.days[0]!.activities[0]!.verification = 'ambiguous';
-      }),
+    const doubtful = trip((t) => {
+      t.days[0]!.activities[0]!.verification = 'ambiguous';
+    });
+    const { place, coordinates, location } = doubtful.days[0]!.activities[0]!;
+    server.use(
+      http.get(url(API_PATHS.placesAutocomplete), () =>
+        HttpResponse.json({
+          provider: place!.provider,
+          suggestions: [
+            {
+              provider: place!.provider,
+              placeId: place!.id,
+              primaryText: place!.name ?? 'Duomo',
+              secondaryText: location,
+              location: coordinates,
+            },
+          ],
+        }),
+      ),
     );
+    open({ activityId: 'duomo' }, doubtful);
     expect(screen.getByText('This may not be the right place')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Pick another place' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Pick the right place' }));
+    await userEvent.click(await screen.findByRole('option'));
+
+    expect(stop('duomo')).toMatchObject({ verification: 'verified', place: { id: place!.id } });
+    expect(screen.queryByText('This may not be the right place')).not.toBeInTheDocument();
+    expect(screen.queryByText('That change could not be made')).not.toBeInTheDocument();
   });
 });
 

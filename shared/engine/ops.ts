@@ -381,6 +381,8 @@ function updateActivity(state: State, op: Extract<ItineraryOp, { op: 'update_act
   }
 
   const newPlace = changes.place !== undefined && changes.place.id !== activity.place?.id;
+  // The place that was only guessed, picked for sure.
+  if (op.patch.place && !newPlace && verification === 'verified') updated.verification = 'verified';
   // Filling in the missing coordinates of a known place is not a move.
   const newPosition =
     changes.coordinates !== undefined &&

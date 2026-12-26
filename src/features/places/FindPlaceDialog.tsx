@@ -1,29 +1,29 @@
-/** Matching a stop without a position to a real place. */
+/** Which real place a stop is: asked from its card, from the map and from its details. */
 
 import { useState } from 'react';
 import { Button, Dialog, ExternalLink, Spinner, buttonClass, cn } from '../../components/ui/index.ts';
-import { searchCentre } from '../../lib/trip/selectors.ts';
+import { searchCentre, type Stop } from '../../lib/trip/selectors.ts';
 import type { Itinerary } from '../../../shared/schemas.ts';
 import { activityMapsUrl } from '../../../shared/links.ts';
-import { PlaceAutocomplete, matchStop, type PlaceSelection } from '../places/index.ts';
-import type { UnplacedStop } from './mapModel.ts';
+import { PlaceAutocomplete, type PlaceSelection } from './PlaceAutocomplete.tsx';
+import { matchStop } from './planActions.ts';
 
 export function FindPlaceDialog({
   tripId,
   trip,
-  stop,
+  stop: { activity, dayNumber },
   onClose,
   onFound,
 }: {
   tripId: string;
   trip: Itinerary;
-  stop: UnplacedStop;
+  stop: Pick<Stop, 'activity' | 'dayNumber'>;
   onClose: () => void;
-  onFound: (activityId: string) => void;
+  onFound: () => void;
 }) {
-  const [text, setText] = useState(stop.title);
+  const [text, setText] = useState(activity.title);
   const [position, setPosition] = useState<'looking' | 'none' | null>(null);
-  const near = searchCentre(trip, stop.dayNumber);
+  const near = activity.coordinates ?? searchCentre(trip, dayNumber);
 
   const choose = (selection: PlaceSelection) => {
     setText(selection.name);
@@ -32,18 +32,18 @@ export function FindPlaceDialog({
       setPosition(selection.resolving ? 'looking' : selection.ref ? 'none' : null);
       return;
     }
-    if (matchStop(tripId, stop.activity, selection)) onFound(stop.activityId);
+    if (matchStop(tripId, activity, selection)) onFound();
     onClose();
   };
 
-  const searchUrl = activityMapsUrl(stop.activity, trip);
+  const searchUrl = activityMapsUrl(activity, trip);
   return (
     <Dialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={`Find “${stop.title}” on the map`}
+      title={`Find “${activity.title}” on the map`}
       description="Pick the matching place. The stop keeps its name and time."
       footer={
         <>

@@ -17,8 +17,15 @@ export function addToDay(trip: Itinerary, tripId: string, dayNumber: number, act
   });
 }
 
-/** Ties a stop to the real place that was picked for it. The stop keeps its title and its time. */
-export function matchStop(tripId: string, stop: Activity, { name, ref, location }: PlaceSelection): boolean {
+/**
+ * Ties a stop to the real place that was picked for it. The stop keeps its title and its time, but not
+ * the address it had: that is where some other place is.
+ */
+export function matchStop(
+  tripId: string,
+  stop: Activity,
+  { name, address = '', ref, location }: PlaceSelection,
+): boolean {
   if (!ref) return false;
   return editWithUndo(
     tripId,
@@ -29,6 +36,8 @@ export function matchStop(tripId: string, stop: Activity, { name, ref, location 
         patch: {
           // A Google name is not stored: the id is enough to read it again.
           place: { provider: ref.provider, id: ref.id, ...(ref.provider === 'google' ? {} : { name }) },
+          verification: 'verified',
+          location: address,
           ...(location ? { coordinates: location } : {}),
         },
       },

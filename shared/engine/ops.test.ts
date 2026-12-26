@@ -100,6 +100,21 @@ describe('add_activity', () => {
     expect(find(updated.itinerary, 'uffizi')?.verification).toBe('ambiguous');
   });
 
+  it('takes the doubt away when the very same place is picked for sure', () => {
+    const place = { provider: 'osm' as const, id: 'x' };
+    const doubtful = apply([
+      { op: 'update_activity', activityId: 'uffizi', patch: { place, verification: 'ambiguous' } },
+    ]).itinerary;
+    const picked = (verification?: 'verified') =>
+      find(
+        apply([{ op: 'update_activity', activityId: 'uffizi', patch: { place, verification } }], {}, doubtful)
+          .itinerary,
+        'uffizi',
+      )?.verification;
+    expect(picked('verified')).toBe('verified');
+    expect(picked()).toBe('ambiguous');
+  });
+
   it('confirms no stop that comes without a place', () => {
     const activity = { ...gelato, verification: 'verified' as const };
     const added = apply([{ op: 'add_activity', dayNumber: 2, activityId: 'v', activity }]);
