@@ -98,6 +98,23 @@ describe('findStay', () => {
     expect(stay).toMatchObject({ location: at(41.9052), place: { id: 'p0' } });
   });
 
+  it('says that a bed is meant when the name does not', async () => {
+    const types = ['hotel', 'tourism=hotel'];
+    const { stay, queries } = await find({ name: 'The Hoxton' }, [
+      { name: 'The Hoxton, Rome', location: at(41.917), types },
+    ]);
+    expect(queries).toEqual(['The Hoxton hotel, Rome']);
+    expect(stay?.location).toEqual(at(41.917));
+
+    const houses = ['ibis Roma Fiera', 'ibis Styles Roma Eur'].map((name, i) => ({
+      name,
+      location: at(41.82 + i / 20),
+      types,
+    }));
+    expect((await find({ name: 'Ibis' }, houses)).stay).toBeUndefined();
+    expect((await find({ name: 'Ibis Roma Fiera' }, houses)).stay?.location).toEqual(at(41.82));
+  });
+
   it('looks in the trip when what follows the name is no town', async () => {
     const { stay, queries } = await find({ name: 'Hotel Aurora, near Termini station' }, [AURORA]);
     expect(queries).toEqual(['Hotel Aurora, Rome']);
@@ -131,12 +148,13 @@ describe('findStay', () => {
     for (const place of wrong) expect((await find({ name }, [place])).stay).toBeUndefined();
   });
 
-  it('trusts the first answer of a map that may not tell the name', async () => {
-    const { stay } = await find({ name: 'Hotel Aurora' }, [{ name: '', location: at(41.91) }], {
-      id: 'google',
-      content: 'reference',
-    });
-    expect(stay?.location).toEqual(at(41.91));
+  it('trusts a map that may not tell names with a hotel or an address only', async () => {
+    const google = { id: 'google', content: 'reference' } as const;
+    const lookUp = async (words: StayWords) =>
+      (await find(words, [{ name: '', location: at(41.9052) }], google)).stay?.location;
+    expect(await lookUp({ name: 'Hotel Aurora' })).toEqual(at(41.9052));
+    expect(await lookUp({ name: 'The Hoxton, Via Sistina 4' })).toEqual(at(41.9052));
+    expect(await lookUp({ name: "my sister's flat" })).toBeUndefined();
   });
 
   it('never throws: what fails is not found, and a town that may be meant is not replaced', async () => {

@@ -7,7 +7,13 @@ import { haversineMeters } from '../../../shared/engine/geo.ts';
 import type { LatLng, PlaceSummary } from '../../../shared/schemas.ts';
 import { GENERIC_STAY } from '../../../shared/share.ts';
 import { clip } from '../../lib/prompt.ts';
-import { nameSimilarity, normalizeName, SAME_PLACE } from '../../providers/places/nameMatch.ts';
+import {
+  isCalled,
+  nameSimilarity,
+  normalizeName,
+  SAME_NAME,
+  SAME_PLACE,
+} from '../../providers/places/nameMatch.ts';
 import { townIn } from '../../providers/web/mapsLabel.ts';
 import type { AppDeps } from '../../types.ts';
 import { findArea, type Area } from './area.ts';
@@ -30,6 +36,8 @@ export interface LocatedStay {
 const SAME_DOOR = 500;
 /** This close to its middle an address is in the town, whichever town or district it is filed under. */
 const IN_TOWN = 3_000;
+/** What a name scores at least against a longer one that has all of its words. */
+const SHARES_THE_NAME = 0.4;
 /** Asking for one or two results tells the providers a name is being looked up, not a category. */
 const NAME_LOOKUP = 2;
 
@@ -135,31 +143,39 @@ export async function findStay(
   }
   const atDoor = door && { location: door };
   if (!name || GENERIC_STAY.test(name) || (door && streets.includes(name))) return atDoor;
+  const compared = places.content === 'full';
+  const isHotel = isCalled(name, 'lodging');
+  // for "my sister's flat" a map that may not tell names answers with any hotel in town
+  if (!compared && !isHotel && !door) return undefined;
 
+  // hotels are named after sights and streets, so the maps have to be told that a bed is meant
+  const wanted = isHotel ? name : `${name} hotel`;
   const found = await attempt(() =>
     places.searchText({
-      query: clip(`${name.replaceAll(',', '')}, ${townName}`, 200),
+      query: clip(`${wanted.replaceAll(',', '')}, ${townName}`, 200),
       near: door ?? point,
       radiusMeters: door && SAME_DOOR,
       limit: NAME_LOOKUP,
       signal,
     }),
   );
-  const compared = places.content === 'full';
   // OpenStreetMap results were compared with every name they go by, of which only one comes back
   const least = compared && places.id !== 'osm' ? 0 : SAME_PLACE;
+  const alike = ({ name: found, types }: PlaceSummary) =>
+    Math.max(...[name, wanted].map((n) => nameSimilarity(n, found, { types, areas: [townName] })));
   const [best, other] = (found ?? [])
     .slice(0, compared ? NAME_LOOKUP : 1)
     .flatMap((place) => {
       const { location } = place;
-      const score = Math.max(least, compared ? nameSimilarity(name, place.name) : 0);
-      const fits = location && has(location) && couldBeAStay(place) && score >= SAME_PLACE;
-      return fits ? [{ place, location, score }] : [];
+      if (!location || !has(location) || !couldBeAStay(place)) return [];
+      return [{ place, location, score: Math.max(least, compared ? alike(place) : 0) }];
     })
     .sort((a, b) => b.score - a.score);
-  if (!best) return atDoor;
+  if (!best || best.score < SAME_PLACE) return atDoor;
   // "Ibis" in Paris is one of many, and the plan has to do without rather than take the wrong one
   const isOneOfMany =
-    other?.score === best.score && haversineMeters(best.location, other.location) > SAME_DOOR;
+    other !== undefined &&
+    haversineMeters(best.location, other.location) > SAME_DOOR &&
+    (best.score < SAME_NAME ? other.score >= SHARES_THE_NAME : other.score === best.score);
   return isOneOfMany ? atDoor : { location: best.location, place: best.place };
 }
