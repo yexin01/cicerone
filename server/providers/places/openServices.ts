@@ -11,6 +11,7 @@ import { createQueue } from '../../lib/concurrency.ts';
 import { AppError, throwIfAborted, toAppError } from '../../lib/errors.ts';
 import type { HttpInit } from '../../lib/http.ts';
 import type { ProviderContext } from '../context.ts';
+import { ownCountryCode } from '../facts/territories.ts';
 import { paceFor, type Pace } from '../pace.ts';
 import { isOutage, NotAskedError, upstreamStatus } from '../upstream.ts';
 import { abortable } from './common.ts';
@@ -156,6 +157,7 @@ export interface OsmAddress {
   county?: string;
   state?: string;
   country?: string;
+  /** ISO 3166-1; territories have their own, unlike in OpenStreetMap. */
   countryCode?: string;
 }
 
@@ -255,7 +257,7 @@ function fromPhoton({ geometry, properties: p }: z.infer<typeof PhotonFeature>):
       county: p.county,
       state: p.state,
       country: p.country,
-      countryCode: p.countrycode?.toUpperCase(),
+      countryCode: ownCountryCode(p.countrycode, { lat, lng }),
     },
     level: p.type,
     boundingBox: box(south, west, north, east),
@@ -308,7 +310,7 @@ function fromNominatim(item: z.infer<typeof NominatimItem>, language: string): O
       county: address.county,
       state: address.state,
       country: address.country,
-      countryCode: address.country_code?.toUpperCase(),
+      countryCode: ownCountryCode(address.country_code, { lat: item.lat, lng: item.lon }),
     },
     level: item.addresstype,
     boundingBox: box(south, west, north, east),

@@ -22,7 +22,7 @@ import type {
 import { clip } from '../../lib/prompt.ts';
 import type { PlacesProvider } from '../../types.ts';
 import { dayWindow, travelDayWindow, windowPreferences } from '../planner/context.ts';
-import { CITY_RADIUS_METERS } from '../planner/research.ts';
+import { CITY_RADIUS_METERS } from '../planner/areas.ts';
 import { oneLine } from './text.ts';
 
 export function findStop(

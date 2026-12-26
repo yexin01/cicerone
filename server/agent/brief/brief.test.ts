@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BriefResponseSchema, type BriefRequest } from '../../../shared/api.ts';
 import { createDefaultProfile } from '../../../shared/profile.ts';
+import type { DestinationBrief, LatLng } from '../../../shared/schemas.ts';
+import { createOpenFacts } from '../../providers/facts/open.ts';
+import { testContext } from '../../providers/knowledge/testContext.ts';
+import { timeZoneAt } from '../../providers/places/timeZone.ts';
 import { createMockSearch } from '../../providers/search/mock.ts';
 import { createTestDeps, type TestDepsOverrides } from '../../testing.ts';
 import { LlmError, type AppDeps, type WebSearchProvider } from '../../types.ts';
@@ -205,6 +209,14 @@ describe('the facts', () => {
     expect(result.currency).toEqual({ code: 'EUR', name: 'Euro', symbol: '€' });
   });
 
+  it('tell a trip without public holidays from one nobody could check', async () => {
+    const base = createTestDeps();
+    const none = setup({ facts: { ...base.facts, holidays: () => Promise.resolve([]) } });
+    expect((await brief(none.deps)).brief.holidays).toEqual([]);
+    const unknown = setup({ facts: { ...base.facts, holidays: () => Promise.resolve(null) } });
+    expect((await brief(unknown.deps)).brief.holidays).toBeUndefined();
+  });
+
   it('rejects dates that do not exist or run backwards', async () => {
     const { deps } = setup();
     for (const dates of [{ startDate: '2027-02-30' }, { startDate: '2027-05-02', endDate: '2027-05-01' }]) {
@@ -252,6 +264,102 @@ describe.each(sources)('when %s is unavailable', (_name, override, missing) => {
     await elapse(12_000);
     check((await pending).brief);
   });
+});
+
+describe('a place whose facts are not those of the state it is filed under', () => {
+  const places: [name: string, onTheMap: string, location: LatLng, facts: Partial<DestinationBrief>][] = [
+    [
+      'Lantau Island',
+      'CN',
+      { lat: 22.267, lng: 113.942 },
+      { countryCode: 'HK', emergencyNumber: '999', drivingSide: 'left', plugTypes: ['G'] },
+    ],
+    [
+      'Tahiti',
+      'FR',
+      { lat: -17.65, lng: -149.46 },
+      { countryCode: 'PF', emergencyNumber: '17 (police), 15 (ambulance), 18 (fire)' },
+    ],
+    [
+      'Curaçao',
+      'NL',
+      { lat: 12.17, lng: -68.99 },
+      { countryCode: 'CW', emergencyNumber: '911 (police, fire), 912 (ambulance)' },
+    ],
+    ['St. Thomas', 'US', { lat: 18.34, lng: -64.93 }, { countryCode: 'VI', drivingSide: 'left' }],
+    ['Pago Pago', 'US', { lat: -14.28, lng: -170.7 }, { countryCode: 'AS', timeZone: 'Pacific/Pago_Pago' }],
+    [
+      'Kyrenia',
+      'CY',
+      { lat: 35.3364, lng: 33.3182 },
+      {
+        countryCode: 'CY',
+        countryName: 'Cyprus (northern part)',
+        currency: { code: 'TRY', name: 'Turkish lira', symbol: '₺' },
+        emergencyNumber: '155 (police), 112 (ambulance), 199 (fire)',
+        drivingSide: 'left',
+        timeZone: 'Asia/Famagusta',
+      },
+    ],
+    [
+      'Nicosia',
+      'CY',
+      { lat: 35.1753, lng: 33.3642 },
+      { countryCode: 'CY', countryName: 'Cyprus', emergencyNumber: '112' },
+    ],
+  ];
+
+  function world(name: string, countryCode: string, location: LatLng) {
+    const base = createTestDeps();
+    return setup({
+      facts: createOpenFacts(testContext(() => new Error('no network')).ctx),
+      geocoding: {
+        ...base.geocoding,
+        geocode: () => Promise.resolve([{ name, displayName: name, location, countryCode }]),
+        timeZone: (at) => Promise.resolve(timeZoneAt(at)),
+      },
+    }).deps;
+  }
+
+  it.each(places)('%s, found as %s', async (name, onTheMap, location, facts) => {
+    const deps = world(name, onTheMap, location);
+    expect((await brief(deps, { ...rome, destination: name })).brief).toMatchObject(facts);
+    // a trip that was stored with the wrong code gets the right facts all the same
+    const stored = { ...rome, destination: name, countryCode: onTheMap, location };
+    expect((await brief(deps, stored)).brief).toMatchObject(facts);
+  });
+
+  it('does not list the holidays of the Republic for the north of Cyprus', async () => {
+    const asked: string[] = [];
+    const base = createTestDeps();
+    const { deps } = setup({
+      facts: {
+        ...createOpenFacts(testContext(() => new Error('no network')).ctx),
+        holidays: ({ countryCode }) => {
+          asked.push(countryCode);
+          return Promise.resolve([{ date: '2027-04-25', name: 'Holiday' }]);
+        },
+      },
+      geocoding: { ...base.geocoding, timeZone: (at) => Promise.resolve(timeZoneAt(at)) },
+    });
+    const at = (location: LatLng) =>
+      brief(deps, { ...rome, destination: 'Cyprus trip', countryCode: 'CY', location });
+
+    expect((await at({ lat: 35.3364, lng: 33.3182 })).brief.holidays).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect((await at({ lat: 34.6841, lng: 33.0379 })).brief.holidays).toHaveLength(1);
+  });
+});
+
+it('knows a country by its name when no map answers', async () => {
+  const base = createTestDeps();
+  const { deps } = setup({ geocoding: { ...base.geocoding, geocode: reject } });
+  expect((await brief(deps, { ...rome, destination: 'Italy' })).brief).toMatchObject({
+    countryCode: 'IT',
+    emergencyNumber: '112',
+  });
+  // a part of a name is not enough
+  expect((await brief(deps, { ...rome, destination: 'Italy, Texas' })).brief.countryCode).toBeUndefined();
 });
 
 describe('the time budget', () => {

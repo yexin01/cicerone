@@ -110,6 +110,6 @@ export interface LookupOptions {
   limits: Limits;
   signal: AbortSignal;
   languageCode?: string;
-  /** What the run still has for lookups. */
-  left: () => number;
+  /** What the run still has for lookups, if it has a limit of its own. */
+  left?: () => number;
 }

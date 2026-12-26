@@ -1,5 +1,6 @@
 /**
- * What is kept beside a trip (its saved briefing, packing list and ticks) goes when the trip does.
+ * What is kept beside a trip (its saved briefing, packing list and ticks) goes when the trip does. A
+ * trip opened from a link goes with the page, and has promised to leave nothing.
  * A deletion can be undone while the page lives, so it happens as the page is left. Conversations
  * look after themselves in the same way.
  */
@@ -18,9 +19,12 @@ export function TripLeftovers() {
       for (const id of Object.keys(previous.trips)) if (!Object.hasOwn(state.trips, id)) removed.add(id);
     });
     const onPageHide = (event: PageTransitionEvent) => {
-      const { trips, persistError } = useTripsStore.getState();
+      const { trips, ephemeralSources, persistError } = useTripsStore.getState();
       if (event.persisted || persistError) return;
-      const gone = [...removed].filter((id) => !Object.hasOwn(trips, id));
+      const gone = [
+        ...[...removed].filter((id) => !Object.hasOwn(trips, id)),
+        ...Object.keys(ephemeralSources),
+      ];
       if (gone.length === 0) return;
       useBriefStore.getState().forget(gone);
       useTodayStore.getState().forget(gone);

@@ -13,17 +13,20 @@ import {
   setupMswServer,
   url,
 } from '../../test/msw/server.ts';
-import { API_PATHS, type BriefResponse } from '../../../shared/api.ts';
+import { API_PATHS, type BriefRequest, type BriefResponse } from '../../../shared/api.ts';
 import { BriefPanel } from './index.ts';
 import { BRIEF_STORAGE_KEY, resetBriefStore } from './store.ts';
 
 const server = setupMswServer();
 beforeEach(() => {
+  // two weeks before the sample trip
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-20T10:00:00Z') });
   resetDataLayer();
   resetBriefStore();
   useTripsStore.getState().createTrip(sampleItinerary());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -119,6 +122,55 @@ describe('BriefPanel', () => {
     expect(ground.getByText('Oltrarno.')).toBeVisible();
     expect(ground.getByText('Cover shoulders in churches.')).toBeVisible();
     expect(section('Sources and credits').getByRole('link', { name: /Wikivoyage/ })).toBeVisible();
+  });
+
+  it('makes every emergency number one that can be dialed whole', async () => {
+    answer({
+      brief: { ...FULL.brief, emergencyNumber: '911 or 101 (police), 2251-4242 (ambulance), 100 (fire)' },
+    });
+    open();
+    expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+    const links = section('At a glance').getAllByRole('link', { name: /^\d/ });
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'tel:911',
+      'tel:101',
+      'tel:22514242',
+      'tel:100',
+    ]);
+  });
+
+  const eventsSource = (events: boolean) => {
+    const config = publicConfig('openData');
+    server.use(
+      http.get(url(API_PATHS.config), () =>
+        HttpResponse.json({ ...config, features: { ...config.features, events } }),
+      ),
+    );
+  };
+
+  it('tells "none" from "nobody could check" for holidays and events', async () => {
+    eventsSource(true);
+    answer({ brief: { ...FULL.brief, holidays: [], events: [] } });
+    const { unmount } = open();
+    expect(await screen.findByText('No public holidays on your dates.')).toBeVisible();
+    expect(await screen.findByText('No events found for your dates.')).toBeVisible();
+    unmount();
+
+    resetDataLayer();
+    resetBriefStore();
+    useTripsStore.getState().createTrip(sampleItinerary());
+    answer({ brief: { ...FULL.brief, holidays: undefined, events: undefined } });
+    open();
+    expect(await screen.findByText(/^Public holidays could not be checked\. Look them up/)).toBeVisible();
+    expect(await screen.findByText('Events could not be checked this time.')).toBeVisible();
+  });
+
+  it('does not report on a search for events that no service was there to do', async () => {
+    eventsSource(false);
+    answer({ brief: { ...FULL.brief, events: undefined } });
+    open();
+    expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+    expect(screen.queryByText('What is on')).not.toBeInTheDocument();
   });
 
   it('does not repeat the official-source advice a note already gives', async () => {
@@ -234,9 +286,99 @@ describe('BriefPanel', () => {
     answer({ brief: FULL.brief });
     open();
     expect(
-      await section('Live updates').findByText('Live web checks are not available in this configuration.'),
+      await section('Live updates').findByText(
+        'Web search is not set up on this server, so there are no live updates.',
+      ),
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+  });
+
+  it('has no live updates for a trip that is over', async () => {
+    vi.setSystemTime(new Date('2026-05-20T10:00:00Z'));
+    answer({ brief: FULL.brief });
+    open();
+    expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Live updates' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Live' })).not.toBeInTheDocument();
+  });
+
+  describe('what a visit costs', () => {
+    /** Answers like the server and counts how often it was asked. */
+    const counted = (response: unknown = FULL) => {
+      const asked: BriefRequest[] = [];
+      server.use(
+        http.post(url(API_PATHS.destinationBrief), async ({ request }) => {
+          asked.push((await request.json()) as BriefRequest);
+          return HttpResponse.json(response as object);
+        }),
+      );
+      return asked;
+    };
+    /** The page is loaded again: memory is gone, storage is not. */
+    async function visit() {
+      resetBriefStore();
+      const view = open();
+      expect(await screen.findByText('A walkable city of stone and art.')).toBeVisible();
+      return view;
+    }
+
+    it('asks once a day, however often the page is loaded', async () => {
+      const asked = counted();
+      (await visit()).unmount();
+      expect(asked).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-04-20T20:00:00Z'));
+      for (let i = 0; i < 3; i++) (await visit()).unmount();
+      expect(asked).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-04-21T10:30:00Z'));
+      await visit();
+      await waitFor(() => expect(asked).toHaveLength(2));
+      await waitFor(() => expect(screen.queryByText(/Saved copy from/)).not.toBeInTheDocument());
+    });
+
+    it('looks for live updates when asked to, since they are not kept', async () => {
+      const config = publicConfig('openData');
+      server.use(
+        http.get(url(API_PATHS.config), () =>
+          HttpResponse.json({ ...config, features: { ...config.features, webSearch: true } }),
+        ),
+      );
+      const asked = counted();
+      (await visit()).unmount();
+      await visit();
+      expect(screen.getByText(/Saved copy from/)).toBeVisible();
+      const live = section('Live updates');
+      expect(live.getByText(/not kept on this device/)).toBeVisible();
+      await userEvent.click(live.getByRole('button', { name: 'Check now' }));
+      expect(await live.findByText('tram')).toBeVisible();
+      expect(live.getByRole('button', { name: 'Refresh' })).toBeVisible();
+      expect(asked).toHaveLength(2);
+      expect(stored()).not.toContain('tram');
+    });
+
+    it('asks again for the advice that a kept copy lacks', async () => {
+      const asked = counted({ brief: FULL.brief, advice: 'unavailable' });
+      (await visit()).unmount();
+      await visit();
+      await waitFor(() => expect(asked).toHaveLength(2));
+    });
+
+    it('asks anew when the money or the language to answer in is another one', async () => {
+      const asked = counted();
+      (await visit()).unmount();
+      useProfileStore.getState().updateProfile({ homeCurrency: 'JPY' });
+      (await visit()).unmount();
+      await waitFor(() => expect(asked).toHaveLength(2));
+      useProfileStore.getState().updateProfile({ preferences: { language: 'it' } });
+      await visit();
+      await waitFor(() => expect(asked).toHaveLength(3));
+      expect(asked.map((request) => [request.homeCurrency, request.language])).toEqual([
+        [undefined, undefined],
+        ['JPY', undefined],
+        ['JPY', 'it'],
+      ]);
+    });
   });
 
   it('says when only the facts could be gathered, and asks again on request', async () => {

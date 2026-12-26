@@ -158,12 +158,12 @@ async function holidaysIn(
     codes.map(async (countryCode, i) => {
       const days = await tolerate(
         (s) => deps.facts.holidays({ countryCode, start, end, signal: s }),
-        [] as PublicHoliday[],
+        null,
         ms,
         signal,
       );
       const where = codes.length > 1 ? ` in ${countries[i]?.name ?? countryCode}` : '';
-      return days.map((day) => ({ ...day, name: `${day.name}${where}` }));
+      return (days ?? []).map((day) => ({ ...day, name: `${day.name}${where}` }));
     }),
   );
   return found.flat().filter((h) => h.date >= start && h.date <= end);

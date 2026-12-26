@@ -114,7 +114,9 @@ function describe(feature: OsmFeature) {
   return tag ? describeTag(tag[0], tag[1], feature.tags) : undefined;
 }
 
-const NUMBER_FIRST = new Set(['US', 'GB', 'CA', 'AU', 'NZ', 'IE', 'FR']);
+const NUMBER_FIRST = new Set(
+  'AU CA FR GB HK IE NZ US AS BL GF GP GU MF MP MQ NC NF PF PM PR RE VI WF YT'.split(' '),
+);
 
 function streetAddress({ address }: OsmFeature): string | undefined {
   const { street, housenumber, countryCode } = address;

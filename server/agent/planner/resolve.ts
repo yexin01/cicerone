@@ -162,7 +162,7 @@ export function pickPlace(results: PlaceSummary[], query: PlaceQuery, content: '
 }
 
 export function createResolver(deps: AppDeps, options: LookupOptions): Resolver {
-  const { limits, signal, languageCode, left } = options;
+  const { limits, signal, languageCode, left = () => Infinity } = options;
   const searches = new Map<string, Promise<Resolution>>();
   let failures = 0;
 

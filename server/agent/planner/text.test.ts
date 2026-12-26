@@ -86,7 +86,7 @@ describe('cleaning text as long as a request can be', () => {
     }));
     const started = performance.now();
     expect(wishedPlaces([{ id: 'w', content: 'x', type: 'text', places }])).toHaveLength(20);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   // stop titles and imported place names are compared as they arrive

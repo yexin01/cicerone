@@ -38,9 +38,9 @@ import {
 } from '../../../../shared/schemas.ts';
 import { mapLimit } from '../../../lib/concurrency.ts';
 import { throwIfAborted } from '../../../lib/errors.ts';
-import { nameSimilarity, SAME_PLACE } from '../../../providers/places/nameMatch.ts';
+import { isNamedIn } from '../../../providers/places/nameMatch.ts';
 import { LIMITS, type Limits } from '../../planner/limits.ts';
-import { CITY_RADIUS_METERS } from '../../planner/research.ts';
+import { CITY_RADIUS_METERS } from '../../planner/areas.ts';
 import { createResolver, type Resolver } from '../../planner/resolve.ts';
 import { fold, isPlaceholderName, words as placeWords } from '../../planner/text.ts';
 import { effectivePreferences, today } from '../prompt.ts';
@@ -239,7 +239,7 @@ const LATIN = /\p{Script=Latin}/u;
 
 /** Whether a title names a place, in whatever spelling: "Colosseo at dawn" names the "Colosseum". */
 const names = (title: string, place: string) =>
-  nameSimilarity(title, place) >= SAME_PLACE || (UNSPACED.test(place) && fold(title).includes(fold(place)));
+  isNamedIn(title, place) || (UNSPACED.test(place) && fold(title).includes(fold(place)));
 
 /** A located stop keeps its place, so a new title has to go on naming it. */
 function namesSameVenue(stop: Activity, title: string, ignore: string[]): boolean {

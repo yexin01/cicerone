@@ -266,6 +266,30 @@ export function nameSimilarity(wanted: string, found: string, known: Known = {})
   return score;
 }
 
+/** In a title these are what one does there: a "guided tour" is no tower, and a "quick stop" no bus stop. */
+const DONE_THERE = setOf('tour tours stop');
+
+/**
+ * Whether the title of a stop names the place, whatever it says besides: "Colosseo di notte" names the
+ * Colosseum. "Hotel Colosseum" and "Coffee near the Pantheon" name something else.
+ */
+export function isNamedIn(title: string, place: string): boolean {
+  if (nameSimilarity(title, place) >= SAME_PLACE) return true;
+  const known = wordsOf(mainPart(place));
+  const telling = known.filter((word) => !FILLERS.has(word) && !KIND_OF.has(word));
+  if (telling.length === 0) return false;
+  const kinds = kindsIn(known);
+  return title.split(/\s+(?:and|&|\+)\s+|\s*[,;:()[\]/|–—]\s*|\s+-\s+/i).some((part) => {
+    const said = wordsOf(part);
+    const isElse = (word: string) => {
+      if (DONE_THERE.has(word) || known.includes(word)) return false;
+      const kind = KIND_OF.get(word);
+      return ANCILLARY.has(word) || (kind !== undefined && !SAYS_LITTLE.includes(kind) && !kinds.has(kind));
+    };
+    return telling.every((word) => said.some((other) => sameWord(word, other) > 0)) && !said.some(isElse);
+  });
+}
+
 /** Which of the names a place is known by comes closest to `name`. The first one wins a tie. */
 export function closestName(
   name: string,

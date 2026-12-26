@@ -553,13 +553,16 @@ export interface FactsProvider {
   country(code: string): Promise<CountryFacts | null>;
   /** Lookup by (English or local) country name. */
   findCountry(name: string): Promise<CountryFacts | null>;
-  /** Public holidays inside an inclusive date range. Empty when unknown. */
+  /**
+   * Public holidays inside an inclusive date range; empty when there are none. `null` when that is not
+   * known, because the service does not cover the country or did not answer.
+   */
   holidays(q: {
     countryCode: string;
     start: string;
     end: string;
     signal?: AbortSignal;
-  }): Promise<PublicHoliday[]>;
+  }): Promise<PublicHoliday[] | null>;
   fx(q: { base: string; quote: string; signal?: AbortSignal }): Promise<FxRate | null>;
 }
 
