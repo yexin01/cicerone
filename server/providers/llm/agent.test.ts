@@ -16,6 +16,7 @@ import {
   script,
   setup,
   textReply,
+  zeroQuota,
   type Outcome,
   type Recorded,
 } from './__fixtures__/fakeGemini.ts';
@@ -596,9 +597,9 @@ describe('failures and cancellation', () => {
       return ++answers === 1 ? rome() : 'hang';
     });
     const result = collect(llm.runAgent(run({ tier: 'smart', thinking: 'low' })));
-    await vi.advanceTimersByTimeAsync(14_900);
+    await vi.advanceTimersByTimeAsync(9900);
     expect(requests).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(requests.map((r) => r.model)).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-neon']);
     expect(requests[2]!.contents).toEqual(requests[1]!.contents);
     await vi.advanceTimersByTimeAsync(200);
@@ -607,24 +608,44 @@ describe('failures and cancellation', () => {
 
   const quota = (id: string, delay: string) => apiError(429, 'x', [quotaFailure('5', id), retryInfo(delay)]);
 
-  it('sits out a limit per minute in the middle of a conversation', async () => {
-    vi.useFakeTimers();
-    const limit = quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '41s');
-    const { llm, requests } = setup(script(rome(), limit, textReply('ok')));
-    const result = collect(llm.runAgent(run({ tier: 'smart' })));
-    await vi.advanceTimersByTimeAsync(40_900);
-    expect(requests).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(200);
-    expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', steps: 2 });
-    expect(new Set(requests.map((r) => r.model)).size).toBe(1);
-  });
+  describe('a limit per minute in the middle of a conversation', () => {
+    const HELIUM = 'gemini-helium';
+    const others = { 'gemini-4-hydrogen': zeroQuota, 'gemini-3.5-flash-lite': zeroQuota };
+    const limit = (delay: string) => () =>
+      quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', delay);
 
-  it('does not sit out one that lasts longer than the turn', async () => {
-    const limit = () => quota('PerMinute', '300s');
-    const { llm, requests } = setup(afterRome({ 'gemini-4-neon': limit }));
-    const events = await collect(llm.runAgent(run({ tier: 'smart' })));
-    expect(events.at(-1)).toMatchObject({ type: 'finish', model: 'gemini-4-carbon' });
-    expect(requests).toHaveLength(3);
+    it('is no reason to wait while another model can go on', async () => {
+      const { llm, requests } = setup(afterRome({ [HELIUM]: limit('41s') }));
+      const events = await collect(llm.runAgent(run()));
+      expect(events.at(-1)).toMatchObject({ type: 'finish', model: 'gemini-4-hydrogen' });
+      expect(requests).toHaveLength(3);
+    });
+
+    it('is sat out when no other can', async () => {
+      vi.useFakeTimers();
+      let isOver = false;
+      const { llm, requests } = setup(
+        afterRome({ ...others, [HELIUM]: () => (isOver ? textReply('ok') : limit('41s')()) }),
+      );
+      const result = collect(llm.runAgent(run()));
+      await vi.advanceTimersByTimeAsync(40_900);
+      expect(requests.map((r) => r.model)).toEqual([HELIUM, HELIUM, ...Object.keys(others)]);
+      isOver = true;
+      await vi.advanceTimersByTimeAsync(200);
+      expect((await result).at(-1)).toMatchObject({ type: 'finish', text: 'ok', steps: 2, model: HELIUM });
+    });
+
+    it.each([
+      ['is sat out only once', '20s', 5],
+      ['is not sat out when it lasts longer than the turn', '300s', 4],
+    ])('%s', async (_name, delay, attempts) => {
+      vi.useFakeTimers();
+      const { llm, requests } = setup(afterRome({ ...others, [HELIUM]: limit(delay) }));
+      const result = outcome(llm, run());
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect((await result).error).toMatchObject({ code: 'rate_limited', retryable: true });
+      expect(requests).toHaveLength(attempts);
+    });
   });
 
   it.each([

@@ -76,6 +76,8 @@ export function createCalls<T, R>(
 
   return {
     size: () => lines.size,
+    /** Who is being asked. */
+    models: () => [...new Set([...lines.keys()].map(({ model }) => model))],
 
     ask(model: string, opts: { pauseMs?: number; again?: boolean } = {}): void {
       const { pauseMs = 0, again = false } = opts;

@@ -463,10 +463,16 @@ describe('a silent model', () => {
     }
   }
 
+  /** Answers of the first model in the order it is asked, silence from then on; the others share one. */
+  const models = (first: (() => Outcome)[], others: (model: string) => Outcome) => {
+    let asked = 0;
+    return setup(({ model }) => (model === NEON ? (first[asked++]?.() ?? 'hang') : others(model)));
+  };
+
   beforeEach(() => vi.useFakeTimers());
 
   it.each<[string, () => Outcome]>([
-    ['does not even answer', () => 'hang'],
+    ['is not even answered', () => 'hang'],
     [
       'opens a stream and leaves it at that',
       async function* () {
@@ -480,107 +486,110 @@ describe('a silent model', () => {
         yield await never();
       },
     ],
-  ])('gives way to the next one when it %s', async (_name, outcome) => {
-    const { llm, models, requests, logs } = setup(({ model }) => (model === NEON ? outcome() : ok()));
+  ])('gets another request when the first %s', async (_name, outcome) => {
+    const { llm, models: asked, requests } = models([outcome, ok, ok], ok);
     const result = llm.generateText(smart);
-    await wait(14.9);
-    expect(models()).toEqual([NEON]);
+    await wait(9.9);
+    expect(asked()).toEqual([NEON]);
     await wait(0.2);
+    expect(await result).toMatchObject({ text: 'ok', model: NEON });
+    expect(requests.map((request) => request.signal?.aborted)).toEqual([true, false]);
+    // which says nothing against it
+    await llm.generateText(smart);
+    expect(asked()).toEqual([NEON, NEON, NEON]);
+  });
+
+  it('gives way to the next one, and is left alone for a minute', async () => {
+    let isSilent = true;
+    const { llm, models: asked, logs } = setup(({ model }) => (model === NEON && isSilent ? 'hang' : ok()));
+    const result = llm.generateText(smart);
+    await wait(20.1);
     expect(await result).toMatchObject({ text: 'ok', model: CARBON });
-    expect(models()).toEqual([NEON, CARBON]);
-    expect(requests[0]!.signal?.aborted).toBe(true);
+    expect(asked()).toEqual([NEON, NEON, CARBON]);
     expect(logs().filter((line) => line.msg === 'gemini: passing over a busy model')).toMatchObject([
       { model: NEON, reason: 'silent' },
     ]);
-  });
-
-  it('is left alone for five minutes once another one has taken the same request', async () => {
-    let silent = true;
-    const { llm, models } = setup(({ model }) => (model === NEON && silent ? 'hang' : ok()));
-    const first = llm.generateText(smart);
-    await wait(16);
-    await first;
-    silent = false;
-    await wait(270);
+    isSilent = false;
+    await wait(59);
     expect(await llm.generateText(smart)).toMatchObject({ model: CARBON });
-    await wait(31);
+    await wait(2);
     expect(await llm.generateText(smart)).toMatchObject({ model: NEON });
-    expect(models()).toEqual([NEON, CARBON, CARBON, NEON]);
   });
 
   it('keeps the turn when it was only thinking, and the others are let go', async () => {
-    const { llm, models, requests } = setup(() => talks(35));
+    const { llm, models: asked, requests } = setup(() => talks(35));
     const result = llm.generateText(smart);
     await wait(36);
     expect(await result).toMatchObject({ text: 'so on', model: NEON });
-    expect(models()).toEqual([NEON, CARBON, HELIUM]);
-    expect(requests.map((request) => request.signal?.aborted)).toEqual([false, true, true]);
+    expect(asked()).toEqual([NEON, NEON, CARBON, HELIUM]);
+    expect(requests.map((request) => request.signal?.aborted)).toEqual([false, true, true, true]);
     // a request that takes everybody long is held against nobody
     const next = llm.generateText(smart);
     await wait(1);
-    expect(models().slice(3)).toEqual([NEON]);
+    expect(asked().slice(4)).toEqual([NEON]);
     await wait(35);
     await next;
   });
 
-  it('keeps the turn when it goes on before the next one has begun', async () => {
-    const { llm, models } = setup(({ model }) => (model === NEON ? talks(1, 20) : talks(30)));
+  it('keeps the turn when it goes on before anybody else has begun', async () => {
+    const { llm, models: asked } = models([() => talks(1, 15)], ok);
     const result = llm.generateText(smart);
-    await wait(22);
+    await wait(17);
     expect(await result).toMatchObject({ text: 'and so on', model: NEON });
-    expect(models()).toEqual([NEON, CARBON]);
+    expect(asked()).toEqual([NEON, NEON]);
   });
 
   it('is not one that takes long to say everything', async () => {
-    const { llm, models } = setup(() => talks(14, 14, 14, 14, 14, 14));
+    const { llm, models: asked } = setup(() => talks(9, 9, 9, 9, 9, 9));
     const result = llm.generateText(smart);
-    await wait(85);
+    await wait(55);
     expect(await result).toMatchObject({ text: 'and and and and and so on', model: NEON });
-    expect(models()).toEqual([NEON]);
+    expect(asked()).toEqual([NEON]);
   });
 
   it.each([
-    ['low', {}, 15],
-    ['medium', { thinking: 'medium' as const }, 30],
-    ['the usual', { thinking: undefined }, 30],
+    ['none', { thinking: 'off' as const }, 6],
+    ['low', {}, 10],
+    ['medium', { thinking: 'medium' as const }, 20],
+    ['the usual', { thinking: undefined }, 20],
     // whoever asks for a search does not wait much longer than for anything else
-    ['low, with a search', { grounding: { googleSearch: true } }, 15],
+    ['low, with a search', { grounding: { googleSearch: true } }, 10],
   ])('gets the time that the effort asks for: %s', async (_name, extra, seconds) => {
-    const { llm, models } = setup(() => 'hang');
+    const { llm, models: asked } = setup(() => 'hang');
     const result = failure(llm.generateText({ ...smart, ...extra }));
     await wait(seconds - 0.1);
-    expect(models()).toEqual([NEON]);
+    expect(asked()).toEqual([NEON]);
     await wait(0.2);
-    expect(models()).toEqual([NEON, CARBON]);
+    expect(asked()).toEqual([NEON, NEON]);
+    await wait(seconds);
+    expect(asked()).toEqual([NEON, NEON, CARBON]);
     await wait(120);
     await result;
   });
 
   it('may take as long as the whole turn to watch a video', async () => {
-    const { llm, models } = setup(() => talks(100));
+    const { llm, models: asked } = setup(() => talks(100));
     const media = [{ fileUri: 'https://www.youtube.com/watch?v=abc' }];
     const result = llm.generateText({ ...smart, media });
     await wait(101);
     expect(await result).toMatchObject({ model: NEON });
-    expect(models()).toEqual([NEON]);
+    expect(asked()).toEqual([NEON]);
   });
 
   it('may take as long when all the others refuse', async () => {
-    const { llm, models } = setup(({ model }) => (model === NEON ? talks(110) : zeroQuota()));
+    const { llm, models: asked } = models([() => talks(110)], zeroQuota);
     const result = llm.generateText(smart);
     await wait(111);
     expect(await result).toMatchObject({ model: NEON });
-    expect(models().filter((model) => model === NEON)).toHaveLength(1);
+    expect(asked().filter((model) => model === NEON)).toHaveLength(3);
   });
 
   it('is replaced at once by the one after next when the next one is busy', async () => {
-    const { llm, models } = setup(({ model }) =>
-      model === NEON ? 'hang' : model === CARBON ? apiError(503) : ok(),
-    );
+    const { llm, models: asked } = models([], (model) => (model === CARBON ? apiError(503) : ok()));
     const result = llm.generateText(smart);
-    await wait(15.1);
+    await wait(20.1);
     expect(await result).toMatchObject({ model: HELIUM });
-    expect(models()).toEqual([NEON, CARBON, CARBON, HELIUM]);
+    expect(asked()).toEqual([NEON, NEON, CARBON, CARBON, HELIUM]);
   });
 
   it.each<[string, () => Outcome, number]>([
@@ -589,14 +598,13 @@ describe('a silent model', () => {
     ['refuses the request', () => apiError(400), 1],
     ['refuses the topic', () => textReply('no', { finishReason: FinishReason.SAFETY }), 1],
   ])('is still heard when the next one %s', async (_name, outcome, attempts) => {
-    const { llm, models } = setup(({ model }) => {
-      if (model === NEON) return talks(25);
-      return model === CARBON ? outcome() : 'hang';
-    });
+    const { llm, models: asked } = models([() => talks(28)], (model) =>
+      model === CARBON ? outcome() : 'hang',
+    );
     const result = llm.generateText(smart);
-    await wait(26);
+    await wait(29);
     expect(await result).toMatchObject({ text: 'so on', model: NEON });
-    expect(models()).toEqual([NEON, ...Array.from({ length: attempts }, () => CARBON), HELIUM]);
+    expect(asked()).toEqual([NEON, NEON, ...Array.from({ length: attempts }, () => CARBON), HELIUM]);
   });
 
   it.each<[string, () => Outcome, LlmErrorCode]>([
@@ -608,30 +616,31 @@ describe('a silent model', () => {
       'grounding_unavailable',
     ],
   ])('is not waited for when %s', async (_name, outcome, code) => {
-    const { llm } = setup(({ model }) => (model === NEON ? 'hang' : outcome()));
+    const { llm } = models([], outcome);
     const result = failure(llm.generateText({ ...smart, grounding: { googleSearch: true } }));
-    await wait(35);
+    await wait(25);
     expect(await result).toMatchObject({ code });
   });
 
-  it('is asked together with two others at most, and for no longer than the turn', async () => {
-    const { llm, models, requests } = setup(() => 'hang');
+  it('has five others beside it at most, and no longer than the turn', async () => {
+    const { llm, models: asked, requests } = setup(() => 'hang');
     const result = failure(llm.generateText(smart));
     await wait(119.9);
-    expect(models()).toEqual([NEON, CARBON, HELIUM]);
+    // four models serve this tier; when all are silent, the best get one more request
+    expect(asked()).toEqual([NEON, NEON, CARBON, HELIUM, 'gemini-4-hydrogen', NEON]);
     await wait(0.1);
     expect(await result).toMatchObject({ code: 'timeout', retryable: true });
     expect(requests.every((request) => request.signal?.aborted)).toBe(true);
     // nobody took the request, so it is held against nobody
     const next = failure(llm.generateText(smart));
     await wait(1);
-    expect(models().at(-1)).toBe(NEON);
+    expect(asked().at(-1)).toBe(NEON);
     await wait(120);
     await next;
   });
 
   it('keeps an answer that is already being read', async () => {
-    const { llm, models } = setup(() => talks(1, 50));
+    const { llm, models: asked } = setup(() => talks(1, 50));
     const events: LlmStreamEvent[] = [];
     const reading = (async () => {
       for await (const event of llm.streamText(smart)) events.push(event);
@@ -639,7 +648,7 @@ describe('a silent model', () => {
     await wait(52);
     await reading;
     expect(events.map((event) => event.type)).toEqual(['text-delta', 'text-delta', 'finish']);
-    expect(models()).toEqual([NEON]);
+    expect(asked()).toEqual([NEON]);
   });
 });
 

@@ -1,6 +1,6 @@
 /**
  * One model turn: pick the model, call it under a deadline, retry what is transient, fall back when the
- * model is busy or not available to this key, and ask another one as well when it says nothing for long.
+ * model is busy or not available to this key, and ask again, then others too, when it says nothing.
  * Every provider method is built from these turns.
  *
  * Two rules hold everywhere: nobody is asked again once text has reached the caller, and nothing outlives
@@ -35,24 +35,20 @@ import { addUsage, createTurnCollector, type Turn } from './response.ts';
 /** Per turn, covering retries and model fallback. */
 export const TIMEOUT_MS: Record<LlmTier, number> = { smart: 120_000, fast: 60_000 };
 /**
- * How long all may be quiet before another model is asked as well. With too much to do, some take a
- * request and never answer it. The first to speak gets the turn, so one that was only thinking loses
- * nothing. A caller with a limit of its own has to leave room for this, or the next one comes too late.
+ * How long all may be quiet before one more is asked: some requests are taken and then not answered for
+ * minutes, or never. Few that go well take this long, and as the first to speak gets the turn, one that
+ * was only thinking loses nothing. A caller with a limit of its own has to leave room for this.
  */
-const PATIENCE_MS: Record<Effort, number> = { off: 10_000, low: 15_000, medium: 30_000, high: 60_000 };
-/** How many may work on one request at the same time. */
-const MAX_AT_ONCE = 3;
+const PATIENCE_MS: Record<Effort, number> = { off: 6_000, low: 10_000, medium: 20_000, high: 40_000 };
+/** How many calls may work on one request at the same time. */
+const MAX_AT_ONCE = 6;
 const MAX_RETRIES = 2;
 /** A model that asks to wait longer than this is passed over, or left to the caller. */
 const MAX_RETRY_DELAY_MS = 10_000;
-/** A conversation is best continued by its own model, so it sits out a limit per minute. */
-const MAX_OWN_RETRY_DELAY_MS = 65_000;
 const DEFAULT_RETRY_BASE_MS = 1000;
 const GROUNDING_OFF_TTL_S = 600;
-/** How long a busy model is passed over when it does not say so itself. */
+/** How long a busy or silent model is passed over when it does not say so itself. */
 const REST_MS = 60_000;
-/** To find a model still silent takes far longer than to be told that it is busy. */
-const SILENT_REST_MS = 300_000;
 const MIN_REST_MS = 10_000;
 /** A used-up daily quota, which names a delay of seconds as well, is looked at once an hour. */
 const MAX_REST_MS = 3600_000;
@@ -150,16 +146,15 @@ export function createTurnRunner(deps: {
     }
   }
 
-  function retryDelay(failure: Failure, retries: number, longest: number): number | undefined {
+  function retryDelay(failure: Failure, retries: number): number | undefined {
     if (!TRANSIENT.has(failure.kind) && !ONCE.has(failure.kind)) return undefined;
-    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > longest) return undefined;
+    if (retries >= MAX_RETRIES || (failure.retryDelayMs ?? 0) > MAX_RETRY_DELAY_MS) return undefined;
     const backoff = retryBaseMs * 2 ** retries * (0.5 + Math.random() / 2);
     return Math.max(backoff, failure.retryDelayMs ?? 0);
   }
 
   const restMs = ({ kind, retryDelayMs = REST_MS }: Failure): number => {
     if (kind === 'quota_exhausted') return MAX_REST_MS;
-    if (kind === 'silent') return SILENT_REST_MS;
     return Math.min(Math.max(retryDelayMs, MIN_REST_MS), MAX_REST_MS);
   };
 
@@ -188,13 +183,26 @@ export function createTurnRunner(deps: {
     let emitted = false;
     let retries = 0;
     let retriedOddReply = false;
+    /** When the limit per minute is over that the model of this conversation has met. */
+    let ownBackAt: number | undefined;
+    let waitedForOwn = false;
 
-    async function* everyone(): AsyncGenerator<string> {
+    async function* models(): AsyncGenerator<string> {
       const own = spec.model;
       if (own) yield own;
-      // a single request can hang by chance: silent so far, it gets another one
-      if (own && !refusal) yield own;
       for await (const model of selector.candidates(tier, scope)) if (model !== own) yield model;
+    }
+    /** Whom to ask, one after the other. */
+    async function* everyone(): AsyncGenerator<string> {
+      let isRepeated = false;
+      for await (const model of models()) {
+        yield model;
+        if (isRepeated || !calls.models().includes(model)) continue;
+        // more often a single request hangs than all of a model, so the first silent one gets another
+        isRepeated = true;
+        yield model;
+      }
+      yield* calls.models();
     }
     const candidates = everyone();
 
@@ -207,6 +215,16 @@ export function createTurnRunner(deps: {
       const next = await raceAbort(candidates.next(), deadline.signal);
       if (!next.done) ask(next.value);
       return !next.done;
+    };
+
+    /** The last resort of a conversation that nobody else can go on with: its own model, once it may. */
+    const waitForOwn = (): boolean => {
+      if (!spec.model || ownBackAt === undefined || waitedForOwn) return false;
+      const pauseMs = Math.max(0, ownBackAt - Date.now());
+      if (pauseMs >= deadline.remaining()) return false;
+      waitedForOwn = true;
+      ask(spec.model, { pauseMs, again: true });
+      return true;
     };
 
     /** Notes for later requests why a model is passed over. */
@@ -225,7 +243,7 @@ export function createTurnRunner(deps: {
 
     try {
       await askNext();
-      while (calls.size() > 0) {
+      while (calls.size() > 0 || waitForOwn()) {
         const heard = await calls.next(patience);
         if (!heard) {
           // with nobody else to ask, those who have the request get all the time there is
@@ -262,7 +280,7 @@ export function createTurnRunner(deps: {
         if (!emitted) {
           const isOwn = from.model === spec.model;
           const elsewhere = isModelUnavailable(failure.kind) || isModelBusy(failure.kind);
-          const delay = retryDelay(failure, retries, isOwn ? MAX_OWN_RETRY_DELAY_MS : MAX_RETRY_DELAY_MS);
+          const delay = retryDelay(failure, retries);
           // with another model to turn to, one second chance is enough
           const spent = elsewhere && !isOwn ? from.again : ONCE.has(failure.kind) && retriedOddReply;
           if (delay !== undefined && !spent && delay < deadline.remaining()) {
@@ -271,6 +289,9 @@ export function createTurnRunner(deps: {
             stats.retries++;
             ask(from.model, { pauseMs: delay, again: true });
             continue;
+          }
+          if (isOwn && failure.kind === 'rate_limited' && failure.retryDelayMs !== undefined) {
+            ownBackAt = Date.now() + failure.retryDelayMs;
           }
           if (elsewhere) passOver(from.model, failure);
           // a stranger may not get on with this conversation, and one of several speaks only for itself
