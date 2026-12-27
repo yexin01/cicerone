@@ -1,15 +1,43 @@
 # Cicerone
 
-An AI travel planner that checks what it suggests. Every stop is matched to a real place where a
-places service can confirm it, opening hours and travel times are applied to the schedule, and
-anything that could not be confirmed says so.
+**Plan a trip you can actually take.** Cicerone drafts your days with AI and then checks the draft
+against the real world: each stop is looked up on the map, opening hours and travel times shape the
+schedule, and whatever could not be confirmed says so.
+
+[**Open the app**](https://cicerone.vercel.app) · [Run it without any key](#try-it-without-any-key) · [Deploy your own](#deploy)
+
+[![CI](https://github.com/yexin01/cicerone/actions/workflows/ci.yml/badge.svg)](https://github.com/yexin01/cicerone/actions/workflows/ci.yml)
+
+![A two-day plan for Florence: the days and their stops on the left, numbered on the map](docs/screenshots/trip.webp)
+
+## Ask for a change, see it before it happens
+
+Say what is wrong with a day in your own words. The assistant proposes the change with the new
+times; nothing moves until you apply it, and one click undoes it.
+
+![One message to the assistant, the proposed schedule, and the plan after applying it](docs/screenshots/assistant.gif)
+
+## Why you can trust the plan
+
+- **Real places.** Stops are matched against map data. One that cannot be confirmed says so.
+- **Honest checks.** The health panel lists what was checked and what nobody knows, such as
+  unpublished opening hours, instead of guessing.
+- **You stay in charge.** Move, lock, rate or remove any stop; changes by the assistant are
+  proposals.
+- **No account needed.** Trips stay in your browser unless you sign in. Open map data by default,
+  Google Maps if you bring keys.
+
+| Every stop checked, gaps listed                                                       | What the days will cost                                                                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| ![Health panel: 12 of 12 stops matched to a real place](docs/screenshots/health.webp) | ![Budget panel: cost by day and by kind](docs/screenshots/budget.webp)                                                         |
+| **Places near your plan**                                                             | **Ready to use on the day**                                                                                                    |
+| ![Explore panel: cafés around the first day](docs/screenshots/explore.webp)           | <img src="docs/screenshots/phone-today.webp" width="220" alt="Today on a phone: what is on now, the time left and directions"> |
 
 ## What it does
 
-- **Plans a trip** from where, when, who, pace, budget and what you care about. You watch it
-  progress through an outline of the days, then get the stops. Each one is matched to a real place
-  where one can be confirmed, opening hours and travel times are applied, and every stop can say why
-  it is there.
+- **Plans a trip** from where, when, who, pace, budget and what you care about. You watch it outline
+  the days and fill them. Stops are matched to real places, opening hours and travel times are
+  applied, and each stop can say why it is there.
 - **Lets you change it**: drag stops between days, lock the ones that must stay, rate them, put a
   day in the best order, re-plan a day or the whole trip. Changes to the plan can be undone until
   the page is reloaded.
@@ -24,9 +52,9 @@ anything that could not be confirmed says so.
   entry rules to confirm with official sources, and a packing list. With the AI model also tipping
   and phrases; with a web search or Ticketmaster key, events.
 - **Goes with you**: a checklist before you leave, a recap when you are back, and during the trip a
-  Today page with what is now and next, when to leave, directions, done and
-  skipped, spending, re-timing when you run late and places near you. After one visit the app and
-  your saved trips open offline (this, location and installing need HTTPS or `localhost`).
+  Today page with what is now and next, when to leave, directions, done and skipped, spending,
+  re-timing when you run late and places near you. After one visit the app and your saved trips open
+  offline (this, location and installing need HTTPS or `localhost`).
 - **Brings things in**: a link (a blog, a video), a screenshot, your own notes, a Google Takeout,
   KML or GPX file, or a booking confirmation, also as a PDF. You review what was found before
   anything is saved.
